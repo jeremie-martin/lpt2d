@@ -17,15 +17,16 @@ uniform int uLevel;     // level this pass writes
 uniform int uTop;       // the parent level is the top: read it from the slots
 uniform sampler2D uParent;
 
+// Slot layout: see linespace_deposit.comp.
 uint level_base(int L) {
-    uint lines = 0u;
+    uint cells = 0u;
     for (int l = 1; l < L; l *= 2)
-        lines += uint((2 * l + 1) * (uRows / l));
-    return uBase + lines * uint(uCols);
+        cells += uint((2 * l + 1) * (uRows / l));
+    return uBase + cells * uint(uCols);
 }
 
 vec3 deposit(int L, int D, int j, int x) {
-    uint s = (level_base(L) + uint(((D + L) * (uRows / L) + j) * uCols + x)) * 3u;
+    uint s = (level_base(L) + uint((j * uCols + x) * (2 * L + 1) + D + L)) * 3u;
     return vec3(slots[s], slots[s + 1u], slots[s + 2u]);
 }
 

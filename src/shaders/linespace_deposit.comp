@@ -1,4 +1,3 @@
-#version 430 core
 // Line-space accumulation, step 1: deposit traced segments.
 //
 // Replaces drawing each segment as a blended quad. A segment is cut into
@@ -23,7 +22,11 @@ layout(std430, binding = 4) readonly buffer DrawCmd {
     uint base_instance;
 };
 layout(std430, binding = 10) buffer Slots { uint slots[]; };
-layout(std430, binding = 11) buffer Stats { uint overflow_count; };
+layout(std430, binding = 11) buffer Stats {
+    uint overflow_count;
+    uint segment_count; // counted only with COUNT defined
+    uint put_count;
+};
 
 uniform vec2 uResolution;
 uniform vec2 uBoundsMin;
@@ -50,26 +53,28 @@ int round_random(float v) {
     return int(f) + (rand() < v - f ? 1 : 0);
 }
 
-// First slot of level L = 1 << k within an orientation: levels below hold
-// sum over L' < L of (2L' + 1) * rows / L' rows of `cols` slots.
+// First slot of level L = 1 << k within an orientation. Level L' holds
+// rows / L' rows of cols columns of 2L' + 1 offsets; keeping the offsets of
+// one start cell together is what makes deposits fast.
 uint level_base(int o, int k) {
-    uint rows = uint(uRows[o]);
-    uint lines = 0u;
+    uint cells = 0u;
     for (int i = 0; i < k; i++)
-        lines += (2u * (1u << i) + 1u) * (rows >> i);
-    return uBase[o] + lines * uint(uCols[o]);
+        cells += (2u * (1u << i) + 1u) * uint(uRows[o] >> i);
+    return uBase[o] + cells * uint(uCols[o]);
 }
 
 void put(int o, int k, int r, float xs, float xe, vec3 w) {
     int L = 1 << k, cols = uCols[o];
+#ifdef COUNT
+    atomicAdd(put_count, 1u);
+#endif
     // One random number rounds both ends, in opposite senses: the expected
     // position is exact at every row and its spread is the smallest possible.
     float u = rand();
     int a = clamp(int(floor(xs + u)), 0, cols - 1);
     int b = clamp(int(floor(xe + 1.0 - u)), 0, cols - 1);
     int D = clamp(b - a, -L, L);
-    uint line = uint((D + L) * (uRows[o] >> k) + (r >> k));
-    uint slot = (level_base(o, k) + line * uint(cols) + uint(a)) * 3u;
+    uint slot = (level_base(o, k) + uint(((r >> k) * cols + a) * (2 * L + 1) + D + L)) * 3u;
     for (int c = 0; c < 3; c++) {
         uint v = uint(max(round_random(w[c] * uScale), 0));
         if (v == 0u)
@@ -135,6 +140,9 @@ void main() {
     if (span < 1e-6)
         return;
     float slope = (p1.x - p0.x) / span;
+#ifdef COUNT
+    atomicAdd(segment_count, 1u);
+#endif
     vec3 w = max(s.color.rgb, 0.0) * (sqrt(1.0 + slope * slope) * uLineArea);
 
     // Column index of the line where it crosses row boundary y.

@@ -31,9 +31,9 @@ constexpr float kKernel[25] = {
 };
 
 GLuint build_compute(const char* define, const char* body, const char* label) {
-    std::string src;
+    std::string src = "#version 430 core\n";
     if (define) {
-        src = "#version 430 core\n#define ";
+        src += "#define ";
         src += define;
         src += " 1\n";
     }
@@ -78,7 +78,8 @@ bool LineSpace::init(int width, int height, int lmax) {
         std::cerr << "LineSpace: lmax must be a power of two, at least 2\n";
         return false;
     }
-    deposit_ = build_compute(nullptr, linespace_deposit_comp, "linespace_deposit.comp");
+    profile_ = std::getenv("LPT2D_LINESPACE_PROFILE") != nullptr;
+    deposit_ = build_compute(profile_ ? "COUNT" : nullptr, linespace_deposit_comp, "linespace_deposit.comp");
     level_ = build_compute("PASS_LEVEL", linespace_gather_comp, "linespace_gather.comp (level)");
     pixels_ = build_compute("PASS_PIXELS", linespace_gather_comp, "linespace_gather.comp (pixels)");
     GLuint vs = compile_gl_shader(GL_VERTEX_SHADER, postprocess_vert, "postprocess.vert");
@@ -94,7 +95,6 @@ bool LineSpace::init(int width, int height, int lmax) {
     lmax_ = lmax;
     if (const char* flush = std::getenv("LPT2D_LINESPACE_FLUSH"))
         flush_rays_ = std::max<int64_t>(1, std::atoll(flush));
-    profile_ = std::getenv("LPT2D_LINESPACE_PROFILE") != nullptr;
     trace_ms_ = deposit_ms_ = resolve_ms_ = 0.0;
     resolves_ = 0;
     const int gw = width + 2 * kMargin, gh = height + 2 * kMargin;
@@ -122,8 +122,8 @@ bool LineSpace::init(int width, int height, int lmax) {
     glBufferData(GL_SHADER_STORAGE_BUFFER, static_cast<GLsizeiptr>(slot_bytes), nullptr, GL_DYNAMIC_COPY);
     glGenBuffers(1, &stats_);
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, stats_);
-    const uint32_t zero = 0;
-    glBufferData(GL_SHADER_STORAGE_BUFFER, sizeof(zero), &zero, GL_DYNAMIC_COPY);
+    const uint32_t zero[4] = {0, 0, 0, 0};
+    glBufferData(GL_SHADER_STORAGE_BUFFER, sizeof(zero), zero, GL_DYNAMIC_COPY);
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
     if (glGetError() != GL_NO_ERROR) {
         std::cerr << "LineSpace: could not allocate " << slot_bytes << " bytes of slots\n";
@@ -142,10 +142,15 @@ bool LineSpace::init(int width, int height, int lmax) {
 }
 
 void LineSpace::shutdown() {
-    if (profile_ && resolves_ > 0)
+    if (profile_ && resolves_ > 0) {
+        uint32_t st[4] = {0, 0, 0, 0};
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, stats_);
+        glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof(st), st);
+        std::cerr << "LineSpace: " << st[1] << " segments, " << st[2] << " puts\n";
         std::cerr << "LineSpace: trace " << trace_ms_ << " ms, deposit " << deposit_ms_ << " ms, resolve "
                   << resolve_ms_ << " ms in " << resolves_ << " resolves, " << overflows() << " overflows, "
                   << bytes_ / (1024 * 1024) << " MB\n";
+    }
     profile_ = false;
     for (GLuint p : {deposit_, level_, pixels_, resolve_})
         if (p)
