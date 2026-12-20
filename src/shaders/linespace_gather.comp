@@ -1,0 +1,91 @@
+// Line-space accumulation, step 2: turn deposits into pixels.
+//
+// The transpose of the HRC merge with nothing in the way: each ray of level
+// 2c hands its weight to its two half-length rays of level c, down to single
+// rows. Cost depends on the image size only, not on how much was deposited.
+//
+// The host prepends "#version 430 core" and PASS_LEVEL or PASS_PIXELS.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(std430, binding = 10) readonly buffer Slots { uint slots[]; };
+
+uniform int uRows;      // rows along the rays (a multiple of the top level)
+uniform int uCols;
+uniform uint uBase;     // first slot of this orientation
+uniform int uLevel;     // level this pass writes
+uniform int uTop;       // the parent level is the top: read it from the slots
+uniform sampler2D uParent;
+
+uint level_base(int L) {
+    uint lines = 0u;
+    for (int l = 1; l < L; l *= 2)
+        lines += uint((2 * l + 1) * (uRows / l));
+    return uBase + lines * uint(uCols);
+}
+
+vec3 deposit(int L, int D, int j, int x) {
+    uint s = (level_base(L) + uint(((D + L) * (uRows / L) + j) * uCols + x)) * 3u;
+    return vec3(slots[s], slots[s + 1u], slots[s + 2u]);
+}
+
+#ifdef PASS_LEVEL
+
+layout(binding = 0) writeonly uniform image2D oLevel;
+
+vec3 parent(int P, int D, int j, int x) {
+    if (x < 0 || x >= uCols)
+        return vec3(0.0);
+    if (uTop == 1)
+        return deposit(P, D, j, x);
+    return texelFetch(uParent, ivec2(x, (D + P) * (uRows / P) + j), 0).rgb;
+}
+
+void main() {
+    int c = uLevel, P = 2 * c, n = uRows / c;
+    int x = int(gl_GlobalInvocationID.x), y = int(gl_GlobalInvocationID.y);
+    if (x >= uCols || y >= (2 * c + 1) * n)
+        return;
+    int a = y / n - c, i = y % n;
+    vec3 g = deposit(c, a, i, x);
+    for (int bend = -1; bend <= 1; bend++) {
+        int D = 2 * a + bend; // parent offset
+        if (abs(D) > P)
+            continue;
+        // First halves start where the parent does, second halves D - a columns on.
+        int start = (i & 1) == 0 ? x : x - (D - a);
+        g += (bend == 0 ? 1.0 : 0.5) * parent(P, D, i / 2, start);
+    }
+    imageStore(oLevel, ivec2(x, y), vec4(g, 0.0));
+}
+
+#endif
+
+#ifdef PASS_PIXELS
+
+// uParent holds level 1. A level-1 ray of offset D covers half of the cell it
+// starts in and half of the cell D columns over.
+layout(binding = 0, rgba32f) uniform image2D ioImage;
+uniform int uOrient;
+
+vec3 level1(int D, int i, int x) {
+    if (x < 0 || x >= uCols)
+        return vec3(0.0);
+    return texelFetch(uParent, ivec2(x, (D + 1) * uRows + i), 0).rgb;
+}
+
+void main() {
+    int x = int(gl_GlobalInvocationID.x), i = int(gl_GlobalInvocationID.y);
+    ivec2 size = imageSize(ioImage);
+    ivec2 at = uOrient == 0 ? ivec2(x, i) : ivec2(i, x);
+    if (x >= uCols || at.x >= size.x || at.y >= size.y)
+        return;
+    vec3 v = vec3(0.0);
+    for (int D = -1; D <= 1; D++)
+        v += 0.5 * (level1(D, i, x) + level1(D, i, x - D));
+    if (uOrient == 1)
+        v += imageLoad(ioImage, at).rgb;
+    imageStore(ioImage, at, vec4(v, 1.0));
+}
+
+#endif

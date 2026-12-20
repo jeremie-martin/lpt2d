@@ -6,8 +6,10 @@
 #include <GL/glew.h>
 #include <stddef.h>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
+#include "linespace.h"
 #include "scene.h"  // for Bounds (cached by value in Renderer)
 
 struct PostProcess;
@@ -228,7 +230,14 @@ private:
     bool create_fill_shader();
     bool create_pp_shader();
     bool create_compute_shader();
-    void draw_trace_output(GLuint output_ssbo, GLuint draw_cmd_buffer);
+    void draw_trace_output(GLuint output_ssbo, GLuint draw_cmd_buffer, size_t capacity, int64_t rays, float intensity);
+    // Experimental line-space accumulation (LPT2D_LINESPACE=1): segments are
+    // deposited instead of drawn, and resolved into the accumulation buffer
+    // before anything reads it.
+    void create_linespace();
+    void flush_linespace();
+    std::unique_ptr<LineSpace> linespace_;
+    float last_trace_intensity_ = 1.0f;
     void create_wavelength_lut();
     float compute_max_gpu(float percentile = 1.0f);
 };

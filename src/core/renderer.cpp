@@ -1,5 +1,7 @@
 #include "renderer.h"
 
+#include <cstdlib>
+
 #include "geometry.h"
 #include "gl_shader_utils.h"
 #include "scene.h"
@@ -204,6 +206,8 @@ bool Renderer::init(int width, int height, bool half_float) {
         std::cerr << "Renderer: GpuImageAnalyzer init failed (analysis disabled)\n";
     }
 
+    create_linespace();
+
     return true;
 }
 
@@ -215,10 +219,12 @@ void Renderer::resize(int width, int height) {
     height_ = height;
     if (!create_framebuffers())
         std::cerr << "Renderer: framebuffer recreation failed on resize\n";
+    create_linespace();
     rgba_buffer_.resize(width * height * 4);
 }
 
 void Renderer::shutdown() {
+    linespace_.reset();
     analyzer_.shutdown();
     delete_framebuffers();
 
@@ -463,6 +469,7 @@ void Renderer::create_wavelength_lut() {
 }
 
 float Renderer::compute_max_gpu(float percentile) {
+    flush_linespace();
     // CPU readback via glReadPixels — the only reliable path on NVIDIA EGL.
     // texelFetch and glGetTexImage return stale/zero data after many
     // additive-blend draw operations (documented NVIDIA driver quirk).
@@ -503,6 +510,8 @@ float Renderer::compute_current_max() {
 }
 
 void Renderer::clear() {
+    if (linespace_)
+        linespace_->discard();
     glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     glClear(GL_COLOR_BUFFER_BIT);
@@ -1008,20 +1017,50 @@ void Renderer::trace_and_draw_multi(const TraceConfig& cfg, int num_dispatches) 
     // Final barrier before draw (need command barrier for indirect draw)
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_COMMAND_BARRIER_BIT);
 
-    draw_trace_output(output_ssbo_, draw_cmd_buffer_);
+    last_trace_intensity_ = cfg.intensity;
+    draw_trace_output(output_ssbo_, draw_cmd_buffer_, max_segs, last_trace_rays_, cfg.intensity);
 }
 
 void Renderer::draw_trace_output_from(const Renderer& source) {
     if (source.last_trace_rays_ <= 0 || source.last_trace_dispatches_ <= 0)
         return;
-    draw_trace_output(source.output_ssbo_, source.draw_cmd_buffer_);
+    draw_trace_output(source.output_ssbo_, source.draw_cmd_buffer_, source.max_output_segments_,
+                      source.last_trace_rays_, source.last_trace_intensity_);
     batch_counter_ += static_cast<uint32_t>(source.last_trace_dispatches_);
     total_rays_ += source.last_trace_rays_;
 }
 
-void Renderer::draw_trace_output(GLuint output_ssbo, GLuint draw_cmd_buffer) {
+void Renderer::create_linespace() {
+    linespace_.reset();
+    const char* enabled = std::getenv("LPT2D_LINESPACE");
+    if (!enabled || enabled[0] == '\0' || enabled[0] == '0')
+        return;
+    const char* lmax = std::getenv("LPT2D_LINESPACE_LMAX");
+    auto ls = std::make_unique<LineSpace>();
+    if (lmax ? ls->init(width_, height_, std::atoi(lmax)) : ls->init(width_, height_))
+        linespace_ = std::move(ls);
+    else
+        std::cerr << "Renderer: line-space accumulation unavailable, drawing quads\n";
+}
+
+void Renderer::flush_linespace() {
+    if (linespace_ && linespace_->pending())
+        linespace_->resolve(fbo_);
+}
+
+void Renderer::draw_trace_output(GLuint output_ssbo, GLuint draw_cmd_buffer, size_t capacity, int64_t rays,
+                                 float intensity) {
     if (output_ssbo == 0 || draw_cmd_buffer == 0)
         return;
+
+    if (linespace_) {
+        if (linespace_->must_resolve_before(rays, intensity))
+            linespace_->resolve(fbo_);
+        const LineSpace::View view{last_upload_bounds_.min.x, last_upload_bounds_.min.y, viewport_scale_,
+                                   viewport_offset_x_, viewport_offset_y_};
+        linespace_->deposit(output_ssbo, draw_cmd_buffer, capacity, view, intensity, rays);
+        return;
+    }
 
     // ── Single draw for all supplied segments ──
     glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
@@ -1050,6 +1089,7 @@ void Renderer::draw_trace_output(GLuint output_ssbo, GLuint draw_cmd_buffer) {
 // ─── Post-processing (unchanged logic) ───────────────────────────────
 
 void Renderer::update_display(const PostProcess& pp, float display_aspect, const VignetteFrame* vignette_frame) {
+    flush_linespace();
     // Only do the expensive glReadPixels + CPU scan when Max normalization
     // actually needs it.  Other modes compute their divisor without GPU readback.
     // compute_current_max() is still available on demand (e.g. GUI "Capture Ref").

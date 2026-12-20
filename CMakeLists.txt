@@ -25,6 +25,10 @@ set(SHADER_FILES
     ${SHADER_DIR}/postprocess.frag
     ${SHADER_DIR}/max_reduce.comp
     ${SHADER_DIR}/analysis.comp
+    ${SHADER_DIR}/rhrc.comp
+    ${SHADER_DIR}/linespace_deposit.comp
+    ${SHADER_DIR}/linespace_gather.comp
+    ${SHADER_DIR}/linespace_resolve.frag
 )
 set(GENERATED_SHADER_HEADER ${PROJECT_BINARY_DIR}/generated/shaders.h)
 
@@ -54,6 +58,8 @@ add_library(lpt2d-core STATIC
     src/core/image_analysis.cpp
     src/core/gpu_image_analysis.cpp
     src/core/gl_shader_utils.cpp
+    src/core/rhrc.cpp
+    src/core/linespace.cpp
 )
 
 target_include_directories(lpt2d-core PUBLIC
@@ -142,6 +148,18 @@ target_link_libraries(lpt2d-cli PRIVATE
 lpt2d_enable_build_options(lpt2d-cli)
 lpt2d_enable_warnings(lpt2d-cli)
 lpt2d_register_analysis_sources(lpt2d-cli IWYU)
+
+# ── R-HRC grid solver tool ────────────────────────────────────────
+add_executable(lpt2d-rhrc
+    src/cli/rhrc_main.cpp
+)
+
+target_link_libraries(lpt2d-rhrc PRIVATE
+    lpt2d-core
+)
+lpt2d_enable_build_options(lpt2d-rhrc)
+lpt2d_enable_warnings(lpt2d-rhrc)
+lpt2d_register_analysis_sources(lpt2d-rhrc IWYU)
 
 # ── Python extension module (nanobind) ───────────────────────────
 if(LPT2D_BUILD_PYTHON)
