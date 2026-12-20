@@ -62,8 +62,11 @@ uint level_base(int o, int k) {
 
 void put(int o, int k, int r, float xs, float xe, vec3 w) {
     int L = 1 << k, cols = uCols[o];
-    int a = clamp(round_random(xs), 0, cols - 1);
-    int b = clamp(round_random(xe), 0, cols - 1);
+    // One random number rounds both ends, in opposite senses: the expected
+    // position is exact at every row and its spread is the smallest possible.
+    float u = rand();
+    int a = clamp(int(floor(xs + u)), 0, cols - 1);
+    int b = clamp(int(floor(xe + 1.0 - u)), 0, cols - 1);
     int D = clamp(b - a, -L, L);
     uint line = uint((D + L) * (uRows[o] >> k) + (r >> k));
     uint slot = (level_base(o, k) + line * uint(cols) + uint(a)) * 3u;

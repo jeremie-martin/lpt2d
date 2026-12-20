@@ -20,8 +20,8 @@ constexpr float kColourBound = 8.0f;
 
 // 5x5 kernel that widens the hierarchy's unit-width lines to the quad
 // cross-section; least-squares fit, see experiments/rhrc/linespace.py.
-constexpr float kK00 = 0.13842f, kK01 = 0.30606f, kK11 = -0.02407f;
-constexpr float kK02 = -0.07702f, kK12 = 0.00396f, kK22 = 0.00249f;
+constexpr float kK00 = 0.2655f, kK01 = 0.183625f, kK11 = 0.0f;
+constexpr float kK02 = 0.0f, kK12 = 0.0f, kK22 = 0.0f;
 constexpr float kKernel[25] = {
     kK22, kK12, kK02, kK12, kK22, //
     kK12, kK11, kK01, kK11, kK12, //
