@@ -43,7 +43,7 @@ struct RenderSession::Impl {
     bool has_current_frame = false;
 };
 
-RenderSession::RenderSession(int width, int height, bool half_float) : impl_(std::make_unique<Impl>()) {
+RenderSession::RenderSession(int width, int height, bool half_float, bool line_space) : impl_(std::make_unique<Impl>()) {
     if (width < 1 || height < 1)
         throw std::runtime_error("RenderSession: width and height must be >= 1");
 
@@ -53,7 +53,7 @@ RenderSession::RenderSession(int width, int height, bool half_float) : impl_(std
     if (!impl_->gl.init())
         throw std::runtime_error("RenderSession: failed to initialize EGL context");
 
-    if (!impl_->renderer.init(width, height, half_float))
+    if (!impl_->renderer.init(width, height, half_float, line_space))
         throw std::runtime_error("RenderSession: failed to initialize renderer");
 }
 

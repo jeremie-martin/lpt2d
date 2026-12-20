@@ -26,7 +26,10 @@ struct RenderResult {
 
 class RenderSession {
 public:
-    RenderSession(int width, int height, bool half_float = false);
+    // `half_float` accumulates in RGBA16F. `line_space` accumulates traced
+    // segments in line space instead of drawing them as quads: several times
+    // faster on long renders, at about 40-55 dB PSNR from the quad result.
+    RenderSession(int width, int height, bool half_float = false, bool line_space = false);
     ~RenderSession();
 
     RenderSession(const RenderSession&) = delete;

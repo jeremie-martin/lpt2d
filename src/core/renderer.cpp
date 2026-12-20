@@ -1,6 +1,5 @@
 #include "renderer.h"
 
-#include <cstdlib>
 
 #include "geometry.h"
 #include "gl_shader_utils.h"
@@ -156,10 +155,11 @@ static_assert(sizeof(GPUMaterial) == 48);
 
 Renderer::~Renderer() { shutdown(); }
 
-bool Renderer::init(int width, int height, bool half_float) {
+bool Renderer::init(int width, int height, bool half_float, bool line_space) {
     width_ = width;
     height_ = height;
     half_precision_ = half_float;
+    line_space_ = line_space;
 
     glewExperimental = GL_TRUE;
     if (glewContextInit() != GLEW_OK) {
@@ -1032,12 +1032,10 @@ void Renderer::draw_trace_output_from(const Renderer& source) {
 
 void Renderer::create_linespace() {
     linespace_.reset();
-    const char* enabled = std::getenv("LPT2D_LINESPACE");
-    if (!enabled || enabled[0] == '\0' || enabled[0] == '0')
+    if (!line_space_)
         return;
-    const char* lmax = std::getenv("LPT2D_LINESPACE_LMAX");
     auto ls = std::make_unique<LineSpace>();
-    if (lmax ? ls->init(width_, height_, std::atoi(lmax)) : ls->init(width_, height_))
+    if (ls->init(width_, height_))
         linespace_ = std::move(ls);
     else
         std::cerr << "Renderer: line-space accumulation unavailable, drawing quads\n";

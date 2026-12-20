@@ -12,23 +12,21 @@
 
 namespace {
 
-constexpr int kMargin = 4;
+// Border kept around the image so that light just outside still reaches the
+// pixels at its edge.
+constexpr int kMargin = 2;
 // Integral of the quad pipeline's cross-section, 1 - smoothstep(0.5, 1, |d| / 1.5).
 constexpr float kLineArea = 2.25f;
 // Largest colour the wavelength table produces, with headroom.
 constexpr float kColourBound = 8.0f;
+// Rays deposited between resolves. Resolving is the fixed cost, so this
+// covers a typical frame.
+constexpr int64_t kFlushRays = 16'000'000;
 
-// 5x5 kernel that widens the hierarchy's unit-width lines to the quad
-// cross-section; least-squares fit, see experiments/rhrc/linespace.py.
-constexpr float kK00 = 0.2655f, kK01 = 0.183625f, kK11 = 0.0f;
-constexpr float kK02 = 0.0f, kK12 = 0.0f, kK22 = 0.0f;
-constexpr float kKernel[25] = {
-    kK22, kK12, kK02, kK12, kK22, //
-    kK12, kK11, kK01, kK11, kK12, //
-    kK02, kK01, kK00, kK01, kK02, //
-    kK12, kK11, kK01, kK11, kK12, //
-    kK22, kK12, kK02, kK12, kK22,
-};
+// Widening kernel: a centre tap and its four neighbours, the non-negative
+// least-squares fit of the quad cross-section (experiments/rhrc/linespace.py).
+constexpr float kKernelCentre = 0.2655f;
+constexpr float kKernelEdge = (1.0f - kKernelCentre) / 4.0f;
 
 GLuint build_compute(const char* define, const char* body, const char* label) {
     std::string src = "#version 430 core\n";
@@ -93,10 +91,10 @@ bool LineSpace::init(int width, int height, int lmax) {
     width_ = width;
     height_ = height;
     lmax_ = lmax;
-    if (const char* flush = std::getenv("LPT2D_LINESPACE_FLUSH"))
-        flush_rays_ = std::max<int64_t>(1, std::atoll(flush));
     trace_ms_ = deposit_ms_ = resolve_ms_ = 0.0;
     resolves_ = 0;
+    headroom_ = 1.0;
+    overflows_seen_ = 0;
     const int gw = width + 2 * kMargin, gh = height + 2 * kMargin;
     const auto whole = [lmax](int n) { return (n + lmax - 1) / lmax * lmax; };
     rows_[0] = whole(gh);
@@ -189,16 +187,16 @@ uint32_t LineSpace::overflows() const {
 }
 
 bool LineSpace::must_resolve_before(int64_t rays, float intensity) const {
-    return pending_rays_ > 0 && (pending_rays_ + rays > flush_rays_ || intensity != intensity_);
+    return pending_rays_ > 0 && (pending_rays_ + rays > kFlushRays || intensity != intensity_);
 }
 
 void LineSpace::deposit(GLuint segments, GLuint draw_cmd, size_t capacity, const View& view, float intensity,
                         int64_t rays) {
     if (pending_rays_ == 0) {
-        // Even if every ray of a flush landed in one slot at full brightness, it would not wrap.
+        // Even if every ray of a flush crossed one slot at full brightness, it would not wrap.
         intensity_ = intensity;
-        const double worst = static_cast<double>(std::max(rays, flush_rays_)) * kColourBound * kLineArea * 1.4143 *
-                             std::max(intensity, 1e-6f);
+        const double worst = static_cast<double>(std::max(rays, kFlushRays)) * kColourBound * kLineArea * 1.4143 *
+                             std::max(intensity, 1e-6f) * headroom_;
         scale_ = static_cast<float>(4294967295.0 / worst);
     }
     pending_rays_ += rays;
@@ -285,7 +283,8 @@ void LineSpace::resolve(GLuint target_fbo) {
     glUniform1i(loc(resolve_, "uImage"), 0);
     glUniform1i(loc(resolve_, "uMargin"), kMargin);
     glUniform1f(loc(resolve_, "uInvScale"), 1.0f / scale_);
-    glUniform1fv(loc(resolve_, "uKernel"), 25, kKernel);
+    glUniform1f(loc(resolve_, "uCentre"), kKernelCentre);
+    glUniform1f(loc(resolve_, "uEdge"), kKernelEdge);
     glBindVertexArray(vao_);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glBindVertexArray(0);
@@ -296,6 +295,13 @@ void LineSpace::resolve(GLuint target_fbo) {
 
     clear_slots();
     pending_rays_ = 0;
+    // Rays that cross one slot several times, or colours above the bound, can
+    // still wrap a slot. Say so, and leave more room from now on.
+    if (const uint32_t count = overflows(); count != overflows_seen_) {
+        std::cerr << "LineSpace: " << count - overflows_seen_ << " deposits overflowed; some light was lost\n";
+        overflows_seen_ = count;
+        headroom_ *= 4.0;
+    }
     if (profile_) {
         glFinish();
         resolve_ms_ += now_ms() - t0;

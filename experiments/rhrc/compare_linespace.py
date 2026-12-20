@@ -15,10 +15,8 @@ from pathlib import Path
 
 from gpu import gpu_env
 
-tuning = {k: v for k, v in os.environ.items() if k.startswith("LPT2D_")}
-os.environ.clear()
 os.environ.update(gpu_env())
-os.environ.update(tuning)  # LPT2D_LINESPACE_LMAX, LPT2D_LINESPACE_FLUSH
+os.environ.pop("DISPLAY", None)
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
@@ -27,11 +25,10 @@ from evaluation import compare_render_results  # noqa: E402
 
 
 def render(path: Path, linespace: bool, rays: int | None, repeats: int):
-    os.environ["LPT2D_LINESPACE"] = "1" if linespace else "0"
     shot = lp.load_shot(str(path))
     if rays:
         shot.trace.rays = rays
-    session = lp.RenderSession(shot.canvas.width, shot.canvas.height)
+    session = lp.RenderSession(shot.canvas.width, shot.canvas.height, line_space=linespace)
     session.render_shot(shot)  # warm up
     results = [session.render_shot(shot) for _ in range(repeats)]
     return min(results, key=lambda r: r.time_ms)

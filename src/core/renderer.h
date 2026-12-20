@@ -26,7 +26,9 @@ class Renderer {
 public:
     ~Renderer();
 
-    bool init(int width, int height, bool half_float = false);
+    // `line_space` replaces the blended-quad draw of traced segments by
+    // line-space accumulation (see linespace.h); it suits offline renders.
+    bool init(int width, int height, bool half_float = false, bool line_space = false);
     void resize(int width, int height);
     void shutdown();
     void clear();
@@ -88,6 +90,7 @@ public:
 private:
     int width_ = 0, height_ = 0;
     bool half_precision_ = false; // RGBA16F instead of RGBA32F (fast preview mode)
+    bool line_space_ = false;     // accumulate segments in line space instead of drawing quads
 
     // Float accumulation FBO
     GLuint fbo_ = 0;

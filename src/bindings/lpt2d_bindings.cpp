@@ -840,7 +840,7 @@ NB_MODULE(_lpt2d, m) {
 
     // ── RenderSession ────────────────────────────────────────────
     nb::class_<RenderSession>(m, "RenderSession")
-        .def(nb::init<int, int, bool>(), "width"_a, "height"_a, "half_float"_a = false)
+        .def(nb::init<int, int, bool, bool>(), "width"_a, "height"_a, "half_float"_a = false, "line_space"_a = false)
         .def("close", &RenderSession::close)
         .def("render_shot", &RenderSession::render_shot,
              "shot"_a, "frame"_a = 0, "analyze"_a = false)

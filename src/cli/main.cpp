@@ -104,6 +104,8 @@ static void print_usage() {
               << "  --grain-seed <int>       Grain noise seed (vary per frame for animation)\n"
               << "  --chromatic-aberration <float> Per-channel UV offset (0=off, overrides shot look)\n"
               << "  --fast                   Half-precision FBO (RGBA16F) — ~3x faster, slight precision loss\n"
+              << "  --line-space             Accumulate rays in line space instead of drawing quads —\n"
+              << "                           several times faster on long renders, near-identical image\n"
               << "\nBuilt-in scenes: ";
     for (const auto& entry : get_builtin_scenes())
         std::cerr << entry.name << " ";
@@ -159,6 +161,7 @@ int main(int argc, char** argv) {
     std::string output = "output.png";
     std::string save_shot_path;
     bool fast_mode = false;
+    bool line_space = false;
     bool convert_ranges_to_color = false;
     int frame = 0;
 
@@ -265,6 +268,8 @@ int main(int argc, char** argv) {
             overrides.chromatic_aberration = (float)std::max(std::atof(argv[++i]), 0.0);
         } else if (std::strcmp(argv[i], "--fast") == 0) {
             fast_mode = true;
+        } else if (std::strcmp(argv[i], "--line-space") == 0) {
+            line_space = true;
         } else if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0) {
             print_usage();
             return 0;
@@ -292,7 +297,7 @@ int main(int argc, char** argv) {
     }
 
     // Render using RenderSession
-    RenderSession session(shot.canvas.width, shot.canvas.height, fast_mode);
+    RenderSession session(shot.canvas.width, shot.canvas.height, fast_mode, line_space);
     auto result = session.render_shot(shot, frame);
 
     std::cerr << shot.trace.rays << "/" << shot.trace.rays << " rays\n";

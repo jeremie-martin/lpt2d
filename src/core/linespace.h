@@ -18,8 +18,8 @@
 // refraction and dispersion are exactly what the tracer computes.
 //
 // Deposits are 32-bit fixed point with random rounding; the hierarchy is
-// resolved every `kFlushRays` rays, and the fixed-point step is sized so that
-// no slot can overflow before then.
+// resolved every 16 million rays at the latest, and the fixed-point step is
+// sized so that a slot cannot overflow before then.
 //
 // Requires a current GL 4.3 context with GLEW initialised.
 
@@ -36,18 +36,13 @@ public:
         float offset_x, offset_y;
     };
 
-    // Rays deposited between resolves, unless LPT2D_LINESPACE_FLUSH overrides
-    // it. Resolving is the fixed cost, so this covers a typical frame; fewer
-    // rays per resolve would only buy finer fixed-point steps.
-    static constexpr int64_t kFlushRays = 16'000'000;
-
     LineSpace() = default;
     ~LineSpace();
     LineSpace(const LineSpace&) = delete;
     LineSpace& operator=(const LineSpace&) = delete;
 
     // `lmax` is the longest hierarchy ray in rows, a power of two >= 2.
-    bool init(int width, int height, int lmax = 32);
+    bool init(int width, int height, int lmax = 16);
     void shutdown();
 
     // True when the hierarchy has to be resolved before depositing `rays`
@@ -77,7 +72,8 @@ private:
     float intensity_ = 0.0f;
     float scale_ = 1.0f;
     uint32_t seed_ = 1;
-    int64_t flush_rays_ = kFlushRays;
+    double headroom_ = 1.0; // grows when a slot overflows
+    uint32_t overflows_seen_ = 0;
     // LPT2D_LINESPACE_PROFILE=1: wait for the GPU around each step and print totals on shutdown.
     bool profile_ = false;
     double trace_ms_ = 0.0, deposit_ms_ = 0.0, resolve_ms_ = 0.0;
