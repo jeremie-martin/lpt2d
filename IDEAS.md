@@ -24,8 +24,13 @@ one place instead of spreading across multiple planning docs.
   position. Doubling the column resolution was measured to halve the error at
   four times the memory. Untried: carrying each slot's mean sub-pixel offset
   and spread.
-- Line space at 3840x2160 needs the slot buffer split in two to stay under the
-  2 GB buffer limit of some GPUs.
+- Line space loses most of its lead at 3840x2160 on the Iris Xe: deposits get
+  eight times slower each than at 1080p, and longer top-level rays do not
+  help. Untested guess: the buffers are backed by 4 KB pages
+  (`transparent_hugepage/shmem_enabled` is `never` on the machine measured),
+  and 2.4 GB of them is past what the GPU's address translation caches. A
+  layout that keeps the successive blocks of one line close in memory would
+  be the thing to try.
 - Line space makes line width free: a look with thinner lines than the quad
   pipeline's is one kernel change away.
 - Wire line space into the GUI's progressive preview; its fixed cost per

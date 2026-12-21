@@ -45,7 +45,9 @@ struct LineSeg {
 };
 
 layout(std430, binding = 3) readonly buffer OutputBuf { LineSeg segs[]; };
-layout(std430, binding = 10) buffer Slots { uint slots[]; };
+// One slot buffer per orientation, so that each stays under the GPU's limit.
+layout(std430, binding = 10) buffer Slots0 { uint slots0[]; };
+layout(std430, binding = 13) buffer Slots1 { uint slots1[]; };
 layout(std430, binding = 11) buffer Stats {
     uint overflow_count;
     uint segment_count; // counted only with COUNT defined
@@ -91,7 +93,7 @@ void add(int o, int k, int r, int a, int b, vec3 w) {
         uint v = units[c];
         if (v == 0u)
             continue;
-        uint before = atomicAdd(slots[slot + uint(c)], v);
+        uint before = o == 0 ? atomicAdd(slots0[slot + uint(c)], v) : atomicAdd(slots1[slot + uint(c)], v);
         if (before + v < before)
             atomicAdd(overflow_count, 1u);
     }

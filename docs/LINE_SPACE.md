@@ -115,9 +115,14 @@ axis-aligned line (2.25 on average).
 
 ## Cost
 
-- GPU memory: about 600 MB at 1920x1080; it grows with the pixel count. If the
-  buffer cannot be allocated the session falls back to quads and says so. On the
-  Iris Xe, whose buffers are limited to 2 GB, that happens at 3840x2160.
+- GPU memory: about 600 MB at 1920x1080 and 2.4 GB at 3840x2160, in one buffer
+  per orientation. If a buffer cannot be allocated the session falls back to
+  quads and says so.
+- Above 1080p the gain shrinks on the Iris Xe. With the same 10M rays, prism
+  takes 0.7 s at 1080p (15.7x faster than quads), and 12.1 s at 3840x2160
+  (3.1x, 55.6 dB, `pass`); mirrors takes 69 s at 3840x2160 (2.1x, 53.5 dB).
+  Each deposit gets slower as the buffers grow: 0.9 ns at 1080p, 2.4 ns at
+  1440p, 7.6 ns at 2160p on prism. The cause is not established.
 - Fixed time per frame: about 0.08 s at 1080p on an Iris Xe.
 - `LPT2D_LINESPACE_PROFILE=1` prints segment and deposit counts and the time
   spent tracing, depositing and gathering when the session closes.

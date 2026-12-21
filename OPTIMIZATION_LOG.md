@@ -317,6 +317,13 @@ Retained lessons:
 - While ends were rounded at random, depositing all three outcomes doubled
   deposit time for +0.1 to +0.7 dB at 10M rays (+2 dB at 200k); rounding to
   the nearest column made it moot.
+- One slot buffer per orientation keeps each under the 2 GB block limit, so
+  3840x2160 runs (2.4 GB) instead of falling back to quads; same time and
+  image at 1080p. The lead there is small: prism 38.0 s to 12.1 s, mirrors
+  143.9 s to 69.2 s. Deposit time on prism for the same 19M segments: 0.53 s
+  at 1080p, 1.85 s at 1440p, 2.7 s at 1800p, 8.65 s at 2160p; top-level rays
+  of 32 or 64 rows halve and quarter the deposits at 2160p without making it
+  faster (6.2 s, 8.5 s).
 - `glClearBufferData` on the 600 MB slot buffer took 240 ms (Mesa clears on the
   CPU); a compute pass that writes zeros brought the fixed cost per frame from
   0.36 s to 0.08 s.
