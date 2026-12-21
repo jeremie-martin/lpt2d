@@ -266,17 +266,17 @@ best of several frames (`experiments/rhrc/compare_linespace.py`):
 
 | Scene | Quads (ms) | Line space (ms) | Speedup | PSNR (dB) | SSIM | Verdict |
 |-------|-----------|-----------------|---------|-----------|------|---------|
-| crystal_field | 36033 | 4817 | 7.5x | 51.6 | 0.9961 | warn |
-| diamond | 93282 | 6404 | 14.6x | 50.4 | 0.9948 | warn |
-| double_slit | 20222 | 1276 | 15.8x | 55.8 | 0.9975 | pass |
-| fiber | 7153 | 863 | 8.3x | 55.0 | 0.9981 | warn |
-| lens | 92784 | 4317 | 21.5x | 44.6 | 0.9933 | warn |
-| mirror_box | 90470 | 6265 | 14.4x | 50.6 | 0.9944 | warn |
-| mirrors | 40843 | 3876 | 10.5x | 52.2 | 0.9965 | warn |
-| prism | 10753 | 730 | 14.7x | 55.9 | 0.9977 | pass |
-| ring | 62033 | 4936 | 12.6x | 53.4 | 0.9969 | warn |
-| three_spheres | 82071 | 5852 | 14.0x | 51.8 | 0.9952 | warn |
-| twin_prisms | 54004 | 3268 | 16.5x | 44.4 | 0.9968 | warn |
+| crystal_field | 36033 | 3470 | 10.4x | 51.6 | 0.9963 | warn |
+| diamond | 93282 | 6356 | 14.7x | 51.2 | 0.9956 | warn |
+| double_slit | 20222 | 1252 | 16.1x | 56.0 | 0.9977 | pass |
+| fiber | 7153 | 862 | 8.3x | 55.7 | 0.9983 | warn |
+| lens | 92784 | 4274 | 21.7x | 45.5 | 0.9943 | warn |
+| mirror_box | 90470 | 6237 | 14.5x | 51.6 | 0.9953 | warn |
+| mirrors | 40843 | 3864 | 10.6x | 52.4 | 0.9968 | warn |
+| prism | 10753 | 686 | 15.7x | 56.2 | 0.9979 | pass |
+| ring | 62033 | 4905 | 12.6x | 53.5 | 0.9972 | warn |
+| three_spheres | 82071 | 5813 | 14.1x | 52.5 | 0.9958 | warn |
+| twin_prisms | 54004 | 3220 | 16.8x | 45.7 | 0.9973 | warn |
 
 GPU memory about 600 MB. A frame costs roughly 0.2 s of
 tracing per 10M rays, a fixed 0.08 s gather, and the deposits, which dominate.
@@ -301,12 +301,22 @@ Retained lessons:
   the rays only, in line space, replaced fractional end rows and that five-tap
   image kernel: 0 to +5 dB per scene (mirrors 47.9 to 52.2, fiber 50.1
   to 55.0), prism and double_slit reach `pass`, and one or two fewer deposits
-  per segment. Centre weight of the three-tap kernel: 0.6 suits dense scenes,
-  0.7-0.8 the beam scenes; 0.65 is used.
-- Worst case seen: `beam_chamber_starter.py` frame 0, 33.5 dB, a one-pixel rim
-  along the walls of a chamber saturated far beyond white.
-- Depositing all three outcomes of the endpoint rounding doubles deposit time
-  for +0.1 to +0.7 dB at 10M rays (+2 dB at 200k).
+  per segment. Centre weight of the three-tap kernel: 0.5-0.6 suits dense
+  scenes, 0.7-0.8 the beam scenes; 0.6 is used.
+- Widening each single-row ray at right angles to itself (neighbours along
+  (1, -D) for a ray along (D, 1), half weight when diagonal) instead of
+  straight across the columns: beam chamber 33.5 to 35.5 dB, other scenes
+  within 0.3 dB.
+- Block ends rounded to the nearest column instead of at random (antithetic
+  pair, exact in expectation): +1 dB at 50k-200k rays, +0.5 at 1M, lens 44.7
+  to 45.5, twin_prisms 44.5 to 45.7, and no random number per deposit position.
+- Worst cases: `beam_chamber_starter.py` frame 0, 35.7 dB, a one-pixel rim
+  along the walls of a chamber saturated far beyond white; a single zero-width
+  ray holding all the light of a frame, 16-25 dB, saturated lines 4-5 pixels
+  wide against 3.
+- While ends were rounded at random, depositing all three outcomes doubled
+  deposit time for +0.1 to +0.7 dB at 10M rays (+2 dB at 200k); rounding to
+  the nearest column made it moot.
 - `glClearBufferData` on the 600 MB slot buffer took 240 ms (Mesa clears on the
   CPU); a compute pass that writes zeros brought the fixed cost per frame from
   0.36 s to 0.08 s.

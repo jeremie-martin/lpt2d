@@ -1,6 +1,5 @@
 #include "renderer.h"
 
-
 #include "geometry.h"
 #include "gl_shader_utils.h"
 #include "scene.h"

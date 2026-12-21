@@ -3,12 +3,13 @@
 // Replaces drawing each segment as a blended quad. The rows a segment covers
 // along its major axis are cut into O(log length) blocks whose lengths are
 // powers of two, and each block adds the segment's colour to one ray of the
-// HRC hierarchy (see src/core/linespace.h). Column positions are rounded at
-// random in proportion to their fraction, and so are the fixed-point colour
-// values, so the expected deposit is exact.
+// HRC hierarchy (see src/core/linespace.h). Fixed-point colour values are
+// rounded at random in proportion to their fraction, so the expected deposit
+// is exact.
 //
-// The host prepends "#version 430 core" and, for the one-thread pass that
-// sizes the dispatch to the segments actually traced, PASS_COUNT.
+// The host prepends "#version 430 core"; PASS_COUNT for the one-thread pass
+// that sizes the dispatch to the segments actually traced; COUNT to count
+// segments and deposits when profiling.
 
 layout(std430, binding = 4) readonly buffer DrawCmd {
     uint vertex_count;
@@ -18,7 +19,8 @@ layout(std430, binding = 4) readonly buffer DrawCmd {
 };
 uniform uint uCapacity; // segments the tracer's buffer can hold
 
-#define GROUP 64u // invocations per work group of the deposit pass
+#define GROUP 64u  // invocations per work group of the deposit pass
+#define WIDE 1024u // most work groups along x; longer dispatches wrap into y
 
 #ifdef PASS_COUNT
 
@@ -26,8 +28,9 @@ layout(local_size_x = 1) in;
 layout(std430, binding = 12) writeonly buffer Groups { uint groups[3]; };
 
 void main() {
-    groups[0] = (min(instance_count, uCapacity) + GROUP - 1u) / GROUP;
-    groups[1] = 1u;
+    uint n = (min(instance_count, uCapacity) + GROUP - 1u) / GROUP;
+    groups[0] = min(n, WIDE);
+    groups[1] = (n + WIDE - 1u) / WIDE;
     groups[2] = 1u;
 }
 
@@ -80,7 +83,7 @@ void add(int o, int k, int r, int a, int b, vec3 w) {
     atomicAdd(put_count, 1u);
 #endif
     a = clamp(a, 0, cols - 1);
-    int D = clamp(clamp(b, 0, cols - 1) - a, -L, L);
+    int D = clamp(clamp(b, 0, cols - 1) - a, -L, L); // within L already, but for float error
     uint slot = (uLevelBase[8 * o + k] + uint(((r >> k) * cols + a) * (2 * L + 1) + D + L)) * 3u;
     // One random number rounds the three channels: each stays exact on average.
     uvec3 units = uvec3(floor(w * uScale + rand()));
@@ -94,14 +97,12 @@ void add(int o, int k, int r, int a, int b, vec3 w) {
     }
 }
 
-// A piece from column xs to column xe. One random number u rounds both ends,
-// in opposite senses (start = floor(xs + u), end = floor(xe + 1 - u)): the
-// expected position is exact at every row, with the smallest possible spread.
-// Depositing all three outcomes of u instead removes the rounding noise but
-// doubles the cost for a few tenths of a dB at production ray counts.
+// A block from column xs to column xe. Both ends go to the nearest column.
+// Rounding them at random instead, so that the expected position is exact,
+// blurs every line by a further pixel and adds noise at low ray counts; it
+// scored the same or lower on every scene.
 void put(int o, int k, int r, float xs, float xe, vec3 w) {
-    float a = floor(xs), b = floor(xe), u = rand();
-    add(o, k, r, int(a) + (xs - a + u >= 1.0 ? 1 : 0), int(b) + (xe - b >= u ? 1 : 0), w);
+    add(o, k, r, int(floor(xs + 0.5)), int(floor(xe + 0.5)), w);
 }
 
 // Clip p0 + t * (p1 - p0) to [0, hi]; false if nothing is left.
@@ -127,7 +128,7 @@ bool clip(inout vec2 p0, inout vec2 p1, vec2 hi) {
 }
 
 void main() {
-    uint id = gl_GlobalInvocationID.x;
+    uint id = gl_GlobalInvocationID.y * (WIDE * GROUP) + gl_GlobalInvocationID.x;
     if (id >= min(instance_count, uCapacity))
         return;
     LineSeg s = segs[id];
@@ -138,7 +139,7 @@ void main() {
     // Framebuffer pixel coordinates (y up, as the quad pipeline rasterises), plus the border.
     vec2 p0 = (s.p0 - uBoundsMin) * uViewScale + uViewOffset;
     vec2 p1 = (s.p1 - uBoundsMin) * uViewScale + uViewOffset;
-    if (distance(p0, p1) < 0.001)
+    if (!(distance(p0, p1) >= 0.001)) // too short to draw, or not a number
         return;
     p0 = vec2(p0.x, uResolution.y - p0.y) + uMargin;
     p1 = vec2(p1.x, uResolution.y - p1.y) + uMargin;

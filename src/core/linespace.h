@@ -18,12 +18,13 @@
 // refraction and dispersion are exactly what the tracer computes.
 //
 // Segments cover whole rows, those whose centre they reach, so they end as
-// hard as the quads do. Lines come out one pixel wide and are widened across
-// the rays, in line space, towards the quad cross-section.
+// hard as the quads do. Lines come out one pixel wide and are widened in line
+// space, each ray at right angles to itself, towards the quad cross-section.
 //
 // Deposits are 32-bit fixed point with random rounding; the hierarchy is
 // resolved every 16 million rays at the latest, and the fixed-point step is
-// sized so that a slot cannot overflow before then.
+// sized so that a slot does not overflow before then unless lights are far
+// brighter than usual. Overflow is detected and reported.
 //
 // Requires a current GL 4.3 context with GLEW initialised.
 

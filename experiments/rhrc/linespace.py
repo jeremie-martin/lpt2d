@@ -1,5 +1,5 @@
 """Drawing line segments through the HRC ray hierarchy (NumPy model of
-src/core/linespace.cpp, with the random rounding replaced by its average).
+src/core/linespace.cpp, without its fixed-point rounding).
 
 lpt2d spends nearly all of its time drawing traced ray segments as blended
 quads: cost grows with rays x segment length. Here a segment is instead
@@ -61,24 +61,11 @@ class Hierarchy:
             L *= 2
 
     def _put(self, L, r, xs, xe, w):
-        """Ray from column xs at row r to column xe at row r + L.
-
-        The GPU rounds both ends with one random number u, in opposite senses:
-        start = floor(xs + u), end = floor(xe + 1 - u). That keeps the expected
-        position exact at every row with the least spread. Here every outcome
-        of u is deposited with its probability, which is what the GPU's
-        deposits average to.
-        """
-        g = self.levels[L]
-        a, b = math.floor(xs), math.floor(xe)
-        up_a, up_b = 1 - (xs - a), xe - b  # start steps up for u >= up_a, end for u <= up_b
-        cuts = sorted({0.0, 1.0, up_a, up_b})
-        for u0, u1 in zip(cuts[:-1], cuts[1:], strict=True):
-            u = 0.5 * (u0 + u1)
-            x = min(max(a + (u >= up_a), 0), self.cols - 1)
-            e = min(max(b + (u <= up_b), 0), self.cols - 1)
-            D = min(max(e - x, -L), L)
-            g[D + L, r // L, x] += w * (u1 - u0)
+        """Ray from column xs at row r to column xe at row r + L, each end
+        going to the nearest column."""
+        x = min(max(math.floor(xs + 0.5), 0), self.cols - 1)
+        e = min(max(math.floor(xe + 0.5), 0), self.cols - 1)
+        self.levels[L][min(max(e - x, -L), L) + L, r // L, x] += w
 
     def deposit(self, x0, y0, x1, y1, w):
         """Segment with |dx| <= |dy|, in pixel coordinates (axis 0 is y).
@@ -103,8 +90,9 @@ class Hierarchy:
             self._put(L, r, col(r), col(r + L), w)
             r += L
 
-    def pixels(self):
-        """Downward pass: every ray hands its weight to its two halves."""
+    def pixels(self, centre):
+        """Downward pass: every ray hands its weight to its two halves. The
+        single-row rays are then widened, each at right angles to itself."""
         L = self.lmax
         g = self.levels[L]
         while L > 1:
@@ -115,40 +103,38 @@ class Hierarchy:
                     first = 0.5 * g[D + L]
                     below[a + c, 0::2] += first
                     # second half starts `a` columns over
-                    shifted = np.zeros_like(first)
-                    if a >= 0:
-                        shifted[:, a:] = first[:, : self.cols - a]
-                    else:
-                        shifted[:, :a] = first[:, -a:]
-                    below[D - a + c, 1::2] += shifted
+                    below[D - a + c, 1::2] += _shift(first, 0, a)
             g, L = below, c
         out = np.zeros((self.rows, self.cols))
         for D in (-1, 0, 1):
-            out += 0.5 * g[D + 1]
-            if D == 0:
-                out += 0.5 * g[1]
-            elif D == 1:
-                out[:, 1:] += 0.5 * g[2][:, :-1]
-            else:
-                out[:, :-1] += 0.5 * g[0][:, 1:]
+            # A ray of offset D covers half of its start cell and half of the
+            # cell D columns over.
+            cells = 0.5 * (g[D + 1] + _shift(g[D + 1], 0, D))
+            # It runs along (D, 1), so its neighbours sit along (1, -D): twice
+            # as far (squared) for a diagonal ray, which gets half the weight.
+            edge = (1 - centre) / 2 * (1 if D == 0 else 0.5)
+            out += (1 - 2 * edge) * cells
+            out += edge * (_shift(cells, -D, 1) + _shift(cells, D, -1))
         return out
 
 
-CENTRE = 0.65  # kKernelCentre in src/core/linespace.cpp
-
-
-def widen_across(image, centre):
-    """Share 1 - centre of each cell between its two neighbours along axis 1."""
-    out = centre * image
-    edge = (1 - centre) / 2
-    out[:, 1:] += edge * image[:, :-1]
-    out[:, :-1] += edge * image[:, 1:]
+def _shift(a, rows, cols):
+    """`a` moved by (rows, cols), zero where nothing moves in."""
+    out = np.zeros_like(a)
+    h, w = a.shape
+    src_r = slice(max(0, -rows), h - max(0, rows))
+    dst_r = slice(max(0, rows), h - max(0, -rows))
+    src_c = slice(max(0, -cols), w - max(0, cols))
+    dst_c = slice(max(0, cols), w - max(0, -cols))
+    out[dst_r, dst_c] = a[src_r, src_c]
     return out
 
 
+CENTRE = 0.6  # kKernelCentre in src/core/linespace.cpp
+
+
 def draw(segments, height, width, lmax=16, centre=CENTRE):
-    """Image of unit-area lines through both hierarchies, each widened across
-    its rays only: widening along them would carry light past segment ends."""
+    """Image of unit-area lines through both hierarchies."""
     along_y = Hierarchy(height, width, lmax)
     along_x = Hierarchy(width, height, lmax)
     for x0, y0, x1, y1, w in segments:
@@ -157,10 +143,7 @@ def draw(segments, height, width, lmax=16, centre=CENTRE):
                 along_y.deposit(x0, y0, x1, y1, w)
         else:
             along_x.deposit(y0, x0, y1, x1, w)
-    return (
-        widen_across(along_y.pixels()[:height], centre)
-        + widen_across(along_x.pixels()[:width], centre).T
-    )
+    return along_y.pixels(centre)[:height] + along_x.pixels(centre)[:width].T
 
 
 def psnr(a, b):
@@ -169,9 +152,8 @@ def psnr(a, b):
 
 
 if __name__ == "__main__":
-    # The centre weight was chosen on the authored scenes (compare_linespace.py),
-    # where 0.6-0.7 is best. Random segments in linear light, as here, would
-    # prefer a little more widening.
+    # The centre weight was chosen on the authored scenes (compare_linespace.py).
+    # Random segments in linear light, as here, prefer more widening.
     rng = np.random.default_rng(1)
     H, W = 192, 256
     for count in (400, 20000):
@@ -181,7 +163,7 @@ if __name__ == "__main__":
             y0, y1 = rng.uniform(2, H - 2, 2)
             segs.append((x0, y0, x1, y1, rng.uniform(0.2, 1)))
         ref = reference(segs, H, W)
-        for centre in (0.5, CENTRE, 0.8):
+        for centre in (0.4, CENTRE, 0.8):
             image = draw(segs, H, W, centre=centre) * PROFILE_AREA
             print(
                 f"{count} random segments, centre {centre}: energy ratio {image.sum() / ref.sum():.4f}, "

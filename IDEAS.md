@@ -23,8 +23,7 @@ one place instead of spreading across multiple planning docs.
 - Line-space accumulation (`docs/LINE_SPACE.md`) is limited by sub-pixel line
   position. Doubling the column resolution was measured to halve the error at
   four times the memory. Untried: carrying each slot's mean sub-pixel offset
-  and spread, and depositing all rounding outcomes below about 1M rays, where
-  rounding noise dominates.
+  and spread.
 - Line space at 3840x2160 needs the slot buffer split in two to stay under the
   2 GB buffer limit of some GPUs.
 - Line space makes line width free: a look with thinner lines than the quad

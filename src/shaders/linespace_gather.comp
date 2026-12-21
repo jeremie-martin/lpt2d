@@ -68,28 +68,24 @@ void main() {
 
 // A level-1 ray of offset D covers half of the cell it starts in and half of
 // the cell D columns over. That gives lines one pixel wide; they are widened
-// here, across the rays only, towards the quad pipeline's cross-section.
-// Widening along the rays as well would carry light past where segments end.
+// here towards the quad pipeline's cross-section, each ray at right angles to
+// itself, so that segments end square to their direction as quads do.
 layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(binding = 0, rgba32f) uniform image2D ioImage;
 uniform uint uBase; // first slot of level 1
 uniform int uOrient;
-uniform float uCentre; // widening kernel: this column
-uniform float uEdge;   // and each of its two neighbours
+uniform int uRows;
+uniform float uEdge; // widening kernel: weight of each of a ray's two neighbours
 
 vec3 level1(int D, int i, int x) {
-    if (x < 0 || x >= uCols)
+    if (x < 0 || x >= uCols || i < 0 || i >= uRows)
         return vec3(0.0);
     return weight(slot(uBase, 1, D, i, x));
 }
 
-vec3 thin(int i, int x) {
-    vec3 v = vec3(0.0);
-    for (int D = -1; D <= 1; D++)
-        v += level1(D, i, x) + level1(D, i, x - D);
-    return 0.5 * v;
-}
+// What the rays of offset D put in cell (i, x), before widening.
+vec3 cell(int D, int i, int x) { return 0.5 * (level1(D, i, x) + level1(D, i, x - D)); }
 
 void main() {
     int x = int(gl_GlobalInvocationID.x), i = int(gl_GlobalInvocationID.y);
@@ -97,7 +93,13 @@ void main() {
     ivec2 at = uOrient == 0 ? ivec2(x, i) : ivec2(i, x);
     if (x >= uCols || at.x >= size.x || at.y >= size.y)
         return;
-    vec3 v = uCentre * thin(i, x) + uEdge * (thin(i, x - 1) + thin(i, x + 1));
+    vec3 v = vec3(0.0);
+    for (int D = -1; D <= 1; D++) {
+        // A ray runs along (D, 1), so its neighbours sit along (1, -D): twice
+        // as far (squared) for a diagonal ray, which gets half the weight there.
+        float e = D == 0 ? uEdge : 0.5 * uEdge;
+        v += (1.0 - 2.0 * e) * cell(D, i, x) + e * (cell(D, i + D, x - 1) + cell(D, i - D, x + 1));
+    }
     if (uOrient == 1)
         v += imageLoad(ioImage, at).rgb;
     imageStore(ioImage, at, vec4(v, 1.0));

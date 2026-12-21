@@ -52,13 +52,13 @@ def test_matches_quads():
     lines = _render(shot, line_space=True)
     cmp = compare_render_results(quads, lines)
     print(f"\n  PSNR={cmp.psnr:.1f} dB  SSIM={cmp.ssim:.4f}  max_diff={cmp.max_diff}")
-    # Observed (2026-12, Iris Xe, 256x144, 400k rays): 44.8 dB, SSIM 0.9912.
+    # Observed (2026-12, Iris Xe, 256x144, 400k rays): 45.0 dB, SSIM 0.9922.
     assert cmp.psnr >= 40.0, f"PSNR {cmp.psnr:.1f} dB"
     assert cmp.ssim >= 0.98, f"SSIM {cmp.ssim:.4f}"
 
 
 def test_conserves_light():
-    """Every segment deposits the same total weight as its quad."""
+    """A segment deposits, on average, the weight its quad draws."""
     shot = _shot()
     quads = _render(shot)
     lines = _render(shot, line_space=True)

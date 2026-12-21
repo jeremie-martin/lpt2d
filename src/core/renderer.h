@@ -234,7 +234,7 @@ private:
     bool create_pp_shader();
     bool create_compute_shader();
     void draw_trace_output(GLuint output_ssbo, GLuint draw_cmd_buffer, size_t capacity, int64_t rays, float intensity);
-    // Experimental line-space accumulation (LPT2D_LINESPACE=1): segments are
+    // Optional line-space accumulation (init's line_space): segments are
     // deposited instead of drawn, and resolved into the accumulation buffer
     // before anything reads it.
     void create_linespace();

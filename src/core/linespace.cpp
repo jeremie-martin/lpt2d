@@ -16,17 +16,19 @@ namespace {
 constexpr int kMargin = 2;
 // Integral of the quad pipeline's cross-section, 1 - smoothstep(0.5, 1, |d| / 1.5).
 constexpr float kLineArea = 2.25f;
-// Largest colour the wavelength table produces, with headroom.
+// Largest colour expected of a ray at unit intensity: the wavelength table's
+// peak with headroom. Brighter light can overflow a slot, which is detected.
 constexpr float kColourBound = 8.0f;
 // Rays deposited between resolves. Resolving is the fixed cost, so this
 // covers a typical frame.
 constexpr int64_t kFlushRays = 16'000'000;
 
-// Widening kernel across the rays: this weight on a line's own column, the
-// rest shared by the two columns beside it. On the authored scenes 0.6 suits
-// dense light best and 0.7-0.8 the edges of saturated beams; no negative taps,
-// which fit better on average but leave dark fringes beside bright beams.
-constexpr float kKernelCentre = 0.65f;
+// Widening kernel: the weight a ray leaves on its own cell; the rest goes to
+// its neighbour on either side. Chosen on the authored scenes: less suits
+// dense light, more the edges of saturated beams. No negative taps, which fit
+// the quad cross-section better on average but leave dark fringes beside
+// bright beams.
+constexpr float kKernelCentre = 0.6f;
 
 GLuint build_compute(const char* define, const char* body, const char* label) {
     std::string src = "#version 430 core\n";
@@ -49,8 +51,6 @@ GLuint make_float_texture(int width, int height) {
     glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA32F, width, height);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
     return tex;
 }
 
@@ -76,7 +76,8 @@ bool LineSpace::init(int width, int height, int lmax) {
         std::cerr << "LineSpace: lmax must be a power of two from 2 to 128\n";
         return false;
     }
-    profile_ = std::getenv("LPT2D_LINESPACE_PROFILE") != nullptr;
+    const char* profile = std::getenv("LPT2D_LINESPACE_PROFILE");
+    profile_ = profile && profile[0] != '\0' && profile[0] != '0';
     deposit_ = build_compute(profile_ ? "COUNT" : nullptr, linespace_deposit_comp, "linespace_deposit.comp");
     count_ = build_compute("PASS_COUNT", linespace_deposit_comp, "linespace_deposit.comp (count)");
     level_ = build_compute("PASS_LEVEL", linespace_gather_comp, "linespace_gather.comp (level)");
@@ -118,6 +119,8 @@ bool LineSpace::init(int width, int height, int lmax) {
         shutdown();
         return false;
     }
+    while (glGetError() != GL_NO_ERROR) {
+    } // so that the check below sees only this allocation
     glGenBuffers(1, &slots_);
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, slots_);
     glBufferData(GL_SHADER_STORAGE_BUFFER, static_cast<GLsizeiptr>(slot_bytes), nullptr, GL_DYNAMIC_COPY);
@@ -203,7 +206,7 @@ bool LineSpace::must_resolve_before(int64_t rays, float intensity) const {
 void LineSpace::deposit(GLuint segments, GLuint draw_cmd, size_t capacity, const View& view, float intensity,
                         int64_t rays) {
     if (pending_rays_ == 0) {
-        // Even if every ray of a flush crossed one slot at full brightness, it would not wrap.
+        // Sized so that every ray of a flush could cross one slot at full brightness.
         intensity_ = intensity;
         const double worst = static_cast<double>(std::max(rays, kFlushRays)) * kColourBound * kLineArea * 1.4143 *
                              std::max(intensity, 1e-6f) * headroom_;
@@ -288,7 +291,7 @@ void LineSpace::resolve(GLuint target_fbo) {
         glUniform1i(loc(pixels_, "uCols"), cols);
         glUniform1ui(loc(pixels_, "uBase"), level_base(1));
         glUniform1i(loc(pixels_, "uOrient"), o);
-        glUniform1f(loc(pixels_, "uCentre"), kKernelCentre);
+        glUniform1i(loc(pixels_, "uRows"), rows_[o]);
         glUniform1f(loc(pixels_, "uEdge"), (1.0f - kKernelCentre) / 2.0f);
         glDispatchCompute(groups(cols, 8), groups(rows, 8), 1);
         glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
