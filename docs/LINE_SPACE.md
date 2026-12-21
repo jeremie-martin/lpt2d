@@ -27,7 +27,7 @@ The default pipeline draws every segment as a blended quad, so a frame costs
 rays x segment length x line width. Line space costs a few memory writes per
 segment plus a fixed pass over the image.
 
-- Long renders (millions of rays at 1080p): 8 to 22 times faster on the authored
+- Long renders (millions of rays at 1080p): 7 to 22 times faster on the authored
   scenes; see the table below.
 - Short renders: the fixed pass is about 0.08 s at 1080p on an Iris Xe, so line
   space is ahead from roughly 100k rays (prism: 0.10 s against 0.20 s at 200k
@@ -71,7 +71,7 @@ ray counts, Intel Iris Xe, best of several frames
 
 | Scene | Quads | Line space | Speedup | PSNR | SSIM | Largest pixel difference | Verdict |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| crystal_field | 36.0 s | 3.5 s | 10.4x | 51.6 dB | 0.9963 | 62 | warn |
+| crystal_field | 36.0 s | 4.7 s | 7.6x | 51.6 dB | 0.9963 | 62 | warn |
 | diamond | 93.3 s | 6.4 s | 14.7x | 51.2 dB | 0.9956 | 40 | warn |
 | double_slit | 20.2 s | 1.3 s | 16.1x | 56.0 dB | 0.9977 | 10 | pass |
 | fiber | 7.2 s | 0.9 s | 8.3x | 55.7 dB | 0.9983 | 16 | warn |

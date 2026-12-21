@@ -266,7 +266,7 @@ best of several frames (`experiments/rhrc/compare_linespace.py`):
 
 | Scene | Quads (ms) | Line space (ms) | Speedup | PSNR (dB) | SSIM | Verdict |
 |-------|-----------|-----------------|---------|-----------|------|---------|
-| crystal_field | 36033 | 3470 | 10.4x | 51.6 | 0.9963 | warn |
+| crystal_field | 36033 | 4730 | 7.6x | 51.6 | 0.9963 | warn |
 | diamond | 93282 | 6356 | 14.7x | 51.2 | 0.9956 | warn |
 | double_slit | 20222 | 1252 | 16.1x | 56.0 | 0.9977 | pass |
 | fiber | 7153 | 862 | 8.3x | 55.7 | 0.9983 | warn |
