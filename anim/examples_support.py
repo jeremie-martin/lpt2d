@@ -32,6 +32,7 @@ def parse_example_args(
     parser.add_argument("--output", type=Path, help="explicit output path")
     parser.add_argument("--save-json", type=Path, help="optional authored shot export path")
     parser.add_argument("--fast", action="store_true", help="pass --fast to the renderer")
+    parser.add_argument("--line-space", action="store_true", help="accumulate rays in line space (docs/LINE_SPACE.md)")
     return parser.parse_args(argv)
 
 
@@ -92,6 +93,7 @@ def run_example(
             frame=args.frame,
             settings=settings,
             fast=args.fast,
+            line_space=args.line_space,
         )
         return
 
@@ -102,5 +104,6 @@ def run_example(
         str(output),
         settings=settings,
         fast=args.fast,
+        line_space=args.line_space,
         crf=hq_crf if args.hq else preview_crf,
     )

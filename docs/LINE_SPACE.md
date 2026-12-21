@@ -27,33 +27,34 @@ The default pipeline draws every segment as a blended quad, so a frame costs
 rays x segment length x line width. Line space costs a few memory writes per
 segment plus a fixed pass over the image.
 
-- Long renders (millions of rays at 1080p): 5 to 20 times faster on the authored
+- Long renders (millions of rays at 1080p): 5 to 21 times faster on the authored
   scenes; see the table below.
 - Short renders: the fixed pass is about 0.08 s at 1080p on an Iris Xe, so line
   space is ahead from roughly 100k rays (prism: 0.10 s against 0.20 s at 200k
   rays; 0.09 s against 0.06 s at 50k).
 - Sparse renders: the random rounding of line positions shows as noise until
   there are enough rays to average it. On prism and mirrors the match with
-  quads is 46-52 dB at 1M rays, 43-47 dB at 200k and 38-41 dB at 50k.
+  quads is 48-51 dB at 1M rays, 42-46 dB at 200k and 37-40 dB at 50k.
 
 ## How It Works
 
-1. **Deposit** (`linespace_deposit.comp`). Each segment is cut along its major
-   axis into O(log length) pieces whose lengths are powers of two, and each
-   piece adds its colour to one slot of a hierarchy of rays. A ray of level L
+1. **Deposit** (`linespace_deposit.comp`). The rows a segment covers along its
+   major axis (those whose centre it reaches) are cut into O(log length) blocks
+   whose lengths are powers of two, and each block adds the segment's colour to
+   one slot of a hierarchy of rays. A ray of level L
    spans L rows and ends D columns from where it starts, with |D| <= L. There
    are two hierarchies: one for lines closer to vertical, one for lines closer
    to horizontal. Column positions are rounded at random so that the expected
    position is exact.
 2. **Gather** (`linespace_gather.comp`). From the longest rays down, every ray
-   hands its weight to its two half-length rays, until single rows remain; those
-   are written to an image. This is the downward pass of Holographic Radiance
+   hands its weight to its two half-length rays, until single rows remain. This is the downward pass of Holographic Radiance
    Cascades (Freeman, Sannikov, Margel, arXiv:2505.02041) in the transposed form
    of Reciprocal HRC (O. Reed, 2026), with nothing in the way of the rays. It
    runs in place in the slot buffer and its cost depends on the image size only.
-3. **Widen** (`linespace_resolve.frag`). A five-tap kernel widens the
-   one-pixel lines towards the quad cross-section, and the result is added to
-   the normal accumulation buffer. Everything after that (normalisation, tone
+3. **Widen and add**. The single-row rays give lines one pixel wide. Still in
+   line space, each is widened across its rays towards the quad cross-section
+   (a three-tap kernel), written to an image, and added to the normal
+   accumulation buffer (`linespace_resolve.frag`). Everything after that (normalisation, tone
    mapping, analysis) is shared with the default pipeline.
 
 Slots are 32-bit fixed point. The hierarchy is gathered once per frame, or every
@@ -65,35 +66,42 @@ overflowed, and later frames get more headroom.
 Measured against the default pipeline with the same rays, 1920x1080, authored
 ray counts, Intel Iris Xe (`experiments/rhrc/compare_linespace.py`):
 
-| Scene | Quads | Line space | Speedup | PSNR | SSIM | Largest pixel difference |
-| --- | --- | --- | --- | --- | --- | --- |
-| crystal_field | 36.0 s | 6.5 s | 5.5x | 51.6 dB | 0.9964 | 50 |
-| diamond | 93.3 s | 7.0 s | 13.4x | 49.8 dB | 0.9953 | 39 |
-| double_slit | 20.2 s | 1.3 s | 15.5x | 54.5 dB | 0.9974 | 19 |
-| fiber | 7.2 s | 1.2 s | 6.1x | 50.1 dB | 0.9982 | 67 |
-| lens | 92.8 s | 4.6 s | 20.3x | 43.7 dB | 0.9925 | 79 |
-| mirror_box | 90.5 s | 6.9 s | 13.2x | 50.0 dB | 0.9951 | 31 |
-| mirrors | 40.8 s | 4.5 s | 9.0x | 47.9 dB | 0.9964 | 49 |
-| prism | 10.8 s | 0.9 s | 12.6x | 55.1 dB | 0.9977 | 18 |
-| ring | 62.0 s | 5.7 s | 10.8x | 52.8 dB | 0.9971 | 31 |
-| three_spheres | 82.1 s | 6.5 s | 12.7x | 51.3 dB | 0.9958 | 24 |
-| twin_prisms | 54.0 s | 3.6 s | 15.1x | 43.4 dB | 0.9968 | 182 |
+| Scene | Quads | Line space | Speedup | PSNR | SSIM | Largest pixel difference | Verdict |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| crystal_field | 36.0 s | 7.6 s | 4.8x | 51.6 dB | 0.9961 | 62 | warn |
+| diamond | 93.3 s | 6.4 s | 14.6x | 50.4 dB | 0.9948 | 43 | warn |
+| double_slit | 20.2 s | 1.3 s | 15.8x | 55.8 dB | 0.9975 | 9 | pass |
+| fiber | 7.2 s | 0.9 s | 8.3x | 55.0 dB | 0.9981 | 12 | warn |
+| lens | 92.8 s | 4.3 s | 21.5x | 44.6 dB | 0.9933 | 79 | warn |
+| mirror_box | 90.5 s | 6.3 s | 14.4x | 50.6 dB | 0.9944 | 48 | warn |
+| mirrors | 40.8 s | 3.9 s | 10.5x | 52.2 dB | 0.9965 | 42 | warn |
+| prism | 10.8 s | 0.7 s | 14.7x | 55.9 dB | 0.9977 | 9 | pass |
+| ring | 62.0 s | 4.9 s | 12.6x | 53.4 dB | 0.9969 | 26 | warn |
+| three_spheres | 82.1 s | 5.9 s | 14.0x | 51.8 dB | 0.9952 | 25 | warn |
+| twin_prisms | 54.0 s | 3.3 s | 16.5x | 44.4 dB | 0.9968 | 133 | warn |
 
-Every scene gets the `warn` verdict of `evaluation` (PSNR at least 40 dB, SSIM
-at least 0.98).
+The verdicts are those of `evaluation`: `pass` needs PSNR 45 dB, SSIM 0.995 and
+no pixel off by more than 10; `warn` needs PSNR 40 dB and SSIM 0.98.
 
-Total light is conserved: mean luminance agreed within 0.1% on the three scenes
-where it was compared. The differences are in single pixels at the edges of
-beams far brighter than their surroundings, and where segments end on surfaces.
+Total light is conserved on average: a segment deposits its colour on every row
+whose centre it reaches, as the quads do. The differences are in single pixels
+at the edges of regions far brighter than their surroundings: saturated beams,
+and walls that enclose trapped light. `examples/python/beam_chamber_starter.py`
+is the worst case seen: its chamber is saturated far beyond white, the
+one-pixel rim along its walls differs, and frame 0 scores 33.5 dB.
 
-No scene reaches the `pass` verdict (PSNR 45 dB, SSIM 0.995, no pixel off by
-more than 10), and none can with this method. The quad cross-section is sampled
-at pixel centres from the exact sub-pixel position of each line. A hierarchy at
-pixel resolution can only mix lines that sit on whole pixels, so what it
-reproduces is the cross-section averaged over sub-pixel positions. For a single
-line the best achievable match is within about 30% of the peak at the worst
-pixel; over many rays this averages out, except where a beam is bright enough
-for one pixel of its edge to matter.
+Most scenes cannot reach `pass`, and no change within this method will get them
+there. The quad cross-section is sampled at pixel centres from the exact
+sub-pixel position of each line. A hierarchy at pixel resolution can only mix
+lines that sit on whole pixels, so what it reproduces is the cross-section
+averaged over sub-pixel positions. For a single line the best achievable match
+is within about 30% of the peak at the worst pixel; over many rays this averages
+out, except where light is bright enough for one pixel of its edge to matter.
+
+In one respect line space is the more exact of the two: every ray deposits the
+same energy per unit length. A quad's energy depends on where the line falls
+between pixel centres, from 2.00 to 2.48 per pixel of length for an
+axis-aligned line (2.25 on average).
 
 ## Cost
 
@@ -114,6 +122,10 @@ Measured on the Iris Xe; see `OPTIMIZATION_LOG.md` for the numbers.
 - Grouping every level of an image tile together was about five times slower.
 - A widening kernel with negative taps fits the quad cross-section better on
   average but leaves dark fringes beside very bright beams.
+- Widening must not act along the rays, and segments must end on whole rows
+  chosen by their centres. A kernel applied to the finished image, with end
+  rows weighted by how much of them the segment covers, carried light a pixel
+  past every surface and scored up to 5 dB lower.
 - Depositing every outcome of the random rounding removes its noise at twice
   the deposit cost, for a few tenths of a dB at production ray counts.
 - The buffer is cleared in a compute pass. `glClearBufferData` runs on the CPU

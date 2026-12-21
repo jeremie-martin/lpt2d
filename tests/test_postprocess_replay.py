@@ -364,7 +364,9 @@ def test_iter_frame_variants_auto_names_and_closes_on_early_break(monkeypatch):
     calls: list[str] = []
 
     class FakeSession:
-        def __init__(self, width: int, height: int, fast: bool = False) -> None:
+        def __init__(
+            self, width: int, height: int, fast: bool = False, line_space: bool = False
+        ) -> None:
             self.width = width
             self.height = height
             self.fast = fast
@@ -421,7 +423,9 @@ def test_render_frame_variants_rejects_duplicate_normalized_names(
     called = False
 
     class FakeSession:
-        def __init__(self, width: int, height: int, fast: bool = False) -> None:
+        def __init__(
+            self, width: int, height: int, fast: bool = False, line_space: bool = False
+        ) -> None:
             nonlocal called
             called = True
 

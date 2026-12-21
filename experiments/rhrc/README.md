@@ -10,7 +10,6 @@ Working material behind `docs/LINE_SPACE.md`.
   reaches the GPU without a display.
 - `compare_lpt2d.py`, `compare_scenes.py` - the solver as a renderer against
   lpt2d. It is fast and cannot do mirrors or refraction.
-- `linespace.py` - NumPy prototype of line-space accumulation, and the fit of
-  its widening kernel.
+- `linespace.py` - NumPy model of line-space accumulation.
 - `compare_linespace.py` - quad pipeline against line-space accumulation on the
   authored scenes: time and fidelity.

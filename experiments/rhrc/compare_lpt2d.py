@@ -35,7 +35,11 @@ BOXES = [(-0.6, -0.5, 0.2, -0.44), (0.6, -0.1, 0.66, 0.7), (-0.2, 0.55, 0.25, 0.
 
 
 def shot(variant: str, rays: int) -> lp.Shot:
-    materials = {"absorber": lp.absorber(), "glass": lp.glass(1.5), "mirror": lp.opaque_mirror(0.95)}
+    materials = {
+        "absorber": lp.absorber(),
+        "glass": lp.glass(1.5),
+        "mirror": lp.opaque_mirror(0.95),
+    }
     round_mat, box_mat = ("absorber", "absorber") if variant == "occluders" else ("glass", "mirror")
     shapes = [lp.Circle(material_id=round_mat, center=CIRCLE[0], radius=CIRCLE[1])]
     for x0, y0, x1, y1 in BOXES:

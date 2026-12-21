@@ -17,6 +17,10 @@
 // one for lines closer to horizontal. Tracing is untouched, so reflection,
 // refraction and dispersion are exactly what the tracer computes.
 //
+// Segments cover whole rows, those whose centre they reach, so they end as
+// hard as the quads do. Lines come out one pixel wide and are widened across
+// the rays, in line space, towards the quad cross-section.
+//
 // Deposits are 32-bit fixed point with random rounding; the hierarchy is
 // resolved every 16 million rays at the latest, and the fixed-point step is
 // sized so that a slot cannot overflow before then.

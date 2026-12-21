@@ -22,10 +22,11 @@ constexpr float kColourBound = 8.0f;
 // covers a typical frame.
 constexpr int64_t kFlushRays = 16'000'000;
 
-// Widening kernel: a centre tap and its four neighbours, the non-negative
-// least-squares fit of the quad cross-section (experiments/rhrc/linespace.py).
-constexpr float kKernelCentre = 0.242f;
-constexpr float kKernelEdge = (1.0f - kKernelCentre) / 4.0f;
+// Widening kernel across the rays: this weight on a line's own column, the
+// rest shared by the two columns beside it. On the authored scenes 0.6 suits
+// dense light best and 0.7-0.8 the edges of saturated beams; no negative taps,
+// which fit better on average but leave dark fringes beside bright beams.
+constexpr float kKernelCentre = 0.65f;
 
 GLuint build_compute(const char* define, const char* body, const char* label) {
     std::string src = "#version 430 core\n";
@@ -287,6 +288,8 @@ void LineSpace::resolve(GLuint target_fbo) {
         glUniform1i(loc(pixels_, "uCols"), cols);
         glUniform1ui(loc(pixels_, "uBase"), level_base(1));
         glUniform1i(loc(pixels_, "uOrient"), o);
+        glUniform1f(loc(pixels_, "uCentre"), kKernelCentre);
+        glUniform1f(loc(pixels_, "uEdge"), (1.0f - kKernelCentre) / 2.0f);
         glDispatchCompute(groups(cols, 8), groups(rows, 8), 1);
         glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
     }
@@ -301,8 +304,6 @@ void LineSpace::resolve(GLuint target_fbo) {
     glUniform1i(loc(resolve_, "uImage"), 0);
     glUniform1i(loc(resolve_, "uMargin"), kMargin);
     glUniform1f(loc(resolve_, "uInvScale"), 1.0f / scale_);
-    glUniform1f(loc(resolve_, "uCentre"), kKernelCentre);
-    glUniform1f(loc(resolve_, "uEdge"), kKernelEdge);
     glBindVertexArray(vao_);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glBindVertexArray(0);

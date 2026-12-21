@@ -42,6 +42,9 @@ Shared example flags:
 - `--output PATH` - override the default output path
 - `--fast` - enable the renderer's half-float fast mode for preview work; do
   not use it for final fidelity or exposure tuning
+- `--line-space` - accumulate rays in line space instead of drawing quads:
+  several times faster on anything but very short renders, close to but not
+  identical with the default result (`docs/LINE_SPACE.md`)
 
 ## Polygon Join Notes
 

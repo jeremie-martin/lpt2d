@@ -1,4 +1,5 @@
-"""Drawing line segments through the HRC ray hierarchy (NumPy prototype).
+"""Drawing line segments through the HRC ray hierarchy (NumPy model of
+src/core/linespace.cpp, with the random rounding replaced by its average).
 
 lpt2d spends nearly all of its time drawing traced ray segments as blended
 quads: cost grows with rays x segment length. Here a segment is instead
@@ -72,7 +73,7 @@ class Hierarchy:
         a, b = math.floor(xs), math.floor(xe)
         up_a, up_b = 1 - (xs - a), xe - b  # start steps up for u >= up_a, end for u <= up_b
         cuts = sorted({0.0, 1.0, up_a, up_b})
-        for u0, u1 in zip(cuts[:-1], cuts[1:]):
+        for u0, u1 in zip(cuts[:-1], cuts[1:], strict=True):
             u = 0.5 * (u0 + u1)
             x = min(max(a + (u >= up_a), 0), self.cols - 1)
             e = min(max(b + (u <= up_b), 0), self.cols - 1)
@@ -80,25 +81,24 @@ class Hierarchy:
             g[D + L, r // L, x] += w * (u1 - u0)
 
     def deposit(self, x0, y0, x1, y1, w):
-        """Segment with |dx| <= |dy|, in pixel coordinates (axis 0 is y)."""
+        """Segment with |dx| <= |dy|, in pixel coordinates (axis 0 is y).
+
+        Rows are covered whole, and only those whose centre the segment
+        reaches: segments end as hard as lpt2d's quads, which are sampled at
+        pixel centres.
+        """
         if y0 > y1:
             x0, y0, x1, y1 = x1, y1, x0, y0
         s = (x1 - x0) / (y1 - y0)
         w = w * math.sqrt(1 + s * s)  # line length per row
-        col = lambda y: x0 + s * (y - y0) - 0.5
-        ia, ib = math.ceil(y0), math.floor(y1)
-        if ia > ib:  # inside one row
-            r = math.floor(y0)
-            self._put(1, r, col(r), col(r + 1), w * (y1 - y0))
-            return
-        if ia > y0:
-            self._put(1, ia - 1, col(ia - 1), col(ia), w * (ia - y0))
-        if y1 > ib and ib < self.rows:
-            self._put(1, ib, col(ib), col(ib + 1), w * (y1 - ib))
-        r = ia
-        while r < ib:
+
+        def col(y):  # column index at row boundary y
+            return x0 + s * (y - y0) - 0.5
+
+        r, end = math.ceil(y0 - 0.5), math.floor(y1 - 0.5) + 1
+        while r < end:
             L = self.lmax
-            while r % L or r + L > ib:
+            while r % L or r + L > end:
                 L //= 2
             self._put(L, r, col(r), col(r + L), w)
             r += L
@@ -134,8 +134,21 @@ class Hierarchy:
         return out
 
 
-def draw(segments, height, width, lmax=16):
-    """Image of thin (unit-area) lines through both hierarchies."""
+CENTRE = 0.65  # kKernelCentre in src/core/linespace.cpp
+
+
+def widen_across(image, centre):
+    """Share 1 - centre of each cell between its two neighbours along axis 1."""
+    out = centre * image
+    edge = (1 - centre) / 2
+    out[:, 1:] += edge * image[:, :-1]
+    out[:, :-1] += edge * image[:, 1:]
+    return out
+
+
+def draw(segments, height, width, lmax=16, centre=CENTRE):
+    """Image of unit-area lines through both hierarchies, each widened across
+    its rays only: widening along them would carry light past segment ends."""
     along_y = Hierarchy(height, width, lmax)
     along_x = Hierarchy(width, height, lmax)
     for x0, y0, x1, y1, w in segments:
@@ -144,76 +157,10 @@ def draw(segments, height, width, lmax=16):
                 along_y.deposit(x0, y0, x1, y1, w)
         else:
             along_x.deposit(y0, x0, y1, x1, w)
-    return along_y.pixels()[:height] + along_x.pixels()[:width].T
-
-
-def widen(image, kernel):
-    """Convolve with a small 2D kernel (zero padding)."""
-    k = kernel.shape[0] // 2
-    padded = np.pad(image, k)
-    out = np.zeros_like(image)
-    for dy in range(-k, k + 1):
-        for dx in range(-k, k + 1):
-            out += kernel[dy + k, dx + k] * padded[k + dy : k + dy + image.shape[0], k + dx : k + dx + image.shape[1]]
-    return out
-
-
-def plus_kernel(centre):
-    """Centre tap and its four neighbours, summing to one."""
-    edge = (1 - centre) / 4
-    return np.array([[0, edge, 0], [edge, centre, edge], [0, edge, 0]])
-
-
-def fit_kernel(lines=60, size=96, seed=0):
-    """Non-negative 5x5 kernel (8-fold symmetric, unit sum) that best maps
-    hierarchy lines to lpt2d's quad cross-section, over all directions.
-
-    Negative taps would fit better (RMS 0.035 against 0.044 of the peak) but
-    leave dark fringes beside very bright beams. The best non-negative kernel
-    turns out to use only the centre and its four neighbours; its centre tap
-    is kKernelCentre in src/core/linespace.cpp.
-    """
-    rng = np.random.default_rng(seed)
-    taps = [(0, 0), (0, 1), (1, 1), (0, 2), (1, 2), (2, 2)]
-
-    def tap_kernel(i, j):
-        k = np.zeros((5, 5))
-        for sy in (-1, 1):
-            for sx in (-1, 1):
-                k[2 + sy * i, 2 + sx * j] = k[2 + sy * j, 2 + sx * i] = 1
-        return k
-
-    kernels = [tap_kernel(i, j) for i, j in taps]
-    inner = np.s_[16 : size - 16, 16 : size - 16]
-    A, y = [], []
-    for _ in range(lines):
-        angle = rng.uniform(0, math.pi)
-        cx, cy = rng.uniform(size / 2 - 8, size / 2 + 8, 2)
-        reach = (size / 2 - 10) / max(abs(math.cos(angle)), abs(math.sin(angle)))
-        dx, dy = reach * math.cos(angle), reach * math.sin(angle)
-        seg = [(cx - dx, cy - dy, cx + dx, cy + dy, 1.0)]
-        thin = draw(seg, size, size) * PROFILE_AREA
-        A.append(np.stack([widen(thin, k)[inner].ravel() for k in kernels], 1))
-        y.append(reference(seg, size, size)[inner].ravel())
-    A, y = np.concatenate(A), np.concatenate(y)
-    # Unit sum as a heavily weighted extra equation; non-negativity by trying every support.
-    weight = 1e3
-    A1 = np.vstack([A, weight * np.array([k.sum() for k in kernels])])
-    y1 = np.append(y, weight)
-    best = None
-    for support in range(1, 1 << len(taps)):
-        idx = [i for i in range(len(taps)) if support >> i & 1]
-        c = np.linalg.lstsq(A1[:, idx], y1, rcond=None)[0]
-        if (c < 0).any():
-            continue
-        err = ((A1[:, idx] @ c - y1) ** 2).sum()
-        if best is None or err < best[0]:
-            full = np.zeros(len(taps))
-            full[idx] = c
-            best = (err, full)
-    coeffs = best[1]
-    rms = math.sqrt(((A @ coeffs - y) ** 2).mean())
-    return dict(zip(taps, coeffs)), rms
+    return (
+        widen_across(along_y.pixels()[:height], centre)
+        + widen_across(along_x.pixels()[:width], centre).T
+    )
 
 
 def psnr(a, b):
@@ -222,13 +169,11 @@ def psnr(a, b):
 
 
 if __name__ == "__main__":
-    coeffs, rms = fit_kernel()
-    print("non-negative kernel taps:", {k: round(float(v), 4) for k, v in coeffs.items()})
-    print(f"RMS error on single lines: {rms:.4f} of the line's peak")
-
+    # The centre weight was chosen on the authored scenes (compare_linespace.py),
+    # where 0.6-0.7 is best. Random segments in linear light, as here, would
+    # prefer a little more widening.
     rng = np.random.default_rng(1)
     H, W = 192, 256
-    kernel = plus_kernel(coeffs[(0, 0)])
     for count in (400, 20000):
         segs = []
         for _ in range(count):
@@ -236,8 +181,9 @@ if __name__ == "__main__":
             y0, y1 = rng.uniform(2, H - 2, 2)
             segs.append((x0, y0, x1, y1, rng.uniform(0.2, 1)))
         ref = reference(segs, H, W)
-        thin = draw(segs, H, W) * PROFILE_AREA
-        print(
-            f"{count} random segments: energy ratio {thin.sum() / ref.sum():.4f}, "
-            f"PSNR {psnr(widen(thin, kernel), ref):.1f} dB"
-        )
+        for centre in (0.5, CENTRE, 0.8):
+            image = draw(segs, H, W, centre=centre) * PROFILE_AREA
+            print(
+                f"{count} random segments, centre {centre}: energy ratio {image.sum() / ref.sum():.4f}, "
+                f"PSNR {psnr(image, ref):.1f} dB"
+            )

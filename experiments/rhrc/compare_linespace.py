@@ -48,7 +48,10 @@ def render(path: Path, line_space: bool, rays: int | None, repeats: int):
 def quads(path: Path, rays: int | None, repeats: int, cache: Path | None):
     if cache is None:
         return render(path, False, rays, repeats)
-    image, timing = cache / f"{path.stem}_{rays or 'authored'}.png", cache / f"{path.stem}_{rays or 'authored'}.ms"
+    image, timing = (
+        cache / f"{path.stem}_{rays or 'authored'}.png",
+        cache / f"{path.stem}_{rays or 'authored'}.ms",
+    )
     if not image.exists():
         cache.mkdir(parents=True, exist_ok=True)
         pixels, ms = render(path, False, rays, repeats)
@@ -67,7 +70,9 @@ def main():
     args = ap.parse_args()
     paths = args.scenes or sorted((ROOT / "scenes").glob("*.json"))
 
-    print(f"{'scene':<16}{'quads ms':>10}{'linespace ms':>14}{'speedup':>9}{'PSNR dB':>9}{'SSIM':>8}{'max diff':>10}  verdict")
+    print(
+        f"{'scene':<16}{'quads ms':>10}{'linespace ms':>14}{'speedup':>9}{'PSNR dB':>9}{'SSIM':>8}{'max diff':>10}  verdict"
+    )
     for path in paths:
         a, a_ms = quads(path, args.rays, args.repeats, args.cache)
         b, b_ms = render(path, True, args.rays, args.repeats)

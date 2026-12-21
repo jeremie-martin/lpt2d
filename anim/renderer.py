@@ -293,6 +293,7 @@ def iter_frame_variants(
     settings: Shot | Quality | str | None = None,
     camera: Camera2D | None = None,
     fast: bool = False,
+    line_space: bool = False,
     analyze: bool = False,
 ) -> Iterator[RenderVariant]:
     """Yield post-processing variants for one traced frame.
@@ -309,7 +310,7 @@ def iter_frame_variants(
         return
 
     timeline, shot = _resolve_args(timeline, settings)
-    session = RenderSession(shot.canvas.width, shot.canvas.height, fast)
+    session = RenderSession(shot.canvas.width, shot.canvas.height, fast, line_space)
 
     try:
         ctx = timeline.context_at(frame)
@@ -341,6 +342,7 @@ def render_frame_variants(
     settings: Shot | Quality | str | None = None,
     camera: Camera2D | None = None,
     fast: bool = False,
+    line_space: bool = False,
     analyze: bool = False,
 ) -> dict[str, RenderVariant]:
     """Render one frame once and return all post-processing variants."""
@@ -356,6 +358,7 @@ def render_frame_variants(
             settings=settings,
             camera=camera,
             fast=fast,
+            line_space=line_space,
             analyze=analyze,
         )
     }
@@ -369,6 +372,7 @@ def render(
     settings: Shot | Quality | str | None = None,
     camera: Camera2D | None = None,
     fast: bool = False,
+    line_space: bool = False,
     codec: str = "libx264",
     crf: int = 18,
     start: float = 0.0,
@@ -386,7 +390,7 @@ def render(
     else:
         out = FFmpegOutput(output, width, height, timeline.fps, codec, crf)
 
-    session = RenderSession(width, height, fast)
+    session = RenderSession(width, height, fast, line_space)
     gate_warnings: list[str] = []
     last_report: FrameReport | None = None
 
@@ -468,6 +472,7 @@ def render_frame(
     settings: Shot | Quality | str | None = None,
     camera: Camera2D | None = None,
     fast: bool = False,
+    line_space: bool = False,
     analyze: bool = False,
 ) -> _lpt2d.RenderResult:
     """Render a single frame and return the result.
@@ -494,6 +499,10 @@ def render_frame(
         camera from the animate callback).
     fast : bool
         Use half-float precision for faster rendering (default False).
+    line_space : bool
+        Accumulate rays in line space instead of drawing quads: several times
+        faster above about 100k rays, close to but not identical with the
+        default result (default False). See docs/LINE_SPACE.md.
     analyze : bool
         When True, the returned ``RenderResult`` also carries a full
         :class:`FrameAnalysis` (colour statistics + per-light circles) on
@@ -508,7 +517,7 @@ def render_frame(
         ``.analysis`` with colour stats and per-light circles.
     """
     timeline, shot = _resolve_args(timeline, settings)
-    session = RenderSession(shot.canvas.width, shot.canvas.height, fast)
+    session = RenderSession(shot.canvas.width, shot.canvas.height, fast, line_space)
     ctx = timeline.context_at(frame)
     result = animate(ctx)
     cpp_shot = _resolve_frame_shot(shot, result, camera)
@@ -526,11 +535,14 @@ def render_still(
     settings: Shot | Quality | str | None = None,
     camera: Camera2D | None = None,
     fast: bool = False,
+    line_space: bool = False,
 ) -> None:
     """Render a single frame to an image file."""
     timeline_r, shot = _resolve_args(timeline, settings)
     t0 = time.monotonic()
-    rr = render_frame(animate, timeline_r, frame=frame, settings=shot, camera=camera, fast=fast)
+    rr = render_frame(
+        animate, timeline_r, frame=frame, settings=shot, camera=camera, fast=fast, line_space=line_space
+    )
     wall_ms = (time.monotonic() - t0) * 1000
     w, h = shot.canvas.width, shot.canvas.height
     save_image(output, rr.pixels, w, h)
@@ -550,6 +562,7 @@ def render_contact_sheet(
     settings: Shot | Quality | str | None = None,
     camera: Camera2D | None = None,
     fast: bool = False,
+    line_space: bool = False,
 ) -> None:
     """Render a grid of frames spread across the timeline."""
     timeline, shot = _resolve_args(timeline, settings)
@@ -559,7 +572,7 @@ def render_contact_sheet(
     sheet_h = h * rows
 
     indices = _sample_frame_indices(timeline, None, count)
-    session = RenderSession(w, h, fast)
+    session = RenderSession(w, h, fast, line_space)
     frames_rgb: list[bytes] = []
 
     wall_start = time.monotonic()
@@ -604,6 +617,7 @@ def render_stats(
     settings: Shot | Quality | str | None = None,
     camera: Camera2D | None = None,
     fast: bool = False,
+    line_space: bool = False,
 ) -> list[tuple[int, float, ImageStats]]:
     """Render frames and return their per-frame C++ ImageStats."""
     timeline, shot = _resolve_args(timeline, settings)
@@ -616,7 +630,7 @@ def render_stats(
     else:
         indices = list(frames)
 
-    session = RenderSession(w, h, fast)
+    session = RenderSession(w, h, fast, line_space)
     results: list[tuple[int, float, ImageStats]] = []
 
     for fi in indices:

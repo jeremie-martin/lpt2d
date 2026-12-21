@@ -90,7 +90,9 @@ def rasterise(doc: dict) -> tuple[np.ndarray, np.ndarray, list[str]]:
     ds, dg = ImageDraw.Draw(solid), ImageDraw.Draw(glow)
     notes = set()
 
-    items = [(s, None) for s in doc["shapes"]] + [(s, g) for g in doc["groups"] for s in g.get("shapes", [])]
+    items = [(s, None) for s in doc["shapes"]] + [
+        (s, g) for g in doc["groups"] for s in g.get("shapes", [])
+    ]
     for shape, group in items:
         if is_glass(doc["materials"][shape["material_id"]]):
             notes.add("glass dropped")
@@ -101,7 +103,9 @@ def rasterise(doc: dict) -> tuple[np.ndarray, np.ndarray, list[str]]:
             ds.polygon(pts, fill=255)
         ds.line(pts, fill=255, width=2 * SS)
 
-    lights = [(l, None) for l in doc["lights"]] + [(l, g) for g in doc["groups"] for l in g.get("lights", [])]
+    lights = [(l, None) for l in doc["lights"]] + [
+        (l, g) for g in doc["groups"] for l in g.get("lights", [])
+    ]
     for light, group in lights:
         if light["type"] == "segment":
             pts = [px(p) for p in transform([tuple(light["a"]), tuple(light["b"])], group)]
@@ -145,7 +149,9 @@ def main():
         ROOT / "evaluation/scenes/solid_surface_gallery.json"
     ]
 
-    print(f"{'scene':<24}{'lpt2d ms':>10}{'lpt2d 1M':>10}{'R-HRC ms':>10}{'rel RMSE':>10}{'1M RMSE':>9}  notes")
+    print(
+        f"{'scene':<24}{'lpt2d ms':>10}{'lpt2d 1M':>10}{'R-HRC ms':>10}{'rel RMSE':>10}{'1M RMSE':>9}  notes"
+    )
     for path in paths:
         doc = json.loads(path.read_text())
         x0, y0, x1, y1 = doc["camera"]["bounds"]
@@ -171,7 +177,9 @@ def main():
         )
         if args.out:
             args.out.mkdir(parents=True, exist_ok=True)
-            show = lambda a: (255 * np.clip(a / max(np.quantile(ref, 0.995), 1e-6), 0, 1) ** 0.5).astype(np.uint8)
+            show = lambda a: (
+                255 * np.clip(a / max(np.quantile(ref, 0.995), 1e-6), 0, 1) ** 0.5
+            ).astype(np.uint8)
             Image.fromarray(np.hstack([show(ref), show(fit)])).save(args.out / f"{path.stem}.png")
 
 

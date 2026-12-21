@@ -34,7 +34,17 @@ def fluence_gpu(emission, opacity, repeats=10, float32=False):
     with tempfile.TemporaryDirectory() as tmp:
         src, dst = Path(tmp) / "scene.f32", Path(tmp) / "fluence.f32"
         grid.tofile(src)
-        cmd = [str(TOOL), "--n", str(n), "--in", str(src), "--out", str(dst), "--repeats", str(repeats)]
+        cmd = [
+            str(TOOL),
+            "--n",
+            str(n),
+            "--in",
+            str(src),
+            "--out",
+            str(dst),
+            "--repeats",
+            str(repeats),
+        ]
         if float32:
             cmd.append("--float32")
         out = subprocess.run(cmd, check=True, capture_output=True, text=True, env=gpu_env()).stdout

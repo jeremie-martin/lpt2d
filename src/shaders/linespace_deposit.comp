@@ -1,10 +1,11 @@
 // Line-space accumulation, step 1: deposit traced segments.
 //
-// Replaces drawing each segment as a blended quad. A segment is cut into
-// O(log length) dyadic pieces along its major axis, and each piece adds its
-// colour to one ray of the HRC hierarchy (see src/core/linespace.h). Column
-// positions are rounded at random in proportion to their fraction, and so are
-// the fixed-point colour values, so the expected deposit is exact.
+// Replaces drawing each segment as a blended quad. The rows a segment covers
+// along its major axis are cut into O(log length) blocks whose lengths are
+// powers of two, and each block adds the segment's colour to one ray of the
+// HRC hierarchy (see src/core/linespace.h). Column positions are rounded at
+// random in proportion to their fraction, and so are the fixed-point colour
+// values, so the expected deposit is exact.
 //
 // The host prepends "#version 430 core" and, for the one-thread pass that
 // sizes the dispatch to the segments actually traced, PASS_COUNT.
@@ -165,25 +166,17 @@ void main() {
 #endif
     vec3 w = max(s.color.rgb, 0.0) * (sqrt(1.0 + slope * slope) * uLineArea);
 
-    // Column index of the line where it crosses row boundary y.
-    #define COL(ROW) (p0.x + slope * (float(ROW) - p0.y) - 0.5)
-    int ia = int(ceil(p0.y)), ib = int(floor(p1.y));
-    if (ia > ib) { // inside one row
-        int r = int(floor(p0.y));
-        put(o, 0, r, COL(r), COL(r + 1), w * span);
-        return;
-    }
-    if (float(ia) > p0.y)
-        put(o, 0, ia - 1, COL(ia - 1), COL(ia), w * (float(ia) - p0.y));
-    if (p1.y > float(ib))
-        put(o, 0, ib, COL(ib), COL(ib + 1), w * (p1.y - float(ib)));
+    // Rows are covered whole, and only those whose centre the segment reaches:
+    // segments end as hard as the quads' do, sampled at pixel centres.
+    int ra = int(ceil(p0.y - 0.5)), rb = int(floor(p1.y - 0.5)) + 1;
 
+    // Column index of the line where it crosses row boundary ROW.
+    #define COL(ROW) (p0.x + slope * (float(ROW) - p0.y) - 0.5)
     int kmax = findMSB(uLmax);
-    int r = ia;
-    while (r < ib) {
-        // Largest aligned block that starts at r and fits before ib.
+    for (int r = ra; r < rb;) {
+        // Largest aligned block that starts at r and fits before rb.
         int k = r == 0 ? kmax : min(kmax, findLSB(r));
-        while (r + (1 << k) > ib)
+        while (r + (1 << k) > rb)
             k--;
         put(o, k, r, COL(r), COL(r + (1 << k)), w);
         r += 1 << k;

@@ -52,7 +52,7 @@ def test_matches_quads():
     lines = _render(shot, line_space=True)
     cmp = compare_render_results(quads, lines)
     print(f"\n  PSNR={cmp.psnr:.1f} dB  SSIM={cmp.ssim:.4f}  max_diff={cmp.max_diff}")
-    # Observed (2026-12, Iris Xe, 256x144, 400k rays): 44.7 dB, SSIM 0.9921.
+    # Observed (2026-12, Iris Xe, 256x144, 400k rays): 44.8 dB, SSIM 0.9912.
     assert cmp.psnr >= 40.0, f"PSNR {cmp.psnr:.1f} dB"
     assert cmp.ssim >= 0.98, f"SSIM {cmp.ssim:.4f}"
 

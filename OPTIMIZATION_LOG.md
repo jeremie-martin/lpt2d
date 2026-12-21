@@ -259,26 +259,26 @@ Replaces the instanced-quad draw, the stage this log identifies as 99% of a
 frame, with deposits into a hierarchy of rays and one gather pass over the
 image. Design and usage: `docs/LINE_SPACE.md`. Enabled with
 `RenderSession(line_space=True)` or `--line-space`; the quad pipeline stays the
-default because no scene reaches `pass`.
+default because most scenes do not reach `pass`.
 
 Intel Iris Xe (Mesa), 1920x1080, authored ray counts, same rays in both paths,
 best of three frames (`experiments/rhrc/compare_linespace.py`):
 
-| Scene | Quads (ms) | Line space (ms) | Speedup | PSNR (dB) | SSIM |
-|-------|-----------|-----------------|---------|-----------|------|
-| crystal_field | 36033 | 6530 | 5.5x | 51.6 | 0.9964 |
-| diamond | 93282 | 6952 | 13.4x | 49.8 | 0.9953 |
-| double_slit | 20222 | 1301 | 15.5x | 54.5 | 0.9974 |
-| fiber | 7153 | 1175 | 6.1x | 50.1 | 0.9982 |
-| lens | 92784 | 4564 | 20.3x | 43.7 | 0.9925 |
-| mirror_box | 90470 | 6875 | 13.2x | 50.0 | 0.9951 |
-| mirrors | 40843 | 4520 | 9.0x | 47.9 | 0.9964 |
-| prism | 10753 | 856 | 12.6x | 55.1 | 0.9977 |
-| ring | 62033 | 5739 | 10.8x | 52.8 | 0.9971 |
-| three_spheres | 82071 | 6456 | 12.7x | 51.3 | 0.9958 |
-| twin_prisms | 54004 | 3588 | 15.1x | 43.4 | 0.9968 |
+| Scene | Quads (ms) | Line space (ms) | Speedup | PSNR (dB) | SSIM | Verdict |
+|-------|-----------|-----------------|---------|-----------|------|---------|
+| crystal_field | 36033 | 7572 | 4.8x | 51.6 | 0.9961 | warn |
+| diamond | 93282 | 6404 | 14.6x | 50.4 | 0.9948 | warn |
+| double_slit | 20222 | 1276 | 15.8x | 55.8 | 0.9975 | pass |
+| fiber | 7153 | 863 | 8.3x | 55.0 | 0.9981 | warn |
+| lens | 92784 | 4317 | 21.5x | 44.6 | 0.9933 | warn |
+| mirror_box | 90470 | 6265 | 14.4x | 50.6 | 0.9944 | warn |
+| mirrors | 40843 | 3876 | 10.5x | 52.2 | 0.9965 | warn |
+| prism | 10753 | 730 | 14.7x | 55.9 | 0.9977 | pass |
+| ring | 62033 | 4936 | 12.6x | 53.4 | 0.9969 | warn |
+| three_spheres | 82071 | 5852 | 14.0x | 51.8 | 0.9952 | warn |
+| twin_prisms | 54004 | 3268 | 16.5x | 44.4 | 0.9968 | warn |
 
-All verdicts are `warn`. GPU memory about 600 MB. A frame costs roughly 0.2 s of
+GPU memory about 600 MB. A frame costs roughly 0.2 s of
 tracing per 10M rays, a fixed 0.08 s gather, and the deposits, which dominate.
 Line space is ahead of quads from about 100k rays at 1080p.
 
@@ -296,7 +296,15 @@ Retained lessons:
 - Gathering in place in the slot buffer, instead of through two float
   textures, gives the same image bit for bit with 350 MB less memory.
 - A fitted 5x5 kernel with negative taps scored 35.5 dB on lens (dark fringes
-  beside saturated beams); the best non-negative kernel, five taps, scores 43.7.
+  beside saturated beams); the best non-negative kernel, five taps, scored 43.7.
+- Hard segment ends (whole rows, chosen by their centres) and widening across
+  the rays only, in line space, replaced fractional end rows and that five-tap
+  image kernel: 0 to +5 dB per scene (mirrors 47.9 to 52.2, fiber 50.1
+  to 55.0), prism and double_slit reach `pass`, and one or two fewer deposits
+  per segment. Centre weight of the three-tap kernel: 0.6 suits dense scenes,
+  0.7-0.8 the beam scenes; 0.65 is used.
+- Worst case seen: `beam_chamber_starter.py` frame 0, 33.5 dB, a one-pixel rim
+  along the walls of a chamber saturated far beyond white.
 - Depositing all three outcomes of the endpoint rounding doubles deposit time
   for +0.1 to +0.7 dB at 10M rays (+2 dB at 200k).
 - `glClearBufferData` on the 600 MB slot buffer took 240 ms (Mesa clears on the
