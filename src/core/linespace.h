@@ -52,8 +52,8 @@ public:
     // and `draw_cmd` their count, as the quad pipeline consumes them.
     void deposit(GLuint segments, GLuint draw_cmd, size_t capacity, const View& view, float intensity, int64_t rays);
     bool pending() const { return pending_rays_ > 0; }
-    // Add everything deposited to the bound-agnostic `target_fbo` (additive)
-    // and empty the hierarchy.
+    // Gather everything deposited, add it to `target_fbo` and empty the
+    // hierarchy.
     void resolve(GLuint target_fbo);
     void discard();
 

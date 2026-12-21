@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -260,7 +259,6 @@ void LineSpace::resolve(GLuint target_fbo) {
         };
         // From the top down, each level adds what the level above hands it.
         glUseProgram(level_);
-        glUniform1i(loc(level_, "uRows"), rows);
         glUniform1i(loc(level_, "uCols"), cols);
         for (int c = lmax_ / 2; c >= 1; c /= 2) {
             glUniform1i(loc(level_, "uLevel"), c);
@@ -272,7 +270,6 @@ void LineSpace::resolve(GLuint target_fbo) {
         }
 
         glUseProgram(pixels_);
-        glUniform1i(loc(pixels_, "uRows"), rows);
         glUniform1i(loc(pixels_, "uCols"), cols);
         glUniform1ui(loc(pixels_, "uBase"), level_base(1));
         glUniform1i(loc(pixels_, "uOrient"), o);
