@@ -21,13 +21,16 @@ one place instead of spreading across multiple planning docs.
   defended by tests, not only by plausible renders.
 
 - Line-space accumulation (`docs/LINE_SPACE.md`) is limited by sub-pixel line
-  position. Carrying each slot's mean sub-pixel offset and spread, or doubling
-  the column resolution, are the two known routes to a closer match with the
-  quad pipeline; both cost memory.
+  position. Doubling the column resolution was measured to halve the error at
+  four times the memory. Untried: carrying each slot's mean sub-pixel offset
+  and spread, and depositing all rounding outcomes below about 1M rays, where
+  rounding noise dominates.
+- Line space at 3840x2160 needs the slot buffer split in two to stay under the
+  2 GB buffer limit of some GPUs.
 - Line space makes line width free: a look with thinner lines than the quad
   pipeline's is one kernel change away.
-- A GUI preview through line space needs the fixed per-frame gather to be
-  amortised over several displayed frames.
+- Wire line space into the GUI's progressive preview; its fixed cost per
+  displayed frame is about 0.08 s at 1080p.
 
 ## Expressiveness
 

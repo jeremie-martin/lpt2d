@@ -8,7 +8,8 @@
 // pass, which replaces it by the ray's total weight as float bits; the next
 // level down reads those. The host clears the slots afterwards.
 //
-// The host prepends "#version 430 core" and PASS_LEVEL or PASS_PIXELS.
+// The host prepends "#version 430 core" and PASS_LEVEL, PASS_PIXELS or
+// PASS_CLEAR.
 
 layout(std430, binding = 10) buffer Slots { uint slots[]; };
 
@@ -91,6 +92,24 @@ void main() {
     if (uOrient == 1)
         v += imageLoad(ioImage, at).rgb;
     imageStore(ioImage, at, vec4(v, 1.0));
+}
+
+#endif
+
+#ifdef PASS_CLEAR
+
+// Zero every slot. The driver's own buffer clear runs on the CPU and took
+// most of the gather's time.
+#define CHUNK 64u // words per invocation
+layout(local_size_x = 64) in;
+
+uniform uint uWords; // words in the buffer
+uniform uint uWidth; // invocations per dispatch row
+
+void main() {
+    uint first = (gl_GlobalInvocationID.y * uWidth + gl_GlobalInvocationID.x) * CHUNK;
+    for (uint i = first; i < min(first + CHUNK, uWords); i++)
+        slots[i] = 0u;
 }
 
 #endif

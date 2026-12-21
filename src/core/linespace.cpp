@@ -80,10 +80,11 @@ bool LineSpace::init(int width, int height, int lmax) {
     count_ = build_compute("PASS_COUNT", linespace_deposit_comp, "linespace_deposit.comp (count)");
     level_ = build_compute("PASS_LEVEL", linespace_gather_comp, "linespace_gather.comp (level)");
     pixels_ = build_compute("PASS_PIXELS", linespace_gather_comp, "linespace_gather.comp (pixels)");
+    clear_ = build_compute("PASS_CLEAR", linespace_gather_comp, "linespace_gather.comp (clear)");
     GLuint vs = compile_gl_shader(GL_VERTEX_SHADER, postprocess_vert, "postprocess.vert");
     GLuint fs = compile_gl_shader(GL_FRAGMENT_SHADER, linespace_resolve_frag, "linespace_resolve.frag");
     resolve_ = vs && fs ? link_gl_program(vs, fs, "linespace_resolve") : 0;
-    if (!deposit_ || !count_ || !level_ || !pixels_ || !resolve_) {
+    if (!deposit_ || !count_ || !level_ || !pixels_ || !clear_ || !resolve_) {
         shutdown();
         return false;
     }
@@ -107,7 +108,8 @@ bool LineSpace::init(int width, int height, int lmax) {
         base_[o] = static_cast<uint32_t>(slots);
         slots += lines_below(rows_[o], 2 * lmax) * cols_[o];
     }
-    const long long slot_bytes = slots * 3 * static_cast<long long>(sizeof(uint32_t));
+    words_ = slots * 3;
+    const long long slot_bytes = words_ * static_cast<long long>(sizeof(uint32_t));
     GLint64 limit = 0;
     glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &limit);
     if (slot_bytes > limit || slots * 3 > 0xFFFFFFFFLL) {
@@ -149,7 +151,7 @@ void LineSpace::shutdown() {
                   << bytes_ / (1024 * 1024) << " MB\n";
     }
     profile_ = false;
-    for (GLuint p : {deposit_, count_, level_, pixels_, resolve_})
+    for (GLuint p : {deposit_, count_, level_, pixels_, clear_, resolve_})
         if (p)
             glDeleteProgram(p);
     for (GLuint b : {slots_, stats_, groups_})
@@ -159,15 +161,23 @@ void LineSpace::shutdown() {
         glDeleteTextures(1, &image_);
     if (vao_)
         glDeleteVertexArrays(1, &vao_);
-    deposit_ = count_ = level_ = pixels_ = resolve_ = slots_ = stats_ = groups_ = image_ = vao_ = 0;
+    deposit_ = count_ = level_ = pixels_ = clear_ = resolve_ = slots_ = stats_ = groups_ = image_ = vao_ = 0;
     pending_rays_ = 0;
     bytes_ = 0;
 }
 
 void LineSpace::clear_slots() {
-    glBindBuffer(GL_SHADER_STORAGE_BUFFER, slots_);
-    glClearBufferData(GL_SHADER_STORAGE_BUFFER, GL_R32UI, GL_RED_INTEGER, GL_UNSIGNED_INT, nullptr);
-    glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+    // In a compute pass: glClearBufferData runs on the CPU in Mesa and took
+    // 240 ms for 600 MB, against a few milliseconds for the gather itself.
+    constexpr long long kChunk = 64, kGroup = 64, kWidth = 1 << 15; // words, invocations, invocations per row
+    const long long invocations = (words_ + kChunk - 1) / kChunk;
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 10, slots_);
+    glUseProgram(clear_);
+    glUniform1ui(loc(clear_, "uWords"), static_cast<GLuint>(words_));
+    glUniform1ui(loc(clear_, "uWidth"), static_cast<GLuint>(kWidth));
+    glDispatchCompute(static_cast<GLuint>(kWidth / kGroup), static_cast<GLuint>((invocations + kWidth - 1) / kWidth), 1);
+    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+    glUseProgram(0);
 }
 
 void LineSpace::discard() {

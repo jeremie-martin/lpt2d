@@ -266,20 +266,21 @@ best of three frames (`experiments/rhrc/compare_linespace.py`):
 
 | Scene | Quads (ms) | Line space (ms) | Speedup | PSNR (dB) | SSIM |
 |-------|-----------|-----------------|---------|-----------|------|
-| crystal_field | 36033 | 6675 | 5.4x | 51.6 | 0.9964 |
-| diamond | 93282 | 7043 | 13.2x | 49.8 | 0.9953 |
-| double_slit | 20222 | 1343 | 15.1x | 54.5 | 0.9974 |
-| fiber | 7153 | 1215 | 5.9x | 50.1 | 0.9982 |
-| lens | 92784 | 4691 | 19.8x | 43.7 | 0.9925 |
-| mirror_box | 90470 | 6944 | 13.0x | 50.0 | 0.9951 |
-| mirrors | 40843 | 4600 | 8.9x | 47.9 | 0.9964 |
-| prism | 10753 | 815 | 13.2x | 55.1 | 0.9977 |
-| ring | 62033 | 5878 | 10.6x | 52.8 | 0.9971 |
-| three_spheres | 82071 | 6548 | 12.5x | 51.3 | 0.9958 |
-| twin_prisms | 54004 | 3682 | 14.7x | 43.4 | 0.9968 |
+| crystal_field | 36033 | 6530 | 5.5x | 51.6 | 0.9964 |
+| diamond | 93282 | 6952 | 13.4x | 49.8 | 0.9953 |
+| double_slit | 20222 | 1301 | 15.5x | 54.5 | 0.9974 |
+| fiber | 7153 | 1175 | 6.1x | 50.1 | 0.9982 |
+| lens | 92784 | 4564 | 20.3x | 43.7 | 0.9925 |
+| mirror_box | 90470 | 6875 | 13.2x | 50.0 | 0.9951 |
+| mirrors | 40843 | 4520 | 9.0x | 47.9 | 0.9964 |
+| prism | 10753 | 856 | 12.6x | 55.1 | 0.9977 |
+| ring | 62033 | 5739 | 10.8x | 52.8 | 0.9971 |
+| three_spheres | 82071 | 6456 | 12.7x | 51.3 | 0.9958 |
+| twin_prisms | 54004 | 3588 | 15.1x | 43.4 | 0.9968 |
 
 All verdicts are `warn`. GPU memory about 600 MB. A frame costs roughly 0.2 s of
-tracing per 10M rays, a fixed 0.35 s gather, and the deposits, which dominate.
+tracing per 10M rays, a fixed 0.08 s gather, and the deposits, which dominate.
+Line space is ahead of quads from about 100k rays at 1080p.
 
 Retained lessons:
 
@@ -298,6 +299,13 @@ Retained lessons:
   beside saturated beams); the best non-negative kernel, five taps, scores 43.7.
 - Depositing all three outcomes of the endpoint rounding doubles deposit time
   for +0.1 to +0.7 dB at 10M rays (+2 dB at 200k).
+- `glClearBufferData` on the 600 MB slot buffer took 240 ms (Mesa clears on the
+  CPU); a compute pass that writes zeros brought the fixed cost per frame from
+  0.36 s to 0.08 s.
+- Finer hierarchies buy little (NumPy model): half-pixel columns halve the
+  single-line error at four times the memory; rays between row centres instead
+  of row boundaries gain 0.6 dB. Work-group size (16, 64, 256) makes no
+  difference to the deposit pass.
 - Exact agreement with the quads is out of reach at pixel resolution: the quad
   cross-section depends on each line's sub-pixel position, which whole-pixel
   rays cannot carry.

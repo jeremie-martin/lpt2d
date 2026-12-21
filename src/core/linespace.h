@@ -67,6 +67,7 @@ private:
     int width_ = 0, height_ = 0, lmax_ = 0;
     int rows_[2] = {0, 0}, cols_[2] = {0, 0};
     uint32_t base_[2] = {0, 0};
+    long long words_ = 0; // 32-bit words in the slot buffer
     long long bytes_ = 0;
     int64_t pending_rays_ = 0;
     float intensity_ = 0.0f;
@@ -79,7 +80,7 @@ private:
     double trace_ms_ = 0.0, deposit_ms_ = 0.0, resolve_ms_ = 0.0;
     int resolves_ = 0;
 
-    GLuint deposit_ = 0, count_ = 0, level_ = 0, pixels_ = 0, resolve_ = 0;
+    GLuint deposit_ = 0, count_ = 0, level_ = 0, pixels_ = 0, clear_ = 0, resolve_ = 0;
     GLuint slots_ = 0, stats_ = 0, groups_ = 0;
     GLuint image_ = 0;
     GLuint vao_ = 0;
