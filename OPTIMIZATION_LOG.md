@@ -262,11 +262,11 @@ image. Design and usage: `docs/LINE_SPACE.md`. Enabled with
 default because most scenes do not reach `pass`.
 
 Intel Iris Xe (Mesa), 1920x1080, authored ray counts, same rays in both paths,
-best of three frames (`experiments/rhrc/compare_linespace.py`):
+best of several frames (`experiments/rhrc/compare_linespace.py`):
 
 | Scene | Quads (ms) | Line space (ms) | Speedup | PSNR (dB) | SSIM | Verdict |
 |-------|-----------|-----------------|---------|-----------|------|---------|
-| crystal_field | 36033 | 7572 | 4.8x | 51.6 | 0.9961 | warn |
+| crystal_field | 36033 | 4817 | 7.5x | 51.6 | 0.9961 | warn |
 | diamond | 93282 | 6404 | 14.6x | 50.4 | 0.9948 | warn |
 | double_slit | 20222 | 1276 | 15.8x | 55.8 | 0.9975 | pass |
 | fiber | 7153 | 863 | 8.3x | 55.0 | 0.9981 | warn |
