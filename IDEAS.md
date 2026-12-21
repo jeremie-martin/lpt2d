@@ -20,6 +20,15 @@ one place instead of spreading across multiple planning docs.
 - Expand physics verification alongside that work so harder optical claims are
   defended by tests, not only by plausible renders.
 
+- Line-space accumulation (`docs/LINE_SPACE.md`) is limited by sub-pixel line
+  position. Carrying each slot's mean sub-pixel offset and spread, or doubling
+  the column resolution, are the two known routes to a closer match with the
+  quad pipeline; both cost memory.
+- Line space makes line width free: a look with thinner lines than the quad
+  pipeline's is one kernel change away.
+- A GUI preview through line space needs the fixed per-frame gather to be
+  amortised over several displayed frames.
+
 ## Expressiveness
 
 - Revisit advanced geometry and composite optics once the deeper medium model

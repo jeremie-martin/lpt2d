@@ -42,6 +42,9 @@ This builds:
 # CLI render
 ./build/lpt2d-cli --scene scenes/prism.json --output render.png
 
+# Same render with line-space accumulation (several times faster on long renders)
+./build/lpt2d-cli --scene scenes/prism.json --output render.png --line-space
+
 # Save a resolved shot without rendering
 ./build/lpt2d-cli --scene prism --save-shot /tmp/prism.json
 

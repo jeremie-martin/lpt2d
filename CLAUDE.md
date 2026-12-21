@@ -39,6 +39,9 @@ cmake --build build --target static-analysis-iwyu
 # CLI
 ./build/lpt2d-cli --scene scenes/prism.json --output render.png
 
+# CLI with line-space accumulation (docs/LINE_SPACE.md)
+./build/lpt2d-cli --scene scenes/prism.json --output render.png --line-space
+
 # Save a resolved shot without rendering
 ./build/lpt2d-cli --scene prism --save-shot /tmp/prism.json
 
@@ -97,6 +100,9 @@ Main runtime layers:
 - `src/core/session.*` - `RenderSession`, the headless render entry point used
   by Python and CLI
 - `src/core/renderer.*` - GPU tracing, rasterization, post-process, readback
+- `src/core/linespace.*` - optional line-space accumulation of traced segments
+  (`RenderSession(line_space=True)`, `--line-space`); the quad pipeline stays
+  the fidelity reference
 - `src/app/` - GUI/editor
 - `src/bindings/lpt2d_bindings.cpp` - nanobind bridge for the Python package
 - `anim/` - Python authoring, rendering helpers, analysis, builders, tracks

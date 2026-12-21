@@ -252,3 +252,57 @@ This is a fundamental architectural constraint of the current pipeline. The line
 6. **Resolution reduction**: Lower internal resolution with upscaling (changes output).
 
 ---
+
+## Attempt 14: Line-space accumulation (2026-12, opt-in)
+
+Replaces the instanced-quad draw, the stage this log identifies as 99% of a
+frame, with deposits into a hierarchy of rays and one gather pass over the
+image. Design and usage: `docs/LINE_SPACE.md`. Enabled with
+`RenderSession(line_space=True)` or `--line-space`; the quad pipeline stays the
+default because no scene reaches `pass`.
+
+Intel Iris Xe (Mesa), 1920x1080, authored ray counts, same rays in both paths,
+best of three frames (`experiments/rhrc/compare_linespace.py`):
+
+| Scene | Quads (ms) | Line space (ms) | Speedup | PSNR (dB) | SSIM |
+|-------|-----------|-----------------|---------|-----------|------|
+| crystal_field | 36033 | 6675 | 5.4x | 51.6 | 0.9964 |
+| diamond | 93282 | 7043 | 13.2x | 49.8 | 0.9953 |
+| double_slit | 20222 | 1343 | 15.1x | 54.5 | 0.9974 |
+| fiber | 7153 | 1215 | 5.9x | 50.1 | 0.9982 |
+| lens | 92784 | 4691 | 19.8x | 43.7 | 0.9925 |
+| mirror_box | 90470 | 6944 | 13.0x | 50.0 | 0.9951 |
+| mirrors | 40843 | 4600 | 8.9x | 47.9 | 0.9964 |
+| prism | 10753 | 815 | 13.2x | 55.1 | 0.9977 |
+| ring | 62033 | 5878 | 10.6x | 52.8 | 0.9971 |
+| three_spheres | 82071 | 6548 | 12.5x | 51.3 | 0.9958 |
+| twin_prisms | 54004 | 3682 | 14.7x | 43.4 | 0.9968 |
+
+All verdicts are `warn`. GPU memory about 600 MB. A frame costs roughly 0.2 s of
+tracing per 10M rays, a fixed 0.35 s gather, and the deposits, which dominate.
+
+Retained lessons:
+
+- Deposits are memory-bound: about 0.6 ns each on prism, where light stays in
+  beams, and about 2 ns on mirrors, where it scatters.
+- Top-level ray length: 16 rows is the best compromise (frame time in seconds
+  for prism / mirrors / crystal_field / lens: 8 rows 1.2 / 6.3 / 5.4 / 8.6;
+  16 rows 0.75 / 3.6 / 7.0 / 4.6; 32 rows 0.83 / 4.5 / 8.7 / 4.0). Longer rays
+  mean fewer deposits per segment but more scattered ones.
+- Slot layout: keeping the 2L+1 offsets of one start cell adjacent is 25-40%
+  faster on scattered scenes than one plane per offset. Grouping all levels of
+  a 16x16 image tile together was about five times slower.
+- Gathering in place in the slot buffer, instead of through two float
+  textures, gives the same image bit for bit with 350 MB less memory.
+- A fitted 5x5 kernel with negative taps scored 35.5 dB on lens (dark fringes
+  beside saturated beams); the best non-negative kernel, five taps, scores 43.7.
+- Depositing all three outcomes of the endpoint rounding doubles deposit time
+  for +0.1 to +0.7 dB at 10M rays (+2 dB at 200k).
+- Exact agreement with the quads is out of reach at pixel resolution: the quad
+  cross-section depends on each line's sub-pixel position, which whole-pixel
+  rays cannot carry.
+- Reciprocal HRC as a renderer in place of the tracer (`experiments/rhrc/`):
+  about 50 ms at 1024x1024, but direct light and hard shadows only; relative
+  RMSE 0.47-1.19 against lpt2d on the authored scenes.
+- Two GPU jobs at once on this machine corrupted a render; benchmark one at a
+  time.
