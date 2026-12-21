@@ -292,7 +292,11 @@ Retained lessons:
   mean fewer deposits per segment but more scattered ones.
 - Slot layout: keeping the 2L+1 offsets of one start cell adjacent is 25-40%
   faster on scattered scenes than one plane per offset. Grouping all levels of
-  a 16x16 image tile together was about five times slower.
+  a 16x16 image tile together was about five times slower. Ordering start
+  cells by column first, so that the successive blocks of one line are close
+  in memory, was 5-7 times slower on prism and mirrors (3.5 s, 28.5 s) and no
+  faster at 2160p: what matters is that neighbouring rays, which the tracer
+  emits together, land on neighbouring slots.
 - Gathering in place in the slot buffer, instead of through two float
   textures, gives the same image bit for bit with 350 MB less memory.
 - A fitted 5x5 kernel with negative taps scored 35.5 dB on lens (dark fringes

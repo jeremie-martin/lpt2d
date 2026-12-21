@@ -134,7 +134,8 @@ Measured on the Iris Xe; see `OPTIMIZATION_LOG.md` for the numbers.
 - Deposits are bound by memory access, not arithmetic. Top-level rays of 16
   rows are the best compromise between 8 and 32, and storing the offsets of one
   start cell next to each other beats storing one offset per plane.
-- Grouping every level of an image tile together was about five times slower.
+- Grouping every level of an image tile together was about five times slower,
+  and so was ordering start cells by column instead of by row.
 - A widening kernel with negative taps fits the quad cross-section better on
   average but leaves dark fringes beside very bright beams.
 - Segments must end on whole rows chosen by their centres, and widening must

@@ -28,9 +28,7 @@ one place instead of spreading across multiple planning docs.
   eight times slower each than at 1080p, and longer top-level rays do not
   help. Untested guess: the buffers are backed by 4 KB pages
   (`transparent_hugepage/shmem_enabled` is `never` on the machine measured),
-  and 2.4 GB of them is past what the GPU's address translation caches. A
-  layout that keeps the successive blocks of one line close in memory would
-  be the thing to try.
+  and 2.4 GB of them is past what the GPU's address translation caches.
 - Line space makes line width free: a look with thinner lines than the quad
   pipeline's is one kernel change away.
 - Wire line space into the GUI's progressive preview; its fixed cost per
