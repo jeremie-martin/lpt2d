@@ -41,21 +41,21 @@ segment plus a fixed pass over the image.
 1. **Deposit** (`linespace_deposit.comp`). The rows a segment covers along its
    major axis (those whose centre it reaches) are cut into O(log length) blocks
    whose lengths are powers of two, and each block adds the segment's colour to
-   one slot of a hierarchy of rays. A ray of level L
-   spans L rows and ends D columns from where it starts, with |D| <= L. There
-   are two hierarchies: one for lines closer to vertical, one for lines closer
-   to horizontal. Column positions are rounded at random so that the expected
-   position is exact.
+   one slot of a hierarchy of rays. A ray of level L spans L rows and ends D
+   columns from where it starts, with |D| <= L. There are two hierarchies: one
+   for lines closer to vertical, one for lines closer to horizontal. Column
+   positions are rounded at random so that the expected position is exact.
 2. **Gather** (`linespace_gather.comp`). From the longest rays down, every ray
-   hands its weight to its two half-length rays, until single rows remain. This is the downward pass of Holographic Radiance
-   Cascades (Freeman, Sannikov, Margel, arXiv:2505.02041) in the transposed form
-   of Reciprocal HRC (O. Reed, 2026), with nothing in the way of the rays. It
-   runs in place in the slot buffer and its cost depends on the image size only.
+   hands its weight to its two half-length rays, until single rows remain. This
+   is the downward pass of Holographic Radiance Cascades (Freeman, Sannikov,
+   Margel, arXiv:2505.02041) in the transposed form of Reciprocal HRC (O. Reed,
+   2026), with nothing in the way of the rays. It runs in place in the slot
+   buffer and its cost depends on the image size only.
 3. **Widen and add**. The single-row rays give lines one pixel wide. Still in
    line space, each is widened across its rays towards the quad cross-section
    (a three-tap kernel), written to an image, and added to the normal
-   accumulation buffer (`linespace_resolve.frag`). Everything after that (normalisation, tone
-   mapping, analysis) is shared with the default pipeline.
+   accumulation buffer (`linespace_resolve.frag`). Everything after that
+   (normalisation, tone mapping, analysis) is shared with the default pipeline.
 
 Slots are 32-bit fixed point. The hierarchy is gathered once per frame, or every
 16 million rays if a frame has more. A gather is reported on stderr if any slot
@@ -118,8 +118,8 @@ axis-aligned line (2.25 on average).
 Measured on the Iris Xe; see `OPTIMIZATION_LOG.md` for the numbers.
 
 - Deposits are bound by memory access, not arithmetic. Top-level rays of 16
-  rows beat both 8 and 32, and storing the offsets of one start cell next to
-  each other beats storing one offset per plane.
+  rows are the best compromise between 8 and 32, and storing the offsets of one
+  start cell next to each other beats storing one offset per plane.
 - Grouping every level of an image tile together was about five times slower.
 - A widening kernel with negative taps fits the quad cross-section better on
   average but leaves dark fringes beside very bright beams.
