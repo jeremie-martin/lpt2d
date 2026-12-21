@@ -118,11 +118,13 @@ axis-aligned line (2.25 on average).
 - GPU memory: about 600 MB at 1920x1080 and 2.4 GB at 3840x2160, in one buffer
   per orientation. If a buffer cannot be allocated the session falls back to
   quads and says so.
-- Above 1080p the gain shrinks on the Iris Xe. With the same 10M rays, prism
-  takes 0.7 s at 1080p (15.7x faster than quads), and 12.1 s at 3840x2160
-  (3.1x, 55.6 dB, `pass`); mirrors takes 69 s at 3840x2160 (2.1x, 53.5 dB).
-  Each deposit gets slower as the buffers grow: 0.9 ns at 1080p, 2.4 ns at
-  1440p, 7.6 ns at 2160p on prism. The cause is not established.
+- Above 1080p the gain shrinks on the Iris Xe, and at 3840x2160 it is not
+  dependable. With the same 10M rays, prism takes 0.7 s at 1080p (15.7x faster
+  than quads). At 3840x2160 the image is as close (55.6 dB, `pass`), but the
+  same build took 12 s in some runs and 34 s in others, against 38 s for
+  quads; mirrors took 69 s and 133 s against 144 s. Each deposit gets slower
+  as the buffers grow (0.9 ns at 1080p, 2.4 ns at 1440p, 7.6 ns or more at
+  2160p on prism). The cause is not established.
 - Fixed time per frame: about 0.08 s at 1080p on an Iris Xe.
 - `LPT2D_LINESPACE_PROFILE=1` prints segment and deposit counts and the time
   spent tracing, depositing and gathering when the session closes.
@@ -134,8 +136,8 @@ Measured on the Iris Xe; see `OPTIMIZATION_LOG.md` for the numbers.
 - Deposits are bound by memory access, not arithmetic. Top-level rays of 16
   rows are the best compromise between 8 and 32, and storing the offsets of one
   start cell next to each other beats storing one offset per plane.
-- Grouping every level of an image tile together was about five times slower,
-  and so was ordering start cells by column instead of by row.
+- Grouping every level of an image tile together was about five times slower.
+  Ordering start cells by column instead of by row was 0 to 30% slower.
 - A widening kernel with negative taps fits the quad cross-section better on
   average but leaves dark fringes beside very bright beams.
 - Segments must end on whole rows chosen by their centres, and widening must

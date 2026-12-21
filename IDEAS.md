@@ -25,8 +25,8 @@ one place instead of spreading across multiple planning docs.
   four times the memory. Untried: carrying each slot's mean sub-pixel offset
   and spread.
 - Line space loses most of its lead at 3840x2160 on the Iris Xe: deposits get
-  eight times slower each than at 1080p, and longer top-level rays do not
-  help. Untested guess: the buffers are backed by 4 KB pages
+  eight times slower each than at 1080p, sometimes thirty, and neither longer
+  top-level rays nor a column-first layout help. Untested guess: the buffers are backed by 4 KB pages
   (`transparent_hugepage/shmem_enabled` is `never` on the machine measured),
   and 2.4 GB of them is past what the GPU's address translation caches.
 - Line space makes line width free: a look with thinner lines than the quad

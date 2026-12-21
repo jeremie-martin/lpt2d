@@ -294,9 +294,8 @@ Retained lessons:
   faster on scattered scenes than one plane per offset. Grouping all levels of
   a 16x16 image tile together was about five times slower. Ordering start
   cells by column first, so that the successive blocks of one line are close
-  in memory, was 5-7 times slower on prism and mirrors (3.5 s, 28.5 s) and no
-  faster at 2160p: what matters is that neighbouring rays, which the tracer
-  emits together, land on neighbouring slots.
+  in memory, was no faster: prism equal, mirrors 4.2 s against 3.7 s,
+  crystal_field 6.4 s against 4.9 s, and no gain at 2160p.
 - Gathering in place in the slot buffer, instead of through two float
   textures, gives the same image bit for bit with 350 MB less memory.
 - A fitted 5x5 kernel with negative taps scored 35.5 dB on lens (dark fringes
@@ -323,11 +322,15 @@ Retained lessons:
   the nearest column made it moot.
 - One slot buffer per orientation keeps each under the 2 GB block limit, so
   3840x2160 runs (2.4 GB) instead of falling back to quads; same time and
-  image at 1080p. The lead there is small: prism 38.0 s to 12.1 s, mirrors
-  143.9 s to 69.2 s. Deposit time on prism for the same 19M segments: 0.53 s
-  at 1080p, 1.85 s at 1440p, 2.7 s at 1800p, 8.65 s at 2160p; top-level rays
-  of 32 or 64 rows halve and quarter the deposits at 2160p without making it
-  faster (6.2 s, 8.5 s).
+  image at 1080p. The lead there is small and unstable: prism 38.0 s with
+  quads, 12 s in three line-space runs and 34 s in three others of the same
+  build; mirrors 143.9 s, then 69 s and 133 s. Deposit time on prism for the
+  same 19M segments, in the faster runs: 0.53 s at 1080p, 1.85 s at 1440p,
+  2.7 s at 1800p, 8.65 s at 2160p; top-level rays of 32 or 64 rows halve and
+  quarter the deposits at 2160p without making it faster (6.2 s, 8.5 s).
+- Measuring: for a few minutes after a compile the machine runs the same
+  frame five times slower (prism 3.7-4.3 s instead of 0.65 s). Time a known
+  frame first and wait until it is back to normal.
 - `glClearBufferData` on the 600 MB slot buffer took 240 ms (Mesa clears on the
   CPU); a compute pass that writes zeros brought the fixed cost per frame from
   0.36 s to 0.08 s.
