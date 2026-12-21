@@ -71,8 +71,8 @@ LineSpace::~LineSpace() { shutdown(); }
 
 bool LineSpace::init(int width, int height, int lmax) {
     shutdown();
-    if (width < 1 || height < 1 || lmax < 2 || (lmax & (lmax - 1)) != 0) {
-        std::cerr << "LineSpace: lmax must be a power of two, at least 2\n";
+    if (width < 1 || height < 1 || lmax < 2 || lmax > 128 || (lmax & (lmax - 1)) != 0) {
+        std::cerr << "LineSpace: lmax must be a power of two from 2 to 128\n";
         return false;
     }
     profile_ = std::getenv("LPT2D_LINESPACE_PROFILE") != nullptr;
@@ -225,7 +225,11 @@ void LineSpace::deposit(GLuint segments, GLuint draw_cmd, size_t capacity, const
     glUniform1i(loc(deposit_, "uLmax"), lmax_);
     glUniform2i(loc(deposit_, "uRows"), rows_[0], rows_[1]);
     glUniform2i(loc(deposit_, "uCols"), cols_[0], cols_[1]);
-    glUniform1uiv(loc(deposit_, "uBase"), 2, base_);
+    GLuint level_base[16] = {};
+    for (int o = 0; o < 2; o++)
+        for (int k = 0; (1 << k) <= lmax_; k++)
+            level_base[8 * o + k] = base_[o] + static_cast<GLuint>(lines_below(rows_[o], 1 << k) * cols_[o]);
+    glUniform1uiv(loc(deposit_, "uLevelBase"), 16, level_base);
     glUniform1f(loc(deposit_, "uScale"), scale_);
     glUniform1f(loc(deposit_, "uLineArea"), kLineArea);
     glUniform1ui(loc(deposit_, "uSeed"), seed_++ * 0x9E3779B9u);

@@ -96,7 +96,8 @@ for one pixel of its edge to matter.
 ## Cost
 
 - GPU memory: about 600 MB at 1920x1080; it grows with the pixel count. If the
-  buffer cannot be allocated the session falls back to quads and says so.
+  buffer cannot be allocated the session falls back to quads and says so. On the
+  Iris Xe, whose buffers are limited to 2 GB, that happens at 3840x2160.
 - Fixed time per frame: about 0.35 s at 1080p on an Iris Xe.
 - `LPT2D_LINESPACE_PROFILE=1` prints segment and deposit counts and the time
   spent tracing, depositing and gathering when the session closes.

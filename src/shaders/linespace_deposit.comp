@@ -17,20 +17,22 @@ layout(std430, binding = 4) readonly buffer DrawCmd {
 };
 uniform uint uCapacity; // segments the tracer's buffer can hold
 
+#define GROUP 64u // invocations per work group of the deposit pass
+
 #ifdef PASS_COUNT
 
 layout(local_size_x = 1) in;
 layout(std430, binding = 12) writeonly buffer Groups { uint groups[3]; };
 
 void main() {
-    groups[0] = (min(instance_count, uCapacity) + 63u) / 64u;
+    groups[0] = (min(instance_count, uCapacity) + GROUP - 1u) / GROUP;
     groups[1] = 1u;
     groups[2] = 1u;
 }
 
 #else
 
-layout(local_size_x = 64) in;
+layout(local_size_x = 64) in; // GROUP
 
 struct LineSeg {
     vec2 p0;
@@ -54,7 +56,10 @@ uniform float uMargin;    // pixels of border kept around the image
 uniform int uLmax;        // top level, a power of two
 uniform ivec2 uRows;      // per orientation: rows along the rays
 uniform ivec2 uCols;      // per orientation: columns across
-uniform uint uBase[2];    // per orientation: first slot
+// First slot of level 1 << k of orientation o, at [8 * o + k]. A level holds
+// rows / L rows of cols columns of 2L + 1 offsets; keeping the offsets of one
+// start cell together is what makes deposits fast.
+uniform uint uLevelBase[16];
 uniform float uScale;     // fixed-point units per unit of weight
 uniform float uLineArea;  // integral of the line's cross-section, in pixels
 uniform uint uSeed;
@@ -66,21 +71,6 @@ float rand() {
     return float((w >> 22u) ^ w) * (1.0 / 4294967296.0);
 }
 
-int round_random(float v) {
-    float f = floor(v);
-    return int(f) + (rand() < v - f ? 1 : 0);
-}
-
-// First slot of level L = 1 << k within an orientation. Level L' holds
-// rows / L' rows of cols columns of 2L' + 1 offsets; keeping the offsets of
-// one start cell together is what makes deposits fast.
-uint level_base(int o, int k) {
-    uint cells = 0u;
-    for (int i = 0; i < k; i++)
-        cells += (2u * (1u << i) + 1u) * uint(uRows[o] >> i);
-    return uBase[o] + cells * uint(uCols[o]);
-}
-
 // Add weight w to the ray of level 1 << k that starts in row r, column a,
 // and ends in column b.
 void add(int o, int k, int r, int a, int b, vec3 w) {
@@ -90,9 +80,11 @@ void add(int o, int k, int r, int a, int b, vec3 w) {
 #endif
     a = clamp(a, 0, cols - 1);
     int D = clamp(clamp(b, 0, cols - 1) - a, -L, L);
-    uint slot = (level_base(o, k) + uint(((r >> k) * cols + a) * (2 * L + 1) + D + L)) * 3u;
+    uint slot = (uLevelBase[8 * o + k] + uint(((r >> k) * cols + a) * (2 * L + 1) + D + L)) * 3u;
+    // One random number rounds the three channels: each stays exact on average.
+    uvec3 units = uvec3(floor(w * uScale + rand()));
     for (int c = 0; c < 3; c++) {
-        uint v = uint(max(round_random(w[c] * uScale), 0));
+        uint v = units[c];
         if (v == 0u)
             continue;
         uint before = atomicAdd(slots[slot + uint(c)], v);

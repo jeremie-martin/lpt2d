@@ -41,7 +41,7 @@ public:
     LineSpace(const LineSpace&) = delete;
     LineSpace& operator=(const LineSpace&) = delete;
 
-    // `lmax` is the longest hierarchy ray in rows, a power of two >= 2.
+    // `lmax` is the longest hierarchy ray in rows, a power of two from 2 to 128.
     bool init(int width, int height, int lmax = 16);
     void shutdown();
 
