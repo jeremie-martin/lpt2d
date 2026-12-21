@@ -79,9 +79,8 @@ private:
     double trace_ms_ = 0.0, deposit_ms_ = 0.0, resolve_ms_ = 0.0;
     int resolves_ = 0;
 
-    GLuint deposit_ = 0, level_ = 0, pixels_ = 0, resolve_ = 0;
-    GLuint slots_ = 0, stats_ = 0;
-    GLuint levels_[2] = {0, 0};
+    GLuint deposit_ = 0, count_ = 0, level_ = 0, pixels_ = 0, resolve_ = 0;
+    GLuint slots_ = 0, stats_ = 0, groups_ = 0;
     GLuint image_ = 0;
     GLuint vao_ = 0;
 };

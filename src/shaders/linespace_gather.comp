@@ -4,75 +4,80 @@
 // 2c hands its weight to its two half-length rays of level c, down to single
 // rows. Cost depends on the image size only, not on how much was deposited.
 //
+// It runs in place. A slot holds its fixed-point deposit until its level's
+// pass, which replaces it by the ray's total weight as float bits; the next
+// level down reads those. The host clears the slots afterwards.
+//
 // The host prepends "#version 430 core" and PASS_LEVEL or PASS_PIXELS.
 
-layout(local_size_x = 8, local_size_y = 8) in;
+layout(std430, binding = 10) buffer Slots { uint slots[]; };
 
-layout(std430, binding = 10) readonly buffer Slots { uint slots[]; };
-
-uniform int uRows;      // rows along the rays (a multiple of the top level)
+uniform int uRows; // rows along the rays (a multiple of the top level)
 uniform int uCols;
-uniform uint uBase;     // first slot of this orientation
-uniform int uLevel;     // level this pass writes
-uniform int uTop;       // the parent level is the top: read it from the slots
-uniform sampler2D uParent;
 
-// Slot layout: see linespace_deposit.comp.
-uint level_base(int L) {
-    uint cells = 0u;
-    for (int l = 1; l < L; l *= 2)
-        cells += uint((2 * l + 1) * (uRows / l));
-    return uBase + cells * uint(uCols);
+// Slot of the ray of level L and offset D that starts in block row j, column
+// x; `base` is the level's first slot. Layout: see linespace_deposit.comp.
+uint slot(uint base, int L, int D, int j, int x) {
+    return (base + uint((j * uCols + x) * (2 * L + 1) + D + L)) * 3u;
 }
 
-vec3 deposit(int L, int D, int j, int x) {
-    uint s = (level_base(L) + uint((j * uCols + x) * (2 * L + 1) + D + L)) * 3u;
-    return vec3(slots[s], slots[s + 1u], slots[s + 2u]);
-}
+vec3 weight(uint s) { return uintBitsToFloat(uvec3(slots[s], slots[s + 1u], slots[s + 2u])); }
 
 #ifdef PASS_LEVEL
 
-layout(binding = 0) writeonly uniform image2D oLevel;
+layout(local_size_x = 64) in;
+
+uniform int uLevel;       // level this pass finishes
+uniform uint uBase;       // its first slot
+uniform uint uParentBase; // first slot of level 2 * uLevel
+uniform int uTop;         // the parent level is the top: still fixed point
 
 vec3 parent(int P, int D, int j, int x) {
     if (x < 0 || x >= uCols)
         return vec3(0.0);
-    if (uTop == 1)
-        return deposit(P, D, j, x);
-    return texelFetch(uParent, ivec2(x, (D + P) * (uRows / P) + j), 0).rgb;
+    uint s = slot(uParentBase, P, D, j, x);
+    return uTop == 1 ? vec3(slots[s], slots[s + 1u], slots[s + 2u]) : weight(s);
 }
 
 void main() {
-    int c = uLevel, P = 2 * c, n = uRows / c;
-    int x = int(gl_GlobalInvocationID.x), y = int(gl_GlobalInvocationID.y);
-    if (x >= uCols || y >= (2 * c + 1) * n)
+    // One invocation per ray: x runs over (column, offset) pairs, y over block rows.
+    int c = uLevel, P = 2 * c, span = 2 * c + 1;
+    int t = int(gl_GlobalInvocationID.x), i = int(gl_GlobalInvocationID.y);
+    if (t >= uCols * span)
         return;
-    int a = y / n - c, i = y % n;
-    vec3 g = deposit(c, a, i, x);
+    int x = t / span, a = t - x * span - c;
+    uint s = slot(uBase, c, a, i, x);
+    vec3 g = vec3(slots[s], slots[s + 1u], slots[s + 2u]);
     for (int bend = -1; bend <= 1; bend++) {
-        int D = 2 * a + bend; // parent offset
+        int D = 2 * a + bend; // parent offset: its halves are floor(D / 2) and ceil(D / 2)
         if (abs(D) > P)
             continue;
         // First halves start where the parent does, second halves D - a columns on.
         int start = (i & 1) == 0 ? x : x - (D - a);
         g += (bend == 0 ? 1.0 : 0.5) * parent(P, D, i / 2, start);
     }
-    imageStore(oLevel, ivec2(x, y), vec4(g, 0.0));
+    uvec3 bits = floatBitsToUint(g);
+    slots[s] = bits.x;
+    slots[s + 1u] = bits.y;
+    slots[s + 2u] = bits.z;
 }
 
 #endif
 
 #ifdef PASS_PIXELS
 
-// uParent holds level 1. A level-1 ray of offset D covers half of the cell it
-// starts in and half of the cell D columns over.
+// A level-1 ray of offset D covers half of the cell it starts in and half of
+// the cell D columns over.
+layout(local_size_x = 8, local_size_y = 8) in;
+
 layout(binding = 0, rgba32f) uniform image2D ioImage;
+uniform uint uBase; // first slot of level 1
 uniform int uOrient;
 
 vec3 level1(int D, int i, int x) {
     if (x < 0 || x >= uCols)
         return vec3(0.0);
-    return texelFetch(uParent, ivec2(x, (D + 1) * uRows + i), 0).rgb;
+    return weight(slot(uBase, 1, D, i, x));
 }
 
 void main() {

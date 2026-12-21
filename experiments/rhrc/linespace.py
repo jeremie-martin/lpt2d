@@ -60,20 +60,24 @@ class Hierarchy:
             L *= 2
 
     def _put(self, L, r, xs, xe, w):
-        """Ray from column xs at row r to column xe at row r + L, split linearly
-        between the neighbouring integer columns at both ends. (The GPU picks
-        one of them at random with these weights.)"""
+        """Ray from column xs at row r to column xe at row r + L.
+
+        The GPU rounds both ends with one random number u, in opposite senses:
+        start = floor(xs + u), end = floor(xe + 1 - u). That keeps the expected
+        position exact at every row with the least spread. Here every outcome
+        of u is deposited with its probability, which is what the GPU's
+        deposits average to.
+        """
         g = self.levels[L]
         a, b = math.floor(xs), math.floor(xe)
-        fa, fb = xs - a, xe - b
-        for x, wx in ((a, 1 - fa), (a + 1, fa)):
-            for e, we in ((b, 1 - fb), (b + 1, fb)):
-                if wx * we == 0:
-                    continue
-                xc = min(max(x, 0), self.cols - 1)
-                ec = min(max(e, 0), self.cols - 1)
-                D = min(max(ec - xc, -L), L)
-                g[D + L, r // L, xc] += w * wx * we
+        up_a, up_b = 1 - (xs - a), xe - b  # start steps up for u >= up_a, end for u <= up_b
+        cuts = sorted({0.0, 1.0, up_a, up_b})
+        for u0, u1 in zip(cuts[:-1], cuts[1:]):
+            u = 0.5 * (u0 + u1)
+            x = min(max(a + (u >= up_a), 0), self.cols - 1)
+            e = min(max(b + (u <= up_b), 0), self.cols - 1)
+            D = min(max(e - x, -L), L)
+            g[D + L, r // L, x] += w * (u1 - u0)
 
     def deposit(self, x0, y0, x1, y1, w):
         """Segment with |dx| <= |dy|, in pixel coordinates (axis 0 is y)."""
@@ -130,7 +134,7 @@ class Hierarchy:
         return out
 
 
-def draw(segments, height, width, lmax=64):
+def draw(segments, height, width, lmax=16):
     """Image of thin (unit-area) lines through both hierarchies."""
     along_y = Hierarchy(height, width, lmax)
     along_x = Hierarchy(width, height, lmax)
@@ -154,11 +158,62 @@ def widen(image, kernel):
     return out
 
 
-def gaussian_kernel(sigma, radius=3):
-    r = np.arange(-radius, radius + 1)
-    g = np.exp(-(r**2) / (2 * sigma * sigma))
-    k = np.outer(g, g)
-    return k / k.sum()
+def plus_kernel(centre):
+    """Centre tap and its four neighbours, summing to one."""
+    edge = (1 - centre) / 4
+    return np.array([[0, edge, 0], [edge, centre, edge], [0, edge, 0]])
+
+
+def fit_kernel(lines=60, size=96, seed=0):
+    """Non-negative 5x5 kernel (8-fold symmetric, unit sum) that best maps
+    hierarchy lines to lpt2d's quad cross-section, over all directions.
+
+    Negative taps would fit better (RMS 0.035 against 0.044 of the peak) but
+    leave dark fringes beside very bright beams. The best non-negative kernel
+    turns out to use only the centre and its four neighbours; its centre tap
+    is kKernelCentre in src/core/linespace.cpp.
+    """
+    rng = np.random.default_rng(seed)
+    taps = [(0, 0), (0, 1), (1, 1), (0, 2), (1, 2), (2, 2)]
+
+    def tap_kernel(i, j):
+        k = np.zeros((5, 5))
+        for sy in (-1, 1):
+            for sx in (-1, 1):
+                k[2 + sy * i, 2 + sx * j] = k[2 + sy * j, 2 + sx * i] = 1
+        return k
+
+    kernels = [tap_kernel(i, j) for i, j in taps]
+    inner = np.s_[16 : size - 16, 16 : size - 16]
+    A, y = [], []
+    for _ in range(lines):
+        angle = rng.uniform(0, math.pi)
+        cx, cy = rng.uniform(size / 2 - 8, size / 2 + 8, 2)
+        reach = (size / 2 - 10) / max(abs(math.cos(angle)), abs(math.sin(angle)))
+        dx, dy = reach * math.cos(angle), reach * math.sin(angle)
+        seg = [(cx - dx, cy - dy, cx + dx, cy + dy, 1.0)]
+        thin = draw(seg, size, size) * PROFILE_AREA
+        A.append(np.stack([widen(thin, k)[inner].ravel() for k in kernels], 1))
+        y.append(reference(seg, size, size)[inner].ravel())
+    A, y = np.concatenate(A), np.concatenate(y)
+    # Unit sum as a heavily weighted extra equation; non-negativity by trying every support.
+    weight = 1e3
+    A1 = np.vstack([A, weight * np.array([k.sum() for k in kernels])])
+    y1 = np.append(y, weight)
+    best = None
+    for support in range(1, 1 << len(taps)):
+        idx = [i for i in range(len(taps)) if support >> i & 1]
+        c = np.linalg.lstsq(A1[:, idx], y1, rcond=None)[0]
+        if (c < 0).any():
+            continue
+        err = ((A1[:, idx] @ c - y1) ** 2).sum()
+        if best is None or err < best[0]:
+            full = np.zeros(len(taps))
+            full[idx] = c
+            best = (err, full)
+    coeffs = best[1]
+    rms = math.sqrt(((A @ coeffs - y) ** 2).mean())
+    return dict(zip(taps, coeffs)), rms
 
 
 def psnr(a, b):
@@ -167,15 +222,22 @@ def psnr(a, b):
 
 
 if __name__ == "__main__":
+    coeffs, rms = fit_kernel()
+    print("non-negative kernel taps:", {k: round(float(v), 4) for k, v in coeffs.items()})
+    print(f"RMS error on single lines: {rms:.4f} of the line's peak")
+
     rng = np.random.default_rng(1)
     H, W = 192, 256
-    segs = []
-    for _ in range(400):
-        x0, x1 = rng.uniform(2, W - 2, 2)
-        y0, y1 = rng.uniform(2, H - 2, 2)
-        segs.append((x0, y0, x1, y1, rng.uniform(0.2, 1)))
-    ref = reference(segs, H, W)
-    thin = draw(segs, H, W) * PROFILE_AREA
-    print(f"energy ratio (hierarchy / lpt2d): {thin.sum() / ref.sum():.4f}")
-    for sigma in (0.5, 0.6, 0.7, 0.8, 0.9):
-        print(f"gaussian sigma {sigma}: PSNR {psnr(widen(thin, gaussian_kernel(sigma)), ref):.1f} dB")
+    kernel = plus_kernel(coeffs[(0, 0)])
+    for count in (400, 20000):
+        segs = []
+        for _ in range(count):
+            x0, x1 = rng.uniform(2, W - 2, 2)
+            y0, y1 = rng.uniform(2, H - 2, 2)
+            segs.append((x0, y0, x1, y1, rng.uniform(0.2, 1)))
+        ref = reference(segs, H, W)
+        thin = draw(segs, H, W) * PROFILE_AREA
+        print(
+            f"{count} random segments: energy ratio {thin.sum() / ref.sum():.4f}, "
+            f"PSNR {psnr(widen(thin, kernel), ref):.1f} dB"
+        )

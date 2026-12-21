@@ -5,6 +5,30 @@
 // colour to one ray of the HRC hierarchy (see src/core/linespace.h). Column
 // positions are rounded at random in proportion to their fraction, and so are
 // the fixed-point colour values, so the expected deposit is exact.
+//
+// The host prepends "#version 430 core" and, for the one-thread pass that
+// sizes the dispatch to the segments actually traced, PASS_COUNT.
+
+layout(std430, binding = 4) readonly buffer DrawCmd {
+    uint vertex_count;
+    uint instance_count;
+    uint first_vertex;
+    uint base_instance;
+};
+uniform uint uCapacity; // segments the tracer's buffer can hold
+
+#ifdef PASS_COUNT
+
+layout(local_size_x = 1) in;
+layout(std430, binding = 12) writeonly buffer Groups { uint groups[3]; };
+
+void main() {
+    groups[0] = (min(instance_count, uCapacity) + 63u) / 64u;
+    groups[1] = 1u;
+    groups[2] = 1u;
+}
+
+#else
 
 layout(local_size_x = 64) in;
 
@@ -15,12 +39,6 @@ struct LineSeg {
 };
 
 layout(std430, binding = 3) readonly buffer OutputBuf { LineSeg segs[]; };
-layout(std430, binding = 4) readonly buffer DrawCmd {
-    uint vertex_count;
-    uint instance_count;
-    uint first_vertex;
-    uint base_instance;
-};
 layout(std430, binding = 10) buffer Slots { uint slots[]; };
 layout(std430, binding = 11) buffer Stats {
     uint overflow_count;
@@ -63,17 +81,15 @@ uint level_base(int o, int k) {
     return uBase[o] + cells * uint(uCols[o]);
 }
 
-void put(int o, int k, int r, float xs, float xe, vec3 w) {
+// Add weight w to the ray of level 1 << k that starts in row r, column a,
+// and ends in column b.
+void add(int o, int k, int r, int a, int b, vec3 w) {
     int L = 1 << k, cols = uCols[o];
 #ifdef COUNT
     atomicAdd(put_count, 1u);
 #endif
-    // One random number rounds both ends, in opposite senses: the expected
-    // position is exact at every row and its spread is the smallest possible.
-    float u = rand();
-    int a = clamp(int(floor(xs + u)), 0, cols - 1);
-    int b = clamp(int(floor(xe + 1.0 - u)), 0, cols - 1);
-    int D = clamp(b - a, -L, L);
+    a = clamp(a, 0, cols - 1);
+    int D = clamp(clamp(b, 0, cols - 1) - a, -L, L);
     uint slot = (level_base(o, k) + uint(((r >> k) * cols + a) * (2 * L + 1) + D + L)) * 3u;
     for (int c = 0; c < 3; c++) {
         uint v = uint(max(round_random(w[c] * uScale), 0));
@@ -83,6 +99,16 @@ void put(int o, int k, int r, float xs, float xe, vec3 w) {
         if (before + v < before)
             atomicAdd(overflow_count, 1u);
     }
+}
+
+// A piece from column xs to column xe. One random number u rounds both ends,
+// in opposite senses (start = floor(xs + u), end = floor(xe + 1 - u)): the
+// expected position is exact at every row, with the smallest possible spread.
+// Depositing all three outcomes of u instead removes the rounding noise but
+// doubles the cost for a few tenths of a dB at production ray counts.
+void put(int o, int k, int r, float xs, float xe, vec3 w) {
+    float a = floor(xs), b = floor(xe), u = rand();
+    add(o, k, r, int(a) + (xs - a + u >= 1.0 ? 1 : 0), int(b) + (xe - b >= u ? 1 : 0), w);
 }
 
 // Clip p0 + t * (p1 - p0) to [0, hi]; false if nothing is left.
@@ -109,10 +135,12 @@ bool clip(inout vec2 p0, inout vec2 p1, vec2 hi) {
 
 void main() {
     uint id = gl_GlobalInvocationID.x;
-    if (id >= instance_count)
+    if (id >= min(instance_count, uCapacity))
         return;
     LineSeg s = segs[id];
-    rng = id * 2654435761u + uSeed;
+    // Seeded by the segment itself, not by where the tracer happened to store it.
+    uvec4 bits = floatBitsToUint(vec4(s.p0, s.p1));
+    rng = (bits.x * 2654435761u ^ bits.y * 2246822519u ^ bits.z * 3266489917u ^ bits.w * 668265263u) + uSeed;
 
     // Framebuffer pixel coordinates (y up, as the quad pipeline rasterises), plus the border.
     vec2 p0 = (s.p0 - uBoundsMin) * uViewScale + uViewOffset;
@@ -169,3 +197,5 @@ void main() {
         r += 1 << k;
     }
 }
+
+#endif
