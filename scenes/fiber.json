@@ -2,12 +2,7 @@
   "version": 14,
   "name": "fiber",
   "camera": {
-    "bounds": [
-      -1.65,
-      -0.27,
-      1.65,
-      0.27
-    ]
+    "bounds": [-1.65, -0.27, 1.65, 0.27]
   },
   "canvas": {
     "width": 1920,
@@ -23,11 +18,7 @@
     "normalize_ref": 0.0,
     "normalize_pct": 1.0,
     "ambient": 0.0,
-    "background": [
-      0.0,
-      0.0,
-      0.0
-    ],
+    "background": [0.0, 0.0, 0.0],
     "opacity": 1.0,
     "saturation": 1.0,
     "vignette": 0.0,
@@ -53,11 +44,7 @@
       "ior": 1.5,
       "dispersion": 15000.0,
       "absorption": 0.5,
-      "color": [
-        1.0,
-        1.0,
-        1.0
-      ],
+      "color": [1.0, 1.0, 1.0],
       "roughness": 0.0,
       "emission": 0.0,
       "fill": 0.0
@@ -65,11 +52,7 @@
     "guide_wall": {
       "type": "splitter",
       "reflectance": 0.98,
-      "color": [
-        1.0,
-        1.0,
-        1.0
-      ],
+      "color": [1.0, 1.0, 1.0],
       "roughness": 0.0,
       "emission": 0.0,
       "fill": 0.0
@@ -84,70 +67,43 @@
     {
       "id": "fiber_floor",
       "type": "segment",
-      "a": [
-        -1.5,
-        -0.12
-      ],
-      "b": [
-        1.5,
-        -0.12
-      ],
+      "a": [-1.5, -0.12],
+      "b": [1.5, -0.12],
       "material_id": "guide_wall"
     },
     {
       "id": "fiber_ceiling",
       "type": "segment",
-      "a": [
-        -1.5,
-        0.12
-      ],
-      "b": [
-        1.5,
-        0.12
-      ],
+      "a": [-1.5, 0.12],
+      "b": [1.5, 0.12],
       "material_id": "guide_wall"
     },
     {
       "id": "fiber_core_center",
       "type": "circle",
-      "center": [
-        0.0,
-        0.0
-      ],
+      "center": [0.0, 0.0],
       "radius": 0.06,
       "material_id": "fiber_glass"
     },
     {
       "id": "fiber_core_right",
       "type": "circle",
-      "center": [
-        0.5,
-        0.0
-      ],
+      "center": [0.5, 0.0],
       "radius": 0.06,
       "material_id": "fiber_glass"
     },
     {
       "id": "fiber_core_left",
       "type": "circle",
-      "center": [
-        -0.5,
-        0.0
-      ],
+      "center": [-0.5, 0.0],
       "radius": 0.06,
       "material_id": "fiber_glass"
     },
     {
       "id": "fiber_stopper_right",
       "type": "segment",
-      "a": [
-        1.5,
-        -0.12
-      ],
-      "b": [
-        1.5,
-        0.12
-      ],
+      "a": [1.5, -0.12],
+      "b": [1.5, 0.12],
       "material_id": "stop_absorber"
     }
   ],
@@ -155,14 +111,8 @@
     {
       "id": "injector_left",
       "type": "segment",
-      "a": [
-        -1.5,
-        0.12
-      ],
-      "b": [
-        -1.5,
-        -0.12
-      ],
+      "a": [-1.5, 0.12],
+      "b": [-1.5, -0.12],
       "intensity": 1.0,
       "spectrum": {
         "type": "range",

@@ -2,12 +2,7 @@
   "version": 14,
   "name": "diamond",
   "camera": {
-    "bounds": [
-      -1.0,
-      -0.5625,
-      1.0,
-      0.5625
-    ]
+    "bounds": [-1.0, -0.5625, 1.0, 0.5625]
   },
   "canvas": {
     "width": 1920,
@@ -23,11 +18,7 @@
     "normalize_ref": 0.0,
     "normalize_pct": 1.0,
     "ambient": 0.0,
-    "background": [
-      0.0,
-      0.0,
-      0.0
-    ],
+    "background": [0.0, 0.0, 0.0],
     "opacity": 1.0,
     "saturation": 1.0,
     "vignette": 0.0,
@@ -53,11 +44,7 @@
       "ior": 2.42,
       "dispersion": 30000.0,
       "absorption": 0.2,
-      "color": [
-        1.0,
-        1.0,
-        1.0
-      ],
+      "color": [1.0, 1.0, 1.0],
       "roughness": 0.0,
       "emission": 0.0,
       "fill": 0.0
@@ -65,11 +52,7 @@
     "wall_mirror": {
       "type": "mirror",
       "reflectance": 0.95,
-      "color": [
-        1.0,
-        1.0,
-        1.0
-      ],
+      "color": [1.0, 1.0, 1.0],
       "roughness": 0.1,
       "emission": 0.0,
       "fill": 0.0
@@ -79,63 +62,36 @@
     {
       "id": "diamond_core",
       "type": "circle",
-      "center": [
-        0.0,
-        0.0
-      ],
+      "center": [0.0, 0.0],
       "radius": 0.35,
       "material_id": "diamond_material"
     },
     {
       "id": "wall_floor",
       "type": "segment",
-      "a": [
-        -1.0,
-        -0.5625
-      ],
-      "b": [
-        1.0,
-        -0.5625
-      ],
+      "a": [-1.0, -0.5625],
+      "b": [1.0, -0.5625],
       "material_id": "wall_mirror"
     },
     {
       "id": "wall_ceiling",
       "type": "segment",
-      "a": [
-        1.0,
-        0.5625
-      ],
-      "b": [
-        -1.0,
-        0.5625
-      ],
+      "a": [1.0, 0.5625],
+      "b": [-1.0, 0.5625],
       "material_id": "wall_mirror"
     },
     {
       "id": "wall_left",
       "type": "segment",
-      "a": [
-        -1.0,
-        0.5625
-      ],
-      "b": [
-        -1.0,
-        -0.5625
-      ],
+      "a": [-1.0, 0.5625],
+      "b": [-1.0, -0.5625],
       "material_id": "wall_mirror"
     },
     {
       "id": "wall_right",
       "type": "segment",
-      "a": [
-        1.0,
-        -0.5625
-      ],
-      "b": [
-        1.0,
-        0.5625
-      ],
+      "a": [1.0, -0.5625],
+      "b": [1.0, 0.5625],
       "material_id": "wall_mirror"
     }
   ],
@@ -143,10 +99,7 @@
     {
       "id": "source_left",
       "type": "point",
-      "position": [
-        -0.7,
-        0.4
-      ],
+      "position": [-0.7, 0.4],
       "intensity": 1.0,
       "spectrum": {
         "type": "range",
@@ -157,10 +110,7 @@
     {
       "id": "source_right",
       "type": "point",
-      "position": [
-        0.7,
-        0.4
-      ],
+      "position": [0.7, 0.4],
       "intensity": 1.0,
       "spectrum": {
         "type": "range",
@@ -171,10 +121,7 @@
     {
       "id": "source_bottom",
       "type": "point",
-      "position": [
-        0.0,
-        -0.5
-      ],
+      "position": [0.0, -0.5],
       "intensity": 0.5,
       "spectrum": {
         "type": "range",

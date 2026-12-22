@@ -47,9 +47,42 @@ void shorten_numbers(Json& json) {
     }
 }
 
+// Indented by two spaces, with a list of plain values on one line: a point, a colour or a
+// vertex reads as one thing, and a list of them as one to a line.
+void write_text(const Json& json, int depth, std::string& out) {
+    const auto plain = [](const Json& value) { return !value.is_structured(); };
+    const std::string inner((size_t)(depth + 1) * 2, ' '), outer((size_t)depth * 2, ' ');
+    if (plain(json) || json.empty()) {
+        out += json.dump();
+    } else if (json.is_array() && std::all_of(json.begin(), json.end(), plain)) {
+        out += '[';
+        for (size_t i = 0; i < json.size(); ++i) out += (i ? ", " : "") + json[i].dump();
+        out += ']';
+    } else if (json.is_array()) {
+        out += "[\n";
+        for (size_t i = 0; i < json.size(); ++i) {
+            out += inner;
+            write_text(json[i], depth + 1, out);
+            out += i + 1 < json.size() ? ",\n" : "\n";
+        }
+        out += outer + "]";
+    } else {
+        out += "{\n";
+        size_t i = 0;
+        for (const auto& [key, value] : json.items()) {
+            out += inner + Json(key).dump() + ": ";
+            write_text(value, depth + 1, out);
+            out += ++i < json.size() ? ",\n" : "\n";
+        }
+        out += outer + "}";
+    }
+}
+
 std::string text_of(Json json) {
     shorten_numbers(json);
-    return json.dump(2) + "\n";
+    std::string out;
+    write_text(json, 0, out);
+    return out + "\n";
 }
 
 void expect_object(const Json& json, std::string_view context) {

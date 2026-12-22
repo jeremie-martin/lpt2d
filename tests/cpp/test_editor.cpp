@@ -170,7 +170,7 @@ TEST(document_saves_every_kind_of_field) {
     poly.vertices[3].radius = 0.02f;
     add_shape(scene, poly);
     add_shape(scene, Arc{{}, {1, 0}, 0.3f, 0.5f, 2.0f, "lamp"});
-    add_shape(scene, Path{{}, {{{0, 0}}, {{1, 1}, 0.0f, true}, {{2, 0}, 0.1f}, {{3, -1}, 0.0f, true}, {{4, 0}}}, "glass", false});
+    add_shape(scene, Path{{}, {{{0, 0}}, {{1, 1}, 0.0f, true}, {{2, 0}, 0.1f}, {{3, -1}, 0.0f, true}, {{4, 0}}}, "lamp", false});
     ProjectorLight projector;
     projector.direction = Vec2{0.6f, 0.8f};
     projector.source = ProjectorSource::Ball;
@@ -434,8 +434,9 @@ TEST(paste_brings_its_materials_without_overwriting_the_scenes) {
 TEST(grouping_and_ungrouping_leave_shapes_where_they_were) {
     Scene scene;
     scene.materials["glass"] = mat_glass(1.5f);
+    scene.materials["steel"] = mat_mirror(1.0f);
     const ObjectRef a = add_shape(scene, circle_at({1, 2}, 0.5f));
-    const ObjectRef b = add_shape(scene, Segment{{}, {3, 3}, {4, 5}, "glass"});
+    const ObjectRef b = add_shape(scene, Segment{{}, {3, 3}, {4, 5}, "steel"});
     const Bounds before = *selection_bounds(scene, {{a, b}});
 
     const auto group = group_objects(scene, {{a, b}});

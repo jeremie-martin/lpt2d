@@ -594,13 +594,6 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
 
     // The regions that media fill, for a ray to find which it starts inside.
     std::vector<GPURegion> regions;
-    std::vector<Bounds> region_box; // of an open region's primitives, for want of its area
-    std::vector<bool> region_open;
-
-    // A ray tracks the regions it is inside (trace.comp). A closed shape is a
-    // region of its own; open primitives bound one together when they share
-    // a material and a group, which is how a lens is built from two arcs.
-    std::map<std::pair<int, uint32_t>, uint32_t> open_regions;
 
     // Primitives of emissive shapes: each shines from its own surface.
     struct Emitter {
@@ -615,33 +608,14 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
     for (size_t shape_index = 0; shape_index < all_shapes.size(); ++shape_index) {
         const Shape& shape = all_shapes[shape_index];
         const uint32_t material_index_of_shape = material_of(shape_material_id(shape));
-        const bool closed = std::visit(overloaded{
-            [](const Circle&) { return true; },
-            [](const Ellipse&) { return true; },
-            [](const Path& p) { return p.closed && p.vertices.size() >= 3; },
-            [](const auto&) { return false; },
-        }, shape);
-        const bool bounds = gpu_materials[material_index_of_shape].medium > 0.5f;
+        const bool closed = shape_is_closed(shape);
+        // A medium is what a closed shape encloses: glass on an open one bounds nothing (and
+        // validate_scene refuses it), so its surface changes no medium and bends no ray.
+        const bool bounds = closed && gpu_materials[material_index_of_shape].medium > 0.5f;
         uint32_t region = 0;
         if (bounds) {
-            // A closed shape is a region of its own; open primitives bound one together
-            // when they share a material and a group, which is how a lens is built from two arcs.
-            const auto found = closed ? open_regions.end()
-                                      : open_regions.find({group_of[shape_index], material_index_of_shape});
-            if (found != open_regions.end()) {
-                region = found->second;
-            } else {
-                region = static_cast<uint32_t>(regions.size());
-                regions.push_back({0u, 0.0f});
-                region_box.push_back(shape_bounds(shape));
-                region_open.push_back(!closed);
-                if (!closed)
-                    open_regions.emplace(std::pair{group_of[shape_index], material_index_of_shape}, region);
-            }
-            const Bounds box = shape_bounds(shape);
-            Bounds& all = region_box[region];
-            all = {{std::min(all.min.x, box.min.x), std::min(all.min.y, box.min.y)},
-                   {std::max(all.max.x, box.max.x), std::max(all.max.y, box.max.y)}};
+            region = static_cast<uint32_t>(regions.size());
+            regions.push_back({0u, 0.0f});
         }
         if (region >= kMaxRegions)
             throw std::runtime_error("Renderer: a scene can hold at most 1024 separate bodies of glass or other media");
@@ -649,15 +623,11 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
             throw std::runtime_error("Renderer: a scene can hold at most 32768 materials");
         const uint32_t material = material_index_of_shape | (bounds ? kBoundsMedium : 0u) | (region << 16);
         if (bounds) {
-            // Which of two regions a ray starts inside is the inner one is decided by their
-            // sizes: the area of a closed shape, the box around an open region's primitives.
+            // Which of two regions around a point is the inner one is decided by their areas.
             const float area = std::visit(overloaded{
                 [](const Circle& c) { return PI * c.radius * c.radius; },
                 [](const Ellipse& e) { return PI * e.semi_a * e.semi_b; },
                 [&](const auto&) {
-                    if (!closed)
-                        return (region_box[region].max.x - region_box[region].min.x) *
-                               (region_box[region].max.y - region_box[region].min.y);
                     const std::vector<Vec2> points = trace_outline(shape).flatten(64);
                     float twice = 0.0f;
                     for (size_t i = 0, j = points.size() - 1; i < points.size(); j = i++)
@@ -812,7 +782,7 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
     }
 
     // Ends of pieces from different shapes that were meant to be one point,
-    // such as the two arcs of a lens, differ by rounding. They are made the
+    // such as two mirrors that meet in a corner, differ by rounding. They are made the
     // same point, so that the tracer treats the join like one within a shape.
     {
         std::vector<float*> ends; // each the x of an (x, y) pair
@@ -835,28 +805,6 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
                     ends[j][0] = ends[i][0];
                     ends[j][1] = ends[i][1];
                 }
-    }
-
-    // Open primitives enclose something only if together they close: every end
-    // is then the end of an even number of them. Otherwise the region has no
-    // inside for a ray to start in, which a negative area says.
-    {
-        std::vector<std::map<std::pair<float, float>, int>> ends(regions.size());
-        const auto note = [&](uint32_t word, const float* a, const float* b) {
-            const uint32_t region = word >> 16;
-            if ((word & kBoundsMedium) && region_open[region]) {
-                ++ends[region][{a[0], a[1]}];
-                ++ends[region][{b[0], b[1]}];
-            }
-        };
-        for (const GPUSegment& g : segs)
-            note(g.material, g.a, g.b);
-        for (const GPUConic& g : conics)
-            note(g.material, g.p0, g.p2);
-        for (size_t r = 0; r < regions.size(); ++r)
-            if (region_open[r] && !std::all_of(ends[r].begin(), ends[r].end(),
-                                               [](const auto& end) { return end.second % 2 == 0; }))
-                regions[r].area = -1.0f;
     }
 
     // A ray holds the regions it is inside as bits and is in the lowest one

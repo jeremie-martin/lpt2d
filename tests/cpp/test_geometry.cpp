@@ -1,4 +1,4 @@
-// Angles and arcs, polygon winding and per-corner options, and how deep media nest.
+// Angles and arcs, winding, and what a group's transform does to a path and to a beam.
 
 #include "test_harness.h"
 #include "geometry.h"
@@ -101,4 +101,33 @@ TEST(a_group_moves_a_path_and_scales_its_corner_radii) {
     const Bounds box = shape_bounds(moved);
     ASSERT_NEAR(box.min.x, 2.0f, 1e-6f);
     ASSERT_NEAR(box.max.y, 3.0f, 1e-6f);
+}
+
+// A beam is the directions between its two edges. Moved by a group, it is the same set of
+// directions moved: inside stays inside and outside stays outside, also when the scale is
+// uneven and the angle changes, and for the half turn whose edges are opposite before and after.
+TEST(a_group_moves_a_beam_as_the_directions_it_holds) {
+    Transform2D t;
+    t.rotate = 0.7f;
+    t.scale = {2.0f, 0.5f};
+    for (const float spread : {0.6f, 0.5f * TWO_PI, 4.0f, 6.0f}) {
+        ProjectorLight beam;
+        beam.direction = {0.6f, 0.8f};
+        beam.spread = spread;
+        const ProjectorLight moved = std::get<ProjectorLight>(transform_light(beam, t));
+        const auto holds = [](const ProjectorLight& light, Vec2 d, float margin) {
+            const float off = std::acos(std::clamp(light.direction.normalized().dot(d.normalized()), -1.0f, 1.0f));
+            return off < 0.5f * light.spread - margin ? 1 : off > 0.5f * light.spread + margin ? -1 : 0;
+        };
+        int inside = 0, outside = 0;
+        for (int i = 0; i < 720; ++i) {
+            const float angle = TWO_PI * ((float)i + 0.5f) / 720.0f;
+            const Vec2 d{std::cos(angle), std::sin(angle)};
+            const int before = holds(beam, d, 0.02f), after = holds(moved, t.apply_direction(d), 0.02f);
+            if (before == 0 || after == 0) continue; // too near an edge to call
+            ASSERT_EQ(before, after);
+            (before > 0 ? inside : outside)++;
+        }
+        ASSERT_TRUE(inside > 30 && outside > 10);
+    }
 }

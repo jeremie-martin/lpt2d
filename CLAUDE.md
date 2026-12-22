@@ -100,9 +100,12 @@ the creation of the session.
 - A saved shot is one the loader accepts: `save_shot_json` refuses a scene
   `validate_scene` refuses. The GUI, the CLI and `Shot.save` name what has no
   id first and never rename an id that is there.
-- A ray holds the media it is inside as a set of regions and is in the
-  smallest (`trace.comp`, "Media"): media nest as deep as shapes do. A scene
-  holds at most 1024 separate bodies of them.
+- Glass fills what a closed shape encloses (a circle, an ellipse, a closed
+  `Path`); on an open shape it is refused. A ray holds the media it is inside
+  as a set of regions and is in the smallest (`trace.comp`, "Media"): media
+  nest as deep as shapes do. A scene holds at most 1024 separate bodies of them.
+- `scene_fault` says what is wrong with what a scene means; `RenderSession`
+  refuses such a scene, and `validate_scene` (load and save) adds the ids.
 - `RenderSession.trace_paths()` returns the tracer's ray paths undrawn: per
   piece, both ends, the colour at each, how far behind its start the ray
   meets its neighbours (the radius of its wavefront), and the ray's number.

@@ -2,12 +2,7 @@
   "version": 14,
   "name": "three_spheres",
   "camera": {
-    "bounds": [
-      -1.2,
-      -0.675,
-      1.2,
-      0.675
-    ]
+    "bounds": [-1.2, -0.675, 1.2, 0.675]
   },
   "canvas": {
     "width": 1920,
@@ -23,11 +18,7 @@
     "normalize_ref": 0.0,
     "normalize_pct": 1.0,
     "ambient": 0.0,
-    "background": [
-      0.0,
-      0.0,
-      0.0
-    ],
+    "background": [0.0, 0.0, 0.0],
     "opacity": 1.0,
     "saturation": 1.0,
     "vignette": 0.0,
@@ -53,11 +44,7 @@
       "ior": 1.5,
       "dispersion": 20000.0,
       "absorption": 0.5,
-      "color": [
-        1.0,
-        1.0,
-        1.0
-      ],
+      "color": [1.0, 1.0, 1.0],
       "roughness": 0.0,
       "emission": 0.0,
       "fill": 0.0
@@ -65,11 +52,7 @@
     "wall_mirror": {
       "type": "mirror",
       "reflectance": 0.95,
-      "color": [
-        1.0,
-        1.0,
-        1.0
-      ],
+      "color": [1.0, 1.0, 1.0],
       "roughness": 0.1,
       "emission": 0.0,
       "fill": 0.0
@@ -79,83 +62,50 @@
     {
       "id": "sphere_left",
       "type": "circle",
-      "center": [
-        -0.5,
-        0.0
-      ],
+      "center": [-0.5, 0.0],
       "radius": 0.2,
       "material_id": "sphere_glass"
     },
     {
       "id": "sphere_center",
       "type": "circle",
-      "center": [
-        0.0,
-        0.0
-      ],
+      "center": [0.0, 0.0],
       "radius": 0.2,
       "material_id": "sphere_glass"
     },
     {
       "id": "sphere_right",
       "type": "circle",
-      "center": [
-        0.5,
-        0.0
-      ],
+      "center": [0.5, 0.0],
       "radius": 0.2,
       "material_id": "sphere_glass"
     },
     {
       "id": "wall_floor",
       "type": "segment",
-      "a": [
-        -1.2,
-        -0.675
-      ],
-      "b": [
-        1.2,
-        -0.675
-      ],
+      "a": [-1.2, -0.675],
+      "b": [1.2, -0.675],
       "material_id": "wall_mirror"
     },
     {
       "id": "wall_ceiling",
       "type": "segment",
-      "a": [
-        1.2,
-        0.675
-      ],
-      "b": [
-        -1.2,
-        0.675
-      ],
+      "a": [1.2, 0.675],
+      "b": [-1.2, 0.675],
       "material_id": "wall_mirror"
     },
     {
       "id": "wall_left",
       "type": "segment",
-      "a": [
-        -1.2,
-        0.675
-      ],
-      "b": [
-        -1.2,
-        -0.675
-      ],
+      "a": [-1.2, 0.675],
+      "b": [-1.2, -0.675],
       "material_id": "wall_mirror"
     },
     {
       "id": "wall_right",
       "type": "segment",
-      "a": [
-        1.2,
-        -0.675
-      ],
-      "b": [
-        1.2,
-        0.675
-      ],
+      "a": [1.2, -0.675],
+      "b": [1.2, 0.675],
       "material_id": "wall_mirror"
     }
   ],
@@ -163,10 +113,7 @@
     {
       "id": "source_left",
       "type": "point",
-      "position": [
-        -0.8,
-        0.5
-      ],
+      "position": [-0.8, 0.5],
       "intensity": 1.0,
       "spectrum": {
         "type": "range",
@@ -177,10 +124,7 @@
     {
       "id": "source_right",
       "type": "point",
-      "position": [
-        0.8,
-        -0.5
-      ],
+      "position": [0.8, -0.5],
       "intensity": 1.0,
       "spectrum": {
         "type": "range",

@@ -75,7 +75,7 @@ neighbour is met ahead or behind follows from the directions of the two
 pieces at the joint when rounding leaves it open.
 
 Ends of pieces of *different* shapes that land within rounding of each other
-(the two arcs of a lens, say) are made the same point when the scene is
+(two mirrors that meet in a corner, say) are made the same point when the scene is
 uploaded, and are then treated as a joint like any other.
 
 `tests/test_optics.py` holds the checks: a lamp inside closed mirrors of every

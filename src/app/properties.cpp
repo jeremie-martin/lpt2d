@@ -167,6 +167,9 @@ void edit_shape(App& app, Shape& shape) {
         [&](Path& p) { edit_path(p); },
     }, shape);
     edit_material_binding(app, shape_material_id(shape));
+    if (const Material* material = find_material(app.scene(), shape_material_id(shape));
+        material && bounds_medium(*material) && !shape_is_closed(shape))
+        ImGui::TextColored(color::error, "Glass fills a closed shape: on this open one it does nothing,\nand the shot cannot be saved.");
 }
 
 void edit_light(Light& light) {

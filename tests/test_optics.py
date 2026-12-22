@@ -25,6 +25,7 @@ from _render import paths as trace
 import _lpt2d
 from anim import (
     ProjectorLight,
+    arc_vertices,
     biconvex_lens,
     hemispherical_lens,
     mirror,
@@ -57,6 +58,21 @@ def polygon(vertices, material_id: str = "glass", corner_radius: float = 0.0, sm
     corner = ["smooth"] if smooth else [corner_radius] if corner_radius > 0.0 else []
     return {"id": "polygon", "type": "path", "closed": closed, "material_id": material_id,
             "vertices": [list(v) + corner if len(v) == 2 else list(v) for v in vertices]}  # fmt: skip
+
+
+def arcs(*parts, material_id: str = "glass") -> dict:
+    """A closed path of circular arcs, each (centre, radius, start angle, sweep), joined end to
+    end by straight edges where one does not start where the last ended."""
+    vertices: list = []
+    for part in parts:
+        vertices += [
+            v
+            for v in arc_vertices(*part)
+            if not vertices or math.dist(v[:2], vertices[-1][:2]) > 1e-6
+        ]
+    if math.dist(vertices[0][:2], vertices[-1][:2]) < 1e-6:
+        vertices.pop()
+    return polygon(vertices, material_id)
 
 
 def box(x0, y0, x1, y1, material_id: str = "glass") -> dict:
@@ -341,9 +357,8 @@ def lens_shapes(kind: str, radius: float) -> list:
     if kind == "ellipse":
         return [{"type": "ellipse", "center": [0.0, 0.0], "semi_a": radius, "semi_b": radius, "rotation": 0.4,
                  "material_id": "glass"}]  # fmt: skip
-    assert kind == "arcs"
-    return [{"type": "arc", "center": [0.0, 0.0], "radius": radius, "angle_start": a, "sweep": math.pi,
-             "material_id": "glass"} for a in (0.3, 0.3 + math.pi)]  # fmt: skip
+    assert kind == "arcs"  # a path of two half circles
+    return [arcs(((0.0, 0.0), radius, 0.3, math.pi), ((0.0, 0.0), radius, 0.3 + math.pi, math.pi))]
 
 
 @pytest.mark.parametrize("kind", ["circle", "ellipse", "arcs"])
@@ -367,11 +382,11 @@ def test_ball_lens_focal_length(kind, n):
 def test_thick_biconvex_lens_focal_length():
     """The lensmaker's equation for a thick lens, with the back focus measured from its last surface."""
     n, r1, r2, thickness = 1.5, 0.6, 0.45, 0.2
-    front = {"type": "arc", "center": [-thickness / 2 + r1, 0.0], "radius": r1, "angle_start": math.pi - 0.4,
-             "sweep": 0.8, "material_id": "glass"}  # fmt: skip
-    back = {"type": "arc", "center": [thickness / 2 - r2, 0.0], "radius": r2, "angle_start": -0.4, "sweep": 0.8,
-            "material_id": "glass"}  # fmt: skip
-    s = paths({"glass": glass(n)}, [front, back], [beam((-1.5, 0.0), (1, 0), radius=0.04)], depth=3)
+    lens = arcs(
+        ((-thickness / 2 + r1, 0.0), r1, math.pi - 0.4, 0.8),
+        ((thickness / 2 - r2, 0.0), r2, -0.4, 0.8),
+    )
+    s = paths({"glass": glass(n)}, [lens], [beam((-1.5, 0.0), (1, 0), radius=0.04)], depth=3)
     out = s[(s[:, 0] > 0.0) & (length(s) > 1.0) & (np.abs(s[:, 1]) > 2e-3)]
     assert len(out) > 10_000
     power = (n - 1.0) * (1.0 / r1 + 1.0 / r2 - (n - 1.0) * thickness / (n * r1 * r2))
@@ -404,6 +419,28 @@ def test_lenses_from_the_builders_focus_where_the_lensmaker_says(lens, last_surf
     out = s[(s[:, 0] > 0.0) & (length(s) > 1.0) & (np.abs(s[:, 1]) > 2e-3)]
     assert len(out) > 10_000
     assert paraxial_focus(out) - last_surface == pytest.approx(back_focus(n), rel=1e-4)
+
+
+@pytest.mark.parametrize("kind", ["absorber", "diffuse", "mirror"])
+def test_an_opaque_surface_inside_glass_is_what_it_is_in_air(kind):
+    """A plate inside glass, met beyond the glass's critical angle: nothing about the plate
+    reflects totally. An absorber returns nothing, the others the share they return anywhere."""
+    plate = {"type": "segment", "a": [-0.5, 0.0], "b": [0.5, 0.0], "material_id": "plate"}
+    lamp = beam(
+        (-0.3, 0.1), (math.cos(0.3), -math.sin(0.3)), radius=0.01
+    )  # 73 degrees from the normal
+
+    def returned(inside_glass: bool) -> float:
+        shapes = [plate] + ([circle((0.0, 0.0), 0.9)] if inside_glass else [])
+        fields = {} if kind == "absorber" else {"reflectance": 0.5}
+        s = paths({"glass": glass(1.5), "plate": material(kind, **fields)}, shapes, [lamp], depth=2)
+        first = s[s[:, 3] == 0.0]
+        assert len(first) == 20_000
+        return len(continuing(s, first)) / len(first)
+
+    expected = 0.0 if kind == "absorber" else 0.5
+    assert returned(False) == pytest.approx(expected, abs=0.012)
+    assert returned(True) == pytest.approx(expected, abs=0.012)
 
 
 # ── Where rays meet ─────────────────────────────────────────────────────
@@ -645,14 +682,17 @@ def shapes_of(kind: str) -> list:
     if kind == "ellipse":
         return [{"type": "ellipse", "center": [0.0, 0.0], "semi_a": 0.5, "semi_b": 0.3, "rotation": 0.5,
                  "material_id": "glass"}]  # fmt: skip
-    if kind == "arcs":
-        return [{"type": "arc", "center": [0.0, 0.0], "radius": 0.4, "angle_start": a, "sweep": 2.0 * math.pi / 3.0,
-                 "material_id": "glass"} for a in (0.2, 0.2 + 2.0 * math.pi / 3.0, 0.2 + 4.0 * math.pi / 3.0)]  # fmt: skip
-    if kind == "lens":
-        return [{"type": "arc", "center": [0.3, 0.0], "radius": 0.5, "angle_start": math.pi - 0.6, "sweep": 1.2,
-                 "material_id": "glass"},
-                {"type": "arc", "center": [-0.3, 0.0], "radius": 0.5, "angle_start": -0.6, "sweep": 1.2,
-                 "material_id": "glass"}]  # fmt: skip
+    if kind == "arcs":  # a circle in three arcs
+        return [
+            arcs(
+                *(
+                    ((0.0, 0.0), 0.4, 0.2 + i * 2.0 * math.pi / 3.0, 2.0 * math.pi / 3.0)
+                    for i in range(3)
+                )
+            )
+        ]
+    if kind == "lens":  # two arcs and the short edges between their ends
+        return [arcs(((0.3, 0.0), 0.5, math.pi - 0.6, 1.2), ((-0.3, 0.0), 0.5, -0.6, 1.2))]
     if kind == "polygon":
         return [polygon([(-0.4, -0.3), (0.4, -0.35), (0.3, 0.4), (-0.35, 0.3)])]
     if kind == "rounded polygon":

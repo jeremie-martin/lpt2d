@@ -88,6 +88,16 @@ RenderSession::RenderSession(int width, int height, bool line_space) : impl_(std
 
 RenderSession::~RenderSession() { close(); }
 
+namespace {
+
+// A scene that means nothing is refused with what is wrong, not rendered as something else.
+void refuse_faulty(const Scene& scene) {
+    if (const std::string fault = scene_fault(scene); !fault.empty())
+        throw std::invalid_argument("RenderSession: " + fault);
+}
+
+} // namespace
+
 RenderSession::RenderSession(RenderSession&&) noexcept = default;
 RenderSession& RenderSession::operator=(RenderSession&&) noexcept = default;
 
@@ -113,6 +123,7 @@ RenderResult RenderSession::render_shot(const Shot& shot, int frame, bool analyz
 RenderResult RenderSession::render_frame(const Scene& scene, const Bounds& bounds,
                                           const TraceConfig& trace_cfg, const PostProcess& pp,
                                           int64_t total_rays, bool analyze) {
+    refuse_faulty(scene);
     use();
 
     auto t0 = std::chrono::steady_clock::now();
@@ -179,6 +190,7 @@ float RenderSession::max_light() {
 }
 
 std::vector<float> RenderSession::trace_paths(const Shot& shot, int rays, int frame) {
+    refuse_faulty(shot.scene);
     use();
     if (rays <= 0 || rays > 4'000'000)
         throw std::invalid_argument("RenderSession::trace_paths: rays must be between 1 and 4,000,000");

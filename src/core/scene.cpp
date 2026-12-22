@@ -114,6 +114,15 @@ std::string shape_fault(const Shape& shape) {
     }, shape);
 }
 
+bool shape_is_closed(const Shape& shape) {
+    return std::visit(overloaded{
+        [](const Circle&) { return true; },
+        [](const Ellipse&) { return true; },
+        [](const Path& p) { return p.closed && p.vertices.size() >= 3; },
+        [](const auto&) { return false; },
+    }, shape);
+}
+
 std::string shape_type_name(const Shape& shape) {
     return std::visit(overloaded{
         [](const Circle&) { return std::string{"circle"}; },
@@ -212,50 +221,50 @@ std::string light_fault(const Light& light) {
     }, light);
 }
 
+std::string scene_fault(const Scene& scene) {
+    std::string why;
+    const auto named = [](const char* kind, const std::string& id) {
+        return std::string(kind) + (id.empty() ? "" : " " + id) + ": ";
+    };
+    for (const auto& [material_id, material] : scene.materials) {
+        if (!why.empty()) break;
+        if (const std::string fault = material_fault(material); !fault.empty())
+            why = named("material", material_id) + fault;
+    }
+    for_each_shape(scene, [&](const Shape& shape) {
+        std::visit([&](const auto& value) {
+            if (!why.empty()) return;
+            if (value.material_id.empty()) why = "shape material_id must be non-empty";
+            else if (!scene.materials.contains(value.material_id)) why = "unknown material_id: " + value.material_id;
+            else if (const std::string fault = shape_fault(shape); !fault.empty()) why = named("shape", value.id) + fault;
+            else if (bounds_medium(scene.materials.at(value.material_id)) && !shape_is_closed(shape))
+                why = named("shape", value.id) + "glass fills a closed shape (a circle, an ellipse or a closed path), "
+                                                 "and this one is open";
+        }, shape);
+    });
+    for_each_light(scene, [&](const Light& light) {
+        std::visit([&](const auto& value) {
+            if (!why.empty()) return;
+            if (const std::string fault = light_fault(light); !fault.empty()) why = named("light", value.id) + fault;
+        }, light);
+    });
+    return why;
+}
+
 bool validate_scene(const Scene& scene, std::string* error) {
     // The first thing wrong with the scene; found whether or not the caller wants to read it.
     std::string why;
     std::set<std::string> used_ids;
-    const auto taken = [&](const std::string& id) {
-        if (!used_ids.insert(id).second) why = "duplicate entity id: " + id;
+    const auto name = [&](const char* kind, const std::string& id) {
+        if (!why.empty()) return;
+        if (id.empty()) why = std::string(kind) + " ids must be non-empty";
+        else if (std::string_view(kind) != "material" && !used_ids.insert(id).second) why = "duplicate entity id: " + id;
     };
-
-    for (const auto& [material_id, material] : scene.materials) {
-        if (!why.empty()) break;
-        if (material_id.empty()) why = "material ids must be non-empty";
-        else if (const std::string fault = material_fault(material); !fault.empty())
-            why = "material " + material_id + ": " + fault;
-    }
-
-    for_each_shape(scene, [&](const Shape& shape) {
-        std::visit([&](const auto& value) {
-            if (!why.empty()) return;
-            if (value.id.empty()) why = "shape ids must be non-empty";
-            else taken(value.id);
-            if (!why.empty()) return;
-            if (value.material_id.empty()) why = "shape material_id must be non-empty";
-            else if (!scene.materials.contains(value.material_id)) why = "unknown material_id: " + value.material_id;
-            if (!why.empty()) return;
-            if (const std::string fault = shape_fault(shape); !fault.empty()) why = "shape " + value.id + ": " + fault;
-        }, shape);
-    });
-
-    for_each_light(scene, [&](const Light& light) {
-        std::visit([&](const auto& value) {
-            if (!why.empty()) return;
-            if (value.id.empty()) why = "light ids must be non-empty";
-            else taken(value.id);
-            if (!why.empty()) return;
-            if (const std::string fault = light_fault(light); !fault.empty()) why = "light " + value.id + ": " + fault;
-        }, light);
-    });
-
-    for (const auto& group : scene.groups) {
-        if (!why.empty()) break;
-        if (group.id.empty()) why = "group ids must be non-empty";
-        else taken(group.id);
-    }
-
+    for (const auto& [material_id, material] : scene.materials) name("material", material_id);
+    for_each_shape(scene, [&](const Shape& shape) { name("shape", shape_id(shape)); });
+    for_each_light(scene, [&](const Light& light) { name("light", light_id(light)); });
+    for (const auto& group : scene.groups) name("group", group.id);
+    if (why.empty()) why = scene_fault(scene);
     if (error) *error = why;
     return why.empty();
 }

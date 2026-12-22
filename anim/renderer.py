@@ -132,7 +132,6 @@ def save_image(path: str, rgb: bytes, width: int, height: int) -> None:
         Image.frombytes("RGB", (width, height), rgb).save(path)
 
 
-
 # ─── Formatting helpers ──────────────────────────────────────────
 
 

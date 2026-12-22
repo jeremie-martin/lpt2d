@@ -1,6 +1,7 @@
 """lpt2d animation library: f(ctx) -> Scene -> video."""
 
 from .builders import (
+    arc_vertices,
     ball_lens,
     biconvex_lens,
     curve,
@@ -99,6 +100,7 @@ __all__ = [
     "Transform2D",
     "Wrap",
     "absorber",
+    "arc_vertices",
     "ball_lens",
     "biconvex_lens",
     "curve",

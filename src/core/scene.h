@@ -414,12 +414,20 @@ struct Scene {
 std::string shape_type_name(const Shape& shape);
 // What is wrong with a shape's own fields, or nothing.
 std::string shape_fault(const Shape& shape);
+// Whether a shape has an inside: a circle, an ellipse, a closed path of three vertices or more.
+bool shape_is_closed(const Shape& shape);
 std::string light_type_name(const Light& light);
 // What is wrong with a material's or a light's numbers (an index below 1, a
 // share outside 0 to 1, a colour outside the gamut, ...), or nothing.
 std::string material_fault(const Material& m);
 std::string light_fault(const Light& light);
 
+// What is wrong with what a scene means, or nothing: a material, a shape or a light with
+// impossible numbers, a shape bound to no material, glass on an open shape. A renderer
+// refuses such a scene.
+std::string scene_fault(const Scene& scene);
+// Whether a scene can be saved: nothing wrong by scene_fault, and every material, shape, light
+// and group has an id that no other has.
 bool validate_scene(const Scene& scene, std::string* error = nullptr);
 // Give an id to every shape, light and group that has none. Ids that are there are kept, even
 // when two are the same, which validate_scene reports.

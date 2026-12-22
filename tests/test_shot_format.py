@@ -40,18 +40,22 @@ SCENES = sorted((REPO_ROOT / "scenes").glob("*.json"))
 
 def full_shot() -> Shot:
     """One of each shape and light, a group, and no block left at its defaults."""
-    m = {"material_id": "glass"}
+    m, open_ = {"material_id": "glass"}, {"material_id": "steel"}
     return Shot(
         name="full",
         scene=Scene(
-            materials={"glass": Material(kind="glass", ior=1.5, dispersion=5000.0, color=(0.5, 0.75, 1.0), fill=0.25)},
+            materials={
+                "glass": Material(kind="glass", ior=1.5, dispersion=5000.0, color=(0.5, 0.75, 1.0), fill=0.25),
+                "steel": Material(kind="mirror", reflectance=0.75, roughness=0.25),
+            },
             shapes=[
                 Circle(id="circle", center=[-0.5, 0.0], radius=0.25, **m),
-                Segment(id="segment", a=[-0.5, -0.25], b=[0.5, -0.25], **m),
-                Arc(id="arc", center=[0.0, 0.5], radius=0.25, angle_start=0.5, sweep=2.0, **m),
+                Segment(id="segment", a=[-0.5, -0.25], b=[0.5, -0.25], **open_),
+                Arc(id="arc", center=[0.0, 0.5], radius=0.25, angle_start=0.5, sweep=2.0, **open_),
                 Ellipse(id="ellipse", center=[0.5, 0.0], semi_a=0.5, semi_b=0.25, rotation=0.5, **m),
                 PathShape(id="path", vertices=[(0.0, 0.0), (0.0, 1.0, 0.125), (1.0, 0.0, "smooth")], closed=True, **m),
-                PathShape(id="line", vertices=[(0.0, 0.0), (0.5, 1.0, "smooth"), (1.0, 0.0, 0.25), (2.0, 0.0)], **m),
+                PathShape(id="line", vertices=[(0.0, 0.0), (0.5, 1.0, "smooth"), (1.0, 0.0, 0.25), (2.0, 0.0)],
+                          **open_),
             ],
             lights=[
                 PointLight(id="lamp", position=[0.0, 0.5], spectrum=LightSpectrum.range(550, 700)),
@@ -192,6 +196,41 @@ def test_saving_names_what_has_no_id_and_writes_nothing_the_loader_would_refuse(
 @pytest.mark.parametrize(
     ("damage", "message"),
     [
+        (lambda scene: setattr(scene.shapes[0], "radius", 0.0), "shape: radius must be > 0"),
+        (
+            lambda scene: setattr(scene.shapes[1], "material_id", "glass"),
+            "glass fills a closed shape",
+        ),
+        (
+            lambda scene: setattr(scene.shapes[1], "material_id", "gone"),
+            "unknown material_id: gone",
+        ),
+        (lambda scene: setattr(scene.lights[0], "intensity", -1.0), "intensity must be >= 0"),
+        (
+            lambda scene: setattr(scene.materials["glass"], "ior", 0.5),
+            "material glass: ior must be >= 1",
+        ),
+    ],
+)
+def test_a_scene_that_means_nothing_is_refused_not_rendered(damage, message):
+    """What the loader would refuse, a session refuses too, with the same words; ids it does not need."""
+    shot = full_shot()
+    shot.canvas = Canvas(64, 36)
+    shot.trace.rays = 1000
+    for shape in shot.scene.shapes:
+        shape.id = ""
+    session = _lpt2d.RenderSession(64, 36)
+    assert session.render_shot(shot.to_cpp()).total_rays == 1000
+    damage(shot.scene)
+    with pytest.raises(ValueError, match=message):
+        session.render_shot(shot.to_cpp())
+    with pytest.raises(ValueError, match=message):
+        session.trace_paths(shot.to_cpp(), 100)
+
+
+@pytest.mark.parametrize(
+    ("damage", "message"),
+    [
         (lambda d: d.update(version=4), "Unsupported shot version"),
         (lambda d: d.pop("version"), "Unsupported shot version"),
         (lambda d: d.pop("camera"), "requires key: camera"),
@@ -219,6 +258,10 @@ def test_saving_names_what_has_no_id_and_writes_nothing_the_loader_would_refuse(
         ),
         (lambda d: d["shapes"][5].update(vertices=[[0.0, 0.0]]), "path needs at least 2 vertices"),
         (lambda d: d["shapes"][0].update(radius=0.0), "radius must be > 0"),
+        (
+            lambda d: d["shapes"][1].update(material_id="glass"),
+            "shape segment: glass fills a closed shape",
+        ),
         (lambda d: d["shapes"][3].update(semi_b=-1.0), "semi_a and semi_b must be > 0"),
         (lambda d: d["shapes"][0].update(typo=1), "typo"),
         (

@@ -259,6 +259,24 @@ def _arc_corners(
     ]  # fmt: skip
 
 
+def arc_vertices(
+    center: tuple[float, float], radius: float, angle_start: float, sweep: float
+) -> list[Vertex]:
+    """The vertices of a path that is a circular arc: its two ends, sharp, and between them
+    smooth vertices placed so that the curve is the circle exactly.
+
+    The arc starts at *angle_start* and turns by *sweep*, counter-clockwise if positive. Joined
+    with other vertices they make a closed shape with a circular side, such as a lens.
+    """
+    cx, cy = center
+    ends = [
+        (cx + radius * math.cos(a), cy + radius * math.sin(a))
+        for a in (angle_start, angle_start + sweep)
+    ]
+    between = [(x, y, "smooth") for x, y in _arc_corners(center, radius, angle_start, sweep)]
+    return [ends[0], *between, ends[1]]
+
+
 def _build_lens(
     center: tuple[float, float],
     aperture: float,

@@ -2,12 +2,7 @@
   "version": 14,
   "name": "ring",
   "camera": {
-    "bounds": [
-      -1.0666667,
-      -0.6,
-      1.0666667,
-      0.6
-    ]
+    "bounds": [-1.0666667, -0.6, 1.0666667, 0.6]
   },
   "canvas": {
     "width": 1920,
@@ -23,11 +18,7 @@
     "normalize_ref": 0.0,
     "normalize_pct": 1.0,
     "ambient": 0.0,
-    "background": [
-      0.0,
-      0.0,
-      0.0
-    ],
+    "background": [0.0, 0.0, 0.0],
     "opacity": 1.0,
     "saturation": 1.0,
     "vignette": 0.0,
@@ -53,11 +44,7 @@
       "ior": 1.5,
       "dispersion": 20000.0,
       "absorption": 0.4,
-      "color": [
-        1.0,
-        1.0,
-        1.0
-      ],
+      "color": [1.0, 1.0, 1.0],
       "roughness": 0.0,
       "emission": 0.0,
       "fill": 0.0
@@ -65,11 +52,7 @@
     "wall_mirror": {
       "type": "mirror",
       "reflectance": 0.95,
-      "color": [
-        1.0,
-        1.0,
-        1.0
-      ],
+      "color": [1.0, 1.0, 1.0],
       "roughness": 0.1,
       "emission": 0.0,
       "fill": 0.0
@@ -79,133 +62,85 @@
     {
       "id": "orb_east",
       "type": "circle",
-      "center": [
-        0.5,
-        0.0
-      ],
+      "center": [0.5, 0.0],
       "radius": 0.1,
       "material_id": "ring_glass"
     },
     {
       "id": "orb_northeast",
       "type": "circle",
-      "center": [
-        0.35355338,
-        0.35355338
-      ],
+      "center": [0.35355338, 0.35355338],
       "radius": 0.1,
       "material_id": "ring_glass"
     },
     {
       "id": "orb_north",
       "type": "circle",
-      "center": [
-        0.0,
-        0.5
-      ],
+      "center": [0.0, 0.5],
       "radius": 0.1,
       "material_id": "ring_glass"
     },
     {
       "id": "orb_northwest",
       "type": "circle",
-      "center": [
-        -0.35355338,
-        0.35355338
-      ],
+      "center": [-0.35355338, 0.35355338],
       "radius": 0.1,
       "material_id": "ring_glass"
     },
     {
       "id": "orb_west",
       "type": "circle",
-      "center": [
-        -0.5,
-        0.0
-      ],
+      "center": [-0.5, 0.0],
       "radius": 0.1,
       "material_id": "ring_glass"
     },
     {
       "id": "orb_southwest",
       "type": "circle",
-      "center": [
-        -0.35355332,
-        -0.35355344
-      ],
+      "center": [-0.35355332, -0.35355344],
       "radius": 0.1,
       "material_id": "ring_glass"
     },
     {
       "id": "orb_south",
       "type": "circle",
-      "center": [
-        0.0,
-        -0.5
-      ],
+      "center": [0.0, -0.5],
       "radius": 0.1,
       "material_id": "ring_glass"
     },
     {
       "id": "orb_southeast",
       "type": "circle",
-      "center": [
-        0.3535535,
-        -0.35355327
-      ],
+      "center": [0.3535535, -0.35355327],
       "radius": 0.1,
       "material_id": "ring_glass"
     },
     {
       "id": "wall_floor",
       "type": "segment",
-      "a": [
-        -1.0666667,
-        -0.6
-      ],
-      "b": [
-        1.0666667,
-        -0.6
-      ],
+      "a": [-1.0666667, -0.6],
+      "b": [1.0666667, -0.6],
       "material_id": "wall_mirror"
     },
     {
       "id": "wall_ceiling",
       "type": "segment",
-      "a": [
-        1.0666667,
-        0.6
-      ],
-      "b": [
-        -1.0666667,
-        0.6
-      ],
+      "a": [1.0666667, 0.6],
+      "b": [-1.0666667, 0.6],
       "material_id": "wall_mirror"
     },
     {
       "id": "wall_left",
       "type": "segment",
-      "a": [
-        -1.0666667,
-        0.6
-      ],
-      "b": [
-        -1.0666667,
-        -0.6
-      ],
+      "a": [-1.0666667, 0.6],
+      "b": [-1.0666667, -0.6],
       "material_id": "wall_mirror"
     },
     {
       "id": "wall_right",
       "type": "segment",
-      "a": [
-        1.0666667,
-        -0.6
-      ],
-      "b": [
-        1.0666667,
-        0.6
-      ],
+      "a": [1.0666667, -0.6],
+      "b": [1.0666667, 0.6],
       "material_id": "wall_mirror"
     }
   ],
@@ -213,10 +148,7 @@
     {
       "id": "source_center",
       "type": "point",
-      "position": [
-        0.0,
-        0.0
-      ],
+      "position": [0.0, 0.0],
       "intensity": 1.0,
       "spectrum": {
         "type": "range",

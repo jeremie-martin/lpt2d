@@ -2,12 +2,7 @@
   "version": 14,
   "name": "twin_prisms",
   "camera": {
-    "bounds": [
-      -1.2,
-      -0.675,
-      1.2,
-      0.675
-    ]
+    "bounds": [-1.2, -0.675, 1.2, 0.675]
   },
   "canvas": {
     "width": 1920,
@@ -23,11 +18,7 @@
     "normalize_ref": 0.0,
     "normalize_pct": 1.0,
     "ambient": 0.0,
-    "background": [
-      0.0,
-      0.0,
-      0.0
-    ],
+    "background": [0.0, 0.0, 0.0],
     "opacity": 1.0,
     "saturation": 1.0,
     "vignette": 0.0,
@@ -53,11 +44,7 @@
       "ior": 1.5,
       "dispersion": 30000.0,
       "absorption": 0.3,
-      "color": [
-        1.0,
-        1.0,
-        1.0
-      ],
+      "color": [1.0, 1.0, 1.0],
       "roughness": 0.0,
       "emission": 0.0,
       "fill": 0.0
@@ -65,11 +52,7 @@
     "wall_mirror": {
       "type": "mirror",
       "reflectance": 0.95,
-      "color": [
-        1.0,
-        1.0,
-        1.0
-      ],
+      "color": [1.0, 1.0, 1.0],
       "roughness": 0.1,
       "emission": 0.0,
       "fill": 0.0
@@ -79,53 +62,29 @@
     {
       "id": "wall_floor",
       "type": "segment",
-      "a": [
-        -1.2,
-        -0.675
-      ],
-      "b": [
-        1.2,
-        -0.675
-      ],
+      "a": [-1.2, -0.675],
+      "b": [1.2, -0.675],
       "material_id": "wall_mirror"
     },
     {
       "id": "wall_ceiling",
       "type": "segment",
-      "a": [
-        1.2,
-        0.675
-      ],
-      "b": [
-        -1.2,
-        0.675
-      ],
+      "a": [1.2, 0.675],
+      "b": [-1.2, 0.675],
       "material_id": "wall_mirror"
     },
     {
       "id": "wall_left",
       "type": "segment",
-      "a": [
-        -1.2,
-        0.675
-      ],
-      "b": [
-        -1.2,
-        -0.675
-      ],
+      "a": [-1.2, 0.675],
+      "b": [-1.2, -0.675],
       "material_id": "wall_mirror"
     },
     {
       "id": "wall_right",
       "type": "segment",
-      "a": [
-        1.2,
-        -0.675
-      ],
-      "b": [
-        1.2,
-        0.675
-      ],
+      "a": [1.2, -0.675],
+      "b": [1.2, 0.675],
       "material_id": "wall_mirror"
     }
   ],
@@ -133,14 +92,8 @@
     {
       "id": "beam_main",
       "type": "projector",
-      "position": [
-        -1.0,
-        0.0
-      ],
-      "direction": [
-        1.0,
-        0.0
-      ],
+      "position": [-1.0, 0.0],
+      "direction": [1.0, 0.0],
       "source_radius": 0.0,
       "spread": 0.02,
       "source": "line",
@@ -157,54 +110,20 @@
     {
       "id": "prism_left",
       "transform": {
-        "translate": [
-          -0.3,
-          0.0
-        ],
+        "translate": [-0.3, 0.0],
         "rotate": 0.0,
-        "scale": [
-          1.0,
-          1.0
-        ]
+        "scale": [1.0, 1.0]
       },
       "shapes": [
         {
-          "id": "prism_left_edge_left",
-          "type": "segment",
-          "a": [
-            0.0,
-            -0.2
+          "id": "prism_left_body",
+          "type": "path",
+          "vertices": [
+            [0.0, -0.2],
+            [-0.2, 0.15],
+            [0.2, 0.15]
           ],
-          "b": [
-            -0.2,
-            0.15
-          ],
-          "material_id": "prism_glass"
-        },
-        {
-          "id": "prism_left_edge_top",
-          "type": "segment",
-          "a": [
-            -0.2,
-            0.15
-          ],
-          "b": [
-            0.2,
-            0.15
-          ],
-          "material_id": "prism_glass"
-        },
-        {
-          "id": "prism_left_edge_right",
-          "type": "segment",
-          "a": [
-            0.2,
-            0.15
-          ],
-          "b": [
-            0.0,
-            -0.2
-          ],
+          "closed": true,
           "material_id": "prism_glass"
         }
       ],
@@ -213,54 +132,20 @@
     {
       "id": "prism_right",
       "transform": {
-        "translate": [
-          0.5,
-          -0.2
-        ],
+        "translate": [0.5, -0.2],
         "rotate": 3.14159,
-        "scale": [
-          0.8,
-          0.8
-        ]
+        "scale": [0.8, 0.8]
       },
       "shapes": [
         {
-          "id": "prism_right_edge_left",
-          "type": "segment",
-          "a": [
-            0.0,
-            -0.2
+          "id": "prism_right_body",
+          "type": "path",
+          "vertices": [
+            [0.0, -0.2],
+            [-0.2, 0.15],
+            [0.2, 0.15]
           ],
-          "b": [
-            -0.2,
-            0.15
-          ],
-          "material_id": "prism_glass"
-        },
-        {
-          "id": "prism_right_edge_top",
-          "type": "segment",
-          "a": [
-            -0.2,
-            0.15
-          ],
-          "b": [
-            0.2,
-            0.15
-          ],
-          "material_id": "prism_glass"
-        },
-        {
-          "id": "prism_right_edge_right",
-          "type": "segment",
-          "a": [
-            0.2,
-            0.15
-          ],
-          "b": [
-            0.0,
-            -0.2
-          ],
+          "closed": true,
           "material_id": "prism_glass"
         }
       ],

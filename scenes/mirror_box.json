@@ -2,12 +2,7 @@
   "version": 14,
   "name": "mirror_box",
   "camera": {
-    "bounds": [
-      -0.9,
-      -0.50625,
-      0.9,
-      0.50625
-    ]
+    "bounds": [-0.9, -0.50625, 0.9, 0.50625]
   },
   "canvas": {
     "width": 1920,
@@ -23,11 +18,7 @@
     "normalize_ref": 0.0,
     "normalize_pct": 1.0,
     "ambient": 0.0,
-    "background": [
-      0.0,
-      0.0,
-      0.0
-    ],
+    "background": [0.0, 0.0, 0.0],
     "opacity": 1.0,
     "saturation": 1.0,
     "vignette": 0.0,
@@ -53,11 +44,7 @@
       "ior": 1.5,
       "dispersion": 20000.0,
       "absorption": 0.3,
-      "color": [
-        1.0,
-        1.0,
-        1.0
-      ],
+      "color": [1.0, 1.0, 1.0],
       "roughness": 0.0,
       "emission": 0.0,
       "fill": 0.0
@@ -67,11 +54,7 @@
       "ior": 1.8,
       "dispersion": 25000.0,
       "absorption": 0.4,
-      "color": [
-        1.0,
-        1.0,
-        1.0
-      ],
+      "color": [1.0, 1.0, 1.0],
       "roughness": 0.0,
       "emission": 0.0,
       "fill": 0.0
@@ -81,11 +64,7 @@
       "ior": 2.0,
       "dispersion": 30000.0,
       "absorption": 0.5,
-      "color": [
-        1.0,
-        1.0,
-        1.0
-      ],
+      "color": [1.0, 1.0, 1.0],
       "roughness": 0.0,
       "emission": 0.0,
       "fill": 0.0
@@ -93,11 +72,7 @@
     "wall_mirror": {
       "type": "mirror",
       "reflectance": 0.95,
-      "color": [
-        1.0,
-        1.0,
-        1.0
-      ],
+      "color": [1.0, 1.0, 1.0],
       "roughness": 0.1,
       "emission": 0.0,
       "fill": 0.0
@@ -107,82 +82,49 @@
     {
       "id": "wall_floor",
       "type": "segment",
-      "a": [
-        -0.9,
-        -0.50625
-      ],
-      "b": [
-        0.9,
-        -0.50625
-      ],
+      "a": [-0.9, -0.50625],
+      "b": [0.9, -0.50625],
       "material_id": "wall_mirror"
     },
     {
       "id": "wall_ceiling",
       "type": "segment",
-      "a": [
-        0.9,
-        0.50625
-      ],
-      "b": [
-        -0.9,
-        0.50625
-      ],
+      "a": [0.9, 0.50625],
+      "b": [-0.9, 0.50625],
       "material_id": "wall_mirror"
     },
     {
       "id": "wall_left",
       "type": "segment",
-      "a": [
-        -0.9,
-        0.50625
-      ],
-      "b": [
-        -0.9,
-        -0.50625
-      ],
+      "a": [-0.9, 0.50625],
+      "b": [-0.9, -0.50625],
       "material_id": "wall_mirror"
     },
     {
       "id": "wall_right",
       "type": "segment",
-      "a": [
-        0.9,
-        -0.50625
-      ],
-      "b": [
-        0.9,
-        0.50625
-      ],
+      "a": [0.9, -0.50625],
+      "b": [0.9, 0.50625],
       "material_id": "wall_mirror"
     },
     {
       "id": "glass_left",
       "type": "circle",
-      "center": [
-        -0.3,
-        0.15
-      ],
+      "center": [-0.3, 0.15],
       "radius": 0.15,
       "material_id": "glass_180"
     },
     {
       "id": "glass_right",
       "type": "circle",
-      "center": [
-        0.3,
-        -0.1
-      ],
+      "center": [0.3, -0.1],
       "radius": 0.1,
       "material_id": "glass_150"
     },
     {
       "id": "glass_bottom",
       "type": "circle",
-      "center": [
-        0.0,
-        -0.25
-      ],
+      "center": [0.0, -0.25],
       "radius": 0.08,
       "material_id": "glass_200"
     }
@@ -191,10 +133,7 @@
     {
       "id": "source_lower_left",
       "type": "point",
-      "position": [
-        -0.6,
-        -0.35
-      ],
+      "position": [-0.6, -0.35],
       "intensity": 1.0,
       "spectrum": {
         "type": "range",
@@ -205,10 +144,7 @@
     {
       "id": "source_upper_right",
       "type": "point",
-      "position": [
-        0.6,
-        0.35
-      ],
+      "position": [0.6, 0.35],
       "intensity": 0.7,
       "spectrum": {
         "type": "range",

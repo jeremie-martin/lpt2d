@@ -2,12 +2,7 @@
   "version": 14,
   "name": "prism",
   "camera": {
-    "bounds": [
-      -1.2,
-      -0.675,
-      1.2,
-      0.675
-    ]
+    "bounds": [-1.2, -0.675, 1.2, 0.675]
   },
   "canvas": {
     "width": 1920,
@@ -23,11 +18,7 @@
     "normalize_ref": 0.0,
     "normalize_pct": 1.0,
     "ambient": 0.0,
-    "background": [
-      0.0,
-      0.0,
-      0.0
-    ],
+    "background": [0.0, 0.0, 0.0],
     "opacity": 1.0,
     "saturation": 1.0,
     "vignette": 0.0,
@@ -53,11 +44,7 @@
       "ior": 1.5,
       "dispersion": 30000.0,
       "absorption": 0.3,
-      "color": [
-        1.0,
-        1.0,
-        1.0
-      ],
+      "color": [1.0, 1.0, 1.0],
       "roughness": 0.0,
       "emission": 0.0,
       "fill": 0.0
@@ -70,11 +57,7 @@
     "wall_mirror": {
       "type": "mirror",
       "reflectance": 0.95,
-      "color": [
-        1.0,
-        1.0,
-        1.0
-      ],
+      "color": [1.0, 1.0, 1.0],
       "roughness": 0.1,
       "emission": 0.0,
       "fill": 0.0
@@ -82,120 +65,56 @@
   },
   "shapes": [
     {
-      "id": "prism_edge_left",
-      "type": "segment",
-      "a": [
-        -0.1,
-        -0.2078461
+      "id": "prism",
+      "type": "path",
+      "vertices": [
+        [-0.1, -0.2078461],
+        [-0.5, 0.13856407],
+        [0.3, 0.13856407]
       ],
-      "b": [
-        -0.5,
-        0.13856407
-      ],
-      "material_id": "prism_glass"
-    },
-    {
-      "id": "prism_edge_top",
-      "type": "segment",
-      "a": [
-        -0.5,
-        0.13856407
-      ],
-      "b": [
-        0.3,
-        0.13856407
-      ],
-      "material_id": "prism_glass"
-    },
-    {
-      "id": "prism_edge_right",
-      "type": "segment",
-      "a": [
-        0.3,
-        0.13856407
-      ],
-      "b": [
-        -0.1,
-        -0.2078461
-      ],
+      "closed": true,
       "material_id": "prism_glass"
     },
     {
       "id": "wall_floor",
       "type": "segment",
-      "a": [
-        -1.2,
-        -0.675
-      ],
-      "b": [
-        1.2,
-        -0.675
-      ],
+      "a": [-1.2, -0.675],
+      "b": [1.2, -0.675],
       "material_id": "wall_mirror"
     },
     {
       "id": "wall_ceiling",
       "type": "segment",
-      "a": [
-        1.2,
-        0.675
-      ],
-      "b": [
-        -1.2,
-        0.675
-      ],
+      "a": [1.2, 0.675],
+      "b": [-1.2, 0.675],
       "material_id": "wall_mirror"
     },
     {
       "id": "wall_left",
       "type": "segment",
-      "a": [
-        -1.2,
-        0.675
-      ],
-      "b": [
-        -1.2,
-        -0.675
-      ],
+      "a": [-1.2, 0.675],
+      "b": [-1.2, -0.675],
       "material_id": "wall_mirror"
     },
     {
       "id": "wall_right",
       "type": "segment",
-      "a": [
-        1.2,
-        -0.675
-      ],
-      "b": [
-        1.2,
-        0.675
-      ],
+      "a": [1.2, -0.675],
+      "b": [1.2, 0.675],
       "material_id": "wall_mirror"
     },
     {
       "id": "slit_lower",
       "type": "segment",
-      "a": [
-        -0.7,
-        -0.675
-      ],
-      "b": [
-        -0.7,
-        -0.04
-      ],
+      "a": [-0.7, -0.675],
+      "b": [-0.7, -0.04],
       "material_id": "slit_absorber"
     },
     {
       "id": "slit_upper",
       "type": "segment",
-      "a": [
-        -0.7,
-        0.04
-      ],
-      "b": [
-        -0.7,
-        0.675
-      ],
+      "a": [-0.7, 0.04],
+      "b": [-0.7, 0.675],
       "material_id": "slit_absorber"
     }
   ],
@@ -203,10 +122,7 @@
     {
       "id": "source_main",
       "type": "point",
-      "position": [
-        -1.0,
-        0.0
-      ],
+      "position": [-1.0, 0.0],
       "intensity": 1.0,
       "spectrum": {
         "type": "range",

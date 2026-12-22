@@ -16,9 +16,10 @@
 //   proportion to what it carries.
 //
 //   The media it is inside, as a set of regions, one bit each. A region is
-//   one closed shape, or the open primitives of one material in one group,
-//   and has a material. A ray starts inside the regions whose boundary its line
-//   ahead crosses an odd number of times, wherever on a light it starts.
+//   what one closed shape of glass encloses, and has that shape's material.
+//   Glass on an open shape encloses nothing and is no surface at all. A ray
+//   starts inside the regions whose boundary its line ahead crosses an odd
+//   number of times, wherever on a light it starts.
 //   From then on, crossing the boundary of a region the ray is inside leaves
 //   it; crossing any other enters it. The medium at a point is that of the
 //   smallest region around it, so it does not depend on how a ray got there,
@@ -73,7 +74,8 @@ layout(local_size_x = 64) in;
 
 // ── Scene ───────────────────────────────────────────────────────────────
 
-// `medium` in each primitive: its material in the low 16 bits, its region in the high 16.
+// `medium` in each primitive: its material in the low 15 bits, then whether it bounds a
+// medium, and in the high 16 the region it bounds.
 struct GPUCircle {
     vec2 center;
     float radius;
@@ -118,7 +120,7 @@ struct GPULight {
     float level; // what its spectrum is multiplied by: for a black body, what brings its mean to 1
     float softness;
     vec2 pos_a;
-    vec2 pos_b; // projector: x > 0.5 selects a ball source
+    vec2 pos_b;
     vec2 dir;
     float spread; // projector half-angle
     float source_radius;
@@ -767,10 +769,7 @@ bool start_inside() {
             uint bit = bits & -bits;
             GPURegion region = regions[word * 32u + uint(findLSB(bits))];
             bits ^= bit;
-            if (region.area < 0.0) // open primitives that do not close have no inside
-                in_region[word] ^= bit;
-            else
-                plain = plain && materials[material_of(region.medium)].spectral <= 0.5;
+            plain = plain && materials[material_of(region.medium)].spectral <= 0.5;
         }
     }
     medium_now = innermost();
@@ -993,15 +992,13 @@ void main() {
         bool scattered = true; // unless it goes on by the mirror law or Snell's
         bool dispersed = false; // sent its own way by its wavelength, which its neighbours do not share
 
-        bool boundary = mat.medium > 0.5;
+        bool boundary = (h.medium & 0x8000u) != 0u; // of a closed shape of glass
         int from = medium_now;
         int to = boundary ? medium_beyond(int(h.medium)) : from;
 
         // Per-wavelength Fresnel reflectance of the interface.
         vec4 n1 = vec4(ior_at(from, lambda.x), ior_at(from, lambda.y), ior_at(from, lambda.z), ior_at(from, lambda.w));
         vec4 n2 = vec4(ior_at(to, lambda.x), ior_at(to, lambda.y), ior_at(to, lambda.z), ior_at(to, lambda.w));
-        if (mat.transmission <= 0.0) // an opaque surface reflects by its own index
-            n2 = mat.ior + mat.cauchy_b / (lambda * lambda);
         vec4 eta = n1 / n2;
         vec4 cos_t_sq = 1.0 - eta * eta * (1.0 - cos_i * cos_i);
         vec4 cos_t = sqrt(max(cos_t_sq, 0.0));

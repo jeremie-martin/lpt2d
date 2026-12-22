@@ -166,7 +166,9 @@ The builders make paths: `polygon(vertices, ...)` and `polyline(vertices,
 ...)` take `corner_radius=` or `smooth=True` for every vertex that does not
 carry its own corner; `curve(points)` is the smooth curve past its points;
 `rectangle`, `regular_polygon`, `prism`, `thick_segment` and `waveguide` (one
-band along a line) are polygons. `thick_arc(...)` is a path whose curved
+band along a line) are polygons. `arc_vertices(center, radius, angle_start, sweep)` gives the vertices of an
+exact circular arc, to join with others into a closed shape with a round side.
+`thick_arc(...)` is a path whose curved
 sides are smooth vertices placed so that the curve between them is the circle
 exactly; `biconvex_lens(...)`, `plano_convex_lens(...)` and
 `hemispherical_lens(...)` build a lens the same way, with convex faces that
@@ -177,19 +179,18 @@ semi-axis must be positive, a path needs 2 vertices (3 when closed).
 
 ## Media
 
-A `glass` material fills a region: one closed shape, or the
-open shapes of that material in one group taken together (two arcs making a
-lens). What follows from that is the same for every ray:
+A `glass` material fills what a closed shape encloses: a circle, an ellipse or
+a closed path. On an open shape (a segment, an arc, an open path) it would
+bound nothing, and such a scene is refused. What follows is the same for
+every ray:
 
-- The medium at a point is that of the smallest region around it. Glass
+- The medium at a point is that of the smallest shape around it. Glass
   inside water is glass; where two different glasses partly overlap, the
   smaller shape's glass fills the overlap, and the larger shape's edge inside
   it is no surface.
 - Where shapes of one material overlap there is no surface at all.
 - A light may sit anywhere, across a surface too: each ray starts in the
   medium of the point it starts at.
-- Open shapes that do not close have no inside to start in; a ray is in their
-  medium only between crossing them once and crossing them again.
 - Media nest as deep as shapes do; a scene can hold 1024 separate bodies of
   them.
 

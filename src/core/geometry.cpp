@@ -420,9 +420,15 @@ Light transform_light(const Light& l, const Transform2D& t) {
                 const Vec2 one = t.apply_direction({std::cos(middle + half), std::sin(middle + half)}).normalized();
                 const Vec2 other = t.apply_direction({std::cos(middle - half), std::sin(middle - half)}).normalized();
                 const float between = std::atan2(std::abs(one.x * other.y - one.y * other.x), one.dot(other));
-                const Vec2 bisector = one + other;
-                // Edges that have become opposite have no bisector: the axis, though no longer in the middle, is kept.
-                if (bisector.length_sq() > 1e-12f) r.direction = wide ? -bisector : bisector;
+                Vec2 bisector = one + other;
+                // Opposite edges (half a turn, which stays half a turn) have no sum: the middle is then
+                // square to them, on the side the old middle went to.
+                if (bisector.length_sq() <= 1e-12f) {
+                    const Vec2 square{-one.y, one.x};
+                    const Vec2 went = t.apply_direction({std::cos(middle), std::sin(middle)});
+                    bisector = square.dot(went) >= 0.0f ? square : -square;
+                }
+                r.direction = wide ? -bisector : bisector;
                 r.spread = wide ? TWO_PI - between : between;
             }
             // The aperture lies across the beam, and is scaled as that direction is.
