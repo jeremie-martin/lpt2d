@@ -11,7 +11,8 @@ against a second model of the same scene written here in double precision:
   through    no piece passes through a surface on its way
   events     where one piece follows another, the turn is one the surface's
              material allows: a mirror reflection, Snell's law between the two
-             media the pieces are actually in, or any direction off a rough or
+             media the pieces are actually in, straight on through a splitter,
+             or any direction off a rough or
              matte surface but never through it; an absorber gives back only
              what its surface reflects
   energy     a scene that absorbs nothing gives back all the light it was sent
@@ -68,6 +69,8 @@ def random_materials(rng) -> dict:
     out["matte"] = {"type": "diffuse", "reflectance": float(rng.uniform(0.3, 0.9)), "color": WHITE, **also}
     out["black"] = {"type": "absorber", **also}
     out["glow"] = {"type": "absorber", "emission": 1.0, "fill": 0.0}
+    out["half"] = {"type": "splitter", "reflectance": float(rng.uniform(0.3, 0.7)), "color": WHITE,
+                   "roughness": 0.0, **also}  # fmt: skip
     return out
 
 
@@ -138,7 +141,7 @@ def open_shape(rng, material_id) -> dict:
 def random_scene(seed: int) -> dict:
     rng = np.random.default_rng(seed)
     materials = random_materials(rng)
-    solids = ["glass0", "glass1", "glass2", "glass0", "glass1", "mirror", "matte", "black", "rough"]
+    solids = ["glass0", "glass1", "glass2", "glass0", "glass1", "mirror", "matte", "black", "rough", "half"]
     shapes, placed, hosts = [], [], []
     glowing = rng.random() < 0.25
     for _ in range(int(rng.integers(1, 7))):
@@ -170,7 +173,7 @@ def random_scene(seed: int) -> dict:
                 shapes.append({"type": "circle", "center": (centre + offset).tolist(), "radius": 0.6 * radius,
                                "material_id": material_id})  # fmt: skip
     for _ in range(int(rng.integers(0, 4))):
-        shapes.append(open_shape(rng, str(rng.choice(["mirror", "mirror", "matte", "black", "rough"]))))
+        shapes.append(open_shape(rng, str(rng.choice(["mirror", "mirror", "matte", "black", "rough", "half"]))))
     for i, s in enumerate(shapes):
         s["id"] = f"shape_{i}"
 
@@ -398,6 +401,8 @@ def kind_of(material: dict) -> str:
         return "matte"
     if material["type"] == "glass":
         return "glass"
+    if material["type"] == "splitter":
+        return "half"
     return "rough" if material["roughness"] > 0.0 else "mirror"
 
 
@@ -507,6 +512,9 @@ def check_paths(doc: dict, shot, pieces: np.ndarray) -> dict:
     count("passes through an opaque surface", ~reflected & np.isin(kinds, ["mirror", "rough", "matte"]))
     count("mirror reflection off the law", reflected & (kinds == "mirror") & ~specular)
     count("glass reflection off the law", reflected & (kinds == "glass") & ~specular)
+    # A splitter reflects as a mirror does or lets the ray go straight on.
+    straight = ~reflected & (np.abs(cross(d_in, d_out)) < TURN)
+    count("splitter neither reflects nor lets through", (kinds == "half") & ~(straight | (reflected & specular)))
     refracted = ~reflected & (kinds == "glass")
     if refracted.any():
         r = np.nonzero(refracted)[0]
@@ -530,7 +538,9 @@ def check_paths(doc: dict, shot, pieces: np.ndarray) -> dict:
 def lossless(doc: dict) -> bool:
     used = {s["material_id"] for s in doc["shapes"]}
     return all(
-        (m["type"] == "glass" and m["absorption"] == 0.0) or (m["type"] == "mirror" and m["reflectance"] >= 1.0)
+        (m["type"] == "glass" and m["absorption"] == 0.0)
+        or (m["type"] == "mirror" and m["reflectance"] >= 1.0)
+        or m["type"] == "splitter"
         for name, m in doc["materials"].items()
         if name in used
     )

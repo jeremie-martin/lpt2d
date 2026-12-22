@@ -105,7 +105,7 @@
       "fill": 0.0
     },
     "wall_mirror": {
-      "type": "splitter",
+      "type": "mirror",
       "reflectance": 0.9,
       "color": [
         1.0,
