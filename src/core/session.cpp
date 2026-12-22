@@ -71,8 +71,7 @@ RenderSession::RenderSession(RenderSession&&) noexcept = default;
 RenderSession& RenderSession::operator=(RenderSession&&) noexcept = default;
 
 RenderResult RenderSession::render_shot(const Shot& shot, int frame, bool analyze) {
-    if (!impl_)
-        throw std::runtime_error("RenderSession: session is closed");
+    use();
 
     // Resize if canvas dimensions changed
     if (shot.canvas.width != impl_->width || shot.canvas.height != impl_->height)
@@ -93,8 +92,7 @@ RenderResult RenderSession::render_shot(const Shot& shot, int frame, bool analyz
 RenderResult RenderSession::render_frame(const Scene& scene, const Bounds& bounds,
                                           const TraceConfig& trace_cfg, const PostProcess& pp,
                                           int64_t total_rays, bool analyze) {
-    if (!impl_)
-        throw std::runtime_error("RenderSession: session is closed");
+    use();
 
     auto t0 = std::chrono::steady_clock::now();
     auto& r = impl_->renderer;
@@ -132,8 +130,7 @@ RenderResult RenderSession::render_frame(const Scene& scene, const Bounds& bound
 }
 
 RenderResult RenderSession::postprocess(const PostProcess& pp, bool analyze) {
-    if (!impl_)
-        throw std::runtime_error("RenderSession: session is closed");
+    use();
     if (!impl_->has_current_frame)
         throw std::runtime_error("RenderSession: no frame has been rendered for postprocess replay");
 
@@ -165,8 +162,7 @@ RenderResult RenderSession::develop_result(const PostProcess& pp, bool analyze,
 }
 
 std::vector<float> RenderSession::read_light() {
-    if (!impl_)
-        throw std::runtime_error("RenderSession: session is closed");
+    use();
     if (!impl_->has_current_frame)
         throw std::runtime_error("RenderSession: no frame has been rendered to read light from");
     std::vector<float> light;
@@ -175,8 +171,7 @@ std::vector<float> RenderSession::read_light() {
 }
 
 std::vector<float> RenderSession::trace_paths(const Shot& shot, int rays, int frame) {
-    if (!impl_)
-        throw std::runtime_error("RenderSession: session is closed");
+    use();
     if (rays <= 0 || rays > 4'000'000)
         throw std::invalid_argument("RenderSession::trace_paths: rays must be between 1 and 4,000,000");
     auto& r = impl_->renderer;
@@ -201,17 +196,25 @@ std::vector<float> RenderSession::trace_paths(const Shot& shot, int rays, int fr
     return segments;
 }
 
+// Every call works in this session's own GL context, whichever was current before.
+void RenderSession::use() const {
+    if (!impl_)
+        throw std::runtime_error("RenderSession: session is closed");
+    if (!impl_->gl.make_current())
+        throw std::runtime_error("RenderSession: cannot make its GL context current");
+}
+
 void RenderSession::close() {
     if (!impl_)
         return;
 
+    impl_->gl.make_current();
     impl_->renderer.shutdown();
     impl_.reset();
 }
 
 void RenderSession::resize(int width, int height) {
-    if (!impl_)
-        throw std::runtime_error("RenderSession: session is closed");
+    use();
 
     const bool dimensions_changed = (width != impl_->width || height != impl_->height);
     if (dimensions_changed)
@@ -222,19 +225,16 @@ void RenderSession::resize(int width, int height) {
 }
 
 bool RenderSession::uses_line_space() const {
-    if (!impl_)
-        throw std::runtime_error("RenderSession: session is closed");
+    use();
     return impl_->renderer.uses_line_space();
 }
 
 int RenderSession::width() const {
-    if (!impl_)
-        throw std::runtime_error("RenderSession: session is closed");
+    use();
     return impl_->width;
 }
 
 int RenderSession::height() const {
-    if (!impl_)
-        throw std::runtime_error("RenderSession: session is closed");
+    use();
     return impl_->height;
 }

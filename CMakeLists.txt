@@ -46,6 +46,7 @@ find_library(EGL_LIBRARY EGL REQUIRED)
 add_library(lpt2d-core STATIC
     src/core/scene.cpp
     src/core/geometry.cpp
+    src/core/outline.cpp
     src/core/scenes.cpp
     src/core/renderer.cpp
     src/core/spectrum.cpp

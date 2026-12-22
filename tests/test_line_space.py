@@ -14,14 +14,14 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from evaluation import compare_render_results
-
 try:
     import _lpt2d
 except ImportError:
     pytest.skip("_lpt2d not available", allow_module_level=True)
 
-SCENE = Path(__file__).resolve().parent.parent / "evaluation" / "scenes" / "crystal_field.json"
+from _render import compare_pixels
+
+SCENE = Path(__file__).resolve().parent.parent / "scenes" / "crystal_field.json"
 RAYS = 400_000
 
 
@@ -51,7 +51,7 @@ def test_matches_quads():
     shot = _shot()
     quads = _render(shot, line_space=False)
     lines = _render(shot)
-    cmp = compare_render_results(quads, lines)
+    cmp = compare_pixels(quads, lines)
     print(f"\n  PSNR={cmp.psnr:.1f} dB  SSIM={cmp.ssim:.4f}  max_diff={cmp.max_diff}")
     # Observed (2026-12, Iris Xe, 256x144, 400k rays): 36.2 dB, SSIM 0.948.
     # At this size the quads' three-pixel lines are a visible blur, which is
@@ -85,7 +85,7 @@ def test_non_square_and_odd_sizes():
     """Sizes that are not multiples of the hierarchy's block length."""
     for width, height in ((250, 141), (141, 250)):
         shot = _shot(width, height)
-        cmp = compare_render_results(_render(shot, line_space=False), _render(shot))
+        cmp = compare_pixels(_render(shot, line_space=False), _render(shot))
         assert cmp.psnr >= 33.0, f"{width}x{height}: PSNR {cmp.psnr:.1f} dB"
 
 
@@ -93,5 +93,5 @@ def test_with_half_float():
     """One resolve per frame into an RGBA16F buffer loses far less than many blended quads."""
     shot = _shot()
     reference = _render(shot)
-    cmp = compare_render_results(reference, _render(shot, half_float=True))
+    cmp = compare_pixels(reference, _render(shot, half_float=True))
     assert cmp.psnr >= 40.0, f"PSNR {cmp.psnr:.1f} dB"

@@ -10,7 +10,9 @@ surface, strict JSON shot interchange, and a GUI for exploration.
 - the loader also accepts `version: 11` wavelength-range lights and saves them back as v12 spectra
 - Python and CLI rendering both go through the C++ `RenderSession`
 - committed scenes use named material libraries plus `material_id` bindings
-- polygons support per-vertex join intent (`join_modes`) plus per-vertex bevel radii
+- every shape but a circle and an ellipse is traced as one kind of outline: straight pieces and conic
+  arcs that share their end points exactly, with sharp, rounded or smooth polygon corners
+  ([docs/OUTLINES.md](docs/OUTLINES.md))
 - the canonical example pack lives in [`examples/python/`](examples/python)
 
 ## How A Frame Is Made
@@ -107,7 +109,7 @@ cmake --build build --target static-analysis-iwyu
   Authored JSON policy and committed scene conventions.
 - [docs/GLOSSARY.md](docs/GLOSSARY.md)
   Canonical terminology across C++, Python, JSON, GUI, and shaders.
-- [docs/OUTLINE_JOIN_SEMANTICS.md](docs/OUTLINE_JOIN_SEMANTICS.md)
+- [docs/OUTLINES.md](docs/OUTLINES.md)
   Sharp, smooth and rounded polygon joins.
 - [docs/LINE_SPACE.md](docs/LINE_SPACE.md)
   How traced rays become pixels, how exact it is, and what it costs.

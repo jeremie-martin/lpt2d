@@ -232,90 +232,14 @@ TEST(polygon_join_mode_size_mismatch) {
 
 // --- Intersection: Circle ---
 
-TEST(intersect_circle_direct_hit) {
-    MaterialMap materials = {{"mat", Material{}}};
-    Circle circle{.id = "c", .center = {0, 0}, .radius = 1.0f, .material_id = "mat"};
-    Ray ray{{-2, 0}, {1, 0}};  // from left, heading right
 
-    auto hit = intersect(ray, circle, materials);
-    ASSERT_TRUE(hit.has_value());
-    ASSERT_NEAR(hit->t, 1.0f, 1e-4f);          // hits at x=-1
-    ASSERT_NEAR(hit->point.x, -1.0f, 1e-4f);
-    ASSERT_NEAR(hit->point.y, 0.0f, 1e-4f);
-    ASSERT_NEAR(hit->normal.x, -1.0f, 1e-4f);  // outward normal
-    ASSERT_NEAR(hit->normal.y, 0.0f, 1e-4f);
-}
 
-TEST(intersect_circle_miss) {
-    MaterialMap materials = {{"mat", Material{}}};
-    Circle circle{.id = "c", .center = {0, 0}, .radius = 1.0f, .material_id = "mat"};
-    Ray ray{{-2, 2}, {1, 0}};  // passes above
-
-    auto hit = intersect(ray, circle, materials);
-    ASSERT_FALSE(hit.has_value());
-}
-
-TEST(intersect_circle_from_inside) {
-    MaterialMap materials = {{"mat", Material{}}};
-    Circle circle{.id = "c", .center = {0, 0}, .radius = 1.0f, .material_id = "mat"};
-    Ray ray{{0, 0}, {1, 0}};  // from center, heading right
-
-    auto hit = intersect(ray, circle, materials);
-    ASSERT_TRUE(hit.has_value());
-    ASSERT_NEAR(hit->point.x, 1.0f, 1e-4f);  // far side
-}
 
 // --- Intersection: Segment ---
 
-TEST(intersect_segment_perpendicular) {
-    MaterialMap materials = {{"mat", Material{}}};
-    Segment seg{.id = "s", .a = {0, -1}, .b = {0, 1}, .material_id = "mat"};
-    Ray ray{{-1, 0}, {1, 0}};
 
-    auto hit = intersect(ray, seg, materials);
-    ASSERT_TRUE(hit.has_value());
-    ASSERT_NEAR(hit->t, 1.0f, 1e-4f);
-    ASSERT_NEAR(hit->point.x, 0.0f, 1e-4f);
-    ASSERT_NEAR(hit->point.y, 0.0f, 1e-4f);
-}
 
-TEST(intersect_segment_parallel_miss) {
-    MaterialMap materials = {{"mat", Material{}}};
-    Segment seg{.id = "s", .a = {0, 0}, .b = {1, 0}, .material_id = "mat"};
-    Ray ray{{0, 1}, {1, 0}};  // parallel, above
-
-    auto hit = intersect(ray, seg, materials);
-    ASSERT_FALSE(hit.has_value());
-}
-
-TEST(intersect_segment_backward_miss) {
-    MaterialMap materials = {{"mat", Material{}}};
-    Segment seg{.id = "s", .a = {0, -1}, .b = {0, 1}, .material_id = "mat"};
-    Ray ray{{1, 0}, {1, 0}};  // pointing away
-
-    auto hit = intersect(ray, seg, materials);
-    ASSERT_FALSE(hit.has_value());
-}
 
 // --- Intersection: Arc ---
 
-TEST(intersect_arc_hit_within_sweep) {
-    MaterialMap materials = {{"mat", Material{}}};
-    Arc arc{.id = "a", .center = {0, 0}, .radius = 1.0f,
-            .angle_start = PI / 2.0f, .sweep = PI, .material_id = "mat"};
-    Ray ray{{-2, 0}, {1, 0}};
 
-    auto hit = intersect(ray, arc, materials);
-    ASSERT_TRUE(hit.has_value());
-    ASSERT_NEAR(hit->point.x, -1.0f, 1e-4f);
-}
-
-TEST(intersect_arc_miss_outside_sweep) {
-    MaterialMap materials = {{"mat", Material{}}};
-    Arc arc{.id = "a", .center = {0, 0}, .radius = 1.0f,
-            .angle_start = PI / 4.0f, .sweep = PI / 2.0f, .material_id = "mat"};
-    Ray ray{{-2, 0}, {1, 0}};
-
-    auto hit = intersect(ray, arc, materials);
-    ASSERT_FALSE(hit.has_value());
-}

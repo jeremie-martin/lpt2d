@@ -13,8 +13,8 @@ is meant to be used now.
   Composition: a ring of prisms from builders and groups, under a coloured
   projector.
 - [thick_arc_demo.py](python/thick_arc_demo.py)
-  Auto-smoothed thick-arc shading, explicit sharp cap joins, and selective
-  end-cap beveling.
+  A curved mirror as one polygon: smooth corners that are exact arcs, sharp
+  cap corners and one rounded cap.
 - [twin_prisms_scene_patch.py](python/twin_prisms_scene_patch.py)
   Load, patch, and animate an authored shot.
 - [three_spheres_center_zoom.py](python/three_spheres_center_zoom.py)
@@ -42,18 +42,12 @@ Shared example flags:
   space, the default: several times slower on anything but very short
   renders, and a little blurrier (`docs/LINE_SPACE.md`)
 
-## Polygon Join Notes
+## Polygon Corners
 
-- `thick_arc_demo.py` shows the current builder behavior: `smooth_angle`
-  drives polygon `auto` smoothing, the flat cap joins are authored `sharp`, and
-  end-cap beveling remains separate geometric rounding.
-- Explicit per-vertex polygon join overrides are authored with
-  `Polygon(..., join_modes=[...])`; see
-  [docs/AUTHORED.md](../docs/AUTHORED.md) for concrete
-  Python and JSON examples.
-- The conceptual distinction between `auto`, `sharp`, `smooth`, and geometric
-  rounding is documented in
-  [docs/OUTLINE_JOIN_SEMANTICS.md](../docs/OUTLINE_JOIN_SEMANTICS.md).
+`thick_arc_demo.py` shows a polygon with smooth corners (its curved sides,
+exact circular arcs), sharp ones and a rounded one. What each means, and how
+shapes are traced, is in [docs/OUTLINES.md](../docs/OUTLINES.md);
+`Polygon(..., join_modes=[...], corner_radii=[...])` sets them per vertex.
 
 ## Practical Heuristics
 

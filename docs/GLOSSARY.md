@@ -37,15 +37,14 @@ consistently across C++, Python, JSON, shaders, GUI, and documentation.
 |------|-----------|
 | **vertex / vertices** | Polygon corner positions. Always `vertices`, never "points" or "corners". |
 | **edge** | Implicit segment connecting `vertices[i]` to `vertices[(i+1) % n]`. |
-| **join** | Authored connection at a polygon vertex between the incoming and outgoing edges. |
-| **PolygonJoinMode** | Per-vertex shading join enum: `auto`, `sharp`, or `smooth`. |
-| **corner_radius** | Uniform bevel-fillet radius applied to convex corners. 0 = sharp. |
-| **corner_radii** | Optional per-vertex bevel-fillet override. Must match `vertices.size()` if non-empty. |
-| **join_modes** | Optional per-vertex shading join override. Entries are `auto`, `sharp`, or `smooth`. |
-| **bevel fillet** | Arc-rounded corner operation (what `corner_radius` produces). Distinct from a future **bevel chamfer** (flat-cut). |
-| **smooth_angle** | Radians threshold for `auto` polygon join smoothing. Shading only; does not change geometry. |
+| **outline** | What a shape other than a circle or an ellipse is traced as: a chain of straight pieces and conic arcs that share their end points. See `OUTLINES.md`. |
+| **join** | Where two edges of a polygon meet: `sharp` (the vertex), rounded (a circular arc of the corner's radius) or `smooth` (a curve from mid-edge to mid-edge). All are geometry. |
+| **PolygonJoinMode** | Per-vertex enum: `auto`, `sharp`, or `smooth`. |
+| **corner_radius** | Radius of the arc that cuts every corner of a polygon, inward ones included. 0 = sharp. |
+| **corner_radii** | The same per vertex. Must match `vertices.size()` if non-empty. |
+| **join_modes** | Per-vertex `auto`, `sharp`, or `smooth`. Must match `vertices.size()` if non-empty. |
+| **smooth_angle** | An `auto` corner is smooth when its edges turn by no more than this many radians. |
 | **winding** | Polygon orientation. `polygon_is_clockwise()` tests signed area. |
-| **convex** | A vertex where the interior angle < 180 deg. Only convex vertices receive bevel fillets. |
 
 ## Lights
 
@@ -57,7 +56,7 @@ consistently across C++, Python, JSON, shaders, GUI, and documentation.
 | **LightSpectrum** | Wavelength emission model for a light. `range` preserves uniform wavelength bands; `color` fits an RGB target to sigmoid spectral coefficients. |
 | **Light** | Union type of all light variants. |
 | **intensity** | Total emitted power of a light source. |
-| **emission** | Material field; shapes with `emission > 0` become light sources. |
+| **emission** | Material field: power per unit length that the surface of a shape gives off, evenly along it and by Lambert's law, outwards from a closed shape and on both sides of an open one. |
 
 ## Materials
 

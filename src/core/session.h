@@ -81,5 +81,7 @@ private:
     struct Impl;
     RenderResult develop_result(const PostProcess& pp, bool analyze,
                                 std::chrono::steady_clock::time_point t0);
+    void use() const;
+
     std::unique_ptr<Impl> impl_;
 };

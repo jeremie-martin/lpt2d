@@ -27,10 +27,10 @@ def polygon(
 ) -> Polygon:
     """Closed polygon from a list of [x, y] vertices.
 
-    ``corner_radius`` applies one uniform convex bevel-fillet radius. ``corner_radii``
-    overrides that per vertex when provided. ``join_modes`` optionally sets
-    per-vertex shading join intent (`auto`, `sharp`, `smooth`). ``smooth_angle``
-    is the radians threshold for auto-smoothed polygon joins.
+    ``corner_radius`` rounds every corner with a circular arc, ``corner_radii``
+    each corner with its own. ``join_modes`` says per vertex whether the corner
+    is ``sharp``, ``smooth`` (curved from edge to edge) or ``auto``: smooth
+    when the edges turn by no more than ``smooth_angle`` radians.
     """
     return Polygon(
         id=_shape_id(id_prefix, "body"),
@@ -59,7 +59,7 @@ def regular_polygon(
     """Regular *n*-sided polygon inscribed in a circle.
 
     *rotation* offsets the first vertex (radians, 0 = right). Polygon corner
-    Bevel-fillet and smooth-shading options forward to :func:`polygon`.
+    Corner options forward to :func:`polygon`.
     """
     cx, cy = center
     verts = [
@@ -94,8 +94,7 @@ def rectangle(
 ) -> Polygon:
     """Axis-aligned rectangle centered at *center*.
 
-    Polygon corner bevel-fillet and smooth-shading options forward to
-    :func:`polygon`.
+    Corner options forward to :func:`polygon`.
     """
     cx, cy = center
     hw, hh = width / 2, height / 2
@@ -154,36 +153,29 @@ def thick_arc(
     sweep: float,
     material_id: str,
     *,
-    smooth_angle: float = 0.0,
     end_cap_radii: float | tuple[float, float] = 0.0,
     id_prefix: str | None = None,
 ) -> list[Shape]:
-    """Arc with physical thickness, approximated as a polygonal annular sector.
+    """An arc with thickness: the part of a ring between two angles.
 
-    *radius* is the mid-line radius; the shape spans from ``radius - thickness/2``
-    to ``radius + thickness/2``. ``smooth_angle`` enables polygon auto-smoothing
-    without changing geometry, while the two flat cap joins remain explicitly
-    sharp. ``end_cap_radii`` rounds the two flat caps; pass either one radius
-    for both caps or ``(start_cap, end_cap)``.
+    *radius* is that of the mid-line; the shape spans ``radius - thickness/2``
+    to ``radius + thickness/2``. It is one polygon whose curved sides are
+    exact circular arcs: their vertices are smooth corners placed so that the
+    curve between them is the circle (see ``docs/OUTLINES.md``), and the four
+    corners of the two flat caps are sharp. ``end_cap_radii`` rounds those
+    corners instead: one radius for both caps or ``(start_cap, end_cap)``.
     """
     if thickness <= 0:
         raise ValueError("thickness must be positive")
     sweep = max(0.0, min(sweep, math.tau))
     if sweep <= 0:
         raise ValueError("sweep must be positive")
-    if smooth_angle < 0:
-        raise ValueError("smooth_angle must be non-negative")
 
     cx, cy = center
     r_inner = radius - thickness / 2
     r_outer = radius + thickness / 2
     if r_inner <= 0:
         raise ValueError("thickness is too large for the given radius")
-
-    steps = max(12, min(128, math.ceil(r_outer * sweep / 0.03)))
-
-    def ring_point(r: float, angle: float) -> list[float]:
-        return [cx + r * math.cos(angle), cy + r * math.sin(angle)]
 
     if isinstance(end_cap_radii, Sequence) and not isinstance(end_cap_radii, (str, bytes)):
         if len(end_cap_radii) != 2:
@@ -196,31 +188,40 @@ def thick_arc(
     if start_cap_radius < 0.0 or end_cap_radius < 0.0:
         raise ValueError("end_cap_radii must be non-negative")
 
-    end_angle = angle_start + sweep
-    outer = [ring_point(r_outer, end_angle - sweep * (i / steps)) for i in range(steps + 1)]
-    inner = [ring_point(r_inner, angle_start + sweep * (i / steps)) for i in range(steps + 1)]
-    corner_radii: list[float] = []
-    if start_cap_radius > 0.0 or end_cap_radius > 0.0:
-        corner_radii = [0.0] * (2 * steps + 2)
-        corner_radii[steps] = start_cap_radius
-        corner_radii[steps + 1] = start_cap_radius
-        corner_radii[0] = end_cap_radius
-        corner_radii[-1] = end_cap_radius
-    join_modes: list[PolygonJoinMode] = []
-    if smooth_angle > 0.0:
-        join_modes = [PolygonJoinMode.auto] * (2 * steps + 2)
-        join_modes[0] = PolygonJoinMode.sharp
-        join_modes[steps] = PolygonJoinMode.sharp
-        join_modes[steps + 1] = PolygonJoinMode.sharp
-        join_modes[-1] = PolygonJoinMode.sharp
+    # An arc in `steps` equal parts is the smooth curve through its two ends
+    # whose corners are where the tangents at the ends of each part meet.
+    steps = max(1, math.ceil(sweep / (math.pi / 4)))
+    part = sweep / steps
+    reach = 1.0 / math.cos(part / 2)
+
+    def side(r: float, first: float, direction: float) -> list[list[float]]:
+        angles = [first] + [first + direction * (i + 0.5) * part for i in range(steps)]
+        radii = [r] + [r * reach] * steps
+        points = [
+            [cx + rr * math.cos(a), cy + rr * math.sin(a)]
+            for rr, a in zip(radii, angles, strict=True)
+        ]
+        last = first + direction * sweep
+        return [*points, [cx + r * math.cos(last), cy + r * math.sin(last)]]
+
+    outer = side(r_outer, angle_start + sweep, -1.0)  # from the end cap back to the start cap
+    inner = side(r_inner, angle_start, 1.0)
+    count = 2 * (steps + 2)
+    caps = {
+        steps + 1: start_cap_radius,
+        steps + 2: start_cap_radius,
+        0: end_cap_radius,
+        count - 1: end_cap_radius,
+    }
     return [
         Polygon(
             id=_shape_id(id_prefix, "sector"),
             vertices=outer + inner,
             material_id=material_id,
-            corner_radii=corner_radii,
-            join_modes=join_modes,
-            smooth_angle=smooth_angle,
+            corner_radii=[caps.get(i, 0.0) for i in range(count)] if any(caps.values()) else [],
+            join_modes=[
+                PolygonJoinMode.sharp if i in caps else PolygonJoinMode.smooth for i in range(count)
+            ],
         )
     ]
 
@@ -331,7 +332,12 @@ def _build_lens(
     shapes: list[Shape] = [left_shape]
     if abs(left_top[0] - right_top[0]) > eps or abs(left_top[1] - right_top[1]) > eps:
         shapes.append(
-            Segment(id=_shape_id(id_prefix, "top_edge"), a=left_top, b=right_top, material_id=material_id)
+            Segment(
+                id=_shape_id(id_prefix, "top_edge"),
+                a=left_top,
+                b=right_top,
+                material_id=material_id,
+            )
         )
     shapes.append(right_shape)
     if abs(right_bottom[0] - left_bottom[0]) > eps or abs(right_bottom[1] - left_bottom[1]) > eps:
@@ -433,7 +439,9 @@ def ball_lens(
     """Ball lens represented by its actual circular boundary."""
     cx, cy = center
     return [
-        Circle(id=_shape_id(id_prefix, "body"), center=[cx, cy], radius=radius, material_id=material_id)
+        Circle(
+            id=_shape_id(id_prefix, "body"), center=[cx, cy], radius=radius, material_id=material_id
+        )
     ]
 
 
@@ -590,10 +598,16 @@ def slit(
         return [left, right]
     return [
         Segment(
-            id=_shape_id(id_prefix, "left"), a=[cx - hw, cy], b=[cx - hg, cy], material_id=material_id
+            id=_shape_id(id_prefix, "left"),
+            a=[cx - hw, cy],
+            b=[cx - hg, cy],
+            material_id=material_id,
         ),
         Segment(
-            id=_shape_id(id_prefix, "right"), a=[cx + hg, cy], b=[cx + hw, cy], material_id=material_id
+            id=_shape_id(id_prefix, "right"),
+            a=[cx + hg, cy],
+            b=[cx + hw, cy],
+            material_id=material_id,
         ),
     ]
 

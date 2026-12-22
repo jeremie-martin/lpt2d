@@ -496,3 +496,168 @@ def test_a_ray_that_enters_glass_crosses_it(kind, source):
     # Short pieces are real only where a ray clips the edge of the shape; none is shorter than a float allows.
     assert (length(inside) < 1e-3).mean() < 2e-3
     assert followed(inside, s) == len(inside)
+
+
+# ── Outlines ─────────────────────────────────────────────────────────────
+
+
+def ring(radius: float, count: int, turn: float = 0.0) -> list:
+    return [
+        (radius * math.cos(a + turn), radius * math.sin(a + turn))
+        for a in np.linspace(0.0, 2.0 * math.pi, count, endpoint=False)
+    ]
+
+
+def star(points: int = 7) -> list:
+    out, inner = ring(0.8, points, 0.1), ring(0.35, points, 0.1 + math.pi / points)
+    return [v for pair in zip(out, inner, strict=True) for v in pair]
+
+
+def closed_shapes(kind: str, material_id: str) -> list:
+    if kind == "star":
+        return [polygon(star(), material_id)]
+    if kind == "rounded star":  # inward corners are rounded like outward ones
+        return [polygon(star(), material_id, corner_radius=0.06)]
+    if kind == "smooth star":
+        return [polygon(star(), material_id, smooth_angle=4.0)]
+    if kind == "mixed":
+        return [polygon(star(5), material_id, corner_radii=[0.0, 0.1] * 5, join_modes=["sharp", "auto"] * 5)]
+    if kind == "arcs":  # a circle in three arcs that share their end points
+        return [{"type": "arc", "center": [0.0, 0.0], "radius": 0.7, "angle_start": a, "sweep": 2.0 * math.pi / 3.0,
+                 "material_id": material_id} for a in (0.2, 0.2 + 2.0 * math.pi / 3.0, 0.2 + 4.0 * math.pi / 3.0)]  # fmt: skip
+    assert kind == "path"
+    points = [(0.7, 0.0), (0.9, 0.8), (0.0, 0.5), (-0.9, 0.9), (-0.6, 0.0), (-0.8, -0.9), (0.0, -0.6), (0.6, -0.9)]
+    return [{"type": "path", "points": [list(p) for p in points] + [[0.7, 0.0]], "closed": True,
+             "material_id": material_id}]  # fmt: skip
+
+
+@pytest.mark.parametrize("kind", ["star", "rounded star", "smooth star", "mixed", "arcs", "path"])
+def test_no_light_leaves_a_closed_mirror(kind):
+    """A lamp inside a closed outline of perfect mirror: after 60 bounces each, not one ray is outside.
+
+    The pieces of an outline share their end points, and a ray that passes
+    through such a point meets exactly one of them.
+    """
+    rays, depth = 100_000, 60
+    mirror = material(metallic=1.0, albedo=1.0)
+    lamp = beam((0.03, 0.02), (1.0, 0.0), spread=2.0 * math.pi)
+    s = paths({"mirror": mirror}, closed_shapes(kind, "mirror"), [lamp], rays=rays, depth=depth)
+    assert len(s) == rays * depth
+    assert length(s).max() < 2.0
+    assert np.abs(s[:, :4]).max() < 1.0
+
+
+@pytest.mark.parametrize("sides", [3, 6, 11])
+def test_smooth_regular_polygon_is_its_inscribed_circle(sides):
+    """Every corner smooth, a regular polygon has no straight part left and is a circle."""
+    circumradius = 0.6
+    inradius = circumradius * math.cos(math.pi / sides)
+    shape = polygon(ring(circumradius, sides, 0.3), "wall", join_modes=["smooth"] * sides)
+    lamp = beam((0.1, -0.05), (1.0, 0.0), spread=2.0 * math.pi)
+    s = paths({"wall": material(albedo=0.0)}, [shape], [lamp], rays=50_000, depth=2)
+    assert np.hypot(*end(s).T) == pytest.approx(inradius, abs=2e-6)
+
+
+def test_rounded_corner_is_a_circle_of_its_radius():
+    """A beam into the corner of a rounded square lands on a circle of the corner's radius."""
+    radius = 0.2
+    shape = polygon([(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)], "wall", corner_radius=radius)
+    toward = np.array([-1.0, -1.0]) / math.sqrt(2.0)
+    s = paths({"wall": material(albedo=0.0)}, [shape], [beam((1.2, 1.2), toward, radius=0.12)], depth=2)
+    centre = np.array([0.5 - radius, 0.5 - radius])
+    assert len(s) == 20_000
+    assert np.linalg.norm(end(s) - centre, axis=1) == pytest.approx(radius, abs=2e-6)
+
+
+# ── Surfaces that shine ──────────────────────────────────────────────────
+
+GLOW = {"glow": material(emission=1.0, albedo=0.0)}
+
+
+def uniform(values, low, high, weights=None, bins: int = 20):
+    """Whether `values` are spread evenly over [low, high], to 3 % a bin."""
+    counts, _ = np.histogram(values, bins=bins, range=(low, high), weights=weights)
+    return counts == pytest.approx(np.full(bins, counts.sum() / bins), rel=0.03)
+
+
+def test_glowing_disc_shines_from_its_whole_surface_outwards_by_lamberts_law():
+    rays, radius = 200_000, 0.5
+    s = paths(GLOW, [circle((0.0, 0.0), radius, "glow")], [], rays=rays, depth=2)
+    assert len(s) == rays
+    assert np.hypot(*start(s).T) == pytest.approx(radius, abs=1e-6)  # on the surface itself
+    normal = start(s) / radius
+    cosine = np.einsum("ij,ij->i", heading(s), normal)
+    assert cosine.min() > 0.0  # none into the disc
+    assert flux(s).sum() == pytest.approx(rays, rel=5e-3)
+    assert uniform(np.arctan2(*start(s).T[::-1]), -math.pi, math.pi)
+    # Lambert: brightness proportional to the cosine, so the sine is spread evenly.
+    sine = normal[:, 0] * heading(s)[:, 1] - normal[:, 1] * heading(s)[:, 0]
+    assert uniform(sine, -1.0, 1.0)
+
+
+def test_glowing_ellipse_shines_evenly_along_its_length():
+    """Light per unit length is the same everywhere, although the ellipse is not traced by arc length."""
+    rays, a, b = 200_000, 0.8, 0.25
+    shape = {"type": "ellipse", "center": [0.0, 0.0], "semi_a": a, "semi_b": b, "rotation": 0.0, "material_id": "glow"}
+    s = paths(GLOW, [shape], [], rays=rays, depth=2)
+    assert (start(s)[:, 0] / a) ** 2 + (start(s)[:, 1] / b) ** 2 == pytest.approx(1.0, abs=1e-5)
+    assert flux(s).sum() == pytest.approx(rays, rel=5e-3)
+    # Length along the ellipse from its right end, numerically.
+    t = np.linspace(0.0, 2.0 * math.pi, 200_001)
+    along = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(a * np.cos(t)), np.diff(b * np.sin(t))))])
+    where = np.interp(np.arctan2(start(s)[:, 1] / b, start(s)[:, 0] / a) % (2.0 * math.pi), t, along)
+    assert uniform(where, 0.0, along[-1], weights=flux(s))
+
+
+def traced_boundary(shape: dict, per_curve: int = 100) -> np.ndarray:
+    """The outline a shape is traced as, as a fine closed polyline."""
+    doc = json.loads((ROOT / "scenes" / "prism.json").read_text())
+    doc.update(materials=GLOW, shapes=[dict(shape, id="shape")], lights=[], groups=[])
+    pieces, closed = _lpt2d.trace_outline(_lpt2d.load_shot_json_string(json.dumps(doc)).scene.shapes[0])
+    assert closed
+    points = []
+    for x0, y0, x1, y1, x2, y2, w in pieces:
+        p0, p1, p2 = np.array([x0, y0]), np.array([x1, y1]), np.array([x2, y2])
+        u = np.linspace(0.0, 1.0, per_curve, endpoint=False)[:, None]
+        if w == 0.0:
+            points.append(p0 + u * (p2 - p0))
+            continue
+        b0, b1, b2 = (1.0 - u) ** 2, 2.0 * w * u * (1.0 - u), u**2
+        points.append((b0 * p0 + b1 * p1 + b2 * p2) / (b0 + b1 + b2))
+    return np.concatenate(points)
+
+
+@pytest.mark.parametrize("kind", ["rounded star", "smooth star", "path"])
+def test_glowing_outline_shines_evenly_along_its_length_and_only_outwards(kind):
+    """Straight and curved pieces alike give light in proportion to their length, none of it inwards."""
+    rays = 200_000
+    shapes = closed_shapes(kind, "glow")
+    s = paths(GLOW, shapes, [], rays=rays, depth=2)
+    assert flux(s).sum() == pytest.approx(rays, rel=5e-3)
+    boundary = traced_boundary(shapes[0])
+    edges = np.roll(boundary, -1, axis=0) - boundary
+    lengths = np.linalg.norm(edges, axis=1)
+    along = np.concatenate([[0.0], np.cumsum(lengths)])
+    middles = boundary + 0.5 * edges
+    nearest = np.empty(len(s), dtype=int)
+    for i in range(0, len(s), 2_000):
+        d = start(s)[i : i + 2_000, None, :] - middles[None, :, :]
+        nearest[i : i + 2_000] = np.einsum("ijk,ijk->ij", d, d).argmin(axis=1)
+    edge = edges[nearest] / lengths[nearest, None]
+    within = np.clip(np.einsum("ij,ij->i", start(s) - boundary[nearest], edge), 0.0, lengths[nearest])
+    assert uniform(along[nearest] + within, 0.0, along[-1], weights=flux(s))
+    # Outwards: the outline runs counter-clockwise, so its inside is on the left of each edge.
+    inwards = edge[:, 0] * heading(s)[:, 1] - edge[:, 1] * heading(s)[:, 0] > 0.01
+    assert inwards.mean() < 1e-4  # none, but for a ray at a corner being matched to the wrong side of it
+
+
+def test_glowing_line_shines_on_both_sides_by_lamberts_law():
+    rays = 200_000
+    line = {"type": "segment", "a": [-0.5, 0.0], "b": [0.5, 0.0], "material_id": "glow"}
+    s = paths(GLOW, [line], [], rays=rays, depth=2)
+    assert np.abs(start(s)[:, 1]).max() == 0.0
+    assert uniform(start(s)[:, 0], -0.5, 0.5)
+    up = heading(s)[:, 1] > 0.0
+    assert up.mean() == pytest.approx(0.5, abs=0.005)
+    assert uniform(heading(s)[up, 0], -1.0, 1.0)
+    assert uniform(heading(s)[~up, 0], -1.0, 1.0)

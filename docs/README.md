@@ -11,7 +11,7 @@ useful over time.
   The authored JSON contract used by committed scenes.
 - [GLOSSARY.md](GLOSSARY.md)
   Canonical terminology across the engine and authoring surfaces.
-- [OUTLINE_JOIN_SEMANTICS.md](OUTLINE_JOIN_SEMANTICS.md)
+- [OUTLINES.md](OUTLINES.md)
   Sharp, smooth and rounded polygon joins.
 - [SEED_MODE.md](SEED_MODE.md)
   Shared semantics for deterministic and decorrelated rendering.

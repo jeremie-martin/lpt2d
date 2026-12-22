@@ -1,6 +1,7 @@
 #include "editor.h"
 
 #include "geometry.h"
+#include "outline.h"
 
 #include <cmath>
 #include <variant>
@@ -110,27 +111,14 @@ static float point_seg_dist(Vec2 p, Vec2 a, Vec2 b) {
     return (p - (a + ab * t)).length();
 }
 
-static float polygon_boundary_dist(Vec2 wp, const Polygon& polygon) {
-    if (!polygon_has_any_rounded_corner(polygon)) {
-        float best = 1e30f;
-        int n = (int)polygon.vertices.size();
-        for (int i = 0; i < n; ++i)
-            best = std::min(best, point_seg_dist(wp, polygon.vertices[i], polygon.vertices[(i + 1) % n]));
-        return best;
-    }
-
+// Distance to a shape's outline as it is traced.
+static float outline_dist(Vec2 wp, const Shape& shape) {
+    const Outline outline = trace_outline(shape);
+    const std::vector<Vec2> points = outline.flatten(16);
+    const size_t n = points.size();
     float best = 1e30f;
-    RoundedPolygonParts parts = decompose_rounded_polygon(polygon);
-    for (const auto& edge : parts.edges)
-        best = std::min(best, point_seg_dist(wp, edge.a, edge.b));
-    for (const auto& corner : parts.corners) {
-        Arc arc;
-        arc.center = corner.center;
-        arc.radius = corner.radius;
-        arc.angle_start = corner.angle_start;
-        arc.sweep = corner.sweep;
-        best = std::min(best, point_arc_distance(wp, arc));
-    }
+    for (size_t i = 0; i + 1 < n + (outline.closed ? 1 : 0); ++i)
+        best = std::min(best, point_seg_dist(wp, points[i], points[(i + 1) % n]));
     return best;
 }
 
@@ -150,7 +138,7 @@ static float shape_distance(Vec2 wp, const Shape& shape) {
             }
             return best;
         },
-        [&](const Polygon& p) -> float { return polygon_boundary_dist(wp, p); },
+        [&](const Polygon&) -> float { return outline_dist(wp, shape); },
         [&](const Ellipse& e) -> float {
             // Transform point to local coords
             float cr = std::cos(-e.rotation), sr = std::sin(-e.rotation);
@@ -161,18 +149,7 @@ static float shape_distance(Vec2 wp, const Shape& shape) {
             Vec2 closest{e.semi_a * std::cos(angle), e.semi_b * std::sin(angle)};
             return (local - closest).length();
         },
-        [&](const Path& path) -> float {
-            auto parts = decompose_path(path);
-            float best = 1e30f;
-            for (auto& curve : parts.curves) {
-                for (int j = 0; j <= 20; ++j) {
-                    float t = j / 20.0f;
-                    Vec2 p = bezier_eval(curve, t);
-                    best = std::min(best, (wp - p).length());
-                }
-            }
-            return best;
-        },
+        [&](const Path&) -> float { return outline_dist(wp, shape); },
     }, shape);
 }
 

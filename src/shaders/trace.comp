@@ -24,11 +24,24 @@
 //   interface, because the index does not change.
 //
 //   The primitive it has just left. A ray starts on that primitive, so the
-//   intersection with it is known without computing it: a straight segment
-//   cannot be met again, and a conic is met again only when the ray heads
-//   into it, at the far root. No ray is nudged off a surface and no hit is
-//   discarded for being close, so nothing here depends on the scale of the
-//   scene.
+//   intersection with it is known without computing it: a straight piece
+//   cannot be met again, and a curved one is met again only at its other
+//   crossing. No ray is nudged off a surface and no hit is discarded for
+//   being close, so nothing here depends on the scale of the scene.
+//
+// What a ray meets
+//   Circles, ellipses, and outlines (src/core/outline.h): chains of straight
+//   pieces and conic arcs in which each piece starts at the very point where
+//   the one before ends. Whether the ray's line crosses a piece is decided by
+//   the sides of that line its end points lie on, so the two pieces that
+//   share a point agree: exactly one of them is crossed there. Outlines have
+//   no gaps and no overlaps, and there is no tolerance at a join (see
+//   "Outlines" below for a ray that leaves a piece next to one).
+//
+// Where a ray starts
+//   At a light, or on the surface of a shape whose material emits: anywhere
+//   along it, leaving on the outside of a closed shape and on either side of
+//   an open one, in proportion to the cosine of the angle to the normal.
 //
 // Colour is written in white-normalised CIE XYZ (see spectrum.cpp): every
 // channel is non-negative and equal-energy white is (1, 1, 1).
@@ -53,26 +66,17 @@ struct GPUCircle {
 struct GPUSeg {
     vec2 a;
     vec2 b;
-    vec2 normal_a; // shading normals at the ends, for smooth joins
-    vec2 normal_b;
     uint medium;
     float _pad;
 };
 
-struct GPUArc {
-    vec2 center;
-    float radius;
-    float angle_start;
-    float sweep;
-    uint medium;
-};
-
-struct GPUBezier {
+// An arc of a conic: the rational quadratic Bezier curve with weight w on p1.
+struct GPUConic {
     vec2 p0;
     vec2 p1;
     vec2 p2;
+    float w;
     uint medium;
-    float _pad;
 };
 
 struct GPUEllipse {
@@ -92,7 +96,7 @@ struct GPUMaterial {
 };
 
 struct GPULight {
-    uint type;    // 0 = point, 1 = segment, 2 = projector
+    uint type;    // 0 = point, 1 = segment, 2 = projector, 3 = the surface of a primitive
     uint profile; // projector: 0 = uniform, 1 = soft, 2 = gaussian
     float intensity;
     float softness;
@@ -108,7 +112,9 @@ struct GPULight {
     int media[8]; // regions the light sits in, outermost first; -1 = none
     float whole_x, whole_y, whole_z; // colour of the light's whole spectrum
     uint starts_whole;               // 0 when the light sits in a medium that depends on wavelength
-    int from;                        // the primitive the light lies on, for the surface of an emissive shape
+    int from;                        // type 3: the primitive that shines
+    int interior;                    // type 3: +1 if the shape's inside is on the normal's side, -1 the other, 0 none
+    float length;                    // type 3: its length
     int _pad;
 };
 
@@ -116,8 +122,7 @@ layout(std430, binding = 0) readonly buffer CircleBuf { GPUCircle circles[]; };
 layout(std430, binding = 1) readonly buffer SegmentBuf { GPUSeg segments[]; };
 layout(std430, binding = 2) readonly buffer LightBuf { GPULight lights[]; };
 layout(std430, binding = 5) readonly buffer WeightBuf { float light_cum_weights[]; };
-layout(std430, binding = 6) readonly buffer ArcBuf { GPUArc arcs[]; };
-layout(std430, binding = 7) readonly buffer BezierBuf { GPUBezier beziers[]; };
+layout(std430, binding = 6) readonly buffer ConicBuf { GPUConic conics[]; };
 layout(std430, binding = 8) readonly buffer EllipseBuf { GPUEllipse ellipses[]; };
 layout(std430, binding = 9) readonly buffer MaterialBuf { GPUMaterial materials[]; };
 
@@ -143,8 +148,7 @@ uniform sampler1D uSpectrumLUT; // colour of each wavelength, 380..780 nm in 1 n
 
 uniform uint uNumCircles;
 uniform uint uNumSegments;
-uniform uint uNumArcs;
-uniform uint uNumBeziers;
+uniform uint uNumConics;
 uniform uint uNumEllipses;
 uniform uint uNumLights;
 uniform uint uRayCount;   // rays in this dispatch
@@ -158,12 +162,11 @@ uniform uint uSobol[96];  // direction numbers of Sobol dimensions 1 to 3
 
 const float PI = 3.14159265358979;
 const float TWO_PI = 2.0 * PI;
-const float JOIN = 1e-5; // how far past its ends a primitive reaches, in its own parameter, to close joins
 const float ROULETTE_BELOW = 0.25; // a ray carrying less than this share of what it set out with may end
 const int MEDIA = 8; // how deeply media can nest
 const int NO_PRIM = -1;
 // Primitive numbers: the kind in the top bits, the index within its buffer below.
-const int CIRCLE = 0, SEGMENT = 1 << 28, ARC = 2 << 28, BEZIER = 3 << 28, ELLIPSE = 4 << 28;
+const int CIRCLE = 0, SEGMENT = 1 << 28, CONIC = 2 << 28, ELLIPSE = 3 << 28;
 
 // ── Random numbers ──────────────────────────────────────────────────────
 
@@ -278,10 +281,11 @@ float sample_gaussian_angle(float half_angle, float softness) {
 
 struct Hit {
     float t;
-    vec2 normal; // shading normal
-    vec2 face;   // normal of the surface itself; differs on smooth-shaded segments
+    vec2 point; // on the primitive itself, not as far along the ray as t says
+    vec2 normal;
     uint medium; // material and region of the primitive
     int prim;
+    float u; // where along a piece of an outline
 };
 
 // Where the ray oc + t * rd meets the circle of radius r about the origin:
@@ -328,83 +332,171 @@ void hit_circle(vec2 ro, vec2 rd, GPUCircle c, int prim, bool leaving, inout Hit
     }
     if (t <= 0.0 || t >= best.t)
         return;
-    vec2 n = (oc + rd * t) / c.radius;
-    best = Hit(t, n, n, c.medium, prim);
+    vec2 n = normalize(oc + rd * t);
+    best = Hit(t, c.center + c.radius * n, n, c.medium, prim, 0.0);
+}
+
+// ── Outlines ──
+//
+// Whether a ray's line crosses a piece is decided by the sides of the line
+// its end points lie on, a point on the line counting as on the left. The
+// piece that shares an end point computes the same number for it, so of two
+// pieces that meet, exactly one is crossed there.
+//
+// A ray that has just left a piece starts on it, and rounding can put its
+// origin on either side of the next piece when the two are close. So for the
+// ends of the piece it left, nothing is taken from where the origin fell:
+//   - which side of the ray's line each end lies on follows from the ray
+//     having crossed the piece between them;
+//   - and where rounding leaves undecided whether the ray meets a neighbour
+//     ahead of its origin or behind, it is ahead exactly when the ray heads
+//     across that neighbour away from the side the piece it left lies on.
+
+const float ROUNDING = 1.0 / 1048576.0; // sixteen units in the last place of a float
+
+float cross2(vec2 a, vec2 b) { return a.x * b.y - a.y * b.x; }
+
+// How far the point p lies to the left of the ray's line, times |rd|.
+float beside(vec2 ro, vec2 rd, vec2 p) { return cross2(rd, p - ro); }
+
+// The ends of the piece the ray has left: where they are, the side of the
+// ray's line each lies on, and the direction of the piece away from each.
+vec2 end_at[2];
+float end_side[2];
+vec2 end_into[2];
+int ends = 0;
+// For a curved piece: where the ray's line crosses it the other time, and
+// whether that is ahead of the ray.
+float other_u;
+bool other_ahead;
+
+vec3 conic_weights(float w, float u) {
+    float v = 1.0 - u;
+    return vec3(v * v, 2.0 * w * u * v, u * u);
+}
+
+vec2 conic_tangent(GPUConic k, float u) {
+    float v = 1.0 - u;
+    return k.w * v * v * (k.p1 - k.p0) + u * v * (k.p2 - k.p0) + k.w * u * u * (k.p2 - k.p1);
+}
+
+void leave(vec2 ro, vec2 rd, int from, float from_u) {
+    ends = 0;
+    int index = from & 0x0fffffff;
+    int kind = from - index;
+    if (kind == SEGMENT) {
+        GPUSeg s = segments[index];
+        vec2 d = s.b - s.a;
+        float side = cross2(rd, d) < 0.0 ? -1.0 : 1.0;
+        end_at = vec2[2](s.a, s.b);
+        end_side = float[2](-side, side);
+        end_into = vec2[2](d, -d);
+        ends = 2;
+    } else if (kind == CONIC) {
+        GPUConic k = conics[index];
+        // The distance beside the line is qa (u - from_u) (u - other_u) along the piece.
+        float a = beside(ro, rd, k.p0), b = k.w * beside(ro, rd, k.p1), c = beside(ro, rd, k.p2);
+        float qa = a - 2.0 * b + c, h = b - a;
+        bool curved = qa != 0.0;
+        other_u = curved ? -2.0 * h / qa - from_u : 2.0;
+        float lead = curved ? (qa < 0.0 ? -1.0 : 1.0) : (h < 0.0 ? 1.0 : -1.0);
+        end_at = vec2[2](k.p0, k.p2);
+        end_side = float[2](lead * (curved && other_u < 0.0 ? -1.0 : 1.0),
+                            curved ? lead * (other_u > 1.0 ? -1.0 : 1.0) : -lead);
+        end_into = vec2[2](k.p1 - k.p0, k.p1 - k.p2);
+        ends = 2;
+        // A conic is met again by a ray that heads into its hollow side.
+        other_ahead = (cross2(conic_tangent(k, from_u), rd) < 0.0) == (cross2(k.p1 - k.p0, k.p2 - k.p0) < 0.0);
+    }
+}
+
+// `beside` for an end point of a piece, and which end of the piece the ray left it is, if any.
+float beside_end(vec2 ro, vec2 rd, vec2 p, out int joint) {
+    float s = beside(ro, rd, p);
+    joint = -1;
+    for (int i = 0; i < ends; i++) {
+        if (p == end_at[i]) {
+            joint = i;
+            return end_side[i] * max(abs(s), 1e-30);
+        }
+    }
+    return s;
+}
+
+// Whether a crossing at `point`, t along the ray, is ahead of it. `joint`
+// is the end of the piece the ray left that this piece starts from, if any,
+// and `into` the direction of this piece away from it.
+bool ahead(vec2 ro, vec2 rd, vec2 point, inout float t, int joint, vec2 into) {
+    float undecided = ROUNDING * (abs(ro.x) + abs(ro.y) + abs(point.x) + abs(point.y));
+    if (joint < 0 || abs(t) > undecided)
+        return t > 0.0;
+    t = max(t, 0.0);
+    return (cross2(into, rd) < 0.0) != (cross2(into, end_into[joint]) < 0.0);
 }
 
 void hit_segment(vec2 ro, vec2 rd, GPUSeg s, int prim, inout Hit best) {
+    int joint_a, joint_b;
+    float sa = beside_end(ro, rd, s.a, joint_a), sb = beside_end(ro, rd, s.b, joint_b);
+    if ((sa < 0.0) == (sb < 0.0))
+        return;
     vec2 d = s.b - s.a;
-    float denom = rd.x * d.y - rd.y * d.x;
-    if (denom == 0.0)
+    float u = sa / (sa - sb);
+    vec2 point = s.a + d * u;
+    float t = dot(point - ro, rd);
+    bool near_a = joint_a >= 0 && (joint_b < 0 || u < 0.5);
+    if (!ahead(ro, rd, point, t, near_a ? joint_a : joint_b, near_a ? d : -d) || t >= best.t)
         return;
-    vec2 f = ro - s.a;
-    float t = (d.x * f.y - d.y * f.x) / denom;
-    float u = (rd.x * f.y - rd.y * f.x) / denom;
-    if (t <= 0.0 || t >= best.t || u < -JOIN || u > 1.0 + JOIN)
-        return;
-    vec2 flat_n = normalize(vec2(-d.y, d.x));
-    vec2 n = flat_n;
-    vec2 mixed = mix(s.normal_a, s.normal_b, clamp(u, 0.0, 1.0));
-    float len_sq = dot(mixed, mixed);
-    if (len_sq > 0.0 && dot(mixed, flat_n) > 0.0)
-        n = mixed * inversesqrt(len_sq);
-    best = Hit(t, n, flat_n, s.medium, prim);
+    best = Hit(t, point, normalize(vec2(-d.y, d.x)), s.medium, prim, u);
 }
 
-void hit_arc(vec2 ro, vec2 rd, GPUArc a, int prim, bool leaving, inout Hit best) {
-    vec2 oc = ro - a.center, roots;
+// Along a conic arc the distance to the left of the ray's line is
+//   (a (1-u)^2 + 2 b u (1-u) + c u^2) / (a positive number),
+// with a and c the distances of its ends and b that of p1 times the weight.
+// As for a straight piece, it is crossed once when its ends lie on different
+// sides. When they lie on the same side it is crossed twice or not at all,
+// and twice exactly when p1 pulls it far enough across: b on the other side
+// and b^2 > a c. Where the crossings are is then computed, but whether they
+// exist is not left to that computation.
+void hit_conic(vec2 ro, vec2 rd, GPUConic k, int prim, bool leaving, inout Hit best) {
+    vec2 u;
+    bvec2 crossed;
+    int joint_0 = -1, joint_2 = -1;
     if (leaving) {
-        if (!circle_far_root(oc, rd, a.radius, roots.y))
+        u = vec2(other_u);
+        crossed = bvec2(other_ahead && other_u > 0.0 && other_u < 1.0, false);
+    } else {
+        float a = beside_end(ro, rd, k.p0, joint_0), b = k.w * beside(ro, rd, k.p1),
+              c = beside_end(ro, rd, k.p2, joint_2);
+        bool once = (a < 0.0) != (c < 0.0);
+        float disc = b * b - a * c;
+        if (!once && !((a < 0.0 ? b > 0.0 : b < 0.0) && disc > 0.0))
             return;
-        roots.x = -1.0;
-    } else if (!circle_roots(oc, rd, a.radius, roots)) {
-        return;
+        // The two roots in u of (a - 2b + c) u^2 + 2 (b - a) u + a, the stable way.
+        float qa = a - 2.0 * b + c, h = b - a;
+        float q = -(h + (h < 0.0 ? -1.0 : 1.0) * sqrt(max(disc, 0.0)));
+        u = vec2(qa != 0.0 ? q / qa : 2.0, q != 0.0 ? a / q : 2.0);
+        // Crossed once, it is at the root deeper inside the arc.
+        vec2 depth = min(u, 1.0 - u);
+        crossed = once ? bvec2(depth.x >= depth.y, depth.x < depth.y) : bvec2(true);
+        u = clamp(u, 0.0, 1.0);
     }
-    float sweep = clamp(a.sweep, 0.0, TWO_PI);
     for (int i = 0; i < 2; i++) {
-        float t = roots[i];
-        if (t <= 0.0 || t >= best.t)
+        if (!crossed[i])
             continue;
-        vec2 p = oc + rd * t;
-        if (sweep < TWO_PI && mod(atan(p.y, p.x) - a.angle_start + JOIN, TWO_PI) > sweep + 2.0 * JOIN)
+        vec3 weights = conic_weights(k.w, u[i]);
+        vec2 point = (k.p0 * weights.x + k.p1 * weights.y + k.p2 * weights.z) / (weights.x + weights.y + weights.z);
+        float t = dot(point - ro, rd);
+        if (leaving) {
+            t = max(t, 0.0);
+        } else {
+            bool near_0 = joint_0 >= 0 && (joint_2 < 0 || u[i] < 0.5);
+            if (!ahead(ro, rd, point, t, near_0 ? joint_0 : joint_2, near_0 ? k.p1 - k.p0 : k.p1 - k.p2))
+                continue;
+        }
+        if (t >= best.t)
             continue;
-        vec2 n = p / a.radius;
-        best = Hit(t, n, n, a.medium, prim);
-        return;
-    }
-}
-
-void hit_bezier(vec2 ro, vec2 rd, GPUBezier b, int prim, bool leaving, inout Hit best) {
-    vec2 A = b.p0 - 2.0 * b.p1 + b.p2;
-    vec2 B = 2.0 * (b.p1 - b.p0);
-    vec2 C = b.p0 - ro;
-    // Signed distance of the curve point from the ray's line, as a quadratic in the curve parameter.
-    float qa = rd.y * A.x - rd.x * A.y;
-    float qb = rd.y * B.x - rd.x * B.y;
-    float qc = rd.y * C.x - rd.x * C.y;
-
-    float u[2];
-    int n_roots = 0;
-    float disc = qb * qb - 4.0 * qa * qc;
-    if (disc >= 0.0) {
-        // Numerically stable pair of roots; a straight "curve" has one.
-        float q = -0.5 * (qb + (qb < 0.0 ? -1.0 : 1.0) * sqrt(disc));
-        if (qa != 0.0)
-            u[n_roots++] = q / qa;
-        if (q != 0.0)
-            u[n_roots++] = qc / q;
-    }
-    float t[2];
-    for (int i = 0; i < n_roots; i++)
-        t[i] = dot((A * u[i] + B) * u[i] + C, rd);
-    // A ray that starts on this curve is itself one of the crossings: the one nearest its origin.
-    int own = !leaving ? -1 : n_roots == 2 && abs(t[1]) < abs(t[0]) ? 1 : 0;
-    for (int i = 0; i < n_roots; i++) {
-        if (i == own || u[i] < -JOIN || u[i] > 1.0 + JOIN || t[i] <= 0.0 || t[i] >= best.t)
-            continue;
-        vec2 tangent = 2.0 * A * clamp(u[i], 0.0, 1.0) + B;
-        vec2 n = normalize(vec2(-tangent.y, tangent.x));
-        best = Hit(t[i], n, n, b.medium, prim);
+        vec2 tangent = conic_tangent(k, u[i]);
+        best = Hit(t, point, normalize(vec2(-tangent.y, tangent.x)), k.medium, prim, u[i]);
     }
 }
 
@@ -429,24 +521,24 @@ void hit_ellipse(vec2 ro, vec2 rd, GPUEllipse e, int prim, bool leaving, inout H
     }
     if (t <= 0.0 || t / stretch >= best.t)
         return;
-    vec2 ln = normalize((lo + ld * t) * inv);
-    vec2 n = vec2(ln.x * cr - ln.y * sr, ln.x * sr + ln.y * cr);
-    best = Hit(t / stretch, n, n, e.medium, prim);
+    vec2 on = normalize(lo + ld * t); // on the unit circle
+    vec2 lp = on / inv, ln = normalize(on * inv);
+    best = Hit(t / stretch, e.center + vec2(lp.x * cr - lp.y * sr, lp.x * sr + lp.y * cr),
+               vec2(ln.x * cr - ln.y * sr, ln.x * sr + ln.y * cr), e.medium, prim, 0.0);
 }
 
 // Nearest hit of a ray that has just left primitive `from` (NO_PRIM for a
 // ray from a light).
-Hit hit_scene(vec2 ro, vec2 rd, int from) {
-    Hit best = Hit(1e30, vec2(0.0), vec2(0.0), 0u, NO_PRIM);
+Hit hit_scene(vec2 ro, vec2 rd, int from, float from_u) {
+    leave(ro, rd, from, from_u);
+    Hit best = Hit(1e30, vec2(0.0), vec2(0.0), 0u, NO_PRIM, 0.0);
     for (uint i = 0u; i < uNumCircles; i++)
         hit_circle(ro, rd, circles[i], CIRCLE + int(i), from == CIRCLE + int(i), best);
     for (uint i = 0u; i < uNumSegments; i++)
         if (from != SEGMENT + int(i))
             hit_segment(ro, rd, segments[i], SEGMENT + int(i), best);
-    for (uint i = 0u; i < uNumArcs; i++)
-        hit_arc(ro, rd, arcs[i], ARC + int(i), from == ARC + int(i), best);
-    for (uint i = 0u; i < uNumBeziers; i++)
-        hit_bezier(ro, rd, beziers[i], BEZIER + int(i), from == BEZIER + int(i), best);
+    for (uint i = 0u; i < uNumConics; i++)
+        hit_conic(ro, rd, conics[i], CONIC + int(i), from == CONIC + int(i), best);
     for (uint i = 0u; i < uNumEllipses; i++)
         hit_ellipse(ro, rd, ellipses[i], ELLIPSE + int(i), from == ELLIPSE + int(i), best);
     return best;
@@ -483,7 +575,7 @@ void record(vec2 p0, vec2 p1, vec3 c0, vec3 c1, bool fan) {
     uint idx = atomicAdd(instance_count, 1u);
     if (idx >= uMaxSegments)
         return;
-    vec2 a = p0 + d * t0, b = p0 + d * t1;
+    vec2 a = t0 > 0.0 ? p0 + d * t0 : p0, b = t1 < 1.0 ? p0 + d * t1 : p1; // an end that is not clipped is itself
     output_segs[idx].v = float[10](a.x, a.y, b.x, b.y, fan && t0 == 0.0 ? -ca.x : ca.x, ca.y, ca.z, cb.x, cb.y, cb.z);
 }
 
@@ -585,7 +677,52 @@ void main() {
     GPULight lt = lights[lo];
 
     vec2 ro, rd;
-    if (lt.type == 0u) {
+    float density = 1.0; // of this starting point among those the light could have chosen, relative to an even spread
+    if (lt.type == 3u) {
+        // A point of the primitive's own parametrisation, weighted by how
+        // much length that parameter covers there, and a direction on the
+        // side that shines, its sine spread evenly.
+        int index = lt.from & 0x0fffffff;
+        int kind = lt.from - index;
+        vec2 normal;
+        float speed;
+        if (kind == SEGMENT) {
+            GPUSeg s = segments[index];
+            ro = mix(s.a, s.b, u_light);
+            normal = normalize(vec2(s.a.y - s.b.y, s.b.x - s.a.x));
+            speed = lt.length;
+        } else if (kind == CONIC) {
+            GPUConic k = conics[index];
+            vec3 weights = conic_weights(k.w, u_light);
+            float sum = weights.x + weights.y + weights.z;
+            ro = (k.p0 * weights.x + k.p1 * weights.y + k.p2 * weights.z) / sum;
+            vec2 tangent = conic_tangent(k, u_light);
+            normal = normalize(vec2(-tangent.y, tangent.x));
+            speed = 2.0 * length(tangent) / (sum * sum);
+        } else if (kind == CIRCLE) {
+            GPUCircle c = circles[index];
+            normal = direction(u_light * TWO_PI);
+            ro = c.center + c.radius * normal;
+            speed = lt.length;
+        } else {
+            GPUEllipse e = ellipses[index];
+            vec2 axes = inversesqrt(vec2(e.inv_a2, e.inv_b2));
+            vec2 on = direction(u_light * TWO_PI);
+            mat2 turn = mat2(e.rot_cos, e.rot_sin, -e.rot_sin, e.rot_cos);
+            ro = e.center + turn * (axes * on);
+            normal = turn * normalize(on / axes);
+            speed = TWO_PI * length(axes * vec2(-on.y, on.x));
+        }
+        density = speed / lt.length;
+        float x = qmc.x;
+        float side = float(-lt.interior);
+        if (lt.interior == 0) {
+            side = x < 0.5 ? 1.0 : -1.0;
+            x = fract(2.0 * x);
+        }
+        float sine = 2.0 * x - 1.0;
+        rd = normalize(side * sqrt(max(1.0 - sine * sine, 0.0)) * normal + sine * vec2(-normal.y, normal.x));
+    } else if (lt.type == 0u) {
         ro = lt.pos_a;
         rd = direction(qmc.x * TWO_PI);
     } else if (lt.type == 1u) {
@@ -625,7 +762,7 @@ void main() {
     bool whole = lt.starts_whole == 1u;
     vec3 whole_colour = vec3(lt.whole_x, lt.whole_y, lt.whole_z);
     vec4 lambda = whole ? vec4(550.0) : sampled; // unused by anything a whole ray meets
-    vec4 carried = whole ? vec4(1.0) : emission; // relative to the light's emission
+    vec4 carried = density * (whole ? vec4(1.0) : emission); // relative to the light's emission
     mat4x3 colour = whole ? mat4x3(whole_colour, whole_colour, whole_colour, whole_colour)
                           : mat4x3(wavelength_colour(lambda.x), wavelength_colour(lambda.y),
                                    wavelength_colour(lambda.z), wavelength_colour(lambda.w));
@@ -640,12 +777,13 @@ void main() {
             media[media_count++] = lt.media[i];
 
     float emitted = dot(carried, visibility) * share;
-    int from_prim = lt.from;
+    int from_prim = lt.type == 3u ? lt.from : NO_PRIM;
+    float from_u = u_light;
     // The first piece of every ray from a point source starts at the same point.
     bool fan = lt.type == 0u || (lt.type == 2u && lt.source_radius <= 0.0);
     bool first_event = true;
     for (uint depth = 0u; depth < uMaxDepth; depth++) {
-        Hit h = hit_scene(ro, rd, from_prim);
+        Hit h = hit_scene(ro, rd, from_prim, from_u);
 
         // Beer-Lambert absorption in the medium the ray is in. Its colour is
         // what white light has become after a distance of 1 / absorption, so
@@ -666,7 +804,7 @@ void main() {
             return;
         }
 
-        vec2 point = ro + rd * h.t;
+        precise vec2 point = h.point; // one value, for the end of this piece and the start of the next
         vec4 arriving = carried * exp(-sigma * h.t);
         record_piece(ro, point, colour, carried, arriving, share * power, apart, fan);
         carried = arriving;
@@ -750,7 +888,6 @@ void main() {
         // never chosen through rounding: clear glass loses no ray.
         float pa = dot(weight, max(1.0 - p_reflect - p_transmit - p_diffuse, 0.0)) / total;
         float u = (first_event ? qmc.w : rand01()) * (pr + pt + pd + pa);
-        float side = 1.0; // which side of the surface the ray leaves on
         first_event = false;
 
         if (u < pr) {
@@ -766,7 +903,6 @@ void main() {
                 }
             }
         } else if (u < pr + pt) {
-            side = -1.0;
             carried *= p_transmit / pt;
             // Where the refracted direction depends on wavelength, go on with one.
             if (share < 1.0 && (eta.x != eta.y || eta.x != eta.z || eta.x != eta.w)) {
@@ -803,12 +939,10 @@ void main() {
         } else {
             return;
         }
-        // The ray must leave on the side of the surface that its outcome says,
-        // which a shading normal that differs from the surface's can break.
-        vec2 flat_n = dot(h.face, n) < 0.0 ? -h.face : h.face;
-        if (dot(rd, flat_n) * side <= 0.0)
-            rd = reflect(rd, flat_n);
+        // Kept to unit length here, or rounding would add up from one event to the next.
+        rd = normalize(rd);
         ro = point;
         from_prim = h.prim;
+        from_u = h.u;
     }
 }

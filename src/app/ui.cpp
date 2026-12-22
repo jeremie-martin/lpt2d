@@ -3,6 +3,7 @@
 #include "color.h"
 #include "editor.h"
 #include "geometry.h"
+#include "outline.h"
 
 #include <algorithm>
 #include <cmath>
@@ -25,20 +26,13 @@ void draw_arc_overlay(ImDrawList* dl, const CameraView& cv, Vec2 center, float r
     }
 }
 
-void draw_polygon_boundary_overlay(ImDrawList* dl, const CameraView& cv, const Polygon& p,
-                                   ImU32 col, float th) {
-    if (!polygon_has_any_rounded_corner(p)) {
-        int n = (int)p.vertices.size();
-        for (int i = 0; i < n; ++i)
-            dl->AddLine(cv.to_screen(p.vertices[i]), cv.to_screen(p.vertices[(i + 1) % n]), col, th);
-        return;
-    }
-
-    RoundedPolygonParts parts = decompose_rounded_polygon(p);
-    for (const auto& edge : parts.edges)
-        dl->AddLine(cv.to_screen(edge.a), cv.to_screen(edge.b), col, th);
-    for (const auto& corner : parts.corners)
-        draw_arc_overlay(dl, cv, corner.center, corner.radius, corner.angle_start, corner.sweep, col, th);
+// A shape's outline as it is traced.
+void draw_outline_overlay(ImDrawList* dl, const CameraView& cv, const Shape& shape, ImU32 col, float th) {
+    const Outline outline = trace_outline(shape);
+    const std::vector<Vec2> points = outline.flatten(16);
+    const size_t n = points.size();
+    for (size_t i = 0; i + 1 < n + (outline.closed ? 1 : 0); ++i)
+        dl->AddLine(cv.to_screen(points[i]), cv.to_screen(points[(i + 1) % n]), col, th);
 }
 
 } // namespace
@@ -191,9 +185,7 @@ void draw_shape_overlay(ImDrawList* dl, const CameraView& cv, const Shape& shape
             }
             dl->AddCircleFilled(cv.to_screen(b.p1), 3.0f, col);
         },
-        [&](const Polygon& p) {
-            draw_polygon_boundary_overlay(dl, cv, p, col, th);
-        },
+        [&](const Polygon&) { draw_outline_overlay(dl, cv, shape, col, th); },
         [&](const Ellipse& e) {
             constexpr int N = 64;
             float cr = std::cos(e.rotation), sr = std::sin(e.rotation);
@@ -206,17 +198,7 @@ void draw_shape_overlay(ImDrawList* dl, const CameraView& cv, const Shape& shape
                 dl->AddLine(cv.to_screen(p0), cv.to_screen(p1), col, th);
             }
         },
-        [&](const Path& path) {
-            auto parts = decompose_path(path);
-            constexpr int N = 16;
-            for (auto& curve : parts.curves) {
-                for (int j = 0; j < N; ++j) {
-                    Vec2 p0 = bezier_eval(curve, (float)j / N);
-                    Vec2 p1 = bezier_eval(curve, (float)(j + 1) / N);
-                    dl->AddLine(cv.to_screen(p0), cv.to_screen(p1), col, th);
-                }
-            }
-        },
+        [&](const Path&) { draw_outline_overlay(dl, cv, shape, col, th); },
     }, shape);
 }
 

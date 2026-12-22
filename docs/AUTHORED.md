@@ -48,31 +48,24 @@ three-coefficient model allows by scaling the light intensity.
 
 ## Polygon Fields
 
-`Polygon` supports four authored corner/shading controls:
+`Polygon` has four corner controls:
 
 - `corner_radius`
-  Uniform convex corner bevel-fillet radius.
+  Radius of the circular arc that cuts every corner, inward-pointing ones
+  included.
 - `corner_radii`
-  Optional per-vertex bevel-fillet override. When non-empty, it must match
-  `vertices.size()` and overrides `corner_radius`.
+  The same per vertex. When non-empty, it must match `vertices.size()` and
+  overrides `corner_radius`.
 - `join_modes`
-  Optional per-vertex shading join override. When non-empty, it must match
-  `vertices.size()`. Entries are `auto`, `sharp`, or `smooth`.
+  Per vertex, `auto`, `sharp` or `smooth`. When non-empty, it must match
+  `vertices.size()`.
 - `smooth_angle`
-  Optional shading-normal threshold in radians for `auto` polygon joins. It
-  only affects polygon edge shading; intersection geometry, fill, perimeter,
-  and emission remain geometric.
+  An `auto` corner is smooth when its two edges turn by no more than this many
+  radians.
 
-For shading:
-
-- `auto` smooths polygon joins whose adjacent edge normals meet within
-  `smooth_angle`
-- `sharp` forces a flat shading join
-- `smooth` forces shading continuity even on concave joins when the normal
-  build remains well-defined
-
-Polygon bevel fillets remain convex-only geometry. `auto` and explicit
-`smooth` both affect shading only; they do not change the polygon boundary.
+A smooth corner is cut from the middle of one edge to the middle of the next
+by a curve that touches both. All of this is geometry: rays, fill, perimeter
+and emission follow the same outline. See [OUTLINES.md](OUTLINES.md).
 
 ## Polygon Examples
 

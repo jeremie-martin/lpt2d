@@ -9,6 +9,7 @@
 
 #include "color.h"
 #include "geometry.h"
+#include "outline.h"
 #include "image_analysis.h"
 #include "scene.h"
 #include "serialize.h"
@@ -336,6 +337,16 @@ NB_MODULE(_lpt2d, m) {
           "polygon"_a, "arc_segments"_a = 8);
     m.def("_triangulate_simple_polygon", &triangulate_simple_polygon,
           "vertices"_a);
+    m.def("trace_outline", [](const Shape& shape) {
+        const Outline outline = trace_outline(shape);
+        nb::list pieces;
+        for (const OutlinePiece& p : outline.pieces)
+            pieces.append(nb::make_tuple(p.p0.x, p.p0.y, p.p1.x, p.p1.y, p.p2.x, p.p2.y, p.w));
+        return nb::make_tuple(pieces, outline.closed);
+    }, "shape"_a,
+    "The pieces a shape is traced as, each (x0, y0, x1, y1, x2, y2, w) with w = 0 for a straight piece "
+    "from (x0, y0) to (x2, y2) and otherwise a conic arc with weight w on (x1, y1), and whether they "
+    "close. Empty for a circle and an ellipse, which are traced as themselves.");
 
     nb::class_<Ellipse>(m, "Ellipse")
         .def("__init__", [](Ellipse* e, std::string material_id, std::string id, Vec2 center,
@@ -697,18 +708,6 @@ NB_MODULE(_lpt2d, m) {
         if (!normalize_scene(scene, &error))
             throw std::runtime_error(error);
     }, "scene"_a);
-    m.def("ray_intersect", [](const Scene& scene, Vec2 origin, Vec2 direction) -> nb::object {
-        Ray ray{origin, direction.normalized()};
-        auto hit = intersect_scene(ray, scene);
-        if (!hit) return nb::none();
-        return nb::make_tuple(
-            hit->t,
-            nb::make_tuple(hit->point.x, hit->point.y),
-            nb::make_tuple(hit->normal.x, hit->normal.y),
-            hit->shape_id
-        );
-    }, "scene"_a, "origin"_a, "direction"_a);
-
     // ── ImageStats / ImageDebugStats ────────────────────────────
     nb::class_<ImageStats>(m, "ImageStats")
         .def(nb::init<>())

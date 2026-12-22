@@ -6,6 +6,7 @@ import math
 
 import pytest
 
+import _lpt2d
 from anim import (
     PolygonJoinMode,
     biconvex_lens,
@@ -24,20 +25,34 @@ from anim import (
 AUTO, SHARP, SMOOTH = PolygonJoinMode.auto, PolygonJoinMode.sharp, PolygonJoinMode.smooth
 
 
-def test_thick_arc_is_a_ring_sector_with_sharp_rounded_caps():
-    (arc,) = thick_arc(
-        (1.0, -0.5), 2.0, 0.4, 0.25, 1.5, "glass", smooth_angle=1.0, end_cap_radii=(0.05, 0.08)
-    )
-    radii = [math.hypot(x - 1.0, y + 0.5) for x, y in arc.vertices]
-    angles = [math.atan2(y + 0.5, x - 1.0) for x, y in arc.vertices]
-    assert sorted({round(r, 5) for r in radii}) == [1.8, 2.2]
-    assert (min(angles), max(angles)) == pytest.approx((0.25, 1.75))
-
+def test_thick_arc_is_a_ring_sector_with_rounded_caps():
+    (arc,) = thick_arc((1.0, -0.5), 2.0, 0.4, 0.25, 1.5, "glass", end_cap_radii=(0.05, 0.08))
     last = len(arc.vertices) - 1
-    end = last // 2  # outer edge first, then back along the inner one
+    end = last // 2  # outer side first, from the end cap, then back along the inner one
     caps = {end: 0.05, end + 1: 0.05, 0: 0.08, last: 0.08}
     assert arc.corner_radii == pytest.approx([caps.get(i, 0.0) for i in range(last + 1)])
-    assert list(arc.join_modes) == [SHARP if i in caps else AUTO for i in range(last + 1)]
+    assert list(arc.join_modes) == [SHARP if i in caps else SMOOTH for i in range(last + 1)]
+    # The four cap corners are on the two circles, at the two angles.
+    corners = [arc.vertices[i] for i in (0, end, end + 1, last)]
+    assert [math.hypot(x - 1.0, y + 0.5) for x, y in corners] == pytest.approx([2.2, 2.2, 1.8, 1.8])
+    assert [math.atan2(y + 0.5, x - 1.0) for x, y in corners] == pytest.approx(
+        [1.75, 0.25, 0.25, 1.75]
+    )
+
+
+def test_thick_arc_sides_are_circles():
+    """Without rounded caps, every curved piece of its outline lies on one of the two circles."""
+    (arc,) = thick_arc((1.0, -0.5), 2.0, 0.4, 0.25, 4.0, "glass")
+    pieces, closed = _lpt2d.trace_outline(arc)
+    curved = [p for p in pieces if p[6] != 0.0]
+    assert closed and len(pieces) == len(curved) + 2  # the two caps are the only straight pieces
+    for x0, y0, x1, y1, x2, y2, w in curved:
+        for u in (0.0, 0.3, 0.5, 0.9, 1.0):
+            b = ((1 - u) ** 2, 2 * w * u * (1 - u), u**2)
+            x = (b[0] * x0 + b[1] * x1 + b[2] * x2) / sum(b)
+            y = (b[0] * y0 + b[1] * y1 + b[2] * y2) / sum(b)
+            r = math.hypot(x - 1.0, y + 0.5)
+            assert min(abs(r - 1.8), abs(r - 2.2)) < 2e-6
 
 
 @pytest.mark.parametrize("n", [4, 5])

@@ -144,16 +144,14 @@ private:
     // Scene SSBOs
     GLuint circle_ssbo_ = 0;
     GLuint segment_ssbo_ = 0;
-    GLuint arc_ssbo_ = 0;
-    GLuint bezier_ssbo_ = 0;
+    GLuint conic_ssbo_ = 0;
     GLuint light_ssbo_ = 0;
     GLuint light_weights_ssbo_ = 0;
     GLuint ellipse_ssbo_ = 0;
     GLuint material_ssbo_ = 0;
     int num_circles_ = 0;
     int num_segments_ = 0;
-    int num_arcs_ = 0;
-    int num_beziers_ = 0;
+    int num_conics_ = 0;
     int num_ellipses_ = 0;
     int num_lights_ = 0;
 

@@ -1,0 +1,51 @@
+#pragma once
+
+// What a shape is traced as.
+//
+// Every shape except a circle and an ellipse is an outline: a chain of
+// pieces, each either straight or an arc of a conic, in which each piece
+// starts at the very point where the one before it ends. The tracer decides
+// whether a ray crosses a piece from which side of the ray those end points
+// lie on, and two pieces that share a point agree on that, so a ray can
+// neither slip between them nor meet both.
+//
+// A conic arc is a rational quadratic Bezier curve: it runs from p0 to p2,
+// leaves p0 towards p1 and arrives at p2 from p1, and the weight w of p1 says
+// which conic: 1 a parabola (the ordinary quadratic Bezier), less an ellipse,
+// and the sine of half the angle at p1 a circle when p1 is as far from p0 as
+// from p2. Rounding a corner, a circular arc and a curve of a path are all
+// this one piece.
+
+#include "scene.h"
+
+#include <vector>
+
+struct OutlinePiece {
+    Vec2 p0, p1, p2;
+    float w = 0.0f; // 0 for a straight piece from p0 to p2, which leaves p1 unused
+
+    bool straight() const { return w == 0.0f; }
+    Vec2 at(float u) const;
+    float length() const;
+};
+
+struct Outline {
+    std::vector<OutlinePiece> pieces;
+    // A closed outline runs counter-clockwise: its inside is on the left of every piece.
+    bool closed = false;
+
+    float length() const;
+    // Points along the outline, `per_curve` to a conic arc; a closed outline's first point is not repeated.
+    std::vector<Vec2> flatten(int per_curve) const;
+};
+
+// The outline of a shape. Empty for a circle and an ellipse, which are traced as themselves.
+//
+// A polygon's corners are cut by conic arcs that touch both edges. A corner
+// with a radius is cut where a circle of that radius touches them, or half
+// way along the shorter edge if that comes first. A smooth corner is cut from
+// as far along each edge as the corner at its other end leaves free: all the
+// way to a sharp corner, up to the arc of a rounded one, and half way to
+// another smooth one. So smooth corners in a row are one curve with no
+// straight part, and a regular polygon of them is a circle.
+Outline trace_outline(const Shape& shape);

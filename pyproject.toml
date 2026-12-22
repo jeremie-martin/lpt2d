@@ -23,7 +23,7 @@ dev = [
 
 [tool.scikit-build]
 cmake.build-type = "Release"
-wheel.packages = ["anim", "evaluation"]
+wheel.packages = ["anim"]
 
 [tool.ruff]
 exclude = ["external", ".claude/worktrees"]
@@ -45,7 +45,7 @@ indent-style = "space"
 line-ending = "auto"
 
 [tool.pyright]
-include = ["anim", "evaluation", "tests"]
+include = ["anim", "tests"]
 exclude = ["external", ".claude/worktrees"]
 pythonVersion = "3.11"
 typeCheckingMode = "basic"

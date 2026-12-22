@@ -107,6 +107,8 @@ Main runtime layers:
 - `src/shaders/trace.comp` - the tracer; its header states what a ray carries
   and how media, spectrum and absorption are handled. It uses no distance
   tolerances: a ray knows the primitive it left
+- `src/core/outline.*` - what every shape but a circle and an ellipse is traced
+  as: straight pieces and conic arcs sharing end points (`docs/OUTLINES.md`)
 - `src/core/linespace.*` - line-space accumulation of traced segments, the
   default in `RenderSession` and the CLI; blended quads remain as
   `line_space=False` / `--quads` and are what the GUI draws. Neither is the

@@ -256,13 +256,6 @@ inline PolygonJoinMode polygon_effective_join_mode(const Polygon& p, int index) 
     return PolygonJoinMode::Auto;
 }
 
-inline bool polygon_has_any_rounded_corner(const Polygon& p) {
-    for (int i = 0; i < (int)p.vertices.size(); ++i)
-        if (polygon_effective_corner_radius(p, i) > 0.0f)
-            return true;
-    return false;
-}
-
 inline bool polygon_vertex_is_convex(const Polygon& p, int index) {
     int n = (int)p.vertices.size();
     if (n < 3 || index < 0 || index >= n) return false;
@@ -516,20 +509,6 @@ struct Group {
     Transform2D transform;
     std::vector<Shape> shapes;  // in local coordinates
     std::vector<Light> lights;  // in local coordinates
-};
-
-// --- Ray tracing ---
-
-struct Ray {
-    Vec2 origin, dir; // dir should be normalized
-};
-
-struct Hit {
-    float t;
-    Vec2 point;
-    Vec2 normal;
-    const Material* material;
-    std::string shape_id;
 };
 
 // --- Scene ---
