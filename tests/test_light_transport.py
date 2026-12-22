@@ -236,7 +236,7 @@ def test_fan_through_a_lens_stays_whole():
     doc = json.loads((ROOT / "scenes" / "lens.json").read_text())
     doc["shapes"] = []
     doc["groups"] = [g for g in doc["groups"] if g["id"] == "biconvex"]
-    doc["lights"] = [l for l in doc["lights"] if l["id"] == "beam_top"]
+    doc["lights"] = [lamp for lamp in doc["lights"] if lamp["id"] == "beam_top"]
     doc["camera"] = {"bounds": [-0.6, 0.1, 1.0, 1.0]}
     doc["canvas"] = {"width": 1920, "height": 1080}
     doc["trace"].update(rays=1_000_000, depth=2)  # the beam to the lens, and its first piece inside
@@ -244,3 +244,37 @@ def test_fan_through_a_lens_stays_whole():
     # Mid-lens: the lens spans columns 648 to 792, the beam rows 507 to 573.
     inside = image[512:569, 700]
     assert inside.min() >= 0.9 * np.median(inside)
+
+
+@pytest.mark.parametrize("line_space", [False, True])
+def test_coloured_glass_filters_white_light_exactly(line_space):
+    """White light in coloured glass is every wavelength fading at its own rate.
+
+    The glass's colour is what white light has become after a distance of
+    1 / absorption, so wavelength by wavelength the light left after a depth
+    d is colour ** (absorption * d). The sum over the spectrum is not an
+    exponential, and a ray that carries several wavelengths used to be drawn
+    as if it were one: right at both ends of its path through the glass and
+    up to 13 % off in between.
+    """
+    coeffs, absorption = (-3.0, 9.0, 0.0), 1.5  # amber
+
+    def colour(nm: float) -> float:
+        t = (nm - 380.0) / 400.0
+        x = coeffs[0] + coeffs[1] * t + coeffs[2] * t * t
+        return 0.5 + x / (2.0 * math.sqrt(1.0 + x * x))
+
+    amber = material(transmission=1.0, absorption=absorption, spectral_c0=coeffs[0], spectral_c1=coeffs[1],
+                     spectral_c2=coeffs[2])  # fmt: skip
+    block = {"id": "block", "type": "polygon", "material_id": "amber",
+             "vertices": [[-0.6, -0.3], [0.6, -0.3], [0.6, 0.3], [-0.6, 0.3]]}  # fmt: skip
+    sh = shot({"amber": amber}, [block], [beam(radius=0.1, nm=(380.0, 780.0))], rays=2_000_000, depth=3)
+    row = light(sh, line_space=line_space)[H // 2 - 8 : H // 2 + 8].mean(axis=0)
+    wavelengths = np.arange(380.5, 780.0, 1.0)
+    rgb = np.array([_lpt2d.wavelength_to_rgb(float(nm)) for nm in wavelengths])
+    white = row[column(-0.9) : column(-0.7)].mean(axis=0)
+    for x in (-0.5, -0.3, 0.0, 0.3, 0.5):
+        left = np.array([colour(nm) ** (absorption * (x + 0.6)) for nm in wavelengths])
+        expected = (rgb * left[:, None]).mean(axis=0) / rgb.mean(axis=0)
+        measured = row[column(x) - 1 : column(x) + 2].mean(axis=0) / white
+        assert measured[:2] == pytest.approx(expected[:2], rel=0.01)  # red and green; blue is all but gone

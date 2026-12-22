@@ -1,0 +1,488 @@
+"""The tracer against optics that can be worked out by hand.
+
+Every check here reads the paths the tracer produces
+(`RenderSession.trace_paths`) and compares them with a formula: the law of
+reflection, Snell's law with dispersion, the Fresnel equations, the
+transmission of a slab, the critical angle, the deviation of a prism, the
+focal length of a lens, Beer-Lambert absorption. Nothing is drawn, so what is
+tested is the tracer alone, to the accuracy of 32-bit floats and not of
+pixels.
+
+The last group has no formula to compare with but a property that must hold
+for every kind of shape: a ray that enters glass travels through it, and is
+not sent back out by the surface it has just crossed.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import _lpt2d
+
+ROOT = Path(__file__).resolve().parents[1]
+
+MATERIAL = {
+    "ior": 1.0, "roughness": 0.0, "metallic": 0.0, "transmission": 0.0, "absorption": 0.0, "cauchy_b": 0.0,
+    "albedo": 1.0, "emission": 0.0, "spectral_c0": 0.0, "spectral_c1": 0.0, "spectral_c2": 0.0, "fill": 0.0,
+}  # fmt: skip
+
+
+def material(**fields) -> dict:
+    return {**MATERIAL, **fields}
+
+
+def glass(ior: float = 1.5, **fields) -> dict:
+    return material(ior=ior, transmission=1.0, **fields)
+
+
+WHITE = (380.0, 780.0)
+
+
+def beam(position, direction, radius: float = 0.0, nm=WHITE, spread: float = 0.0) -> dict:
+    """A collimated beam `2 * radius` wide, or a fan of full angle `spread` from a point."""
+    nm = (nm, nm) if isinstance(nm, (int, float)) else nm
+    return {
+        "id": "beam", "type": "projector", "position": list(position), "direction": list(direction),
+        "source_radius": radius, "spread": spread, "profile": "uniform", "source": "line", "softness": 0.0,
+        "intensity": 1.0, "spectrum": {"type": "range", "wavelength_min": nm[0], "wavelength_max": nm[1]},
+    }  # fmt: skip
+
+
+def polygon(vertices, material_id: str = "glass", **fields) -> dict:
+    return {"id": "polygon", "type": "polygon", "vertices": [list(v) for v in vertices],
+            "material_id": material_id, **fields}  # fmt: skip
+
+
+def box(x0, y0, x1, y1, material_id: str = "glass") -> dict:
+    return polygon([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], material_id)
+
+
+def circle(center, radius, material_id: str = "glass") -> dict:
+    return {
+        "id": "circle",
+        "type": "circle",
+        "center": list(center),
+        "radius": radius,
+        "material_id": material_id,
+    }
+
+
+_session = None
+
+
+def paths(
+    materials: dict, shapes: list, lights: list, rays: int = 20_000, depth: int = 12
+) -> np.ndarray:
+    """Segments of the traced paths: columns x0, y0, x1, y1, then colour at the start and at the end."""
+    global _session
+    doc = json.loads((ROOT / "scenes" / "prism.json").read_text())
+    for i, s in enumerate(shapes):
+        s["id"] = f"shape_{i}"
+    doc.update(materials=materials, shapes=shapes, lights=lights, groups=[])
+    doc["camera"] = {"bounds": [-2.0, -2.0, 2.0, 2.0]}
+    doc["canvas"] = {"width": 64, "height": 64}
+    doc["trace"].update(rays=rays, depth=depth)
+    if _session is None:
+        _session = _lpt2d.RenderSession(64, 64, line_space=False)
+    return np.array(
+        _session.trace_paths(_lpt2d.load_shot_json_string(json.dumps(doc)), rays), dtype=np.float64
+    )
+
+
+def start(s):
+    return s[:, 0:2]
+
+
+def end(s):
+    return s[:, 2:4]
+
+
+def length(s):
+    return np.linalg.norm(end(s) - start(s), axis=1)
+
+
+def heading(s):
+    d = end(s) - start(s)
+    return d / np.linalg.norm(d, axis=1, keepdims=True)
+
+
+def flux(s):
+    """What each segment carries where it starts, relative to a ray of white light."""
+    return s[:, 4:7].mean(axis=1)
+
+
+def starting_on(s, where, tolerance: float = 2e-4):
+    """Segments that start where `where(x, y)` is within `tolerance` of zero."""
+    return s[np.abs(where(s[:, 0], s[:, 1])) < tolerance]
+
+
+def refract(d, n, eta):
+    """Snell's law for unit direction d meeting a surface with unit normal n against it; eta = n1 / n2."""
+    cos_i = -np.dot(d, n)
+    k = 1.0 - eta * eta * (1.0 - cos_i * cos_i)
+    assert k >= 0.0
+    return eta * np.asarray(d) + (eta * cos_i - math.sqrt(k)) * np.asarray(n)
+
+
+def fresnel(cos_i: float, n1: float, n2: float) -> float:
+    """Reflectance of unpolarised light."""
+    sin_t = n1 / n2 * math.sqrt(1.0 - cos_i * cos_i)
+    if sin_t >= 1.0:
+        return 1.0
+    cos_t = math.sqrt(1.0 - sin_t * sin_t)
+    rs = (n1 * cos_i - n2 * cos_t) / (n1 * cos_i + n2 * cos_t)
+    rp = (n2 * cos_i - n1 * cos_t) / (n1 * cos_t + n2 * cos_i)
+    return 0.5 * (rs * rs + rp * rp)
+
+
+def unit(angle: float) -> np.ndarray:
+    return np.array([math.cos(angle), math.sin(angle)])
+
+
+def downwards(incidence: float) -> np.ndarray:
+    """Travelling right and down, at `incidence` from the normal of a level surface."""
+    return np.array([math.sin(incidence), -math.cos(incidence)])
+
+
+def followed(previous, s) -> int:
+    """How many pieces of `previous` end exactly where a piece of `s` starts."""
+    starts = {p.tobytes() for p in np.ascontiguousarray(s[:, 0:2], dtype=np.float32)}
+    return sum(
+        p.tobytes() in starts for p in np.ascontiguousarray(previous[:, 2:4], dtype=np.float32)
+    )
+
+
+def continuing(s, previous):
+    """The pieces of `s` that start exactly where a piece of `previous` ends."""
+    ends = {p.tobytes() for p in np.ascontiguousarray(previous[:, 2:4], dtype=np.float32)}
+    starts = np.ascontiguousarray(s[:, 0:2], dtype=np.float32)
+    return s[np.fromiter((p.tobytes() in ends for p in starts), dtype=bool, count=len(s))]
+
+
+# ── Directions ──────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("tilt", [0.2, 0.7, 1.3])
+def test_mirror_reflects_at_the_angle_of_incidence(tilt):
+    along = unit(tilt)  # the mirror passes through the origin in this direction
+    mirror = {
+        "type": "segment",
+        "a": list(-2 * along),
+        "b": list(2 * along),
+        "material_id": "mirror",
+    }
+    s = paths(
+        {"mirror": material(metallic=1.0)},
+        [mirror],
+        [beam((-1.5, 0.0), (1, 0), radius=0.2)],
+        depth=2,
+    )
+    reflected = starting_on(s, lambda x, y: x * along[1] - y * along[0])
+    assert len(reflected) == 20_000
+    normal = np.array([-along[1], along[0]])
+    expected = np.array([1.0, 0.0]) - 2.0 * normal[0] * normal
+    assert np.abs(heading(reflected) - expected).max() < 2e-6
+
+
+@pytest.mark.parametrize("nm", [400.0, 550.0, 700.0])
+@pytest.mark.parametrize("incidence", [0.0, 0.5, 1.2])
+def test_refraction_follows_snell_with_dispersion(nm, incidence):
+    ior, cauchy_b = 1.5, 12_000.0
+    n = ior + cauchy_b / nm**2
+    d = downwards(incidence)  # onto the top of the block
+    origin = np.array([0.0, 0.0]) - 0.8 * d
+    s = paths({"glass": glass(ior, cauchy_b=cauchy_b)}, [box(-1.5, -1.0, 1.5, 0.0)],
+              [beam(origin, d, radius=0.05, nm=nm)], depth=2)  # fmt: skip
+    inside = starting_on(s, lambda x, y: y)
+    inside = inside[heading(inside)[:, 1] < 0.0]
+    assert len(inside) > 15_000
+    expected = refract(d, (0.0, 1.0), 1.0 / n)
+    assert np.abs(heading(inside) - expected).max() < 2e-6
+
+
+@pytest.mark.parametrize("nm", [420.0, 550.0, 680.0])
+def test_prism_at_minimum_deviation(nm):
+    """An equilateral prism crossed symmetrically deviates by 2 asin(n sin(A/2)) - A."""
+    ior, cauchy_b, apex = 1.5, 15_000.0, math.radians(60.0)
+    n = ior + cauchy_b / nm**2
+    deviation = 2.0 * math.asin(n * math.sin(apex / 2.0)) - apex
+    side = 0.8
+    top = (0.0, side * math.sqrt(3.0) / 3.0)
+    left = (-side / 2.0, -side * math.sqrt(3.0) / 6.0)
+    right = (side / 2.0, -side * math.sqrt(3.0) / 6.0)
+    # Symmetric passage: the ray is horizontal inside, so it arrives rising by half the deviation.
+    d = unit(deviation / 2.0)
+    aim = np.array([(left[0] + top[0]) / 2.0, (left[1] + top[1]) / 2.0])
+    s = paths({"glass": glass(ior, cauchy_b=cauchy_b)}, [polygon([left, right, top])],
+              [beam(aim - 0.9 * d, d, radius=0.02, nm=nm)], depth=3)  # fmt: skip
+    out = s[(s[:, 0] > 0.05) & (heading(s)[:, 0] > 0.5) & (length(s) > 1.0)]
+    assert len(out) > 15_000
+    angle = np.arctan2(heading(out)[:, 1], heading(out)[:, 0])
+    assert np.abs(angle + deviation / 2.0).max() < 5e-6
+
+
+# ── Energy ──────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("incidence", [0.0, 0.8, 1.3])
+def test_reflected_share_follows_fresnel(incidence):
+    n = 1.5
+    d = downwards(incidence)
+    rays = 200_000
+    s = paths({"glass": glass(n)}, [box(-1.5, -1.0, 1.5, 0.0)],
+              [beam(np.array([0.0, 0.0]) - 0.8 * d, d, radius=0.05)], rays=rays, depth=2)  # fmt: skip
+    second = continuing(s, s[length(s) < 50.0])
+    up = heading(second)[:, 1] > 0.0
+    assert len(second) == rays  # every ray is either reflected or refracted
+    reflectance = fresnel(math.cos(incidence), 1.0, n)
+    assert up.mean() == pytest.approx(reflectance, abs=4.0 * math.sqrt(reflectance / rays) + 1e-4)
+    assert flux(second) == pytest.approx(flux(s).max(), rel=1e-5)  # and carries all of its light
+
+
+def test_slab_transmits_and_reflects_all_of_the_light():
+    """With every internal bounce counted, a clear slab passes (1 - R) / (1 + R) and returns the rest."""
+    n = 1.5
+    rays = 200_000
+    s = paths({"glass": glass(n)}, [box(-0.2, -1.0, 0.2, 1.0)], [beam((-1.0, 0.0), (1, 0), radius=0.05)],
+              rays=rays, depth=64)  # fmt: skip
+    leaving = s[length(s) > 50.0]  # followed until far outside the scene
+    forward = flux(leaving[heading(leaving)[:, 0] > 0.0]).sum() / rays
+    back = flux(leaving[heading(leaving)[:, 0] < 0.0]).sum() / rays
+    white = flux(s).max()
+    r = fresnel(1.0, 1.0, n)
+    assert forward / white == pytest.approx((1.0 - r) / (1.0 + r), abs=3e-3)
+    assert back / white == pytest.approx(2.0 * r / (1.0 + r), abs=3e-3)
+    assert (forward + back) / white == pytest.approx(1.0, abs=2e-3)
+
+
+@pytest.mark.parametrize("offset", [-0.03, 0.03])
+def test_total_internal_reflection_starts_at_the_critical_angle(offset):
+    n = 1.5
+    incidence = math.asin(1.0 / n) + offset
+    d = unit(math.pi / 2.0 - incidence)  # upwards onto the top of the block, from inside it
+    rays = 50_000
+    s = paths({"glass": glass(n)}, [box(-2.0, -1.5, 2.0, 0.0)],
+              [beam(np.array([0.0, 0.0]) - 0.7 * d, d, radius=0.02)], rays=rays, depth=2)  # fmt: skip
+    second = starting_on(s, lambda x, y: y)
+    escaped = second[heading(second)[:, 1] > 0.0]
+    assert len(second) == rays
+    if offset > 0.0:
+        assert len(escaped) == 0
+    else:
+        reflectance = fresnel(math.cos(incidence), n, 1.0)
+        assert len(escaped) / rays == pytest.approx(1.0 - reflectance, abs=0.01)
+        assert np.abs(heading(escaped) - refract(d, (0.0, -1.0), n)).max() < 2e-5
+
+
+@pytest.mark.parametrize("absorption", [0.5, 3.0])
+def test_absorption_is_exponential_in_the_distance(absorption):
+    s = paths({"glass": glass(1.5, absorption=absorption)}, [box(-0.4, -1.0, 0.4, 1.0)],
+              [beam((-1.0, 0.0), (1, 0), radius=0.05)], depth=2)  # fmt: skip
+    inside = starting_on(s, lambda x, y: x + 0.4)
+    inside = inside[heading(inside)[:, 0] > 0.0]
+    assert length(inside) == pytest.approx(0.8, abs=1e-6)
+    assert inside[:, 7:10] / inside[:, 4:7] == pytest.approx(math.exp(-absorption * 0.8), rel=1e-5)
+
+
+@pytest.mark.parametrize("nm", [420.0, 480.0, 550.0, 620.0, 700.0])
+def test_coloured_glass_passes_its_colour_after_one_absorption_length(nm):
+    """Each wavelength is left with colour(wavelength) ** (absorption * distance)."""
+    coeffs, absorption = (-3.0, 9.0, 0.0), 1.5
+    t = (nm - 380.0) / 400.0
+    x = coeffs[0] + coeffs[1] * t + coeffs[2] * t * t
+    colour = 0.5 + x / (2.0 * math.sqrt(1.0 + x * x))
+    amber = glass(
+        1.0,
+        absorption=absorption,
+        spectral_c0=coeffs[0],
+        spectral_c1=coeffs[1],
+        spectral_c2=coeffs[2],
+    )
+    s = paths(
+        {"glass": amber},
+        [box(-0.6, -1.0, 0.6, 1.0)],
+        [beam((-1.0, 0.0), (1, 0), radius=0.05, nm=nm)],
+        depth=2,
+    )
+    inside = starting_on(s, lambda x, y: x + 0.6)
+    assert len(inside) == 20_000
+    assert inside[:, 7:10].sum(axis=1) / inside[:, 4:7].sum(axis=1) == pytest.approx(
+        colour ** (absorption * 1.2), rel=1e-4
+    )
+
+
+# ── Lenses ──────────────────────────────────────────────────────────────
+
+
+def paraxial_focus(s) -> float:
+    """Where rays leaving a lens meet its axis, y = 0, in the limit of rays close to it.
+
+    A ray at height h meets the axis short of the focus by an amount that
+    grows as h squared, so the crossings are fitted with a line in h squared
+    and read at zero.
+    """
+    d = heading(s)
+    crossing = s[:, 0] - s[:, 1] * d[:, 0] / d[:, 1]
+    slope, focus = np.polyfit(s[:, 1] ** 2, crossing, 1)
+    assert np.abs(crossing - (focus + slope * s[:, 1] ** 2)).max() < 2e-3 * abs(focus)
+    return focus
+
+
+def lens_shapes(kind: str, radius: float) -> list:
+    if kind == "circle":
+        return [circle((0.0, 0.0), radius)]
+    if kind == "ellipse":
+        return [{"type": "ellipse", "center": [0.0, 0.0], "semi_a": radius, "semi_b": radius, "rotation": 0.4,
+                 "material_id": "glass"}]  # fmt: skip
+    assert kind == "arcs"
+    return [{"type": "arc", "center": [0.0, 0.0], "radius": radius, "angle_start": a, "sweep": math.pi,
+             "material_id": "glass"} for a in (0.3, 0.3 + math.pi)]  # fmt: skip
+
+
+@pytest.mark.parametrize("kind", ["circle", "ellipse", "arcs"])
+@pytest.mark.parametrize("n", [1.3, 1.5, 1.8])
+def test_ball_lens_focal_length(kind, n):
+    """Rays near the axis of a ball of radius R meet at n R / (2 (n - 1)) from its centre."""
+    radius = 0.4
+    s = paths(
+        {"glass": glass(n)},
+        lens_shapes(kind, radius),
+        [beam((-1.5, 0.0), (1, 0), radius=0.04)],
+        depth=3,
+    )
+    out = s[
+        (s[:, 0] > 0.0) & (heading(s)[:, 0] > 0.9) & (length(s) > 1.0) & (np.abs(s[:, 1]) > 5e-4)
+    ]
+    assert len(out) > 10_000
+    assert paraxial_focus(out) == pytest.approx(n * radius / (2.0 * (n - 1.0)), rel=1e-4)
+
+
+def test_thick_biconvex_lens_focal_length():
+    """The lensmaker's equation for a thick lens, with the back focus measured from its last surface."""
+    n, r1, r2, thickness = 1.5, 0.6, 0.45, 0.2
+    front = {"type": "arc", "center": [-thickness / 2 + r1, 0.0], "radius": r1, "angle_start": math.pi - 0.4,
+             "sweep": 0.8, "material_id": "glass"}  # fmt: skip
+    back = {"type": "arc", "center": [thickness / 2 - r2, 0.0], "radius": r2, "angle_start": -0.4, "sweep": 0.8,
+            "material_id": "glass"}  # fmt: skip
+    s = paths({"glass": glass(n)}, [front, back], [beam((-1.5, 0.0), (1, 0), radius=0.04)], depth=3)
+    out = s[(s[:, 0] > 0.0) & (length(s) > 1.0) & (np.abs(s[:, 1]) > 2e-3)]
+    assert len(out) > 10_000
+    power = (n - 1.0) * (1.0 / r1 + 1.0 / r2 - (n - 1.0) * thickness / (n * r1 * r2))
+    back_focus = (1.0 - (n - 1.0) * thickness / (n * r1)) / power
+    assert paraxial_focus(out) - thickness / 2 == pytest.approx(back_focus, rel=1e-4)
+
+
+# ── Media ───────────────────────────────────────────────────────────────
+
+
+def test_overlapping_shapes_of_one_glass_are_one_piece_of_glass():
+    """Inside two overlapping discs of the same glass there is no surface to bend at."""
+    discs = [circle((-0.15, 0.0), 0.4), circle((0.15, 0.0), 0.4)]
+    s = paths({"glass": glass(1.5)}, discs, [beam((-1.5, 0.1), (1, 0), radius=0.05)], depth=4)
+    first = starting_on(s, lambda x, y: np.hypot(x + 0.15, y) - 0.4)
+    first = first[(first[:, 0] < -0.3) & (heading(first)[:, 0] > 0.0) & (first[:, 4] > 0.5)]
+    assert len(first) > 15_000
+    # Each such piece runs from the first disc's left side to the second disc's right side.
+    assert np.hypot(first[:, 2] - 0.15, first[:, 3]) == pytest.approx(0.4, abs=1e-5)
+
+
+def test_glass_inside_water_refracts_by_the_ratio_of_the_two():
+    water, crown = 1.33, 1.6
+    incidence = 0.6
+    d = downwards(incidence)
+    shapes = [box(-1.5, -1.5, 1.5, 0.5, "water"), box(-1.0, -1.0, 1.0, 0.0, "glass")]
+    s = paths({"water": glass(water), "glass": glass(crown)}, shapes,
+              [beam(np.array([0.0, 0.0]) - 0.3 * d, d, radius=0.02)], depth=2)  # fmt: skip
+    inside = starting_on(s, lambda x, y: y)
+    inside = inside[heading(inside)[:, 1] < 0.0]
+    assert len(inside) > 15_000
+    assert np.abs(heading(inside) - refract(d, (0.0, 1.0), water / crown)).max() < 2e-6
+
+
+# ── Every kind of shape lets a ray through ──────────────────────────────
+
+
+def shapes_of(kind: str) -> list:
+    if kind == "circle":
+        return [circle((0.0, 0.0), 0.4)]
+    if kind == "ellipse":
+        return [{"type": "ellipse", "center": [0.0, 0.0], "semi_a": 0.5, "semi_b": 0.3, "rotation": 0.5,
+                 "material_id": "glass"}]  # fmt: skip
+    if kind == "arcs":
+        return [{"type": "arc", "center": [0.0, 0.0], "radius": 0.4, "angle_start": a, "sweep": 2.0 * math.pi / 3.0,
+                 "material_id": "glass"} for a in (0.2, 0.2 + 2.0 * math.pi / 3.0, 0.2 + 4.0 * math.pi / 3.0)]  # fmt: skip
+    if kind == "lens":
+        return [{"type": "arc", "center": [0.3, 0.0], "radius": 0.5, "angle_start": math.pi - 0.6, "sweep": 1.2,
+                 "material_id": "glass"},
+                {"type": "arc", "center": [-0.3, 0.0], "radius": 0.5, "angle_start": -0.6, "sweep": 1.2,
+                 "material_id": "glass"}]  # fmt: skip
+    if kind == "polygon":
+        return [polygon([(-0.4, -0.3), (0.4, -0.35), (0.3, 0.4), (-0.35, 0.3)])]
+    if kind == "rounded polygon":
+        return [polygon([(-0.4, -0.3), (0.4, -0.35), (0.3, 0.4), (-0.35, 0.3)], corner_radius=0.12)]
+    if kind == "smooth polygon":
+        ring = [
+            (0.4 * math.cos(a), 0.4 * math.sin(a))
+            for a in np.linspace(0.0, 2.0 * math.pi, 24, endpoint=False)
+        ]
+        return [polygon(ring, smooth_angle=1.0)]
+    assert kind == "path"
+    # A closed curve through four points, bulging between them.
+    points = [(0.4, 0.0), (0.4, 0.4), (0.0, 0.4), (-0.4, 0.4), (-0.4, 0.0), (-0.4, -0.4), (0.0, -0.4), (0.4, -0.4),
+              (0.4, 0.0)]  # fmt: skip
+    return [
+        {
+            "type": "path",
+            "points": [list(p) for p in points],
+            "closed": False,
+            "material_id": "glass",
+        }
+    ]
+
+
+KINDS = [
+    "circle",
+    "ellipse",
+    "arcs",
+    "lens",
+    "polygon",
+    "rounded polygon",
+    "smooth polygon",
+    "path",
+]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("source", [(-1.4, 0.05), (-0.9, 0.6), (0.3, -1.7)])
+def test_a_ray_that_enters_glass_crosses_it(kind, source):
+    """A fan from a point, wide enough to cover the shape: whatever enters travels through it.
+
+    A ray turned back by the surface it has just crossed shows up as a piece
+    of almost no length, and a ray that is lost as a piece nothing follows.
+    """
+    rays = 200_000
+    to_centre = -np.array(source) / np.linalg.norm(source)
+    s = paths(
+        {"glass": glass(1.5)},
+        shapes_of(kind),
+        [beam(source, to_centre, spread=0.9)],
+        rays=rays,
+        depth=3,
+    )
+    first = s[np.hypot(s[:, 0] - source[0], s[:, 1] - source[1]) < 1e-6]
+    assert len(first) == rays
+    arriving = first[length(first) < 50.0]
+    assert len(arriving) > rays // 10
+    assert followed(arriving, s) == len(arriving)  # reflected or refracted, every one goes on
+    second = continuing(s, arriving)
+    inside = second[np.einsum("ij,ij->i", heading(second), end(second) - np.array(source)) > 0.0]
+    inside = inside[length(inside) < 50.0]
+    assert len(inside) > 0.2 * len(arriving)
+    # Short pieces are real only where a ray clips the edge of the shape; none is shorter than a float allows.
+    assert (length(inside) < 1e-3).mean() < 2e-3
+    assert followed(inside, s) == len(inside)

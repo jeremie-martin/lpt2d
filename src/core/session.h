@@ -61,6 +61,14 @@ public:
     // without tone mapping and 8-bit rounding in the way.
     std::vector<float> read_light();
 
+    // Trace `rays` rays of a shot and return the straight pieces of their
+    // paths without drawing anything: ten floats each (start x, y, end x, y,
+    // colour at the start, colour at the end), in no particular order. Paths
+    // are followed well beyond the camera's view. Colour is white-normalised
+    // XYZ per ray: a ray of a full-spectrum light sets out as (1, 1, 1). This
+    // is the tracer on its own, for checking it against optics.
+    std::vector<float> trace_paths(const Shot& shot, int rays, int frame = 0);
+
     void close();
     void resize(int width, int height);
     int width() const;

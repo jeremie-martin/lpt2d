@@ -15,9 +15,10 @@ namespace {
 constexpr int64_t kTraceLineSegBytes = 40;
 constexpr int64_t kTraceOutputBudgetBytes = 512ll * 1024ll * 1024ll;
 
-int budgeted_batch_size(const TraceConfig& cfg) {
+// `records` is how many segment records each of a ray's `depth` pieces can take.
+int budgeted_batch_size(const TraceConfig& cfg, int records) {
     const int64_t requested = std::max<int64_t>(1, cfg.batch_size);
-    const int64_t depth = std::max<int64_t>(1, cfg.depth);
+    const int64_t depth = std::max<int64_t>(1, cfg.depth) * records;
     const int64_t max_batch =
         std::max<int64_t>(1, kTraceOutputBudgetBytes / (depth * kTraceLineSegBytes));
     return static_cast<int>(std::min(requested, max_batch));
@@ -29,12 +30,12 @@ int budgeted_batch_size(const TraceConfig& cfg) {
 // frame without an error. Quads cost far more per ray than line space, hence
 // one batch at a time there. The count never depends on timing, so a frame
 // is split the same way on every run.
-int batches_per_submission(const TraceConfig& cfg, bool line_space) {
+int batches_per_submission(const TraceConfig& cfg, int records, bool line_space) {
     if (!line_space)
         return 1;
     constexpr int kMaxBatches = 16;
     const int64_t batch = std::max<int64_t>(1, cfg.batch_size);
-    const int64_t depth = std::max<int64_t>(1, cfg.depth);
+    const int64_t depth = std::max<int64_t>(1, cfg.depth) * records;
     const int64_t fit = std::max<int64_t>(1, kTraceOutputBudgetBytes / (batch * depth * kTraceLineSegBytes));
     return static_cast<int>(std::min<int64_t>(kMaxBatches, fit));
 }
@@ -106,8 +107,8 @@ RenderResult RenderSession::render_frame(const Scene& scene, const Bounds& bound
     // Trace rays in batched dispatches (skip if no lights)
     if (r.num_lights() > 0 && total_rays > 0) {
         TraceConfig batch_cfg = trace_cfg;
-        batch_cfg.batch_size = budgeted_batch_size(trace_cfg);
-        const int per_submission = batches_per_submission(batch_cfg, r.uses_line_space());
+        batch_cfg.batch_size = budgeted_batch_size(trace_cfg, r.records_per_piece());
+        const int per_submission = batches_per_submission(batch_cfg, r.records_per_piece(), r.uses_line_space());
         int64_t remaining = total_rays;
         while (remaining > 0) {
             const int64_t full_batches = remaining / batch_cfg.batch_size;
@@ -171,6 +172,33 @@ std::vector<float> RenderSession::read_light() {
     std::vector<float> light;
     impl_->renderer.read_light(light);
     return light;
+}
+
+std::vector<float> RenderSession::trace_paths(const Shot& shot, int rays, int frame) {
+    if (!impl_)
+        throw std::runtime_error("RenderSession: session is closed");
+    if (rays <= 0 || rays > 4'000'000)
+        throw std::invalid_argument("RenderSession::trace_paths: rays must be between 1 and 4,000,000");
+    auto& r = impl_->renderer;
+    impl_->has_current_frame = false;
+    const Bounds bounds = shot.camera.resolve(shot.canvas.aspect(), compute_bounds(shot.scene));
+    r.upload_scene(shot.scene, bounds);
+    r.clear();
+    std::vector<float> segments;
+    if (r.num_lights() == 0)
+        return segments;
+    TraceConfig cfg = shot.trace.to_trace_config(frame);
+    cfg.batch_size = rays;
+    r.set_clip_to_view(false);
+    try {
+        r.trace(cfg);
+        r.read_segments(segments);
+    } catch (...) {
+        r.set_clip_to_view(true);
+        throw;
+    }
+    r.set_clip_to_view(true);
+    return segments;
 }
 
 void RenderSession::close() {

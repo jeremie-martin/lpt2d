@@ -155,12 +155,45 @@ vec2 clip(vec2 p0, vec2 p1, vec2 hi) {
     return vec2(t0, t1);
 }
 
-// Mean over [ta, tb] of exp(rate * t), for the colour of a block of a fading segment.
-vec3 mean_fade(vec3 rate, float ta, float tb) {
-    vec3 x = rate * (tb - ta);
-    vec3 series = 1.0 + x * (0.5 + x * (1.0 / 6.0));
-    vec3 exact = (exp(x) - 1.0) / mix(x, vec3(1.0), lessThan(abs(x), vec3(1e-3)));
-    return exp(rate * ta) * mix(exact, series, lessThan(abs(x), vec3(1e-3)));
+// The segment being drawn, in the orientation it is stored in: x(y) = seg_x0 + seg_slope * (y - seg_y0).
+int seg_o;
+float seg_x0, seg_y0, seg_slope;
+bool seg_fan;
+int seg_kmax;
+
+float column_at(float y) { return seg_x0 + seg_slope * (y - seg_y0) - 0.5; }
+
+// Deposit colour w per row along the stretch of the segment from height ya
+// to yb. Rows it crosses whole are cut into aligned blocks; the rows it ends
+// in get the share of them it covers, so that a stretch deposits exactly its
+// length however it sits on the grid.
+void draw(float ya, float yb, vec3 w) {
+    if (!(ya < yb))
+        return;
+    int ra = int(ceil(ya)), rb = int(floor(yb));
+    if (ra > rb) { // within one row
+        float x = column_at(0.5 * (ya + yb));
+        put(seg_o, 0, int(floor(ya)), x, x, w * (yb - ya));
+        return;
+    }
+    if (float(ra) - ya > 1e-4) {
+        float x = column_at(0.5 * (ya + float(ra)));
+        put(seg_o, 0, ra - 1, x, x, w * (float(ra) - ya));
+    }
+    if (yb - float(rb) > 1e-4) {
+        float x = column_at(0.5 * (float(rb) + yb));
+        put(seg_o, 0, rb, x, x, w * (yb - float(rb)));
+    }
+    for (int r = ra; r < rb;) {
+        // Largest aligned block that starts at r and fits before rb.
+        int k = r == 0 ? seg_kmax : min(seg_kmax, findLSB(r));
+        while (r + (1 << k) > rb)
+            k--;
+        if (seg_fan)
+            k = level_near(k, r, seg_y0);
+        put(seg_o, k, r, column_at(float(r)), column_at(float(r + (1 << k))), w);
+        r += 1 << k;
+    }
 }
 
 void main() {
@@ -187,10 +220,6 @@ void main() {
     if (!(kept.x < kept.y))
         return;
 
-    // Colour along the segment is c0 * exp(rate * t), t from 0 at p0 to 1 at p1.
-    bool fades = c0 != c1;
-    vec3 rate = fades ? log(max(c1, vec3(1e-30)) / max(c0, vec3(1e-30))) : vec3(0.0);
-
     // Orientation 0 runs along y with columns in x; orientation 1 the reverse.
     vec2 d = abs(p1 - p0);
     int o = d.x <= d.y ? 0 : 1;
@@ -203,85 +232,46 @@ void main() {
     if (abs(dy) < 1e-6)
         return;
     float slope = (p1.x - p0.x) / dy;
-    float ya = p0.y + kept.x * dy, yb = p0.y + kept.y * dy;
-    if (ya > yb) {
-        float t = ya;
-        ya = yb;
-        yb = t;
-    }
 #ifdef COUNT
     atomicAdd(segment_count, 1u);
 #endif
+    seg_o = o;
+    seg_x0 = p0.x;
+    seg_y0 = p0.y;
+    seg_slope = slope;
+    seg_fan = fan;
+    seg_kmax = findMSB(uLmax);
     // Light a row the segment crosses whole receives per unit of its colour:
     // its length within the row, times the line's cross-section. A block's
     // deposit is handed to each of its rows, so it is this and not a total.
-    float per_row = sqrt(1.0 + slope * slope) * uLineArea;
+    vec3 w = c0 * (sqrt(1.0 + slope * slope) * uLineArea);
+    #define HEIGHT(T) (p0.y + (T) * dy)
+    #define DRAW(TA, TB, W) draw(min(HEIGHT(TA), HEIGHT(TB)), max(HEIGHT(TA), HEIGHT(TB)), W)
 
-    vec3 w = c0 * per_row;
-    int kmax = findMSB(uLmax);
-    // Column index of the line at height Y.
-    #define COL(Y) (p0.x + slope * ((Y) - p0.y) - 0.5)
-
-    // Rows the segment crosses whole are cut into aligned blocks. The rows it
-    // ends in get the share of them it covers, so that a segment deposits
-    // exactly its length however it sits on the grid.
-    int ra = int(ceil(ya)), rb = int(floor(yb));
-    if (!fades) {
-        if (ra > rb) { // within one row
-            float x = COL(0.5 * (ya + yb));
-            put(o, 0, int(floor(ya)), x, x, w * (yb - ya));
-            return;
-        }
-        if (float(ra) - ya > 1e-4) {
-            float x = COL(0.5 * (ya + float(ra)));
-            put(o, 0, ra - 1, x, x, w * (float(ra) - ya));
-        }
-        if (yb - float(rb) > 1e-4) {
-            float x = COL(0.5 * (float(rb) + yb));
-            put(o, 0, rb, x, x, w * (yb - float(rb)));
-        }
-        for (int r = ra; r < rb;) {
-            // Largest aligned block that starts at r and fits before rb.
-            int k = r == 0 ? kmax : min(kmax, findLSB(r));
-            while (r + (1 << k) > rb)
-                k--;
-            if (fan)
-                k = level_near(k, r, p0.y);
-            put(o, k, r, COL(float(r)), COL(float(r + (1 << k))), w);
-            r += 1 << k;
-        }
+    // Inside an absorbing medium the colour falls from c0 to c1 as
+    // exp(rate * t), t from 0 at p0 to 1 at p1, by the same factor in every
+    // channel (trace.comp records wavelengths that fade differently one by
+    // one). A block gives all its rows one colour, so the fall is not drawn
+    // as such: the segment is drawn at its full colour c0, in FADE_STEPS
+    // equal shares that each stop at a random point, placed so that the
+    // share still going at t is exp(rate * t) on average. That is exact in
+    // the mean, leaves no steps that line up from ray to ray, and costs a
+    // few stretches whatever the rate.
+    float total0 = c0.x + c0.y + c0.z, total1 = c1.x + c1.y + c1.z;
+    float rate = total1 < total0 ? log(max(total1, 1e-30 * total0) / total0) : 0.0;
+    if (!(rate < 0.0)) {
+        DRAW(kept.x, kept.y, w);
         return;
     }
-
-    // The same for a segment that fades: each deposit takes the mean colour
-    // of the stretch it stands for.
-    #define FADE(YA, YB) mean_fade(rate, ((YA) - p0.y) / dy, ((YB) - p0.y) / dy)
-    if (ra > rb) {
-        float x = COL(0.5 * (ya + yb));
-        put(o, 0, int(floor(ya)), x, x, w * FADE(ya, yb) * (yb - ya));
-        return;
-    }
-    if (float(ra) - ya > 1e-4) {
-        float x = COL(0.5 * (ya + float(ra)));
-        put(o, 0, ra - 1, x, x, w * FADE(ya, float(ra)) * (float(ra) - ya));
-    }
-    if (yb - float(rb) > 1e-4) {
-        float x = COL(0.5 * (float(rb) + yb));
-        put(o, 0, rb, x, x, w * FADE(float(rb), yb) * (yb - float(rb)));
-    }
-    // A block gives all its rows the same colour, so blocks are kept short
-    // enough for the colour to change by under 1 % across one.
-    float fade_per_row = max(abs(rate.x), max(abs(rate.y), abs(rate.z))) / abs(dy);
-    kmax = clamp(int(floor(log2(0.01 / max(fade_per_row, 1e-9)))), 0, kmax);
-    for (int r = ra; r < rb;) {
-        int k = r == 0 ? kmax : min(kmax, findLSB(r));
-        while (r + (1 << k) > rb)
-            k--;
-        if (fan)
-            k = level_near(k, r, p0.y);
-        int rows = 1 << k;
-        put(o, k, r, COL(float(r)), COL(float(r + rows)), w * FADE(float(r), float(r + rows)));
-        r += rows;
+    const int FADE_STEPS = 8;
+    float jitter = rand();
+    // Share j stops where exp(rate * t) = (j + jitter) / FADE_STEPS, so the last share stops first.
+    float from = kept.x;
+    for (int alive = FADE_STEPS; alive > 0 && from < kept.y; alive--) {
+        float stop = log((float(alive - 1) + jitter) / float(FADE_STEPS)) / rate; // infinite for one that never stops
+        float to = min(max(stop, from), kept.y);
+        DRAW(from, to, w * (float(alive) / float(FADE_STEPS)));
+        from = to;
     }
 }
 

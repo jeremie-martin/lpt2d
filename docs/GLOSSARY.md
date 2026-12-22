@@ -68,7 +68,7 @@ consistently across C++, Python, JSON, shaders, GUI, and documentation.
 | **roughness** | 0 = specular mirror, 1 = Lambertian diffuse. |
 | **metallic** | 0 = dielectric (Fresnel), 1 = conductor (flat reflectance = albedo). |
 | **transmission** | Fraction of non-reflected light that refracts. 0 = opaque, 1 = glass. |
-| **absorption** | Beer-Lambert coefficient inside medium (per unit distance). |
+| **absorption** | Beer-Lambert absorption inside a medium: light falls to 1/e over a distance of 1 / absorption. If the material has a colour, white light has instead become that colour after that distance (coefficient `-absorption * ln(colour)` at each wavelength). |
 | **cauchy_b** | Cauchy dispersion: `ior_eff = ior + cauchy_b / lambda_nm^2`. |
 | **albedo** | Metallic: reflectance F0. Dielectric: diffuse scatter probability. |
 | **spectral_c0/c1/c2** | Sigmoid spectral color coefficients (Jakob & Hanika model). |

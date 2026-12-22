@@ -53,6 +53,16 @@ public:
     // are also drawn from another camera (draw_trace_output_from).
     void set_clip_to_view(bool clip) { clip_to_view_ = clip; }
 
+    // Trace cfg.batch_size * num_dispatches rays into the segment buffer
+    // without drawing them.
+    void trace(const TraceConfig& cfg, int num_dispatches = 1);
+
+    // The segments of the most recent trace, ten floats each: start x, y,
+    // end x, y, colour at the start (3) and at the end (3). Colour is in
+    // white-normalised XYZ and scaled so that each ray leaves its light
+    // carrying the light's colour, which is (1, 1, 1) for the full spectrum.
+    void read_segments(std::vector<float>& out);
+
     // GPU compute trace + instanced draw (one batch)
     void trace_and_draw(const TraceConfig& cfg);
 
@@ -62,6 +72,11 @@ public:
     // Whether traced segments are accumulated in line space; false when it
     // was not asked for or could not be set up, and quads are drawn instead.
     bool uses_line_space() const { return linespace_ != nullptr; }
+
+    // How many segment records one piece of a ray's path can take in the
+    // uploaded scene: four where a medium absorbs wavelengths differently
+    // (each is recorded on its own there), otherwise one.
+    int records_per_piece() const { return records_per_piece_; }
 
     // Wait for the GPU to finish everything submitted so far. Throws if the
     // GPU reset the context meanwhile, in which case the frame is lost.
@@ -111,6 +126,9 @@ private:
     bool half_precision_ = false; // RGBA16F instead of RGBA32F (fast preview mode)
     bool line_space_ = false;     // accumulate segments in line space instead of drawing quads
     bool clip_to_view_ = false;
+    int records_per_piece_ = 1;
+    float total_light_intensity_ = 0.0f;
+    size_t last_trace_capacity_ = 0;
 
     // Float accumulation FBO
     GLuint fbo_ = 0;

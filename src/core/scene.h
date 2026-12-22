@@ -67,7 +67,8 @@ struct Material {
     float roughness = 0.0f;    // 0 = specular, 1 = Lambertian (applies to both reflect & refract)
     float metallic = 0.0f;     // 0 = dielectric (Fresnel), 1 = conductor (flat reflectance = albedo)
     float transmission = 0.0f; // Fraction of non-reflected light that refracts (0 = opaque, 1 = glass)
-    float absorption = 0.0f;   // Beer-Lambert coefficient inside medium (per unit distance)
+    float absorption = 0.0f;   // Beer-Lambert, per unit distance: over 1 / absorption light falls to 1/e,
+                               // or, in a material with a colour, white light becomes that colour
     float cauchy_b = 0.0f;     // Cauchy dispersion: ior_eff = ior + cauchy_b / lambda_nm^2
     float albedo = 1.0f;       // Metallic: reflectance F0. Dielectric: diffuse scatter probability.
     float emission = 0.0f;     // Emissive intensity (adds energy at hit wavelength)

@@ -15,10 +15,20 @@
 //   At a refraction that sends them different ways it keeps one, chosen in
 //   proportion to what it carries.
 //
-//   The media it is inside, as a short stack of material indices. Crossing
-//   the boundary of a medium the ray is inside leaves it; crossing any other
-//   enters it. Refraction therefore does not depend on how a shape is wound
-//   or on which side a primitive calls "out", and nested media work.
+//   The media it is inside, as a short stack of regions. A region is one
+//   closed shape, or the open primitives of one material in one group, and
+//   has a material. Crossing the boundary of a region the ray is inside
+//   leaves it; crossing any other enters it. Refraction therefore does not
+//   depend on how a shape is wound or on which side a primitive calls "out";
+//   nested media work, and where shapes of one material overlap there is no
+//   interface, because the index does not change.
+//
+//   The primitive it has just left. A ray starts on that primitive, so the
+//   intersection with it is known without computing it: a straight segment
+//   cannot be met again, and a conic is met again only when the ray heads
+//   into it, at the far root. No ray is nudged off a surface and no hit is
+//   discarded for being close, so nothing here depends on the scale of the
+//   scene.
 //
 // Colour is written in white-normalised CIE XYZ (see spectrum.cpp): every
 // channel is non-negative and equal-energy white is (1, 1, 1).
@@ -33,10 +43,11 @@ layout(local_size_x = 64) in;
 
 // ── Scene ───────────────────────────────────────────────────────────────
 
+// `medium` in each primitive: its material in the low 16 bits, its region in the high 16.
 struct GPUCircle {
     vec2 center;
     float radius;
-    uint material;
+    uint medium;
 };
 
 struct GPUSeg {
@@ -44,7 +55,7 @@ struct GPUSeg {
     vec2 b;
     vec2 normal_a; // shading normals at the ends, for smooth joins
     vec2 normal_b;
-    uint material;
+    uint medium;
     float _pad;
 };
 
@@ -53,14 +64,14 @@ struct GPUArc {
     float radius;
     float angle_start;
     float sweep;
-    uint material;
+    uint medium;
 };
 
 struct GPUBezier {
     vec2 p0;
     vec2 p1;
     vec2 p2;
-    uint material;
+    uint medium;
     float _pad;
 };
 
@@ -68,7 +79,7 @@ struct GPUEllipse {
     vec2 center;
     float inv_a2, inv_b2;
     float rot_cos, rot_sin;
-    uint material;
+    uint medium;
     float _pad;
 };
 
@@ -94,9 +105,11 @@ struct GPULight {
     float wavelength_max;
     uint spectrum_type; // 0 = range, 1 = colour
     float spectral_c0, spectral_c1, spectral_c2;
-    int media[4]; // media the light sits in, outermost first; -1 = none
+    int media[8]; // regions the light sits in, outermost first; -1 = none
     float whole_x, whole_y, whole_z; // colour of the light's whole spectrum
     uint starts_whole;               // 0 when the light sits in a medium that depends on wavelength
+    int from;                        // the primitive the light lies on, for the surface of an emissive shape
+    int _pad;
 };
 
 layout(std430, binding = 0) readonly buffer CircleBuf { GPUCircle circles[]; };
@@ -145,10 +158,12 @@ uniform uint uSobol[96];  // direction numbers of Sobol dimensions 1 to 3
 
 const float PI = 3.14159265358979;
 const float TWO_PI = 2.0 * PI;
-const float EPS = 1e-5;            // nearest accepted hit on a curved primitive
-const float SURFACE_OFFSET = 1e-4; // how far a ray leaving a curved primitive starts from it
+const float JOIN = 1e-5; // how far past its ends a primitive reaches, in its own parameter, to close joins
 const float ROULETTE_BELOW = 0.25; // a ray carrying less than this share of what it set out with may end
+const int MEDIA = 8; // how deeply media can nest
 const int NO_PRIM = -1;
+// Primitive numbers: the kind in the top bits, the index within its buffer below.
+const int CIRCLE = 0, SEGMENT = 1 << 28, ARC = 2 << 28, BEZIER = 3 << 28, ELLIPSE = 4 << 28;
 
 // ── Random numbers ──────────────────────────────────────────────────────
 
@@ -263,9 +278,10 @@ float sample_gaussian_angle(float half_angle, float softness) {
 
 struct Hit {
     float t;
-    vec2 normal;
-    uint material;
-    int segment; // index of the straight segment hit, or NO_PRIM
+    vec2 normal; // shading normal
+    vec2 face;   // normal of the surface itself; differs on smooth-shaded segments
+    uint medium; // material and region of the primitive
+    int prim;
 };
 
 // Where the ray oc + t * rd meets the circle of radius r about the origin:
@@ -288,55 +304,77 @@ bool circle_roots(vec2 oc, vec2 rd, float r, out vec2 t) {
     return true;
 }
 
-void hit_circle(vec2 ro, vec2 rd, GPUCircle c, inout Hit best) {
-    vec2 oc = ro - c.center, roots;
-    if (!circle_roots(oc, rd, c.radius, roots))
-        return;
-    float t = roots.x > EPS ? roots.x : roots.y;
-    if (t <= EPS || t >= best.t)
-        return;
-    best = Hit(t, (oc + rd * t) / c.radius, c.material, NO_PRIM);
+// The same for a ray that starts on the circle: it meets the circle again
+// only if it heads inwards, and then at the far root.
+bool circle_far_root(vec2 oc, vec2 rd, float r, out float t) {
+    float b = dot(oc, rd);
+    if (b >= 0.0)
+        return false;
+    vec2 off = oc - b * rd;
+    t = sqrt(max(r * r - dot(off, off), 0.0)) - b;
+    return true;
 }
 
-void hit_segment(vec2 ro, vec2 rd, GPUSeg s, int index, inout Hit best) {
+void hit_circle(vec2 ro, vec2 rd, GPUCircle c, int prim, bool leaving, inout Hit best) {
+    vec2 oc = ro - c.center, roots;
+    float t;
+    if (leaving) {
+        if (!circle_far_root(oc, rd, c.radius, t))
+            return;
+    } else {
+        if (!circle_roots(oc, rd, c.radius, roots))
+            return;
+        t = roots.x > 0.0 ? roots.x : roots.y;
+    }
+    if (t <= 0.0 || t >= best.t)
+        return;
+    vec2 n = (oc + rd * t) / c.radius;
+    best = Hit(t, n, n, c.medium, prim);
+}
+
+void hit_segment(vec2 ro, vec2 rd, GPUSeg s, int prim, inout Hit best) {
     vec2 d = s.b - s.a;
     float denom = rd.x * d.y - rd.y * d.x;
-    if (abs(denom) < 1e-12)
+    if (denom == 0.0)
         return;
     vec2 f = ro - s.a;
     float t = (d.x * f.y - d.y * f.x) / denom;
     float u = (rd.x * f.y - rd.y * f.x) / denom;
-    // The ends reach a hair past the vertices so that rays cannot slip
-    // between two segments that share one.
-    if (t <= 0.0 || t >= best.t || u < -1e-5 || u > 1.0 + 1e-5)
+    if (t <= 0.0 || t >= best.t || u < -JOIN || u > 1.0 + JOIN)
         return;
     vec2 flat_n = normalize(vec2(-d.y, d.x));
     vec2 n = flat_n;
     vec2 mixed = mix(s.normal_a, s.normal_b, clamp(u, 0.0, 1.0));
     float len_sq = dot(mixed, mixed);
-    if (len_sq > 1e-8 && dot(mixed, flat_n) > 0.0)
+    if (len_sq > 0.0 && dot(mixed, flat_n) > 0.0)
         n = mixed * inversesqrt(len_sq);
-    best = Hit(t, n, s.material, index);
+    best = Hit(t, n, flat_n, s.medium, prim);
 }
 
-void hit_arc(vec2 ro, vec2 rd, GPUArc a, inout Hit best) {
+void hit_arc(vec2 ro, vec2 rd, GPUArc a, int prim, bool leaving, inout Hit best) {
     vec2 oc = ro - a.center, roots;
-    if (!circle_roots(oc, rd, a.radius, roots))
+    if (leaving) {
+        if (!circle_far_root(oc, rd, a.radius, roots.y))
+            return;
+        roots.x = -1.0;
+    } else if (!circle_roots(oc, rd, a.radius, roots)) {
         return;
+    }
     float sweep = clamp(a.sweep, 0.0, TWO_PI);
     for (int i = 0; i < 2; i++) {
         float t = roots[i];
-        if (t <= EPS || t >= best.t)
+        if (t <= 0.0 || t >= best.t)
             continue;
         vec2 p = oc + rd * t;
-        if (sweep < TWO_PI - EPS && mod(atan(p.y, p.x) - a.angle_start, TWO_PI) > sweep + EPS)
+        if (sweep < TWO_PI && mod(atan(p.y, p.x) - a.angle_start + JOIN, TWO_PI) > sweep + 2.0 * JOIN)
             continue;
-        best = Hit(t, p / a.radius, a.material, NO_PRIM);
+        vec2 n = p / a.radius;
+        best = Hit(t, n, n, a.medium, prim);
         return;
     }
 }
 
-void hit_bezier(vec2 ro, vec2 rd, GPUBezier b, inout Hit best) {
+void hit_bezier(vec2 ro, vec2 rd, GPUBezier b, int prim, bool leaving, inout Hit best) {
     vec2 A = b.p0 - 2.0 * b.p1 + b.p2;
     vec2 B = 2.0 * (b.p1 - b.p0);
     vec2 C = b.p0 - ro;
@@ -345,74 +383,72 @@ void hit_bezier(vec2 ro, vec2 rd, GPUBezier b, inout Hit best) {
     float qb = rd.y * B.x - rd.x * B.y;
     float qc = rd.y * C.x - rd.x * C.y;
 
-    float roots[2];
+    float u[2];
     int n_roots = 0;
-    if (abs(qa) < 1e-9) {
-        if (abs(qb) >= 1e-12) {
-            roots[0] = -qc / qb;
-            n_roots = 1;
-        }
-    } else {
-        float disc = qb * qb - 4.0 * qa * qc;
-        if (disc >= 0.0) {
-            // Numerically stable pair of roots.
-            float q = -0.5 * (qb + (qb < 0.0 ? -1.0 : 1.0) * sqrt(disc));
-            roots[0] = q / qa;
-            n_roots = 1;
-            if (abs(q) > 0.0)
-                roots[n_roots++] = qc / q;
-        }
+    float disc = qb * qb - 4.0 * qa * qc;
+    if (disc >= 0.0) {
+        // Numerically stable pair of roots; a straight "curve" has one.
+        float q = -0.5 * (qb + (qb < 0.0 ? -1.0 : 1.0) * sqrt(disc));
+        if (qa != 0.0)
+            u[n_roots++] = q / qa;
+        if (q != 0.0)
+            u[n_roots++] = qc / q;
     }
+    float t[2];
+    for (int i = 0; i < n_roots; i++)
+        t[i] = dot((A * u[i] + B) * u[i] + C, rd);
+    // A ray that starts on this curve is itself one of the crossings: the one nearest its origin.
+    int own = !leaving ? -1 : n_roots == 2 && abs(t[1]) < abs(t[0]) ? 1 : 0;
     for (int i = 0; i < n_roots; i++) {
-        float u = roots[i];
-        if (u < -1e-5 || u > 1.0 + 1e-5)
+        if (i == own || u[i] < -JOIN || u[i] > 1.0 + JOIN || t[i] <= 0.0 || t[i] >= best.t)
             continue;
-        u = clamp(u, 0.0, 1.0);
-        float t = dot((A * u + B) * u + C, rd);
-        if (t <= EPS || t >= best.t)
-            continue;
-        vec2 tangent = 2.0 * A * u + B;
-        best = Hit(t, normalize(vec2(-tangent.y, tangent.x)), b.material, NO_PRIM);
+        vec2 tangent = 2.0 * A * clamp(u[i], 0.0, 1.0) + B;
+        vec2 n = normalize(vec2(-tangent.y, tangent.x));
+        best = Hit(t[i], n, n, b.medium, prim);
     }
 }
 
-void hit_ellipse(vec2 ro, vec2 rd, GPUEllipse e, inout Hit best) {
+// An ellipse is a unit circle in coordinates turned to its axes and divided by them.
+void hit_ellipse(vec2 ro, vec2 rd, GPUEllipse e, int prim, bool leaving, inout Hit best) {
     float cr = e.rot_cos, sr = e.rot_sin;
     vec2 oc = ro - e.center;
-    vec2 lo = vec2(oc.x * cr + oc.y * sr, -oc.x * sr + oc.y * cr);
-    vec2 ld = vec2(rd.x * cr + rd.y * sr, -rd.x * sr + rd.y * cr);
-    vec2 inv = vec2(e.inv_a2, e.inv_b2);
-    float A = dot(ld * ld, inv);
-    float B = dot(lo * ld, inv);
-    float C = dot(lo * lo, inv) - 1.0;
-    float disc = B * B - A * C;
-    if (disc < 0.0 || A <= 0.0)
-        return;
-    float sq = sqrt(disc);
-    float t = (-B - sq) / A;
-    if (t <= EPS)
-        t = (-B + sq) / A;
-    if (t <= EPS || t >= best.t)
+    vec2 inv = sqrt(vec2(e.inv_a2, e.inv_b2));
+    vec2 lo = vec2(oc.x * cr + oc.y * sr, -oc.x * sr + oc.y * cr) * inv;
+    vec2 ld = vec2(rd.x * cr + rd.y * sr, -rd.x * sr + rd.y * cr) * inv;
+    float stretch = length(ld);
+    ld /= stretch;
+    vec2 roots;
+    float t;
+    if (leaving) {
+        if (!circle_far_root(lo, ld, 1.0, t))
+            return;
+    } else {
+        if (!circle_roots(lo, ld, 1.0, roots))
+            return;
+        t = roots.x > 0.0 ? roots.x : roots.y;
+    }
+    if (t <= 0.0 || t / stretch >= best.t)
         return;
     vec2 ln = normalize((lo + ld * t) * inv);
-    best = Hit(t, vec2(ln.x * cr - ln.y * sr, ln.x * sr + ln.y * cr), e.material, NO_PRIM);
+    vec2 n = vec2(ln.x * cr - ln.y * sr, ln.x * sr + ln.y * cr);
+    best = Hit(t / stretch, n, n, e.medium, prim);
 }
 
-// Nearest hit. `skip` is the straight segment the ray starts on, which it
-// cannot hit again; that replaces nudging the origin off the surface.
-Hit hit_scene(vec2 ro, vec2 rd, int skip) {
-    Hit best = Hit(1e30, vec2(0.0), 0u, NO_PRIM);
+// Nearest hit of a ray that has just left primitive `from` (NO_PRIM for a
+// ray from a light).
+Hit hit_scene(vec2 ro, vec2 rd, int from) {
+    Hit best = Hit(1e30, vec2(0.0), vec2(0.0), 0u, NO_PRIM);
     for (uint i = 0u; i < uNumCircles; i++)
-        hit_circle(ro, rd, circles[i], best);
+        hit_circle(ro, rd, circles[i], CIRCLE + int(i), from == CIRCLE + int(i), best);
     for (uint i = 0u; i < uNumSegments; i++)
-        if (int(i) != skip)
-            hit_segment(ro, rd, segments[i], int(i), best);
+        if (from != SEGMENT + int(i))
+            hit_segment(ro, rd, segments[i], SEGMENT + int(i), best);
     for (uint i = 0u; i < uNumArcs; i++)
-        hit_arc(ro, rd, arcs[i], best);
+        hit_arc(ro, rd, arcs[i], ARC + int(i), from == ARC + int(i), best);
     for (uint i = 0u; i < uNumBeziers; i++)
-        hit_bezier(ro, rd, beziers[i], best);
+        hit_bezier(ro, rd, beziers[i], BEZIER + int(i), from == BEZIER + int(i), best);
     for (uint i = 0u; i < uNumEllipses; i++)
-        hit_ellipse(ro, rd, ellipses[i], best);
+        hit_ellipse(ro, rd, ellipses[i], ELLIPSE + int(i), from == ELLIPSE + int(i), best);
     return best;
 }
 
@@ -451,6 +487,20 @@ void record(vec2 p0, vec2 p1, vec3 c0, vec3 c1, bool fan) {
     output_segs[idx].v = float[10](a.x, a.y, b.x, b.y, fan && t0 == 0.0 ? -ca.x : ca.x, ca.y, ca.z, cb.x, cb.y, cb.z);
 }
 
+// A piece of a ray's path, a to b being what each slot carries at its ends.
+// One record holds an exponential fade per colour channel, which is exact
+// for one wavelength or for slots that fade alike; slots that the medium
+// absorbs differently are recorded one by one.
+void record_piece(vec2 p0, vec2 p1, mat4x3 colour, vec4 a, vec4 b, float scale, bool apart, bool fan) {
+    if (!apart) {
+        record(p0, p1, (colour * a) * scale, (colour * b) * scale, fan);
+        return;
+    }
+    for (int i = 0; i < 4; i++)
+        if (a[i] > 0.0)
+            record(p0, p1, colour[i] * (a[i] * scale), colour[i] * (b[i] * scale), fan);
+}
+
 // Distance along the ray to where it leaves the clip rectangle, from inside
 // or out; rays that escape the scene are recorded that far.
 float exit_distance(vec2 ro, vec2 rd) {
@@ -463,10 +513,18 @@ float exit_distance(vec2 ro, vec2 rd) {
 
 // ── Media ───────────────────────────────────────────────────────────────
 
-int media[4];
+// Regions the ray is inside, as the `medium` words of their primitives; -1 stands for empty space.
+int media[MEDIA];
 int media_count;
 
-float ior_at(int m, float nm) { return m < 0 ? 1.0 : materials[m].ior + materials[m].cauchy_b / (nm * nm); }
+uint material_of(uint medium) { return medium & 0xffffu; }
+
+float ior_at(int m, float nm) {
+    if (m < 0)
+        return 1.0;
+    GPUMaterial mat = materials[material_of(uint(m))];
+    return mat.ior + mat.cauchy_b / (nm * nm);
+}
 int current_medium() { return media_count > 0 ? media[media_count - 1] : -1; }
 
 int find_medium(int m) {
@@ -476,7 +534,7 @@ int find_medium(int m) {
     return -1;
 }
 
-// The medium on the far side of a boundary of material m.
+// The medium on the far side of a boundary of region m.
 int medium_beyond(int m) {
     int at = find_medium(m);
     if (at < 0)
@@ -489,7 +547,7 @@ int medium_beyond(int m) {
 void cross_boundary(int m) {
     int at = find_medium(m);
     if (at < 0) {
-        if (media_count < 4)
+        if (media_count < MEDIA)
             media[media_count++] = m;
         return;
     }
@@ -577,38 +635,41 @@ void main() {
     float power = uIntensity * total_w;
 
     media_count = 0;
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < MEDIA; i++)
         if (lt.media[i] >= 0)
             media[media_count++] = lt.media[i];
 
     float emitted = dot(carried, visibility) * share;
-    int skip = NO_PRIM;
+    int from_prim = lt.from;
     // The first piece of every ray from a point source starts at the same point.
     bool fan = lt.type == 0u || (lt.type == 2u && lt.source_radius <= 0.0);
     bool first_event = true;
     for (uint depth = 0u; depth < uMaxDepth; depth++) {
-        Hit h = hit_scene(ro, rd, skip);
-        vec3 c0 = (colour * carried) * (share * power);
+        Hit h = hit_scene(ro, rd, from_prim);
 
-        // Beer-Lambert absorption in the medium the ray is in. Coloured media
-        // absorb more where their spectral response is low.
+        // Beer-Lambert absorption in the medium the ray is in. Its colour is
+        // what white light has become after a distance of 1 / absorption, so
+        // the coefficient at each wavelength is -absorption * ln(colour); a
+        // medium with no colour takes the same share, 1 - 1/e, of everything.
         int inside = current_medium();
         vec4 sigma = vec4(0.0);
-        if (inside >= 0 && materials[inside].absorption > 0.0) {
-            GPUMaterial m = materials[inside];
+        if (inside >= 0) {
+            GPUMaterial m = materials[material_of(uint(inside))];
             vec3 mc = vec3(m.spectral_c0, m.spectral_c1, m.spectral_c2);
-            sigma = m.absorption * (1.0 + 2.0 * (1.0 - spectral_response(lambda, mc)));
+            sigma = m.absorption * (mc == vec3(0.0) ? vec4(1.0) : -log(max(spectral_response(lambda, mc), 1e-6)));
         }
+        bool apart = sigma.x != sigma.y || sigma.x != sigma.z || sigma.x != sigma.w;
 
         if (h.t >= 1e29) {
             float far = exit_distance(ro, rd);
-            record(ro, ro + rd * far, c0, (colour * (carried * exp(-sigma * far))) * (share * power), fan);
+            record_piece(ro, ro + rd * far, colour, carried, carried * exp(-sigma * far), share * power, apart, fan);
             return;
         }
 
         vec2 point = ro + rd * h.t;
-        carried *= exp(-sigma * h.t);
-        record(ro, point, c0, (colour * carried) * (share * power), fan);
+        vec4 arriving = carried * exp(-sigma * h.t);
+        record_piece(ro, point, colour, carried, arriving, share * power, apart, fan);
+        carried = arriving;
         fan = false;
 
         // Russian roulette on what the ray still carries.
@@ -623,9 +684,21 @@ void main() {
             carried /= p;
             weight /= p;
         }
+        // And on each wavelength that has fallen far behind the others, so
+        // that none is followed, and drawn, for next to nothing.
+        if (share < 1.0) {
+            float low = ROULETTE_BELOW * 0.25 * (weight.x + weight.y + weight.z + weight.w);
+            for (int i = 0; i < 4; i++) {
+                if (weight[i] > 0.0 && weight[i] < low) {
+                    float keep = rand01() < weight[i] / low ? low / weight[i] : 0.0;
+                    carried[i] *= keep;
+                    weight[i] *= keep;
+                }
+            }
+        }
 
         // ── Surface ──
-        GPUMaterial mat = materials[h.material];
+        GPUMaterial mat = materials[material_of(h.medium)];
         if (whole && mat.spectral > 0.5) {
             // From here on wavelength matters: split into the four sampled
             // ones, each with the light's emission there and the losses so far.
@@ -645,7 +718,7 @@ void main() {
 
         bool boundary = mat.medium > 0.5;
         int from = current_medium();
-        int to = boundary ? medium_beyond(int(h.material)) : from;
+        int to = boundary ? medium_beyond(int(h.medium)) : from;
 
         // Per-wavelength Fresnel reflectance of the interface.
         vec4 n1 = vec4(ior_at(from, lambda.x), ior_at(from, lambda.y), ior_at(from, lambda.z), ior_at(from, lambda.w));
@@ -672,7 +745,11 @@ void main() {
         float pr = dot(weight, p_reflect) / total;
         float pt = dot(weight, p_transmit) / total;
         float pd = dot(weight, p_diffuse) / total;
-        float u = first_event ? qmc.w : rand01();
+        // Absorption is the fourth outcome. The number is scaled by the sum of
+        // the four as computed, so that an outcome of probability zero is
+        // never chosen through rounding: clear glass loses no ray.
+        float pa = dot(weight, max(1.0 - p_reflect - p_transmit - p_diffuse, 0.0)) / total;
+        float u = (first_event ? qmc.w : rand01()) * (pr + pt + pd + pa);
         float side = 1.0; // which side of the surface the ray leaves on
         first_event = false;
 
@@ -719,16 +796,19 @@ void main() {
                 }
             }
             if (boundary)
-                cross_boundary(int(h.material));
+                cross_boundary(int(h.medium));
         } else if (u < pr + pt + pd) {
             carried *= p_diffuse / pd;
             rd = cosine_scatter_2d(n);
         } else {
             return;
         }
-        // A straight segment cannot be hit again; a curved primitive can, so
-        // the ray starts a little off it.
-        ro = h.segment == NO_PRIM ? point + n * (side * SURFACE_OFFSET) : point;
-        skip = h.segment;
+        // The ray must leave on the side of the surface that its outcome says,
+        // which a shading normal that differs from the surface's can break.
+        vec2 flat_n = dot(h.face, n) < 0.0 ? -h.face : h.face;
+        if (dot(rd, flat_n) * side <= 0.0)
+            rd = reflect(rd, flat_n);
+        ro = point;
+        from_prim = h.prim;
     }
 }

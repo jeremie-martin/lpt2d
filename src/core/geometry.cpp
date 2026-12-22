@@ -1278,7 +1278,8 @@ static int emission_point_count(float perimeter) {
     return std::min(n, EMISSION_MAX_POINTS);
 }
 
-std::vector<Light> emission_light(const Shape& s, const MaterialMap& materials) {
+std::vector<Light> emission_light(const Shape& s, const MaterialMap& materials,
+                                  std::vector<EmissionPart>* parts_out) {
     const Material& mat = resolve_shape_material(s, materials);
     if (mat.emission <= 0.0f) return {};
 
@@ -1286,6 +1287,11 @@ std::vector<Light> emission_light(const Shape& s, const MaterialMap& materials) 
     if (perimeter <= 0.0f) return {};
 
     std::vector<Light> lights;
+    // Every light added since the last call lies on this primitive.
+    auto lies_on = [&](EmissionPart::Kind kind, int index) {
+        if (parts_out)
+            parts_out->resize(lights.size(), EmissionPart{kind, index});
+    };
     LightSpectrum emission_spectrum = light_spectrum_from_coeffs(
         mat.spectral_c0, mat.spectral_c1, mat.spectral_c2);
 
@@ -1303,6 +1309,7 @@ std::vector<Light> emission_light(const Shape& s, const MaterialMap& materials) 
 
                 lights.push_back(light);
             }
+            lies_on(EmissionPart::Circle, 0);
         },
         [&](const Segment& seg) {
             float total = mat.emission * perimeter;
@@ -1313,6 +1320,7 @@ std::vector<Light> emission_light(const Shape& s, const MaterialMap& materials) 
             set_light_spectrum(light, emission_spectrum);
 
             lights.push_back(light);
+            lies_on(EmissionPart::Segment, 0);
         },
         [&](const Arc& a) {
             float sweep = clamp_arc_sweep(a.sweep);
@@ -1332,6 +1340,7 @@ std::vector<Light> emission_light(const Shape& s, const MaterialMap& materials) 
                 lights.push_back(light);
                 prev = cur;
             }
+            lies_on(EmissionPart::Arc, 0);
         },
         [&](const Bezier& b) {
             int N = emission_point_count(perimeter);
@@ -1349,12 +1358,14 @@ std::vector<Light> emission_light(const Shape& s, const MaterialMap& materials) 
                 lights.push_back(light);
                 prev = cur;
             }
+            lies_on(EmissionPart::Bezier, 0);
         },
         [&](const Polygon& p) {
             int n = (int)p.vertices.size();
             if (n < 2) return;
 
             auto parts = decompose_rounded_polygon(p);
+            int edge_index = 0;
             for (auto& e : parts.edges) {
                 SegmentLight sl;
                 sl.a = e.a;
@@ -1362,8 +1373,12 @@ std::vector<Light> emission_light(const Shape& s, const MaterialMap& materials) 
                 sl.intensity = mat.emission * (e.b - e.a).length();
                 set_light_spectrum(sl, emission_spectrum);
                 lights.push_back(sl);
+                lies_on(EmissionPart::Segment, edge_index++);
             }
+            int arc_index = 0;
             for (auto& c : parts.corners) {
+                if (c.radius <= 0.0f)
+                    continue; // a sharp corner is not traced as an arc and has no length to emit from
                 float arc_len = c.radius * c.sweep;
                 int arc_n = std::clamp((int)std::round(arc_len / EMISSION_SAMPLE_SPACING),
                                        2, EMISSION_MAX_POINTS);
@@ -1383,6 +1398,7 @@ std::vector<Light> emission_light(const Shape& s, const MaterialMap& materials) 
                     lights.push_back(sl);
                     prev = cur;
                 }
+                lies_on(EmissionPart::Arc, arc_index++);
             }
         },
         [&](const Ellipse& e) {
@@ -1401,6 +1417,7 @@ std::vector<Light> emission_light(const Shape& s, const MaterialMap& materials) 
 
                 lights.push_back(light);
             }
+            lies_on(EmissionPart::Ellipse, 0);
         },
         [&](const Path& path) {
             auto parts = decompose_path(path);
@@ -1408,6 +1425,7 @@ std::vector<Light> emission_light(const Shape& s, const MaterialMap& materials) 
             int curve_n = std::max(2, N / std::max(1, (int)parts.curves.size()));
             int total_segs = (int)parts.curves.size() * (curve_n - 1);
             float seg_intensity = mat.emission * perimeter / std::max(1, total_segs);
+            int curve_index = 0;
             for (auto& curve : parts.curves) {
                 Vec2 prev = bezier_eval(curve, 0.0f);
                 for (int i = 1; i < curve_n; ++i) {
@@ -1421,6 +1439,7 @@ std::vector<Light> emission_light(const Shape& s, const MaterialMap& materials) 
                     lights.push_back(sl);
                     prev = cur;
                 }
+                lies_on(EmissionPart::Bezier, curve_index++);
             }
         },
     }, s);

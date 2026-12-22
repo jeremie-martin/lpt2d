@@ -74,7 +74,7 @@ baseline = load_baseline("baselines/scene_name")
 
 ## Current Repo Truth
 
-- Authored shot JSON is strict `version: 10`.
+- Authored shot JSON is strict `version: 12`.
 - Committed scene and benchmark JSON use named materials plus `material_id`
   bindings.
 - The C++ authored model uses `MaterialBinding` (`Material` or material-id
@@ -87,6 +87,10 @@ baseline = load_baseline("baselines/scene_name")
 - Light is accumulated in white-normalised CIE XYZ and converted to sRGB at
   display; `RenderSession.read_light()` and `--hdr` return it before the look
   as linear sRGB floats. Measure renders on that, not on 8-bit output.
+- `RenderSession.trace_paths()` returns the tracer's ray paths undrawn.
+  `tests/test_optics.py` checks them against formulas (Snell, Fresnel, lens
+  focal lengths, prism deviation, absorption); a change to the tracer is not
+  done until that file passes, and new tracer behaviour gets a check there.
 
 ## Architecture
 
@@ -107,7 +111,8 @@ Main runtime layers:
   by Python and CLI
 - `src/core/renderer.*` - GPU tracing, rasterization, post-process, readback
 - `src/shaders/trace.comp` - the tracer; its header states what a ray carries
-  and how media, spectrum and absorption are handled
+  and how media, spectrum and absorption are handled. It uses no distance
+  tolerances: a ray knows the primitive it left
 - `src/core/linespace.*` - line-space accumulation of traced segments, the
   default in `RenderSession` and the CLI; blended quads remain as
   `line_space=False` / `--quads` and are what the GUI draws. Neither is the
@@ -115,12 +120,11 @@ Main runtime layers:
   four times the resolution (`tests/test_light_transport.py`)
 - `src/app/` - GUI/editor
 - `src/bindings/lpt2d_bindings.cpp` - nanobind bridge for the Python package
-- `anim/` - Python authoring, rendering helpers, analysis, builders, tracks
+- `anim/` - Python authoring: scene types, builders, tracks, rendering to video
 
 ## Project Layout
 
 - `examples/` - canonical public example pack
-- `anim/examples/secondary/` - exploratory or superseded examples
 - `scenes/` - built-in authored shots
 - `evaluation/` - fidelity comparison and timing measurement
 - `tests/` - workflow, physics, and regression coverage

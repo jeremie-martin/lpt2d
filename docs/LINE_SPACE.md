@@ -26,9 +26,13 @@ times the resolution and averaging down.
    ends D columns from where it starts, with |D| <= L. There are two
    hierarchies: one for lines closer to vertical, one for lines closer to
    horizontal. Each end of a block goes to one of its two neighbouring columns
-   at random, in proportion to how close it is. A segment that
-   fades along its length (absorption) uses blocks short enough for the colour
-   to change by under 1 % across one.
+   at random, in proportion to how close it is. A block gives all its rows one
+   colour, so a segment that fades along its length (absorption) is not drawn
+   as a fade: it is drawn at its full colour in eight equal shares, each of
+   which stops at a random point, placed so that the share still going at any
+   distance is the exponential on average. That is exact in the mean, leaves
+   no steps that line up from ray to ray, and costs a few stretches however
+   strong the absorption.
 2. **Gather** (`linespace_gather.comp`). From the longest rays down, every ray
    hands its weight to its two half-length rays, until single rows remain. This
    is the downward pass of Holographic Radiance Cascades (Freeman, Sannikov,
@@ -53,17 +57,17 @@ light itself (`read_light`) after a fixed display curve.
 
 | Scene | Quads | Line space | Quads time | Line-space time |
 | --- | --- | --- | --- | --- |
-| crystal_field | 42.4 dB | 49.2 dB | 51 s | 10.2 s |
-| diamond | 47.8 dB | 55.9 dB | 129 s | 10.9 s |
+| crystal_field | 42.4 dB | 49.1 dB | 51 s | 10.2 s |
+| diamond | 47.8 dB | 55.8 dB | 129 s | 10.9 s |
 | double_slit | 45.9 dB | 52.7 dB | 30 s | 2.8 s |
 | fiber | 40.5 dB | 48.9 dB | 11 s | 2.5 s |
-| lens | 35.2 dB | 44.0 dB | 124 s | 7.5 s |
-| mirror_box | 48.3 dB | 56.7 dB | 129 s | 11.2 s |
+| lens | 35.3 dB | 44.0 dB | 124 s | 7.5 s |
+| mirror_box | 48.4 dB | 56.6 dB | 129 s | 11.2 s |
 | mirrors | 45.3 dB | 50.9 dB | 58 s | 7.6 s |
 | prism | 41.8 dB | 47.3 dB | 16 s | 2.2 s |
-| ring | 45.4 dB | 51.7 dB | 92 s | 9.7 s |
-| three_spheres | 46.9 dB | 54.1 dB | 116 s | 12.6 s |
-| twin_prisms | 34.3 dB | 38.3 dB | 81 s | 6.2 s |
+| ring | 45.4 dB | 51.6 dB | 92 s | 9.7 s |
+| three_spheres | 47.0 dB | 53.9 dB | 116 s | 12.6 s |
+| twin_prisms | 34.3 dB | 38.0 dB | 81 s | 6.2 s |
 
 The quads lose to their own width: a line is drawn three pixels wide, which
 blurs every edge. Line space draws it one pixel wide. What separates line

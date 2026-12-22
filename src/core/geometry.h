@@ -91,4 +91,13 @@ float outline_area(const std::vector<Vec2>& outline);
 // ─── Perimeter and emission ──────────────────────────────────────
 
 float shape_perimeter(const Shape& s);
-std::vector<Light> emission_light(const Shape& s, const MaterialMap& materials);
+// The lights that stand for an emissive shape, each lying on one of the
+// primitives the shape is traced as. `parts`, if given, receives that
+// primitive for each light: its kind and its index among the primitives of
+// that kind that the shape decomposes into.
+struct EmissionPart {
+    enum Kind { Circle, Segment, Arc, Bezier, Ellipse } kind;
+    int index;
+};
+std::vector<Light> emission_light(const Shape& s, const MaterialMap& materials,
+                                  std::vector<EmissionPart>* parts = nullptr);
