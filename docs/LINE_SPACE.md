@@ -92,9 +92,11 @@ Every segment is recorded with that distance, and for one whose ray has a
 meeting point (its focus), wherever on its line that is:
 
 - a block is no longer than an eighth of its distance from the focus;
-- no block is steep: one that would be gives way to shorter ones, down to
-  single rows, so that towards the diagonal the spread fades out instead of
-  ending at an edge;
+- a steep block, whose spread is the widest, is no longer than about a 32nd
+  of that distance (between a 16th and a 48th, drawn per segment, so that the
+  first steep blocks of a fan do not all start in one row, which left a dot
+  on the diagonal there). Towards the diagonal the blocks get shorter, down
+  to single rows, and the spread fades out instead of ending at an edge;
 - a ray is not drawn all the way to its focus. The pixels next to one are
   crossed by hundreds of times the rays that reach a pixel across the image,
   and writing them is what the two rules above cost. Of the rays through a
@@ -114,7 +116,7 @@ noise), around a point light in an empty image:
 | | Pattern, rms | Along the diagonals, largest |
 | --- | --- | --- |
 | Ends rounded independently, blocks to a quarter of the distance | 0.3 to 1.0 % | 2 to 8.5 % |
-| Ends rounded opposite ways, with the three rules above | 0.01 to 0.14 % | 0.3 to 0.8 % out to 128 pixels, 2 % beyond |
+| Ends rounded opposite ways, with the three rules above | 0.01 to 0.14 % | 0.4 to 1.0 % (the noise of the measure) |
 
 and above a lamp 3 to 100 pixels from a flat mirror, where half the light is
 that of its image: 0.2 to 0.9 % with the rules applied to the lamp's own rays
@@ -201,10 +203,13 @@ Measured on the Iris Xe; see `OPTIMIZATION_LOG.md` for the numbers.
 - The deposits next to a focus are the expensive ones: every ray through it
   writes the same few slots, and short blocks are many writes. Thinned as
   above, treating every focus costs the scenes whose light is dispersed
-  nothing measurable (1 to 3 %: their refracted rays have none), and a scene
-  of plain mirrors and point lights, where every reflection is the sharp
-  image of a lamp, about 60 % more deposit time (mirrors: 7.0 s to 11.2 s).
-  Nearly all of that is the second rule far from the focus.
+  nothing measurable (their refracted rays have none), and a scene of plain
+  mirrors and point lights, where every reflection is the sharp image of a
+  lamp, about a sixth more deposit time (mirrors: 7.0 s to 8.2 s).
+- Steep blocks were first forbidden outright for a segment with a focus,
+  however far away. That cost mirrors 60 % and was no better: bounded by
+  distance as the other blocks are, they leave less along the diagonals far
+  from the focus than single rows did.
 - Picking the rays to draw by a random number instead of the ray's own
   low-discrepancy number tripled the noise next to a lamp.
 - The buffer is cleared in a compute pass. `glClearBufferData` runs on the CPU

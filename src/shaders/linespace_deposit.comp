@@ -127,6 +127,7 @@ int seg_kmax;
 bool seg_focused;
 float seg_focus;
 float seg_number;
+float seg_steep_bound; // a steep block is no longer than its distance from the focus over this
 
 float column_at(float y) { return seg_x0 + seg_slope * (y - seg_y0) - 0.5; }
 
@@ -179,9 +180,11 @@ void put(int k, int r, vec3 w) {
 //
 // - a block is no longer than an eighth of its distance from the focus,
 //   which keeps the spokes near one part in a thousand of the light there;
-// - no block is steep. One that would be gives way to shorter ones, down to
-//   single rows, which are exact: towards the diagonal the spread fades out
-//   over (distance / block length) columns instead of ending at an edge.
+// - a steep block, whose spread is the widest, is no longer than a 32nd of
+//   that distance or so: the factor is between 16 and 48, drawn for each
+//   segment, so that the first steep blocks do not all start in one row.
+//   Towards the diagonal the blocks get shorter, down to single rows, which
+//   are exact, and the spread fades out instead of ending at an edge.
 //
 // That is some twenty more deposits for a segment that reaches its focus,
 // most of them next to it, where they are needed least: a pixel at distance d
@@ -199,8 +202,11 @@ void put(int k, int r, vec3 w) {
 const float FULL = 128.0;
 
 int level_near(int k, int r) {
-    while (k > 0 && (float(1 << k) > max(0.125 * rows_from_focus(float(r), float(r + (1 << k))), 1.0) || steep(k, r)))
-        k--;
+    for (; k > 0; k--) {
+        float away = rows_from_focus(float(r), float(r + (1 << k)));
+        if (float(1 << k) * (steep(k, r) ? seg_steep_bound : 8.0) <= max(away, 1.0))
+            break;
+    }
     return k;
 }
 
@@ -325,6 +331,7 @@ void main() {
     seg_focused = abs(s.v[10]) < 1e29;
     seg_focus = p0.y - behind * dy;
     seg_number = s.v[11];
+    seg_steep_bound = 16.0 + 32.0 * rand();
     seg_kmax = findMSB(uLmax);
     // Light a row the segment crosses whole receives per unit of its colour:
     // its length within the row, times the line's cross-section. A block's
