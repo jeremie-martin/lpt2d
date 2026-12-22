@@ -717,7 +717,7 @@ float exit_distance(vec2 ro, vec2 rd) {
 // later in the scene), so the medium the ray is in, the smallest region
 // around it, is the lowest bit set, whatever order it entered them in and
 // however many there are.
-uint around[REGION_WORDS];
+uint in_region[REGION_WORDS];
 // The `medium` word of that region's primitives; -1 stands for empty space.
 int medium_now;
 
@@ -734,15 +734,15 @@ float ior_at(int m, float nm) {
 
 int innermost() {
     for (uint word = 0u; word * 32u < uNumRegions; word++)
-        if (around[word] != 0u)
-            return int(regions[word * 32u + uint(findLSB(around[word]))].medium);
+        if (in_region[word] != 0u)
+            return int(regions[word * 32u + uint(findLSB(in_region[word]))].medium);
     return -1;
 }
 
 // Crossing a boundary of region m leaves the region if the ray is inside it and enters it if not.
 void cross_boundary(int m) {
     uint region = uint(m) >> 16;
-    around[region >> 5] ^= 1u << (region & 31u);
+    in_region[region >> 5] ^= 1u << (region & 31u);
     medium_now = innermost();
 }
 
@@ -761,14 +761,14 @@ int medium_beyond(int m) {
 bool start_inside() {
     bool plain = true;
     for (uint word = 0u; word * 32u < uNumRegions; word++) {
-        around[word] = crossed_odd[word];
+        in_region[word] = crossed_odd[word];
         uint bits = crossed_odd[word];
         while (bits != 0u) {
             uint bit = bits & -bits;
             GPURegion region = regions[word * 32u + uint(findLSB(bits))];
             bits ^= bit;
             if (region.area < 0.0) // open primitives that do not close have no inside
-                around[word] ^= bit;
+                in_region[word] ^= bit;
             else
                 plain = plain && materials[material_of(region.medium)].spectral <= 0.5;
         }

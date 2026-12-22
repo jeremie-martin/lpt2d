@@ -217,6 +217,9 @@ std::vector<uint8_t> block(const std::vector<uint8_t>& pixels, int width, int le
 TEST(a_free_view_shows_inside_the_frame_what_the_frame_shows) {
     for (const bool by_brightest : {false, true}) {
         Shot shot = small_shot("prism", 1'500'000);
+        // The walls stand on the frame; as splitters they let some light out of it.
+        REQUIRE_TRUE(shot.scene.materials.count("wall_mirror") == 1);
+        shot.scene.materials["wall_mirror"] = mat_splitter(0.95f);
         shot.look.vignette = 0.8f; // both are placed on the frame, which is off centre in the view
         shot.look.vignette_radius = 0.4f;
         shot.look.chromatic_aberration = 0.01f;
