@@ -170,20 +170,17 @@ TEST(fixed_reference_reproduces_max_normalisation) {
     shot.look.normalize = NormalizeMode::Max;
     RenderSession session(shot.canvas.width, shot.canvas.height);
     const RenderResult by_max = session.render_shot(shot);
-    ASSERT_TRUE(by_max.max_hdr > 0.0f);
+    const float brightest = session.max_light();
+    ASSERT_TRUE(brightest > 0.0f);
 
     PostProcess fixed = shot.look.to_post_process();
     fixed.normalize = NormalizeMode::Fixed;
-    fixed.normalize_ref = fixed_reference(by_max.max_hdr, camera_bounds(shot), shot.canvas.width, shot.canvas.height,
-                                          by_max.total_rays, by_max.total_rays);
+    fixed.normalize_ref = brightest;
     const RenderResult by_fixed = session.postprocess(fixed);
     ASSERT_TRUE(psnr(by_max.pixels, by_fixed.pixels) > 60.0);
 
-    // The accumulated maximum taken as the reference itself, which is what the GUI used to do, is far off.
-    fixed.normalize_ref = by_max.max_hdr;
-    ASSERT_TRUE(psnr(by_max.pixels, session.postprocess(fixed).pixels) < 20.0);
-
-    // Captured from a preview at half size and part way through, it is the same reference up to noise.
+    // Light does not depend on the image size or on the rays traced: captured from a preview
+    // at half size and part way through, it is the same reference up to noise.
     PreviewContext ctx;
     REQUIRE_TRUE(ctx.preview.has_value());
     ctx.use();
@@ -191,7 +188,5 @@ TEST(fixed_reference_reproduces_max_normalisation) {
     longer.trace.rays = 4 * shot.trace.rays;
     while (ctx.preview->rays() < shot.trace.rays) ctx.preview->update(longer, longer.scene, 0, {.divisor = 2});
     const float captured = ctx.preview->fixed_reference();
-    const float full = fixed_reference(by_max.max_hdr, camera_bounds(shot), shot.canvas.width, shot.canvas.height,
-                                       by_max.total_rays, longer.trace.rays);
-    ASSERT_TRUE(captured > 0.5f * full && captured < 2.0f * full);
+    ASSERT_TRUE(captured > 0.5f * brightest && captured < 2.0f * brightest);
 }

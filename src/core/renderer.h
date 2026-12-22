@@ -105,7 +105,6 @@ public:
     void read_light(std::vector<float>& out_rgb);
 
     GLuint display_texture() const { return display_texture_; }
-    float last_max() const { return last_max_; }
     int width() const { return width_; }
     int height() const { return height_; }
     int num_lights() const { return num_lights_; }
@@ -114,7 +113,11 @@ public:
     uint64_t trace_generation() const { return trace_generation_; }
 
     // Compute current max luminance from the float accumulation buffer (CPU readback).
-    float compute_current_max();
+    // What turns an accumulated value into light: light is per ray traced and per world unit,
+    // so it does not depend on the ray count, the image size or the zoom.
+    float per_ray() const;
+    // The most light in any pixel: the reference at which NormalizeMode::Fixed shows what Max does.
+    float max_light();
 
     // Analyze the current display FBO. Callers that need authored-camera
     // semantics must render/upload this Renderer with authored-camera bounds
@@ -199,12 +202,8 @@ private:
     GLuint pp_vao_ = 0;
 
     // Compute shader max reduction
-    GLuint max_compute_ = 0;
-    GLuint max_ssbo_ = 0;
-    GLint max_loc_input_texture_ = -1;
-    GLint max_loc_tex_size_ = -1;
 
-    float last_max_ = 0.0f;
+    float accumulated_max_ = -1.0f; // largest accumulated value; negative when not known
     float viewport_scale_ = 1.0f;
     float viewport_offset_x_ = 0.0f;
     float viewport_offset_y_ = 0.0f;
@@ -253,7 +252,6 @@ private:
     bool create_line_shader();
     bool create_fill_shader();
     bool create_pp_shader();
-    bool create_compute_shader();
     void draw_trace_output(GLuint output_ssbo, GLuint draw_cmd_buffer, size_t capacity, int64_t rays, float intensity);
     // Optional line-space accumulation (init's line_space): segments are
     // deposited instead of drawn, and resolved into the accumulation buffer

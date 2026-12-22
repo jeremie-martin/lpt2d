@@ -23,7 +23,6 @@ set(SHADER_FILES
     ${SHADER_DIR}/fill.frag
     ${SHADER_DIR}/postprocess.vert
     ${SHADER_DIR}/postprocess.frag
-    ${SHADER_DIR}/max_reduce.comp
     ${SHADER_DIR}/analysis.comp
     ${SHADER_DIR}/linespace_deposit.comp
     ${SHADER_DIR}/linespace_gather.comp

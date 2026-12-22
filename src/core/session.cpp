@@ -154,7 +154,6 @@ RenderResult RenderSession::develop_result(const PostProcess& pp, bool analyze,
     result.width = impl_->width;
     result.height = impl_->height;
     result.total_rays = r.total_rays();
-    result.max_hdr = r.last_max();
 
     auto t1 = std::chrono::steady_clock::now();
     result.time_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
@@ -169,6 +168,13 @@ std::vector<float> RenderSession::read_light() {
     std::vector<float> light;
     impl_->renderer.read_light(light);
     return light;
+}
+
+float RenderSession::max_light() {
+    use();
+    if (!impl_->has_current_frame)
+        throw std::runtime_error("RenderSession: no frame has been rendered to measure");
+    return impl_->renderer.max_light();
 }
 
 std::vector<float> RenderSession::trace_paths(const Shot& shot, int rays, int frame) {

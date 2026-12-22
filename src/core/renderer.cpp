@@ -231,8 +231,6 @@ bool Renderer::init(int width, int height, bool half_float, bool line_space) {
         return false;
     if (!create_pp_shader())
         return false;
-    if (!create_compute_shader())
-        return false;
 
     create_wavelength_lut();
 
@@ -280,7 +278,6 @@ void Renderer::shutdown() {
     del_prog(line_program_);
     del_prog(fill_program_);
     del_prog(pp_program_);
-    del_prog(max_compute_);
 
     auto del_buf = [](GLuint& b) {
         if (b) { glDeleteBuffers(1, &b); b = 0; }
@@ -295,7 +292,6 @@ void Renderer::shutdown() {
     del_buf(light_weights_ssbo_);
     del_buf(output_ssbo_);
     del_buf(draw_cmd_buffer_);
-    del_buf(max_ssbo_);
     del_buf(fill_vbo_);
 
     auto del_vao = [](GLuint& v) {
@@ -467,22 +463,6 @@ bool Renderer::create_pp_shader() {
     return true;
 }
 
-bool Renderer::create_compute_shader() {
-    GLuint cs = compile_shader(GL_COMPUTE_SHADER, max_reduce_comp);
-    if (!cs) return false;
-    max_compute_ = link_compute(cs);
-    if (!max_compute_) return false;
-
-    max_loc_input_texture_ = glGetUniformLocation(max_compute_, "uInputTexture");
-    max_loc_tex_size_ = glGetUniformLocation(max_compute_, "uTexSize");
-
-    glGenBuffers(1, &max_ssbo_);
-    glBindBuffer(GL_SHADER_STORAGE_BUFFER, max_ssbo_);
-    glBufferData(GL_SHADER_STORAGE_BUFFER, sizeof(uint32_t), nullptr, GL_DYNAMIC_READ);
-    glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
-    return true;
-}
-
 void Renderer::create_wavelength_lut() {
     // Colour of each wavelength from 380 to 780 nm in white-normalised XYZ.
     std::vector<float> lut(401 * 3);
@@ -513,14 +493,13 @@ float Renderer::compute_max_gpu(float percentile) {
     glReadPixels(0, 0, width_, height_, GL_RGBA, GL_FLOAT, buf.data());
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-    // Always compute the true max (for last_max_ / metadata).
     float max_val = 0.0f;
     for (size_t i = 0; i < buf.size(); i += 4) {
         max_val = std::max(max_val, buf[i]);
         max_val = std::max(max_val, buf[i + 1]);
         max_val = std::max(max_val, buf[i + 2]);
     }
-    last_max_ = max_val;
+    accumulated_max_ = max_val;
 
     if (percentile >= 1.0f)
         return max_val;
@@ -539,8 +518,15 @@ float Renderer::compute_max_gpu(float percentile) {
     return lum[idx];
 }
 
-float Renderer::compute_current_max() {
-    return compute_max_gpu(1.0f);
+float Renderer::per_ray() const {
+    const float scale = viewport_scale_ > 0.0f ? viewport_scale_ : 1.0f;
+    return total_rays_ > 0 ? scale / (float)total_rays_ : 0.0f;
+}
+
+float Renderer::max_light() {
+    if (accumulated_max_ < 0.0f)
+        compute_max_gpu(1.0f);
+    return accumulated_max_ * per_ray();
 }
 
 void Renderer::clear() {
@@ -552,6 +538,7 @@ void Renderer::clear() {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     batch_counter_ = 0;
     total_rays_ = 0;
+    accumulated_max_ = -1.0f;
     last_trace_rays_ = 0;
     last_trace_dispatches_ = 0;
     ++trace_generation_;
@@ -1163,6 +1150,7 @@ void Renderer::trace(const TraceConfig& cfg, int num_dispatches) {
     last_trace_dispatches_ = num_dispatches;
     last_trace_rays_ = (int64_t)rays;
     total_rays_ += last_trace_rays_;
+    accumulated_max_ = -1.0f;
     ++trace_generation_;
 
     // Final barrier before draw (need command barrier for indirect draw)
@@ -1185,6 +1173,7 @@ void Renderer::draw_trace_output_from(const Renderer& source) {
                       source.last_trace_rays_, source.last_trace_intensity_);
     batch_counter_ += static_cast<uint32_t>(source.last_trace_dispatches_);
     total_rays_ += source.last_trace_rays_;
+    accumulated_max_ = -1.0f;
 }
 
 void Renderer::create_linespace() {
@@ -1246,20 +1235,15 @@ void Renderer::draw_trace_output(GLuint output_ssbo, GLuint draw_cmd_buffer, siz
 
 void Renderer::update_display(const PostProcess& pp, float display_aspect, const VignetteFrame* vignette_frame) {
     flush_linespace();
-    // Only do the expensive glReadPixels + CPU scan when Max normalization
-    // actually needs it.  Other modes compute their divisor without GPU readback.
-    // compute_current_max() is still available on demand (e.g. GUI "Capture Ref").
-    // Resolution-independence correction
-    //
-    // Line segments are rasterized with a fixed pixel-space width (1.5 px).
-    // This means per-pixel accumulated energy scales as  N / viewport_scale
-    // (more pixels → each pixel captures a narrower world-space cross-section
-    // of the light field).  Modes that use an external divisor (Rays, Fixed,
-    // Off) must compensate by dividing the divisor by viewport_scale so that
-    // the displayed brightness is independent of canvas resolution and camera
-    // zoom.  Max mode is already self-normalizing (both numerator and
-    // denominator carry the same 1/scale factor, which cancels).
-    float scale = (viewport_scale_ > 0.0f) ? viewport_scale_ : 1.0f;
+    // What has accumulated in a pixel grows with the rays traced and falls
+    // with the pixels per world unit (a smaller pixel catches less of a ray).
+    // per_ray() takes both out: accumulated * per_ray() is light, the same at
+    // any ray count, image size and zoom. Rays shows light as it is; Fixed
+    // divides it by a reference, which is therefore in the same unit and is
+    // what max_light() returns; Max finds its divisor in the image; Off shows
+    // what has accumulated, per world unit.
+    const float scale = (viewport_scale_ > 0.0f) ? viewport_scale_ : 1.0f;
+    const float accumulated_per_light = per_ray() > 0.0f ? 1.0f / per_ray() : 1.0f;
 
     float divisor;
     switch (pp.normalize) {
@@ -1269,10 +1253,10 @@ void Renderer::update_display(const PostProcess& pp, float display_aspect, const
         break;
     }
     case NormalizeMode::Rays:
-        divisor = (total_rays_ > 0) ? (float)total_rays_ / scale : 1.0f;
+        divisor = accumulated_per_light;
         break;
     case NormalizeMode::Fixed:
-        divisor = (pp.normalize_ref > 0.0f) ? pp.normalize_ref / scale : 1.0f;
+        divisor = (pp.normalize_ref > 0.0f ? pp.normalize_ref : 1.0f) * accumulated_per_light;
         break;
     case NormalizeMode::Off:
     default:
@@ -1405,9 +1389,7 @@ void Renderer::read_light(std::vector<float>& out_rgb) {
     glReadPixels(0, 0, width_, height_, GL_RGB, GL_FLOAT, raw.data());
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-    // Same normalisation as NormalizeMode::Rays in update_display.
-    const float scale = viewport_scale_ > 0.0f ? viewport_scale_ : 1.0f;
-    const float per_ray = total_rays_ > 0 ? scale / (float)total_rays_ : 0.0f;
+    const float per_ray = this->per_ray();
     const float* m = wxyz_to_rgb_matrix();
     out_rgb.resize(pixels * 3);
     for (int y = 0; y < height_; ++y) {

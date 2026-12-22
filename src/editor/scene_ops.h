@@ -64,12 +64,3 @@ struct Visibility {
 
 // The scene without what is hidden. With a solo light, no other light and no surface emits.
 Scene visible_scene(const Scene& scene, const Visibility& visibility);
-
-// The `normalize_ref` at which NormalizeMode::Fixed shows a finished frame as
-// NormalizeMode::Max does. `accumulated_max` is the largest value in the
-// accumulation buffer (Renderer::compute_current_max, RenderResult::max_hdr)
-// after `rays_traced` rays in a `width` x `height` image of `camera`. Fixed
-// divides its reference by the image's pixels per world unit, and what has
-// accumulated grows with the rays traced.
-float fixed_reference(float accumulated_max, const Bounds& camera, int width, int height,
-                      int64_t rays_traced, int64_t rays_of_frame);

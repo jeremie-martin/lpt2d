@@ -833,7 +833,6 @@ NB_MODULE(_lpt2d, m) {
         .def_ro("width", &RenderResult::width)
         .def_ro("height", &RenderResult::height)
         .def_ro("total_rays", &RenderResult::total_rays)
-        .def_ro("max_hdr", &RenderResult::max_hdr)
         .def_ro("metrics", &RenderResult::metrics)
         .def_ro("analysis", &RenderResult::analysis)
         .def_ro("time_ms", &RenderResult::time_ms);
@@ -856,6 +855,7 @@ NB_MODULE(_lpt2d, m) {
             nb::capsule owner(light, [](void* p) noexcept { delete static_cast<std::vector<float>*>(p); });
             return nb::ndarray<nb::numpy, float, nb::ndim<3>>(light->data(), 3, shape, owner);
         })
+        .def("max_light", &RenderSession::max_light)
         .def("trace_paths", [](RenderSession& s, const Shot& shot, int rays, int frame) {
             // Owned by the returned array: float32, shape (segments, 10).
             auto* segments = new std::vector<float>(s.trace_paths(shot, rays, frame));

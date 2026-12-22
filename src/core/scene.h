@@ -611,7 +611,7 @@ inline const char* tonemap_to_string(ToneMap tm) {
 enum class NormalizeMode : int {
     Max = 0,   // per-frame max pixel (or percentile)
     Rays = 1,  // total accumulated rays — stable across ray counts (default)
-    Fixed = 2, // user-specified divisor (normalize_ref)
+    Fixed = 2, // light divided by normalize_ref; RenderSession::max_light() is the one that shows a frame as Max does
     Off = 3,   // no normalization (divisor = 1.0)
 };
 
@@ -669,7 +669,7 @@ struct PostProcess {
     ToneMap tonemap = ToneMap::ReinhardExtended;
     float white_point = 0.5f;
     NormalizeMode normalize = NormalizeMode::Rays;
-    float normalize_ref = 0.0f; // divisor for Fixed mode
+    float normalize_ref = 0.0f; // Fixed: the light shown as 1, before exposure
     float normalize_pct = 1.0f; // percentile for Max mode (1.0=max, 0.99=P99)
     float ambient = 0.0f;       // constant fill light (added after exposure, before tonemap)
     float background[3] = {0, 0, 0}; // background color (linear RGB, applied to unlit pixels)

@@ -101,8 +101,8 @@ Python wrappers in `anim/types.py` add a `color: ColorSpec` keyword for spectral
 
 | Term | Definition |
 |------|-----------|
-| **RenderSession** | Headless GPU render context. Methods: `render_shot()`, `postprocess()` (new look, same light), `read_light()` (the light before the look), `trace_paths()` (ray paths, undrawn), `resize()`, `close()`. |
-| **RenderResult** | Output: `pixels` (RGB8), `width`, `height`, `total_rays`, `max_hdr`, `metrics`, `analysis`, `time_ms`. |
+| **RenderSession** | Headless GPU render context. Methods: `render_shot()`, `postprocess()` (new look, same light), `read_light()` (the light before the look), `max_light()` (the most of it in a pixel), `trace_paths()` (ray paths, undrawn), `resize()`, `close()`. |
+| **RenderResult** | Output: `pixels` (RGB8), `width`, `height`, `total_rays`, `metrics`, `analysis`, `time_ms`. |
 | **rays** | Total ray count for a render. |
 | **batch** / **batch_size** | Rays per GPU compute dispatch. |
 | **depth** | Maximum ray bounce depth. |
@@ -116,7 +116,8 @@ Python wrappers in `anim/types.py` add a `color: ColorSpec` keyword for spectral
 | **exposure** | Exposure in stops. |
 | **tonemap** | Tone mapping operator: `none`, `reinhard`, `reinhardx`, `aces`, `log`. |
 | **white_point** | White point for reinhardx/log tonemaps. |
-| **normalize** | Normalization mode: `max`, `rays`, `fixed`, `off`. |
+| **normalize** | What the light is divided by before exposure: `max` the brightest pixel (or the `normalize_pct` percentile), `rays` nothing, `fixed` `normalize_ref`, `off` shows what has accumulated, which grows with the ray count. |
+| **normalize_ref** | The light shown as 1 under `fixed`. Light is per ray and per world unit, so the reference holds at any ray count, image size and zoom; `RenderSession.max_light()` is the one that shows a frame as `max` does. |
 | **ambient** | Constant light added after exposure, before tonemap, where there is any light. |
 | **background** | Linear RGB applied to unlit pixels. |
 | **opacity** | Global opacity (fade-to-black). |

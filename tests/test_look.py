@@ -62,11 +62,43 @@ def test_dividing_by_a_percentile_is_brighter_than_by_the_maximum():
     assert by_p99.metrics.mean_luma > 1.5 * by_max.metrics.mean_luma
 
 
+def brightest(shot) -> float:
+    """The most light in a pixel of the shot's frame."""
+    session = _lpt2d.RenderSession(shot.canvas.width, shot.canvas.height)
+    try:
+        session.render_shot(shot.to_cpp())
+        return session.max_light()
+    finally:
+        session.close()
+
+
 def test_fixed_reference_and_exposure_trade_one_for_one():
     """Twice the divisor is one stop less exposure."""
-    a = render(lens_shot(normalize="fixed", normalize_ref=1e6, exposure=-1.0))
-    b = render(lens_shot(normalize="fixed", normalize_ref=2e6, exposure=0.0))
+    reference = brightest(lens_shot())
+    a = render(lens_shot(normalize="fixed", normalize_ref=reference, exposure=-1.0))
+    b = render(lens_shot(normalize="fixed", normalize_ref=2.0 * reference, exposure=0.0))
+    assert pixels(a).mean() > 5.0
     assert_same_pixels(a, b)
+
+
+def test_a_frames_brightest_light_is_the_reference_that_shows_it_as_max_does():
+    by_max = render(lens_shot(normalize="max"))
+    # The same number whatever look the frame was rendered with.
+    reference = brightest(lens_shot(normalize="rays"))
+    assert reference == brightest(lens_shot(normalize="max"))
+    assert_same_pixels(by_max, render(lens_shot(normalize="fixed", normalize_ref=reference)))
+
+
+def test_the_fixed_reference_holds_at_any_ray_count_and_size():
+    """Light is per ray and per world unit: one reference shows the same picture of the same scene."""
+    reference = 0.5 * brightest(lens_shot(rays=400_000))
+    mean = [
+        pixels(render(lens_shot(normalize="fixed", normalize_ref=reference, rays=rays, **size))).mean()
+        for rays, size in [(400_000, {}), (1_600_000, {}), (1_600_000, dict(size=(320, 320)))]
+    ]
+    assert mean[0] > 5.0
+    assert mean[1] == pytest.approx(mean[0], rel=0.02)
+    assert mean[2] == pytest.approx(mean[0], rel=0.05)
 
 
 def test_fill_is_not_exposed():
@@ -89,7 +121,7 @@ def test_fill_is_not_exposed():
     [
         dict(exposure=-4.0),
         dict(gamma=0.7, contrast=1.2),
-        dict(tonemap="none", gamma=1.0, normalize="fixed", normalize_ref=1e4),
+        dict(tonemap="none", gamma=1.0, normalize="fixed", normalize_ref=0.5),
         dict(tonemap="aces", temperature=0.2, saturation=0.8),
         dict(vignette=0.35, vignette_radius=0.4),
         dict(normalize="max", normalize_pct=0.99),

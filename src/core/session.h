@@ -18,7 +18,6 @@ struct RenderResult {
     int width = 0;
     int height = 0;
     int64_t total_rays = 0;
-    float max_hdr = 0.0f;
     ImageStats metrics;      // compact image stats (= analysis.image)
     FrameAnalysis analysis;  // full frame analysis: image + debug + point-light appearance
     double time_ms = 0.0; // wall-clock milliseconds for render_frame
@@ -84,6 +83,9 @@ public:
     // ray. For measuring renders against each other or against a reference
     // without tone mapping and 8-bit rounding in the way.
     std::vector<float> read_light();
+    // The most light in any pixel of the last traced frame, in the unit of read_light() and of
+    // Look::normalize_ref: the reference at which NormalizeMode::Fixed shows the frame as Max does.
+    float max_light();
 
     // Trace `rays` rays of a shot and return the straight pieces of their
     // paths without drawing anything: ten floats each (start x, y, end x, y,

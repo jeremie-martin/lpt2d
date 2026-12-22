@@ -123,17 +123,12 @@ void Preview::trace_step(bool first) {
 
 PostProcess Preview::look_now() const {
     PostProcess pp = look_.to_post_process();
-    // Fixed and Off divide the light by a number that does not grow with the
-    // rays traced. Scale it, so that an unfinished frame is shown as bright as
-    // the finished one will be. (Off is Fixed with a reference of 1.)
-    const int64_t traced = rays();
-    if (traced > 0 && traced < target_rays_) {
-        if (pp.normalize == NormalizeMode::Off) {
-            pp.normalize = NormalizeMode::Fixed;
-            pp.normalize_ref = 1.0f;
-        }
-        if (pp.normalize == NormalizeMode::Fixed && pp.normalize_ref > 0.0f)
-            pp.normalize_ref *= (float)((double)traced / (double)target_rays_);
+    // Off shows what has accumulated, which grows with the rays traced. An
+    // unfinished frame is shown as bright as the finished one will be: as
+    // Fixed, by the reference that Off amounts to once every ray is in.
+    if (pp.normalize == NormalizeMode::Off && rays() > 0 && rays() < target_rays_) {
+        pp.normalize = NormalizeMode::Fixed;
+        pp.normalize_ref = 1.0f / (float)target_rays_;
     }
     return pp;
 }
@@ -198,7 +193,7 @@ const FrameAnalysis& Preview::analysis() {
 
 float Preview::fixed_reference() {
     if (!ready_) return 0.0f;
-    return ::fixed_reference(renderer_.compute_current_max(), camera_, width_, height_, rays(), target_rays_);
+    return renderer_.max_light();
 }
 
 void Preview::render_final(const Shot& shot, int frame) {

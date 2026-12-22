@@ -221,7 +221,7 @@ void look_tab(App& app) {
         hint("Switches to a fixed reference that shows this frame, finished, as it is shown now with percentile 1.");
     } else if (look.normalize == NormalizeMode::Fixed) {
         ImGui::DragFloat("Reference", &look.normalize_ref, std::max(look.normalize_ref * 0.01f, 1e-3f), 0.0f, 1e12f, "%.4g", ImGuiSliderFlags_AlwaysClamp);
-        hint("The accumulated light of the finished frame is divided by this, per world unit of image.");
+        hint("The light is divided by this. Light is per ray and per world unit, so the reference holds at any ray count and image size.");
         if (ImGui::Button("Capture from this frame")) {
             if (const float reference = app.preview.fixed_reference(); reference > 0.0f) look.normalize_ref = reference;
             else say(app, "Nothing has been traced yet");

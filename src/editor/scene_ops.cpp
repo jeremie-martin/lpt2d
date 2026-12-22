@@ -255,10 +255,3 @@ Scene visible_scene(const Scene& scene, const Visibility& v) {
     }
     return out;
 }
-
-float fixed_reference(float accumulated_max, const Bounds& camera, int width, int height,
-                      int64_t rays_traced, int64_t rays_of_frame) {
-    if (rays_traced <= 0) return 0.0f;
-    const float pixels_per_unit = viewport_xform(camera, width, height).scale;
-    return accumulated_max * pixels_per_unit * (float)((double)rays_of_frame / (double)rays_traced);
-}
