@@ -222,3 +222,25 @@ def test_line_space_is_closer_to_the_exact_image_than_quads(scene):
     quads = psnr(light(at((W, H)), line_space=False), exact)
     assert lines >= 40.0
     assert lines >= quads - 1.0
+
+
+def test_fan_through_a_lens_stays_whole():
+    """A fan of rays from a point, refracted by a smooth lens, has no gaps in it.
+
+    Directions built on the GPU from an angle were not exactly unit length
+    (its sine and cosine are approximate), and the circle intersection lost
+    accuracy over the distance from the light. For some angles the hit point
+    then lay far enough off the lens for the ray to meet the same surface
+    twice, which cut dark lines through every beam that crossed a lens.
+    """
+    doc = json.loads((ROOT / "scenes" / "lens.json").read_text())
+    doc["shapes"] = []
+    doc["groups"] = [g for g in doc["groups"] if g["id"] == "biconvex"]
+    doc["lights"] = [l for l in doc["lights"] if l["id"] == "beam_top"]
+    doc["camera"] = {"bounds": [-0.6, 0.1, 1.0, 1.0]}
+    doc["canvas"] = {"width": 1920, "height": 1080}
+    doc["trace"].update(rays=1_000_000, depth=2)  # the beam to the lens, and its first piece inside
+    image = light(_lpt2d.load_shot_json_string(json.dumps(doc)), line_space=False).mean(axis=2)
+    # Mid-lens: the lens spans columns 648 to 792, the beam rows 507 to 573.
+    inside = image[512:569, 700]
+    assert inside.min() >= 0.9 * np.median(inside)

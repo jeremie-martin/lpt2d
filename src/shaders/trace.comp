@@ -226,9 +226,16 @@ vec2 cosine_scatter_2d(vec2 n) {
     return n * sqrt(1.0 - s * s) + vec2(-n.y, n.x) * s;
 }
 
+// Directions are unit vectors, and the intersections rely on it. A GPU's sine
+// and cosine can be off by 1e-4, which from a light a unit away moves a hit
+// point that far off the surface: enough for the ray to meet the surface it
+// has just crossed a second time. So everything built from an angle is
+// normalised.
+vec2 direction(float angle) { return normalize(vec2(cos(angle), sin(angle))); }
+
 vec2 rotate_2d(vec2 v, float angle) {
     float cs = cos(angle), sn = sin(angle);
-    return vec2(v.x * cs - v.y * sn, v.x * sn + v.y * cs);
+    return normalize(vec2(v.x * cs - v.y * sn, v.x * sn + v.y * cs));
 }
 
 float sample_soft_angle(float half_angle, float softness) {
@@ -261,16 +268,31 @@ struct Hit {
     int segment; // index of the straight segment hit, or NO_PRIM
 };
 
-void hit_circle(vec2 ro, vec2 rd, GPUCircle c, inout Hit best) {
-    vec2 oc = ro - c.center;
+// Where the ray oc + t * rd meets the circle of radius r about the origin:
+// the nearer t in x, the farther in y. False if it misses.
+//
+// The textbook discriminant b^2 - (|oc|^2 - r^2) subtracts two numbers the
+// size of the squared distance to the circle, and loses the hit point's
+// accuracy when the ray starts far away. The distance from the centre to the
+// ray's line is found directly instead, and the root that would be the
+// difference of two nearly equal numbers comes from the product of the roots.
+bool circle_roots(vec2 oc, vec2 rd, float r, out vec2 t) {
     float b = dot(oc, rd);
-    float disc = b * b - (dot(oc, oc) - c.radius * c.radius);
+    vec2 off = oc - b * rd; // from the centre to the nearest point of the line
+    float disc = r * r - dot(off, off);
     if (disc < 0.0)
+        return false;
+    float q = -(b + (b < 0.0 ? -1.0 : 1.0) * sqrt(disc));
+    float other = q != 0.0 ? (dot(oc, oc) - r * r) / q : q;
+    t = vec2(min(q, other), max(q, other));
+    return true;
+}
+
+void hit_circle(vec2 ro, vec2 rd, GPUCircle c, inout Hit best) {
+    vec2 oc = ro - c.center, roots;
+    if (!circle_roots(oc, rd, c.radius, roots))
         return;
-    float sq = sqrt(disc);
-    float t = -b - sq;
-    if (t <= EPS)
-        t = -b + sq;
+    float t = roots.x > EPS ? roots.x : roots.y;
     if (t <= EPS || t >= best.t)
         return;
     best = Hit(t, (oc + rd * t) / c.radius, c.material, NO_PRIM);
@@ -298,15 +320,12 @@ void hit_segment(vec2 ro, vec2 rd, GPUSeg s, int index, inout Hit best) {
 }
 
 void hit_arc(vec2 ro, vec2 rd, GPUArc a, inout Hit best) {
-    vec2 oc = ro - a.center;
-    float b = dot(oc, rd);
-    float disc = b * b - (dot(oc, oc) - a.radius * a.radius);
-    if (disc < 0.0)
+    vec2 oc = ro - a.center, roots;
+    if (!circle_roots(oc, rd, a.radius, roots))
         return;
-    float sq = sqrt(disc);
     float sweep = clamp(a.sweep, 0.0, TWO_PI);
     for (int i = 0; i < 2; i++) {
-        float t = i == 0 ? -b - sq : -b + sq;
+        float t = roots[i];
         if (t <= EPS || t >= best.t)
             continue;
         vec2 p = oc + rd * t;
@@ -509,19 +528,16 @@ void main() {
 
     vec2 ro, rd;
     if (lt.type == 0u) {
-        float a = qmc.x * TWO_PI;
         ro = lt.pos_a;
-        rd = vec2(cos(a), sin(a));
+        rd = direction(qmc.x * TWO_PI);
     } else if (lt.type == 1u) {
         ro = mix(lt.pos_a, lt.pos_b, u_light);
-        float a = qmc.x * TWO_PI;
-        rd = vec2(cos(a), sin(a));
+        rd = direction(qmc.x * TWO_PI);
     } else {
         ro = lt.pos_a;
         if (lt.source_radius > 0.0) {
             if (lt.pos_b.x > 0.5) {
-                float a = u_light * TWO_PI;
-                ro += lt.source_radius * vec2(cos(a), sin(a));
+                ro += lt.source_radius * direction(u_light * TWO_PI);
             } else {
                 ro += vec2(-lt.dir.y, lt.dir.x) * ((2.0 * u_light - 1.0) * lt.source_radius);
             }
