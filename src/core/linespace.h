@@ -17,9 +17,10 @@
 // one for lines closer to horizontal. Tracing is untouched, so reflection,
 // refraction and dispersion are exactly what the tracer computes.
 //
-// Segments cover whole rows, those whose centre they reach, so they end as
-// hard as the quads do. Lines come out one pixel wide and are widened in line
-// space, each ray at right angles to itself, towards the quad cross-section.
+// A segment deposits exactly its length: the rows it ends in get the share
+// of them it covers. Lines come out one pixel wide. What a deposit amounts to
+// once gathered, where that is exact and what is done where it is not, is in
+// linespace_deposit.comp and docs/LINE_SPACE.md.
 //
 // Deposits are 32-bit fixed point with random rounding; the hierarchy is
 // resolved every 16 million rays at the latest, and the fixed-point step is

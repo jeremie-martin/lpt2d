@@ -24,9 +24,9 @@ times the resolution and averaging down.
    a segment deposits exactly its length. A ray of level L spans L rows and
    ends D columns from where it starts, with |D| <= L. There are two
    hierarchies: one for lines closer to vertical, one for lines closer to
-   horizontal. Each end of a block goes to one of its two neighbouring columns
-   at random, in proportion to how close it is. A block gives all its rows one
-   colour, so a segment that fades along its length (absorption) is not drawn
+   horizontal. A block's ends are not on columns, so it is drawn as one of the
+   rays around it, at random, such that their mean is the block (see below).
+   A block gives all its rows one colour, so a segment that fades along its length (absorption) is not drawn
    as a fade: it is drawn at its full colour in eight equal shares, each of
    which stops at a random point, placed so that the share still going at any
    distance is the exponential on average. That is exact in the mean, leaves
@@ -47,6 +47,67 @@ Slots are 32-bit fixed point. The hierarchy is gathered once per frame, or every
 16 million rays if a frame has more. A gather is reported on stderr if any slot
 overflowed, and later frames get more headroom.
 
+## What A Deposit Is
+
+Gathered, a ray of the hierarchy puts in each of its rows its own chord at
+the row's centre, shared between the two columns next to it there in
+proportion to how close each is. That is the reference: the image of a
+segment is the segment, row by row, shared between columns in that way.
+
+- **A single row is exact.** Only the sum of a row's two ends shows; it is
+  rounded at random, up in proportion to its fraction. Rows drawn one by one
+  are the reference, with nothing but the noise of the rounding.
+- **A longer block is exact in the rows where every chord it may be drawn as
+  lies between the same two columns as the segment.** In the others the light
+  is spread a little wider than the reference, never by more than a pixel and
+  never changing its amount or where its middle is. So the chords are kept as
+  close to the segment as they can be: the two ends are rounded opposite ways
+  with one random number, which turns the chord about the middle of the block
+  (where it is then exact) instead of moving it aside. A block within a
+  column of the diagonal has no room for that, a chord turned further being
+  longer than the hierarchy holds; both its ends take the same shift.
+- **The spread is harmless unless neighbouring rays repeat it in step**, which
+  the rays leaving one point do: it depends on where a block's ends fall
+  between columns, and among such rays that repeats every (distance / block
+  length) columns. Where the spread changes within its own reach, what it
+  moves out of a pixel is not made up by the neighbours. The result is spokes
+  around the point, as deep as (block length / distance) squared, and a
+  dotted line along each diagonal, where one hierarchy's rays end and their
+  spread has nothing to meet.
+
+The tracer marks the first segment of a ray that leaves a point its light's
+rays share, and for those:
+
+- a block is no longer than an eighth of its distance from the point;
+- no block is steep: one that would be gives way to shorter ones, down to
+  single rows, so that towards the diagonal the spread fades out instead of
+  ending at an edge;
+- a ray is not drawn all the way in. The pixels next to a light are crossed
+  by hundreds of times the rays that reach a pixel across the image, and
+  writing them is what the two rules above cost. Of the rays through a block
+  at distance d, d in 128 are drawn, that much brighter, and all of them
+  beyond 128 rows: the same image, with the noise next to a light that there
+  is 128 rows away from it. Which rays are drawn where follows from their
+  direction, not from chance, so that they stay evenly spread.
+
+Measured against the reference for a point light in an empty image (512
+pixels square, 40 million rays, two frames with different noise; what the two
+errors share is pattern, the rest noise):
+
+| | Pattern, rms | Along the diagonals, largest |
+| --- | --- | --- |
+| Ends rounded independently, blocks to a quarter of the distance | 0.3 to 1.0 % | 2 to 8.5 % |
+| Ends rounded opposite ways, with the three rules above | 0.09 to 0.15 % | 0.4 to 1.3 % out to 128 pixels, 2 % beyond |
+| Every row drawn singly | under 0.05 % | under 0.6 % (noise) |
+
+The pattern that remains is at the level of the noise of such a frame.
+`tests/test_light_transport.py` holds it there.
+
+Rays that come to share a point later (the image of a light in a mirror, the
+focus of a lens) are not marked. Their blocks are as long as any, but the
+point they share is as far behind them as the light is from the mirror, or
+blurred by the lens, and the depth goes with the square of that distance.
+
 ## Accuracy And Speed
 
 Against the same rays drawn as quads at four times the resolution and averaged
@@ -56,17 +117,17 @@ light itself (`read_light`) after a fixed display curve.
 
 | Scene | Quads | Line space | Quads time | Line-space time |
 | --- | --- | --- | --- | --- |
-| crystal_field | 42.4 dB | 49.1 dB | 51 s | 10.2 s |
-| diamond | 47.8 dB | 55.8 dB | 129 s | 10.9 s |
-| double_slit | 45.9 dB | 52.7 dB | 30 s | 2.8 s |
-| fiber | 40.5 dB | 48.9 dB | 11 s | 2.5 s |
-| lens | 35.3 dB | 44.0 dB | 124 s | 7.5 s |
-| mirror_box | 48.4 dB | 56.6 dB | 129 s | 11.2 s |
-| mirrors | 45.3 dB | 50.9 dB | 58 s | 7.6 s |
-| prism | 41.8 dB | 47.3 dB | 16 s | 2.2 s |
-| ring | 45.4 dB | 51.6 dB | 92 s | 9.7 s |
-| three_spheres | 47.0 dB | 53.9 dB | 116 s | 12.6 s |
-| twin_prisms | 34.3 dB | 38.0 dB | 81 s | 6.2 s |
+| crystal_field | 42.4 dB | 49.6 dB | 52 s | 16.0 s |
+| diamond | 47.8 dB | 55.9 dB | 130 s | 15.8 s |
+| double_slit | 45.9 dB | 53.9 dB | 34 s | 3.5 s |
+| fiber | 40.5 dB | 49.6 dB | 11 s | 2.9 s |
+| lens | 35.3 dB | 45.0 dB | 128 s | 8.7 s |
+| mirror_box | 48.4 dB | 57.5 dB | 129 s | 15.4 s |
+| mirrors | 45.3 dB | 52.4 dB | 58 s | 8.6 s |
+| prism | 41.8 dB | 48.6 dB | 17 s | 3.3 s |
+| ring | 45.4 dB | 52.4 dB | 92 s | 14.5 s |
+| three_spheres | 47.0 dB | 54.5 dB | 116 s | 16.8 s |
+| twin_prisms | 34.3 dB | 38.5 dB | 80 s | 7.1 s |
 
 The quads lose to their own width: a line is drawn three pixels wide, which
 blurs every edge. Line space draws it one pixel wide. What separates line
@@ -85,8 +146,8 @@ to within 1 dB of the quads or better.
 - GPU memory: about 600 MB at 1920x1080 and 2.4 GB at 3840x2160, in one buffer
   per orientation. If a buffer cannot be allocated the session prints a
   warning, draws quads, and reports `uses_line_space == False`.
-- Time is in the deposits: on prism at 1080p, tracing takes 0.24 s,
-  depositing 1.4 s and the gather 0.08 s. A white ray writes three channels
+- Time is in the deposits: on prism at 1080p, tracing takes 0.5 s,
+  depositing 2.0 s and the gather 0.08 s. A white ray writes three channels
   per deposit.
 - At 3840x2160 on the Iris Xe each deposit is several times slower than at
   1080p and timings vary between runs; the cause is not established.
@@ -109,22 +170,24 @@ Measured on the Iris Xe; see `OPTIMIZATION_LOG.md` for the numbers.
   three pixels and ended segments on whole rows, because it was scored
   against the quads; against the exact image both lose several dB.
 - Block ends are rounded at random, not to the nearest column. Nearest
-  puts a single line closer to where it belongs (mirrors: 55.9 dB against
-  50.9), but rays leaving one point in nearly the same direction then share a
-  line of the hierarchy, and every point light is surrounded by spokes.
-- Random rounding alone does not remove the spokes. How a block's light is
-  spread across its line depends on the fraction of a column its slope leaves
-  over, which among rays from one point repeats every (distance / block
-  length) columns: a few pixels, close to a light. Depositing row by row
-  shows none. So the first segment of a ray from a point source, which the
-  tracer marks in the record, uses blocks no longer than a quarter of their
-  distance from that point: about ten more deposits for those segments only.
-  Doing it for every segment nearly tripled the deposit time on mirrors.
-- The two ends are rounded independently. One shift shared by both ends, or
-  an exact start with a randomly rounded slope, left stronger spokes or block
-  edges. An offset longer than the block is drawn again rather than cut
-  short, which gathered light along the diagonals; a very faint dotted
-  diagonal through point lights is what is left of that.
+  puts a single line closer to where it belongs, but its error is then the
+  same for every ray that falls the same way between columns, which is a
+  pattern and not noise.
+- Of the ways to round two ends at random, opposite ways is the one that
+  keeps the chord nearest the segment. Independently spreads the light about
+  twice as far, one shift for both ends four times. Drawing a chord again
+  when it came out longer than the hierarchy holds, as an earlier version
+  did, favoured the short ones and left a dotted line along the diagonals.
+- Rules that differ from one ray to its neighbour are worse than the spread
+  they are meant to reduce: making blocks shorter towards the diagonal, or
+  only the steep ones, moved the pattern to wherever the rule changed and
+  made it deeper. What changes with the rows alone (the block length with
+  distance) leaves none, and neither does what changes by chance from ray to
+  ray (whether a block is steep).
+- The deposits next to a point light are the expensive ones: every ray of the
+  light writes the same few slots. Without thinning them, the two rules for
+  such rays cost a third more deposit time on scenes lit by a point; with it,
+  about a tenth.
 - The buffer is cleared in a compute pass. `glClearBufferData` runs on the CPU
   in Mesa and took 240 ms for 600 MB, three times the rest of the gather.
 - Finer hierarchies buy little: in a NumPy model, columns at half a pixel halve

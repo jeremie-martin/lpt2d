@@ -246,6 +246,79 @@ def test_fan_through_a_lens_stays_whole():
     assert inside.min() >= 0.9 * np.median(inside)
 
 
+
+def light_around_a_point(px: float, py: float, size: int, samples: int = 200_000) -> np.ndarray:
+    """What line space should draw of a point light at pixel (px, py) of an empty square image, up to
+    a factor: every ray, in each row it crosses of the hierarchy that holds it (columns for a ray closer
+    to horizontal), shared between the two pixels nearest to it there in proportion to how close each is.
+    """
+    image = np.zeros((size, size))
+    angle = (np.arange(samples) + 0.5) / samples * (math.pi / 2.0) - math.pi / 4.0
+    slope = np.tan(angle)
+    weight = np.sqrt(1.0 + slope * slope)
+
+    def eighth(view, x0, y0):
+        """Rays within 45 degrees of straight down the rows of `view`, from (x0, y0)."""
+        for row in range(math.ceil(y0), size):
+            x = x0 + slope * (row + 0.5 - y0) - 0.5
+            left = np.floor(x).astype(np.int64)
+            share = x - left
+            for column, part in ((left, 1.0 - share), (left + 1, share)):
+                ok = (column >= 0) & (column < size)
+                view[row] += np.bincount(column[ok], weights=(weight * part)[ok], minlength=size)
+
+    eighth(image, px, py)
+    eighth(image[::-1], px, size - py)
+    eighth(image.T, py, px)
+    eighth(image.T[::-1], py, size - px)
+    return image
+
+
+def test_light_around_a_point_has_no_pattern():
+    """Line space draws a point light's rays as they are: what is left over is noise, not spokes.
+
+    Rays that share a point repeat, from one to the next, whatever the accumulator does to a line
+    according to where it falls between pixels. Blocks of the hierarchy that were too long for their
+    distance from the light left spokes of up to one part in a hundred around it, and a dotted line
+    of eight along each diagonal, where one hierarchy takes over from the other.
+    """
+    size = 160
+    at = (0.0131, 0.0237)
+    px, py = (at[0] + 1.0) * size / 2.0, size - (at[1] + 1.0) * size / 2.0
+    expected = light_around_a_point(px, py, size)
+
+    doc = json.loads((ROOT / "scenes" / "prism.json").read_text())
+    doc.update(materials={}, shapes=[], lights=[point(*at)], groups=[])
+    doc["camera"] = {"bounds": [-1.0, -1.0, 1.0, 1.0]}
+    doc["canvas"] = {"width": size, "height": size}
+    doc["trace"].update(rays=4_000_000, depth=1, seed_mode="decorrelated")
+    sh = _lpt2d.load_shot_json_string(json.dumps(doc))
+    session = _lpt2d.RenderSession(size, size)
+    try:
+        frames = []
+        for frame in (0, 1):
+            session.render_shot(sh, frame)
+            frames.append(np.array(session.read_light(), dtype=np.float64).sum(axis=2))
+    finally:
+        session.close()
+
+    rows, columns = np.mgrid[0:size, 0:size]
+    dx, dy = np.abs(columns + 0.5 - px), np.abs(rows + 0.5 - py)
+    far, near = np.maximum(dx, dy), np.minimum(dx, dy)
+    ring = (far >= 4.0) & (far < 72.0)
+    error = [np.where(ring, frame / np.where(ring, expected, 1.0) * (expected[ring].sum() / frame[ring].sum()) - 1.0, 0.0)
+             for frame in frames]  # fmt: skip
+
+    def pattern(where) -> float:
+        """The part of the error that two frames with different noise share."""
+        return math.sqrt(max(float((error[0][where] * error[1][where]).mean()), 0.0))
+
+    noise = float(np.sqrt(((error[0] - error[1])[ring] ** 2).mean() / 2.0))
+    assert 5e-4 < noise < 2e-2  # the frames do differ, and by little enough to see a pattern under
+    assert pattern(ring) < 3e-3
+    assert pattern(ring & (near > 0.93 * far)) < 6e-3  # along the diagonals
+
+
 @pytest.mark.parametrize("line_space", [False, True])
 def test_coloured_glass_filters_white_light_exactly(line_space):
     """White light in coloured glass is every wavelength fading at its own rate.

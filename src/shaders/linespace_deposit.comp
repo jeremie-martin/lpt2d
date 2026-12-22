@@ -98,43 +98,102 @@ void add(int o, int k, int r, int a, int b, vec3 w) {
     }
 }
 
-// A block from column xs to column xe. Each end is rounded to one of its two
-// neighbouring columns at random, in proportion to how close it is, so that
-// the block's light falls in the right place on average and the pattern of
-// which rays share a line of the hierarchy is broken up. Should the two
-// roundings ask for an offset longer than the block they are drawn again, and
-// after a few tries both ends take the same random shift, which never does.
-// Cutting the offset short instead gathers light along the diagonals.
-void put(int o, int k, int r, float xs, float xe, vec3 w) {
-    int a, b;
-    for (int tries = 0; tries < 4; tries++) {
-        a = int(floor(xs + rand()));
-        b = int(floor(xe + rand()));
-        if (abs(b - a) <= (1 << k)) {
-            add(o, k, r, a, b, w);
-            return;
-        }
-    }
-    float u = rand();
-    add(o, k, r, int(floor(xs + u)), int(floor(xe + u)), w);
+// What a ray of the hierarchy puts in each of its rows, once gathered, is its
+// chord there, shared between the two columns next to it in proportion to how
+// close each is. A segment's ends are not on columns, so a block is drawn as
+// one of the chords around it, at random, such that their mean is the segment.
+// That is the segment itself, shared between columns in the same way, in
+// every row where the chords drawn and the segment lie between the same two
+// columns; where one lies beyond a column the others do not reach, the light
+// is spread a little wider than that. The spread is harmless, a fraction of a
+// pixel, unless neighbouring rays repeat it in step: see below.
+//
+// So the chords are kept as close to the segment as the hierarchy allows.
+//
+// One row: only the sum of the two ends shows, and rounding that at random is
+// exact. Rows drawn one by one are the segment, with no spread at all.
+void put_row(int o, int r, float xs, float xe, vec3 w) {
+    int sum = int(floor(xs + xe + rand()));
+    add(o, 0, r, sum >> 1, sum - (sum >> 1), w);
 }
 
-// The longest block, as a level, that may start at row r when the segment
-// set out from row `origin`. How a block's light is spread across its line
-// depends on the fraction of a column its slope leaves over, a pattern that
-// repeats every (distance / block length) columns among rays leaving one
-// point. Close to a point light that is a few pixels, and shows as spokes.
-// Keeping blocks under a quarter of their distance from the origin keeps the
-// pattern too wide and too faint to see. Only segments that do leave a shared
-// point are drawn this way: it costs about ten more deposits each.
-int level_near(int k, int r, float origin) {
-    while (k > 0) {
-        float near = origin <= float(r) ? float(r) - origin : origin - float(r + (1 << k));
-        if (float(1 << k) <= max(0.25 * near, 1.0))
-            break;
-        k--;
+// The segment being drawn, in the orientation it is stored in: x(y) = seg_x0 + seg_slope * (y - seg_y0).
+int seg_o;
+float seg_x0, seg_y0, seg_slope;
+int seg_kmax;
+// It leaves a point that its light's rays share, at seg_y0; and its number in [0, 1) among them.
+bool seg_fan;
+float seg_keep;
+
+float column_at(float y) { return seg_x0 + seg_slope * (y - seg_y0) - 0.5; }
+
+// How far rows ra to rb are from the point the segment left, in rows.
+float rows_from_origin(float ra, float rb) { return max(seg_y0 <= ra ? ra - seg_y0 : seg_y0 - rb, 0.0); }
+
+// Whether the block at row r, 1 << k rows long, is as steep as the hierarchy
+// goes: within a column of the diagonal.
+bool steep(int k, int r) {
+    return abs(int(floor(column_at(float(r + (1 << k))))) - int(floor(column_at(float(r))))) >= (1 << k);
+}
+
+// The block of the segment that starts at row r, 1 << k rows long.
+void put(int k, int r, vec3 w) {
+    float xs = column_at(float(r)), xe = column_at(float(r + (1 << k)));
+    if (k == 0) {
+        put_row(seg_o, r, xs, xe, w);
+        return;
     }
+    float u = rand();
+    // The two ends are rounded opposite ways: the chord turns about the middle
+    // of the block, where it is exact, instead of moving aside. A steep block
+    // has no room for that, a chord turned further being longer than any the
+    // hierarchy holds: both its ends take the same shift, the one choice
+    // left, which spreads the light the most.
+    if (steep(k, r))
+        add(seg_o, k, r, int(floor(xs + u)), int(floor(xe + u)), w);
+    else
+        add(seg_o, k, r, int(floor(xs + 1.0 - u)), int(floor(xe + u)), w);
+}
+
+// ── Rays that share a point ─────────────────────────────────────────────
+//
+// The spread described above depends on where a block's ends fall between
+// columns. From one ray to the next of those leaving a point, that repeats
+// every (distance / block length) columns; and where the spread changes
+// within its own reach, a pixel or two, what it moves out of a pixel is not
+// made up by the neighbours. Spokes, as deep as (block length / distance)
+// squared; and a dotted line along each diagonal, where one hierarchy's rays
+// end and their spread has nothing to meet. So for these segments:
+//
+// - a block is no longer than an eighth of its distance from the point, which
+//   keeps the spokes near one part in a thousand of the light there;
+// - no block is steep. One that would be gives way to shorter ones, down to
+//   single rows, which are exact: towards the diagonal the spread fades out
+//   over (distance / block length) columns instead of ending at an edge.
+//
+// That is some twenty more deposits for such a segment, most of them next to
+// the point, where they are needed least: a pixel at distance d is crossed by
+// one ray in 2 pi d, hundreds of times the rays that reach a pixel across the
+// image, and all of them write to the same few slots, which is what takes the
+// time. So a ray is not drawn all the way in. Of the rays through a block at
+// distance d, d in FULL are drawn, that much brighter, and all of them beyond
+// FULL: the same image, for fewer deposits than a segment of that length
+// takes anywhere else. Which rays are drawn where is not left to chance, or
+// the light next to a lamp would be as noisy as rays picked at random make
+// it: a ray's number is its slope, taken TURNS times round, so that those
+// drawn at any distance are spread evenly through every pixel there.
+const float FULL = 128.0;
+const float TURNS = 8192.0;
+
+int level_near(int k, int r) {
+    while (k > 0 && (float(1 << k) > max(0.125 * rows_from_origin(float(r), float(r + (1 << k))), 1.0) || steep(k, r)))
+        k--;
     return k;
+}
+
+// The share of the rays through rows ra to rb that are drawn there: those whose number is under it.
+float chance(float ra, float rb) {
+    return seg_fan ? clamp(rows_from_origin(ra, rb) / FULL, 0.5 / FULL, 1.0) : 1.0;
 }
 
 // Clip p0 + t * (p1 - p0) to [0, hi]: the range of t that is left, empty if t.x >= t.y.
@@ -155,14 +214,6 @@ vec2 clip(vec2 p0, vec2 p1, vec2 hi) {
     return vec2(t0, t1);
 }
 
-// The segment being drawn, in the orientation it is stored in: x(y) = seg_x0 + seg_slope * (y - seg_y0).
-int seg_o;
-float seg_x0, seg_y0, seg_slope;
-bool seg_fan;
-int seg_kmax;
-
-float column_at(float y) { return seg_x0 + seg_slope * (y - seg_y0) - 0.5; }
-
 // Deposit colour w per row along the stretch of the segment from height ya
 // to yb. Rows it crosses whole are cut into aligned blocks; the rows it ends
 // in get the share of them it covers, so that a stretch deposits exactly its
@@ -172,17 +223,20 @@ void draw(float ya, float yb, vec3 w) {
         return;
     int ra = int(ceil(ya)), rb = int(floor(yb));
     if (ra > rb) { // within one row
-        float x = column_at(0.5 * (ya + yb));
-        put(seg_o, 0, int(floor(ya)), x, x, w * (yb - ya));
+        float x = column_at(0.5 * (ya + yb)), p = chance(ya, yb);
+        if (seg_keep < p)
+            put_row(seg_o, int(floor(ya)), x, x, w * ((yb - ya) / p));
         return;
     }
     if (float(ra) - ya > 1e-4) {
-        float x = column_at(0.5 * (ya + float(ra)));
-        put(seg_o, 0, ra - 1, x, x, w * (float(ra) - ya));
+        float x = column_at(0.5 * (ya + float(ra))), p = chance(ya, float(ra));
+        if (seg_keep < p)
+            put_row(seg_o, ra - 1, x, x, w * ((float(ra) - ya) / p));
     }
     if (yb - float(rb) > 1e-4) {
-        float x = column_at(0.5 * (float(rb) + yb));
-        put(seg_o, 0, rb, x, x, w * (yb - float(rb)));
+        float x = column_at(0.5 * (float(rb) + yb)), p = chance(float(rb), yb);
+        if (seg_keep < p)
+            put_row(seg_o, rb, x, x, w * ((yb - float(rb)) / p));
     }
     for (int r = ra; r < rb;) {
         // Largest aligned block that starts at r and fits before rb.
@@ -190,8 +244,10 @@ void draw(float ya, float yb, vec3 w) {
         while (r + (1 << k) > rb)
             k--;
         if (seg_fan)
-            k = level_near(k, r, seg_y0);
-        put(seg_o, k, r, column_at(float(r)), column_at(float(r + (1 << k))), w);
+            k = level_near(k, r);
+        float p = chance(float(r), float(r + (1 << k)));
+        if (seg_keep < p)
+            put(k, r, w / p);
         r += 1 << k;
     }
 }
@@ -240,6 +296,9 @@ void main() {
     seg_y0 = p0.y;
     seg_slope = slope;
     seg_fan = fan;
+    // Single precision leaves the slope's turns in steps of up to 1 / 2048: spread over one step,
+    // so that the share of rays with a number under p is p and not the next step up.
+    seg_keep = fan ? fract(fract(slope * TURNS) + rand() * (1.0 / 2048.0)) : 0.0;
     seg_kmax = findMSB(uLmax);
     // Light a row the segment crosses whole receives per unit of its colour:
     // its length within the row, times the line's cross-section. A block's
