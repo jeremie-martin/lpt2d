@@ -15,5 +15,5 @@ them organized.
 - the canonical example pack
 - bulk generated output with no retention purpose
 
-Scenes and authored intent belong in [`scenes/`](/home/holo/prog/lpt2d/scenes)
-and [`examples/`](/home/holo/prog/lpt2d/examples), not in render artifacts.
+Scenes and authored intent belong in [`scenes/`](../scenes)
+and [`examples/`](../examples), not in render artifacts.

@@ -7,18 +7,11 @@ one place instead of spreading across multiple planning docs.
 
 ## Near-Term Cleanup
 
-- Tighten `anim.__init__` into a smaller author-facing surface and move
-  advanced analysis/report types to explicit submodule imports.
 - Keep trimming broad mixed-role modules when the result removes code and
   reduces coupling rather than just redistributing it.
 - Continue include and dead-code cleanup after the recent structural changes.
 
 ## Physics And Renderer
-
-- Strengthen medium semantics for nested media, touching solids, and other
-  cases where the current surface-boundary model becomes ambiguous.
-- Expand physics verification alongside that work so harder optical claims are
-  defended by tests, not only by plausible renders.
 
 - Line-space accumulation (`docs/LINE_SPACE.md`) is limited by sub-pixel line
   position. Doubling the column resolution was measured to halve the error at
@@ -36,8 +29,7 @@ one place instead of spreading across multiple planning docs.
 
 ## Expressiveness
 
-- Revisit advanced geometry and composite optics once the deeper medium model
-  is in place.
+- Closed outlines mixing lines, arcs and curves, with polygon-style joins.
 - Only add new lights, materials, or higher-level optical systems when they
   unlock reusable scene families rather than one-off novelty.
 
@@ -49,6 +41,5 @@ one place instead of spreading across multiple planning docs.
 
 ## Ongoing Discipline
 
-- Keep benchmark discipline active while feature work continues.
 - Keep the canonical example pack small and use it as a pressure test for new
   API and workflow ideas.

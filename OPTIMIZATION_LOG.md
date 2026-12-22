@@ -8,7 +8,9 @@ can be summarized in this file.
 
 ## Current Guidance
 
-- Use `python -m evaluation` as the canonical performance and fidelity gate.
+- Measure speed with `RenderResult.time_ms`, and fidelity on the light before the
+  look (`RenderSession.read_light`) against the same rays drawn at four times the
+  resolution, as `tests/test_light_transport.py` does.
 - Treat fidelity-preserving behavior as non-negotiable; speedups that rely on
   reduced precision or altered light transport are not acceptable defaults.
 - Historically, the productive wins have come from reducing real pipeline cost
@@ -17,6 +19,10 @@ can be summarized in this file.
   optimization work.
 
 ## Reference Baseline
+
+The benchmark scenes and scripts behind this table have been removed; it is
+kept for the proportions.
+
 - Date: 2026-04-03 00:06
 - Commit: e8da824
 - Run dir: bench/baseline/ (local, git-ignored)
@@ -262,7 +268,7 @@ image. Design and usage: `docs/LINE_SPACE.md`. Enabled with
 default because most scenes do not reach `pass`.
 
 Intel Iris Xe (Mesa), 1920x1080, authored ray counts, same rays in both paths,
-best of several frames (`experiments/rhrc/compare_linespace.py`):
+best of several frames:
 
 | Scene | Quads (ms) | Line space (ms) | Speedup | PSNR (dB) | SSIM | Verdict |
 |-------|-----------|-----------------|---------|-----------|------|---------|
@@ -341,7 +347,7 @@ Retained lessons:
 - Exact agreement with the quads is out of reach at pixel resolution: the quad
   cross-section depends on each line's sub-pixel position, which whole-pixel
   rays cannot carry.
-- Reciprocal HRC as a renderer in place of the tracer (`experiments/rhrc/`):
+- Reciprocal HRC as a renderer in place of the tracer:
   about 50 ms at 1024x1024, but direct light and hard shadows only; relative
   RMSE 0.47-1.19 against lpt2d on the authored scenes.
 - Two GPU jobs at once on this machine corrupted a render; benchmark one at a

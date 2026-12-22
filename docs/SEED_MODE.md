@@ -1,44 +1,17 @@
 # Seed Mode
 
-`seed_mode` is an authored trace setting with two values:
+`seed_mode` is an authored trace setting:
 
-- `deterministic`
-- `decorrelated`
+- `deterministic` (the default): every frame uses the same random numbers, so
+  noise stands still and an animation does not flicker.
+- `decorrelated`: the seed is derived from the frame number, so noise differs
+  from frame to frame, and frame `N` is the same each time it is rendered.
 
-The default is `deterministic`.
+There is one seed per frame, and the rays of a frame are numbered through all
+its batches (`src/core/renderer.cpp`, `trace_seed`). Nothing depends on wall
+clock time or on what a session rendered before.
 
-## Why It Lives In `Shot.trace`
-
-Seed behavior changes the meaning of a render over time. A user who saves a
-shot and reopens it should get the same frame-to-frame seed policy in the GUI,
-CLI, Python, and export paths. That makes it authored trace intent, not a
-frontend-only toggle and not hidden renderer session state.
-
-The authored shot stores `seed_mode`. The runtime render call separately
-provides `frame`.
-
-## Why `frame` Is Runtime-Only
-
-`frame` is not part of the authored document. It is render context:
-
-- Python animation renders derive it from the timeline frame
-- CLI can accept it explicitly
-- GUI preview/export can point at a chosen frame number
-
-Persisting `frame` in shot JSON would mix timeline position into authored
-trace defaults and would make static shots carry accidental runtime state.
-
-## Decorrelated Semantics
-
-`decorrelated` means:
-
-- keep the renderer's existing per-dispatch seed progression
-- add a stable salt derived from `frame`
-
-This gives:
-
-- different noise from frame to frame
-- repeatable frame `N` across separate executions
-- the renderer as the only source of truth for actual GPU seed derivation
-
-It does not use session entropy, wall-clock time, or ad hoc GUI-only reseeding.
+It is saved in the shot, under `trace`, because it changes what the shot looks
+like over time: the GUI, the CLI and Python must agree on it. The frame number
+is not saved. It is render context: Python takes it from the timeline, the CLI
+from `--frame`, the GUI from its Tracer panel.

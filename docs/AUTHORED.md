@@ -14,7 +14,7 @@ This repo treats authored shot JSON as a strict `version: 12` format.
 
 ## Committed Scene Conventions
 
-Committed files in [`scenes/`](/home/holo/prog/lpt2d/scenes) follow one
+Committed files in [`scenes/`](../scenes) follow one
 normalized authored model:
 
 - every persisted shape, light, and group has a stable non-empty authored `id`
@@ -130,7 +130,6 @@ The same authored concepts should mean the same thing in:
 - GUI save and load
 - CLI load and save
 - built-in JSON scenes
-- benchmark scenes
 
 Frame-specific render choices such as the runtime `frame` stay outside
 the authored document. They are render context, not saved shot state.

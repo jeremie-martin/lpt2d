@@ -101,8 +101,8 @@ Python wrappers in `anim/types.py` add a `color: ColorSpec` keyword for spectral
 
 | Term | Definition |
 |------|-----------|
-| **RenderSession** | Headless GPU render context. Methods: `render_shot()`, `render_frame()`, `postprocess()`. |
-| **RenderResult** | Output: `pixels` (RGB8), `width`, `height`, `total_rays`, `max_hdr`, `metrics`, `time_ms`. |
+| **RenderSession** | Headless GPU render context. Methods: `render_shot()`, `postprocess()` (new look, same light), `read_light()` (the light before the look), `trace_paths()` (ray paths, undrawn), `resize()`, `close()`. |
+| **RenderResult** | Output: `pixels` (RGB8), `width`, `height`, `total_rays`, `max_hdr`, `metrics`, `analysis`, `time_ms`. |
 | **rays** | Total ray count for a render. |
 | **batch** / **batch_size** | Rays per GPU compute dispatch. |
 | **depth** | Maximum ray bounce depth. |
@@ -117,7 +117,7 @@ Python wrappers in `anim/types.py` add a `color: ColorSpec` keyword for spectral
 | **tonemap** | Tone mapping operator: `none`, `reinhard`, `reinhardx`, `aces`, `log`. |
 | **white_point** | White point for reinhardx/log tonemaps. |
 | **normalize** | Normalization mode: `max`, `rays`, `fixed`, `off`. |
-| **ambient** | Constant fill light added after exposure, before tonemap. |
+| **ambient** | Constant light added after exposure, before tonemap, where there is any light. |
 | **background** | Linear RGB applied to unlit pixels. |
 | **opacity** | Global opacity (fade-to-black). |
 | **saturation** | Color saturation (1 = normal). |
@@ -134,7 +134,6 @@ Python wrappers in `anim/types.py` add a `color: ColorSpec` keyword for spectral
 |------|-----------|
 | **ImageStats** | Compact normalized image summary: luma percentiles, robust contrast, saturation, colorfulness, clipping, and washed-out bright-neutral fraction. |
 | **ImageDebugStats** | Expanded diagnostics: luma/saturation/hue histograms, additional percentiles, entropy, and colored-pixel summaries. |
-| **FrameReport** | Python dataclass: enriched per-frame metadata from the renderer. |
 | **FrameAnalysis** | Full image analysis result: `image`, `debug`, and point-light appearance records. |
 
 ## Animation (Python)
@@ -154,7 +153,7 @@ Python wrappers in `anim/types.py` add a `color: ColorSpec` keyword for spectral
 
 | Term | Definition |
 |------|-----------|
-| **version** | Integer. Current: **11**. Loaders reject any other value. |
+| **version** | Integer. Current: **12**. Loaders also accept 11 and upgrade it; anything else is rejected. |
 | **Authored format** | Full explicit field sets for all blocks. No sparse keys in committed scenes. |
 | **Named materials** | Top-level `materials` map. Shapes reference via `material_id`. |
 

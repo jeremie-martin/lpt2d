@@ -5,42 +5,33 @@ useful over time.
 
 ## Core Docs
 
-- [README.md](/home/holo/prog/lpt2d/README.md)
+- [README.md](../README.md)
   Project overview, build, run, and doc entry points.
-- [AUTHORED.md](/home/holo/prog/lpt2d/docs/AUTHORED.md)
-  The authored JSON contract used by committed scenes and benchmark shots.
-- [GLOSSARY.md](/home/holo/prog/lpt2d/docs/GLOSSARY.md)
+- [AUTHORED.md](AUTHORED.md)
+  The authored JSON contract used by committed scenes.
+- [GLOSSARY.md](GLOSSARY.md)
   Canonical terminology across the engine and authoring surfaces.
-- [OUTLINE_JOIN_SEMANTICS.md](/home/holo/prog/lpt2d/docs/OUTLINE_JOIN_SEMANTICS.md)
-  Conceptual model for hard, smooth, and rounded shape joins.
-- [VPS_IMAGE_GALLERIES.md](/home/holo/prog/lpt2d/docs/VPS_IMAGE_GALLERIES.md)
-  Requested-only workflow for publishing JPEG render-review galleries to `vps`.
-- [GUI_UX.md](/home/holo/prog/lpt2d/docs/GUI_UX.md)
-  GUI identity, friction analysis, and improvement directions.
-- [SEED_MODE.md](/home/holo/prog/lpt2d/docs/SEED_MODE.md)
+- [OUTLINE_JOIN_SEMANTICS.md](OUTLINE_JOIN_SEMANTICS.md)
+  Sharp, smooth and rounded polygon joins.
+- [SEED_MODE.md](SEED_MODE.md)
   Shared semantics for deterministic and decorrelated rendering.
-- [TESTING_PHILOSOPHY.md](/home/holo/prog/lpt2d/docs/TESTING_PHILOSOPHY.md)
-  Repo-specific testing philosophy for renderer, authoring, and tooling code.
-- [FILL_SEMANTICS.md](/home/holo/prog/lpt2d/docs/FILL_SEMANTICS.md)
-  Fill pipeline position, tonemap desaturation, and candidate fixes.
-- [FRAME_ANALYSIS.md](/home/holo/prog/lpt2d/docs/FRAME_ANALYSIS.md)
-  What each field of `FrameAnalysis` measures, what scale it lives on,
-  and what range to expect for well-formed animation frames.
-- [LINE_SPACE.md](/home/holo/prog/lpt2d/docs/LINE_SPACE.md)
+- [FILL_SEMANTICS.md](FILL_SEMANTICS.md)
+  Where the fill of a shape enters the display stage, and what that means.
+- [FRAME_ANALYSIS.md](FRAME_ANALYSIS.md)
+  What each field of `FrameAnalysis` measures and in what units.
+- [LINE_SPACE.md](LINE_SPACE.md)
   Line-space accumulation, the default way traced rays become pixels: how it
   works, how exact it is, and what it costs.
-- [IDEAS.md](/home/holo/prog/lpt2d/IDEAS.md)
+- [IDEAS.md](../IDEAS.md)
   Centralized unscheduled ideas and follow-up work.
 
 ## Related Docs
 
-- [examples/README.md](/home/holo/prog/lpt2d/examples/README.md)
+- [examples/README.md](../examples/README.md)
   Canonical example pack.
-- [evaluation/](/home/holo/prog/lpt2d/evaluation/)
-  Fidelity comparison and timing measurement.
-- [CLAUDE.md](/home/holo/prog/lpt2d/CLAUDE.md)
+- [CLAUDE.md](../CLAUDE.md)
   In-tree contributor and agent guide.
-- [OPTIMIZATION_LOG.md](/home/holo/prog/lpt2d/OPTIMIZATION_LOG.md)
+- [OPTIMIZATION_LOG.md](../OPTIMIZATION_LOG.md)
   Canonical performance history and retained optimization lessons.
 
 ## Documentation Rules

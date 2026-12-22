@@ -33,7 +33,7 @@ __pycache__/
 /.codex/
 /.claude/
 
-# Local benchmark/evaluation outputs
+# Local experiment outputs
 /benchmarks/
 /baselines/
 /brightness_experiment_shots.py

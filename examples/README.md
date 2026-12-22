@@ -7,26 +7,24 @@ is meant to be used now.
 
 ## Canonical Pack
 
-- [beam_chamber_starter.py](/home/holo/prog/lpt2d/examples/python/beam_chamber_starter.py)
+- [beam_chamber_starter.py](python/beam_chamber_starter.py)
   Procedural-from-scratch authoring.
-- [prism_crown_builder.py](/home/holo/prog/lpt2d/examples/python/prism_crown_builder.py)
-  Builder- and composition-driven authoring.
-- [iris_ring_starter.py](/home/holo/prog/lpt2d/examples/python/iris_ring_starter.py)
-  Compact iris-style prism-ring authoring with grouped transforms and a spectrum-aware projector.
-- [thick_arc_demo.py](/home/holo/prog/lpt2d/examples/python/thick_arc_demo.py)
+- [iris_ring_starter.py](python/iris_ring_starter.py)
+  Composition: a ring of prisms from builders and groups, under a coloured
+  projector.
+- [thick_arc_demo.py](python/thick_arc_demo.py)
   Auto-smoothed thick-arc shading, explicit sharp cap joins, and selective
   end-cap beveling.
-- [twin_prisms_scene_patch.py](/home/holo/prog/lpt2d/examples/python/twin_prisms_scene_patch.py)
+- [twin_prisms_scene_patch.py](python/twin_prisms_scene_patch.py)
   Load, patch, and animate an authored shot.
-- [three_spheres_center_zoom.py](/home/holo/prog/lpt2d/examples/python/three_spheres_center_zoom.py)
+- [three_spheres_center_zoom.py](python/three_spheres_center_zoom.py)
   Camera-only animation on a saved authored shot.
 
 Run examples from the repo root:
 
 ```bash
 python examples/python/beam_chamber_starter.py
-python examples/python/prism_crown_builder.py --hq
-python examples/python/iris_ring_starter.py --frame 0
+python examples/python/iris_ring_starter.py --hq
 python examples/python/thick_arc_demo.py
 python examples/python/twin_prisms_scene_patch.py --frame 0
 python examples/python/three_spheres_center_zoom.py --fast
@@ -37,8 +35,9 @@ Shared example flags:
 - `--hq` - render the HQ preset instead of preview
 - `--frame N` - render a still instead of a movie
 - `--output PATH` - override the default output path
-- `--fast` - enable the renderer's half-float fast mode for preview work; do
-  not use it for final fidelity or exposure tuning
+- `--save-json PATH` - write the shot of that frame as JSON instead of rendering
+- `--fast` - half-float buffers, for previews. With `--quads` they lose light
+  as rays pile up, so do not judge exposure on them
 - `--quads` - draw rays as blended quads instead of accumulating them in line
   space, the default: several times slower on anything but very short
   renders, and a little blurrier (`docs/LINE_SPACE.md`)
@@ -50,11 +49,11 @@ Shared example flags:
   end-cap beveling remains separate geometric rounding.
 - Explicit per-vertex polygon join overrides are authored with
   `Polygon(..., join_modes=[...])`; see
-  [docs/AUTHORED.md](/home/holo/prog/lpt2d/docs/AUTHORED.md) for concrete
+  [docs/AUTHORED.md](../docs/AUTHORED.md) for concrete
   Python and JSON examples.
 - The conceptual distinction between `auto`, `sharp`, `smooth`, and geometric
   rounding is documented in
-  [docs/OUTLINE_JOIN_SEMANTICS.md](/home/holo/prog/lpt2d/docs/OUTLINE_JOIN_SEMANTICS.md).
+  [docs/OUTLINE_JOIN_SEMANTICS.md](../docs/OUTLINE_JOIN_SEMANTICS.md).
 
 ## Practical Heuristics
 
@@ -65,7 +64,7 @@ Shared example flags:
 
 ## Relationship To Other Surfaces
 
-- Built-in JSON shots in [`scenes/`](/home/holo/prog/lpt2d/scenes) remain the
-  runtime and benchmark scene set.
-- Render outputs belong under [`renders/`](/home/holo/prog/lpt2d/renders) or
+- Built-in JSON shots in [`scenes/`](../scenes) are the
+  scenes the GUI and CLI open by name.
+- Render outputs belong under [`renders/`](../renders) or
   local scratch space, not in the example pack itself.

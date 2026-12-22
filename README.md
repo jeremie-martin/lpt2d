@@ -7,11 +7,11 @@ surface, strict JSON shot interchange, and a GUI for exploration.
 ## Current Baseline
 
 - authored shot JSON is strict `version: 12`
-- the loader temporarily accepts `version: 11` wavelength-range lights and saves them back as v12 spectra
+- the loader also accepts `version: 11` wavelength-range lights and saves them back as v12 spectra
 - Python and CLI rendering both go through the C++ `RenderSession`
 - committed scenes use named material libraries plus `material_id` bindings
 - polygons support per-vertex join intent (`join_modes`) plus per-vertex bevel radii
-- the canonical example pack lives in [`examples/python/`](/home/holo/prog/lpt2d/examples/python)
+- the canonical example pack lives in [`examples/python/`](examples/python)
 
 ## How A Frame Is Made
 
@@ -74,16 +74,7 @@ This builds:
 
 # Canonical Python example
 python examples/python/beam_chamber_starter.py --frame 0
-
-# Authoritative renderer evaluation
-python -m evaluation
 ```
-
-`python -m evaluation` is the central render-speed and render-fidelity
-validation command. It builds the project, runs the explicit evaluation scene
-corpus, scores performance with a baseline-normalized geometric mean across
-benchmark cases, reports grep-friendly summary keys, and writes a detailed
-JSON report.
 
 ## Test
 
@@ -104,32 +95,31 @@ cmake --build build --target static-analysis-iwyu
 - `anim/` - Python authoring and rendering library
 - `examples/` - canonical public example pack
 - `scenes/` - built-in authored shots
-- `evaluation/` - fidelity comparison and timing measurement
-- `tests/` - workflow, physics, and regression tests
+- `tests/` - optics, light transport, look, file format and authoring tests
 - `docs/` - compact project documentation
 - `renders/` - curated outputs and render notes
 
 ## Key Docs
 
-- [docs/README.md](/home/holo/prog/lpt2d/docs/README.md)
+- [docs/README.md](docs/README.md)
   Documentation index.
-- [docs/AUTHORED.md](/home/holo/prog/lpt2d/docs/AUTHORED.md)
+- [docs/AUTHORED.md](docs/AUTHORED.md)
   Authored JSON policy and committed scene conventions.
-- [docs/GLOSSARY.md](/home/holo/prog/lpt2d/docs/GLOSSARY.md)
+- [docs/GLOSSARY.md](docs/GLOSSARY.md)
   Canonical terminology across C++, Python, JSON, GUI, and shaders.
-- [docs/OUTLINE_JOIN_SEMANTICS.md](/home/holo/prog/lpt2d/docs/OUTLINE_JOIN_SEMANTICS.md)
-  Reference model for hard, smooth, and rounded boundary joins.
-- [docs/SEED_MODE.md](/home/holo/prog/lpt2d/docs/SEED_MODE.md)
+- [docs/OUTLINE_JOIN_SEMANTICS.md](docs/OUTLINE_JOIN_SEMANTICS.md)
+  Sharp, smooth and rounded polygon joins.
+- [docs/LINE_SPACE.md](docs/LINE_SPACE.md)
+  How traced rays become pixels, how exact it is, and what it costs.
+- [docs/SEED_MODE.md](docs/SEED_MODE.md)
   Shared seed semantics across Python, CLI, GUI, and renderer.
-- [examples/README.md](/home/holo/prog/lpt2d/examples/README.md)
+- [examples/README.md](examples/README.md)
   Canonical examples and how to run them.
-- [evaluation/](/home/holo/prog/lpt2d/evaluation/)
-  Fidelity comparison and timing measurement.
-- [IDEAS.md](/home/holo/prog/lpt2d/IDEAS.md)
+- [IDEAS.md](IDEAS.md)
   Centralized unscheduled ideas and follow-up work.
-- [CLAUDE.md](/home/holo/prog/lpt2d/CLAUDE.md)
+- [CLAUDE.md](CLAUDE.md)
   Repo guide for coding agents and contributors working in-tree.
-- [OPTIMIZATION_LOG.md](/home/holo/prog/lpt2d/OPTIMIZATION_LOG.md)
+- [OPTIMIZATION_LOG.md](OPTIMIZATION_LOG.md)
   Accepted performance work and rejected experiments.
 
 ## Design Priorities
@@ -137,5 +127,5 @@ cmake --build build --target static-analysis-iwyu
 - Physical accuracy is non-negotiable.
 - Python is the primary authored surface.
 - Python, JSON, CLI, and GUI should tell the same story about a shot.
-- Render-based tests and benchmarks matter more than vague confidence.
+- Tests on rendered light matter more than vague confidence.
 - Simplicity matters more than elaborate abstraction.

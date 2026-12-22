@@ -133,4 +133,3 @@ Measured on the Iris Xe; see `OPTIMIZATION_LOG.md` for the numbers.
   row centres instead of row boundaries gains 0.6 dB.
 - Radiance cascades as a renderer, in place of the tracer, cannot express
   mirrors or refraction: they resolve direction finely only far from a point.
-  `experiments/rhrc/` keeps that solver and its comparison with lpt2d.

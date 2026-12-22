@@ -52,31 +52,25 @@ cmake --build build --target static-analysis-iwyu
 python examples/python/beam_chamber_starter.py --frame 0
 ```
 
-## Evaluation
+## What A Test Must Do
 
-The `evaluation/` Python package provides fidelity comparison and timing
-measurement for optimization work:
+- Assert something that is false when the code is wrong. Printing, checking
+  that an image is not empty or that a value is stored are not tests.
+- Measure light on `read_light()` and rays on `trace_paths()`, against a
+  formula or a symmetry; compare pixels only where the look is the subject.
+- Use the fewest rays that make the bound hold; helpers are in
+  `tests/_render.py`.
+- `tests/test_optics.py` has the laws one ray obeys, `test_light_transport.py`
+  and `test_line_space.py` how rays are drawn, `test_light_sources.py` the
+  amount of light, `test_look.py` the display stage.
 
-```python
-from evaluation import compare_render_results, save_baseline, load_baseline
-
-# Compare two render results (pixels + ImageStats + timing)
-result = compare_render_results(result_a, result_b)
-print(result.verdict, result.psnr, result.time_a_ms, result.time_b_ms)
-
-# Save/load baselines
-save_baseline("baselines/scene_name", result)
-baseline = load_baseline("baselines/scene_name")
-```
-
-`RenderResult.time_ms` gives wall-clock frame time measured inside C++
-`render_frame()` (excludes session creation / cold start).
+`RenderResult.time_ms` is the frame time measured inside the renderer, without
+the creation of the session.
 
 ## Current Repo Truth
 
 - Authored shot JSON is strict `version: 12`.
-- Committed scene and benchmark JSON use named materials plus `material_id`
-  bindings.
+- Committed scene JSON uses named materials plus `material_id` bindings.
 - The C++ authored model uses `MaterialBinding` (`Material` or material-id
   reference).
 - Python and CLI rendering both use the in-process C++ `RenderSession`.
@@ -126,8 +120,7 @@ Main runtime layers:
 
 - `examples/` - canonical public example pack
 - `scenes/` - built-in authored shots
-- `evaluation/` - fidelity comparison and timing measurement
-- `tests/` - workflow, physics, and regression coverage
+- `tests/` - see above; C++ unit tests in `tests/cpp/`
 - `docs/` - small stable documentation set
 - `renders/` - curated render outputs
 
