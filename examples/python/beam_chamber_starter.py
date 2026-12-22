@@ -1,4 +1,4 @@
-"""Canonical example: procedural-from-scratch authoring.
+"""Authoring a scene from scratch.
 
 This is the starter example for the current Python animation API. It keeps the
 authored camera and base look in ``make_settings()`` and uses ``frame(ctx)``
@@ -29,8 +29,6 @@ from anim import (
 from anim.examples_support import run_example
 
 NAME = "beam_chamber_starter"
-SUMMARY = "Procedural from scratch: a mirror chamber, glass actors, and one animated beam."
-WORKFLOW = "procedural-from-scratch"
 DURATION = 12.0
 
 CAMERA = Camera2D(bounds=[-1.35, -0.82, 1.35, 0.82])
@@ -74,6 +72,8 @@ EXPOSURE = Track(
     ],
     wrap=Wrap.PINGPONG,
 )
+
+
 def _unit(angle: float) -> list[float]:
     return [math.cos(angle), math.sin(angle)]
 

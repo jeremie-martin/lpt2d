@@ -1,21 +1,16 @@
+"""Command line shared by the scripts in `examples/python/`."""
+
 from __future__ import annotations
 
 import argparse
 from pathlib import Path
 from typing import Callable
 
-from .renderer import render, render_still
-from .types import (
-    Frame,
-    FrameContext,
-    Scene,
-    Shot,
-    Timeline,
-    _apply_look_override,
-    _apply_trace_override,
-)
+import _lpt2d
 
-AnimateFn = Callable[[FrameContext], Scene | Frame]
+from .renderer import _resolve_frame_shot, render, render_still
+from .types import AnimateFn, Shot, Timeline
+
 SettingsFn = Callable[[str], Shot]
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -41,29 +36,6 @@ def parse_example_args(
     return parser.parse_args(argv)
 
 
-def _scene_is_empty(scene: Scene) -> bool:
-    return (
-        len(scene.shapes) == 0
-        and len(scene.lights) == 0
-        and len(scene.groups) == 0
-        and len(scene.materials) == 0
-    )
-
-
-def _authored_shot(settings: Shot, animate: AnimateFn, ctx: FrameContext) -> Shot:
-    result = animate(ctx)
-    frame = result if isinstance(result, Frame) else Frame(scene=result)
-    scene = frame.scene if not _scene_is_empty(frame.scene) else settings.scene
-    return Shot(
-        name=settings.name,
-        scene=scene,
-        camera=frame.camera or settings.camera,
-        canvas=settings.canvas,
-        look=_apply_look_override(settings.look, frame.look),
-        trace=_apply_trace_override(settings.trace, frame.trace),
-    )
-
-
 def run_example(
     *,
     name: str,
@@ -84,8 +56,8 @@ def run_example(
 
     if args.save_json is not None:
         frame_number = args.frame if args.frame is not None else 0
-        authored = _authored_shot(settings, animate, timeline.context_at(frame_number))
-        authored.save(args.save_json)
+        shot = _resolve_frame_shot(settings, animate(timeline.context_at(frame_number)), None)
+        _lpt2d.save_shot(shot, str(args.save_json))
         print(f"saved {args.save_json}")
         return
 

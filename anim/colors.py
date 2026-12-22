@@ -20,8 +20,3 @@ def resolve_color(color: str | tuple[float, float, float] | None) -> tuple[float
     if isinstance(color, (tuple, list)) and len(color) == 3:
         return _lpt2d.rgb_to_spectral(*color)
     raise TypeError(f"color must be a string, RGB tuple, or None, got {type(color)}")
-
-
-def fill_rgb(c0: float, c1: float, c2: float) -> tuple[float, float, float]:
-    """Compute display RGB for sigmoid spectral coefficients."""
-    return _lpt2d.spectral_fill_rgb(c0, c1, c2)

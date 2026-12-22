@@ -1,4 +1,4 @@
-"""Canonical example: load, patch, and animate a saved shot.
+"""Load, patch, and animate a saved shot.
 
 This example shows the current best available load-modify-animate workflow:
 start from a saved JSON shot, patch named groups, a shared material asset, and
@@ -14,8 +14,6 @@ from anim import Canvas, Frame, FrameContext, ProjectorLight, Scene, Shot
 from anim.examples_support import REPO_ROOT, run_example
 
 NAME = "twin_prisms_scene_patch"
-SUMMARY = "Load a saved shot, patch named groups, a shared material, and animate the result."
-WORKFLOW = "load-modify-animate"
 DURATION = 10.0
 
 SCENE_PATH = REPO_ROOT / "scenes" / "twin_prisms.json"

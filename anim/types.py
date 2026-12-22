@@ -2,7 +2,7 @@
 
 C++ types (Material, shapes, lights, Scene, Look, etc.) are imported from
 the _lpt2d native extension module. Python-only animation types (Frame,
-Timeline, FrameContext, Quality, FrameReport) are defined here.
+Timeline, FrameContext, Quality) are defined here.
 """
 
 from __future__ import annotations
@@ -39,21 +39,9 @@ Camera2D: TypeAlias = _lpt2d.Camera2D
 Canvas: TypeAlias = _lpt2d.Canvas
 Look: TypeAlias = _lpt2d.Look
 TraceDefaults: TypeAlias = _lpt2d.TraceDefaults
-Bounds: TypeAlias = _lpt2d.Bounds
-ToneMap: TypeAlias = _lpt2d.ToneMap
-NormalizeMode: TypeAlias = _lpt2d.NormalizeMode
 SeedMode: TypeAlias = _lpt2d.SeedMode
 ProjectorProfile: TypeAlias = _lpt2d.ProjectorProfile
 RenderSession: TypeAlias = _lpt2d.RenderSession
-RenderResult: TypeAlias = _lpt2d.RenderResult
-ImageStats: TypeAlias = _lpt2d.ImageStats
-ImageDebugStats: TypeAlias = _lpt2d.ImageDebugStats
-LightRef: TypeAlias = _lpt2d.LightRef
-PointLightAppearance: TypeAlias = _lpt2d.PointLightAppearance
-PointLightAppearanceParams: TypeAlias = _lpt2d.PointLightAppearanceParams
-FrameAnalysis: TypeAlias = _lpt2d.FrameAnalysis
-TraceConfig: TypeAlias = _lpt2d.TraceConfig
-PostProcess: TypeAlias = _lpt2d.PostProcess
 
 # ─── Color-aware material constructors ───────────────────────────
 
@@ -150,31 +138,6 @@ def emissive(emission: float, base: Material | None = None, *, color: ColorSpec 
         m.spectral_c1 = c1
         m.spectral_c2 = c2
     return m
-
-# ─── Geometry helpers ────────────────────────────────────────────
-
-TAU = 2.0 * math.pi
-
-
-def normalize_angle(angle: float) -> float:
-    """Normalize angle to [0, 2pi)."""
-    angle = angle % TAU
-    return angle if angle >= 0 else angle + TAU
-
-
-def clamp_arc_sweep(sweep: float) -> float:
-    """Clamp arc sweep to [0, 2pi]."""
-    return max(0.0, min(sweep, TAU))
-
-
-def shape_type_name(shape) -> str:
-    """Return the type name of a shape variant."""
-    return type(shape).__name__.lower()
-
-
-def light_type_name(light) -> str:
-    """Return the type name of a light variant."""
-    return type(light).__name__.lower()
 
 
 # ─── Type aliases ────────────────────────────────────────────────
@@ -372,13 +335,7 @@ class Shot:
 
     def with_trace(self, **overrides: Any) -> Shot:
         """Return a new Shot with TraceDefaults fields overridden."""
-        new_trace = TraceDefaults(
-            rays=overrides.get("rays", self.trace.rays),
-            batch=overrides.get("batch", self.trace.batch),
-            depth=overrides.get("depth", self.trace.depth),
-            intensity=overrides.get("intensity", self.trace.intensity),
-            seed_mode=overrides.get("seed_mode", self.trace.seed_mode),
-        )
+        new_trace = _apply_trace_override(self.trace, overrides)
         return Shot(
             name=self.name,
             scene=self.scene,
@@ -398,8 +355,6 @@ def _apply_look_override(base: Look, override: dict[str, Any] | None) -> Look:
     Only ``dict`` is accepted: a Look instance carries values for *every*
     field (defaults included), so passing one would silently replace
     things the caller never meant to touch (e.g. the shot's vignette).
-    Spread an existing Look with ``asdict(my_look)`` if you really mean
-    to overlay all of it.
     """
     if override is None:
         return base
@@ -442,13 +397,16 @@ def _apply_trace_override(
     if isinstance(override, TraceDefaults):
         return override
     if isinstance(override, dict):
-        return TraceDefaults(
-            rays=override.get("rays", base.rays),
-            batch=override.get("batch", base.batch),
-            depth=override.get("depth", base.depth),
-            intensity=override.get("intensity", base.intensity),
-            seed_mode=override.get("seed_mode", base.seed_mode),
+        result = TraceDefaults(
+            rays=base.rays,
+            batch=base.batch,
+            depth=base.depth,
+            intensity=base.intensity,
+            seed_mode=base.seed_mode,
         )
+        for k, v in override.items():
+            setattr(result, k, v)
+        return result
     raise TypeError(f"Trace override must be TraceDefaults, dict, or None, got {type(override)}")
 
 
@@ -512,10 +470,9 @@ class Frame:
     """Return type for animate callbacks that need per-frame camera or render control.
 
     ``look`` is a partial-overrides dict — keys you set override the base
-    shot's Look, keys you omit pass through. Pass a full ``Look`` only by
-    spreading it (``look=asdict(my_look)``); the protocol intentionally
-    rejects ``Look`` instances to avoid silently clobbering shot fields
-    like vignette that the per-frame caller didn't intend to touch.
+    shot's Look, keys you omit pass through. ``Look`` instances are rejected:
+    one carries a value for every field, and would silently clobber shot
+    fields like vignette that the per-frame caller didn't intend to touch.
     """
 
     scene: Scene
@@ -525,61 +482,3 @@ class Frame:
 
 
 AnimateFn = Callable[["FrameContext"], "Scene | Frame"]
-
-
-@dataclass(frozen=True)
-class FrameReport:
-    """Structured per-frame metadata from the C++ renderer."""
-
-    frame: int
-    rays: int
-    time_ms: int
-    max_hdr: float
-    total_rays: int
-    time_ms_exact: float | None = None
-    mean_luma: float | None = None
-    median_luma: float | None = None
-    p05_luma: float | None = None
-    p95_luma: float | None = None
-    near_black_fraction: float | None = None
-    near_white_fraction: float | None = None
-    clipped_channel_fraction: float | None = None
-    rms_contrast: float | None = None
-    interdecile_luma_range: float | None = None
-    interdecile_luma_contrast: float | None = None
-    local_contrast: float | None = None
-    mean_saturation: float | None = None
-    p95_saturation: float | None = None
-    colorfulness: float | None = None
-    bright_neutral_fraction: float | None = None
-    stats_ms: float | None = None
-
-
-def _report_from_result(result: RenderResult, frame_idx: int, time_ms: float) -> FrameReport:
-    """Create a FrameReport from a C++ RenderResult."""
-    m = result.metrics
-    # Prefer C++-measured timing (inside render_frame); fall back to caller-measured
-    actual_ms = result.time_ms if result.time_ms > 0 else time_ms
-    return FrameReport(
-        frame=frame_idx,
-        rays=result.total_rays,
-        time_ms=int(actual_ms),
-        max_hdr=result.max_hdr,
-        total_rays=result.total_rays,
-        time_ms_exact=actual_ms,
-        mean_luma=m.mean_luma,
-        median_luma=m.median_luma,
-        p05_luma=m.p05_luma,
-        p95_luma=m.p95_luma,
-        near_black_fraction=m.near_black_fraction,
-        near_white_fraction=m.near_white_fraction,
-        clipped_channel_fraction=m.clipped_channel_fraction,
-        rms_contrast=m.rms_contrast,
-        interdecile_luma_range=m.interdecile_luma_range,
-        interdecile_luma_contrast=m.interdecile_luma_contrast,
-        local_contrast=m.local_contrast,
-        mean_saturation=m.mean_saturation,
-        p95_saturation=m.p95_saturation,
-        colorfulness=m.colorfulness,
-        bright_neutral_fraction=m.bright_neutral_fraction,
-    )
