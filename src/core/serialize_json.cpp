@@ -584,9 +584,11 @@ Camera2D read_camera(const Json& json, std::string_view context) {
 }
 
 Json write_camera(const Camera2D& camera) {
-    if (camera.empty()) return Json::object();
+    // As Camera2D::resolve reads it: bounds first, then a width about a centre that is the
+    // origin unless given; a centre without a width frames nothing, like no camera at all.
     if (camera.bounds) return Json{{"bounds", bounds_json(*camera.bounds)}};
-    return Json{{"center", vec2_json(*camera.center)}, {"width", *camera.width}};
+    if (camera.width) return Json{{"center", vec2_json(camera.center.value_or(Vec2{0.0f, 0.0f}))}, {"width", *camera.width}};
+    return Json::object();
 }
 
 Canvas read_canvas(const Json& json, std::string_view context) {
@@ -771,12 +773,18 @@ std::optional<Shot> parse_shot(std::string_view json_content, std::string* error
 
 } // namespace
 
-bool save_shot_json(const Shot& shot, const std::string& path) {
-    std::ofstream file(path);
-    if (!file) {
-        std::cerr << "Failed to open " << path << " for writing\n";
+bool save_shot_json(const Shot& shot, const std::string& path, std::string* error) {
+    const auto fail = [&](std::string why) {
+        if (error) *error = std::move(why);
+        else std::cerr << why << "\n";
         return false;
-    }
+    };
+    if (error) error->clear();
+    // What is written is what the loader accepts: a scene it would refuse is not saved.
+    std::string why;
+    if (!validate_scene(shot.scene, &why)) return fail("Invalid scene: " + why);
+    std::ofstream file(path);
+    if (!file) return fail("Failed to open " + path + " for writing");
     file << write_shot(shot).dump(2) << '\n';
     return true;
 }
@@ -795,11 +803,6 @@ std::optional<Look> try_parse_look_json(std::string_view json_content, std::stri
         if (error) *error = ex.what();
         return std::nullopt;
     }
-}
-
-Shot load_shot_json_string(std::string_view json_content) {
-    if (auto shot = try_load_shot_json_string(json_content)) return *shot;
-    return {};
 }
 
 std::optional<Shot> try_load_shot_json(const std::string& path, std::string* error) {

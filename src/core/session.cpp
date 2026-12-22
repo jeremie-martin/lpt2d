@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdint>
 #include <stdexcept>
+#include <string>
 
 namespace {
 
@@ -29,6 +30,16 @@ int batches_per_submission(const TraceConfig& cfg, int records, bool line_space)
     const int64_t depth = std::max<int64_t>(1, cfg.depth) * records;
     const int64_t fit = std::max<int64_t>(1, kTraceOutputBudgetBytes / (batch * depth * kTraceLineSegBytes));
     return static_cast<int>(std::min<int64_t>(kMaxBatches, fit));
+}
+
+// The tracer follows a ray through a limited number of nested media and gives no sign when a
+// scene has more, so such a scene is refused here.
+void require_traceable(const Scene& scene) {
+    if (const auto where = media_nested_deeper_than(scene))
+        throw std::runtime_error("RenderSession: more than " + std::to_string(kMaxMediaNesting) +
+                                 " media overlap at (" + std::to_string(where->x) + ", " + std::to_string(where->y) +
+                                 "); the tracer follows a ray through at most " + std::to_string(kMaxMediaNesting) +
+                                 " at once");
 }
 
 }  // namespace
@@ -70,7 +81,7 @@ struct RenderSession::Impl {
     bool has_current_frame = false;
 };
 
-RenderSession::RenderSession(int width, int height, bool half_float, bool line_space) : impl_(std::make_unique<Impl>()) {
+RenderSession::RenderSession(int width, int height, bool line_space) : impl_(std::make_unique<Impl>()) {
     if (width < 1 || height < 1)
         throw std::runtime_error("RenderSession: width and height must be >= 1");
 
@@ -80,7 +91,7 @@ RenderSession::RenderSession(int width, int height, bool half_float, bool line_s
     if (!impl_->gl.init())
         throw std::runtime_error("RenderSession: failed to initialize EGL context");
 
-    if (!impl_->renderer.init(width, height, half_float, line_space))
+    if (!impl_->renderer.init(width, height, line_space))
         throw std::runtime_error("RenderSession: failed to initialize renderer");
     impl_->renderer.set_clip_to_view(true);
 }
@@ -113,6 +124,7 @@ RenderResult RenderSession::render_frame(const Scene& scene, const Bounds& bound
                                           const TraceConfig& trace_cfg, const PostProcess& pp,
                                           int64_t total_rays, bool analyze) {
     use();
+    require_traceable(scene);
 
     auto t0 = std::chrono::steady_clock::now();
     auto& r = impl_->renderer;
@@ -181,6 +193,7 @@ std::vector<float> RenderSession::trace_paths(const Shot& shot, int rays, int fr
     use();
     if (rays <= 0 || rays > 4'000'000)
         throw std::invalid_argument("RenderSession::trace_paths: rays must be between 1 and 4,000,000");
+    require_traceable(shot.scene);
     auto& r = impl_->renderer;
     impl_->has_current_frame = false;
     const Bounds bounds = shot.camera.resolve(shot.canvas.aspect(), compute_bounds(shot.scene));

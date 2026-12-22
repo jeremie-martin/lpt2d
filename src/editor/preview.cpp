@@ -45,7 +45,7 @@ void Preview::restart(const Shot& shot, const Scene& scene, int frame, const std
     full_height_ = view ? view->height : shot.canvas.height;
     const int width = std::max(1, full_width_ / divisor), height = std::max(1, full_height_ / divisor);
     if (!ready_) {
-        if (!renderer_.init(width, height, false, true))
+        if (!renderer_.init(width, height, true))
             throw std::runtime_error("Preview: the renderer could not be set up (OpenGL 4.3 is required)");
         renderer_.set_clip_to_view(true);
         ready_ = true;

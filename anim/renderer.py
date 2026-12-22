@@ -231,7 +231,6 @@ def render(
     *,
     settings: Shot | Quality | str | None = None,
     camera: Camera2D | None = None,
-    fast: bool = False,
     line_space: bool = True,
     codec: str = "libx264",
     crf: int = 18,
@@ -249,7 +248,7 @@ def render(
     else:
         out = FFmpegOutput(output, width, height, timeline.fps, codec, crf)
 
-    session = RenderSession(width, height, fast, line_space)
+    session = RenderSession(width, height, line_space)
 
     def _render_frame(i: int) -> float:
         """Render frame i, write it out, and return how many seconds it took."""
@@ -305,7 +304,6 @@ def render_frame(
     frame: int = 0,
     settings: Shot | Quality | str | None = None,
     camera: Camera2D | None = None,
-    fast: bool = False,
     line_space: bool = True,
     analyze: bool = False,
 ) -> _lpt2d.RenderResult:
@@ -331,8 +329,6 @@ def render_frame(
     camera : Camera2D or None
         Override camera (takes precedence over shot camera but not per-frame
         camera from the animate callback).
-    fast : bool
-        Use half-float precision for faster rendering (default False).
     line_space : bool
         Accumulate rays in line space (default True) rather than drawing them
         as blended quads, which is slower and blurrier but needs far less GPU
@@ -351,7 +347,7 @@ def render_frame(
         ``.analysis`` with colour stats and per-light circles (docs/FRAME_ANALYSIS.md).
     """
     timeline, shot = _resolve_args(timeline, settings)
-    session = RenderSession(shot.canvas.width, shot.canvas.height, fast, line_space)
+    session = RenderSession(shot.canvas.width, shot.canvas.height, line_space)
     try:
         cpp_shot = _resolve_frame_shot(shot, animate(timeline.context_at(frame)), camera)
         return session.render_shot(cpp_shot, frame, analyze)
@@ -367,13 +363,12 @@ def render_still(
     frame: int = 0,
     settings: Shot | Quality | str | None = None,
     camera: Camera2D | None = None,
-    fast: bool = False,
     line_space: bool = True,
 ) -> None:
     """Render a single frame to an image file."""
     timeline, shot = _resolve_args(timeline, settings)
     rr = render_frame(
-        animate, timeline, frame=frame, settings=shot, camera=camera, fast=fast, line_space=line_space
+        animate, timeline, frame=frame, settings=shot, camera=camera, line_space=line_space
     )
     w, h = shot.canvas.width, shot.canvas.height
     save_image(output, rr.pixels, w, h)

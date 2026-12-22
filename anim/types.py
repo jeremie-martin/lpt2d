@@ -294,7 +294,12 @@ class Shot:
         )
 
     def save(self, path: str | pathlib.Path) -> None:
-        """Save shot to a JSON file (via C++ serializer)."""
+        """Save shot to a JSON file (via C++ serializer).
+
+        Shapes, lights and groups that have no id are given one first, as the
+        GUI and the CLI do; a scene the loader would refuse is not written.
+        """
+        _lpt2d.normalize_scene(self.scene)
         _lpt2d.save_shot(self.to_cpp(), str(path))
 
     @staticmethod

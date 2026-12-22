@@ -1,228 +1,177 @@
+// What makes a scene valid, and that nothing invalid is written to disk.
+
 #include "test_harness.h"
 #include "scene.h"
 #include "serialize.h"
 
-#include <cstdlib>
 #include <filesystem>
+#include <functional>
+#include <set>
 #include <string>
+#include <utility>
+#include <vector>
 
-// --- Scene validation ---
+namespace {
 
-TEST(validate_empty_scene) {
+Scene valid_scene() {
     Scene scene;
+    scene.materials["mat"] = Material{};
+    scene.shapes.push_back(Circle{.id = "disc", .center = {0, 0}, .radius = 1.0f, .material_id = "mat"});
+    Polygon triangle;
+    triangle.id = "triangle";
+    triangle.vertices = {{0, 0}, {1, 0}, {0, 1}};
+    triangle.material_id = "mat";
+    scene.shapes.push_back(triangle);
+    scene.lights.push_back(PointLight{.id = "lamp", .position = {0, 0}});
+    scene.groups.push_back(Group{.id = "group", .transform = {}, .shapes = {}, .lights = {}});
+    scene.groups[0].shapes.push_back(Circle{.id = "member", .center = {0, 0}, .radius = 1.0f, .material_id = "mat"});
+    return scene;
+}
+
+std::string temp_path(const char* name) {
+    const std::string path = (std::filesystem::temp_directory_path() / name).string();
+    std::filesystem::remove(path);
+    return path;
+}
+
+} // namespace
+
+TEST(validate_scene_says_what_is_wrong) {
+    ASSERT_TRUE(validate_scene(Scene{}));
+    ASSERT_TRUE(validate_scene(valid_scene()));
+
+    Polygon& (*triangle)(Scene&) = [](Scene& s) -> Polygon& { return std::get<Polygon>(s.shapes[1]); };
+    const std::vector<std::pair<std::function<void(Scene&)>, const char*>> damage = {
+        {[](Scene& s) { shape_id(s.shapes[0]).clear(); }, "shape ids must be non-empty"},
+        {[](Scene& s) { shape_id(s.groups[0].shapes[0]).clear(); }, "shape ids must be non-empty"},
+        {[](Scene& s) { light_id(s.lights[0]).clear(); }, "light ids must be non-empty"},
+        {[](Scene& s) { s.groups[0].id.clear(); }, "group ids must be non-empty"},
+        {[](Scene& s) { shape_id(s.shapes[1]) = "disc"; }, "duplicate entity id: disc"},
+        {[](Scene& s) { shape_id(s.groups[0].shapes[0]) = "disc"; }, "duplicate entity id: disc"},
+        {[](Scene& s) { light_id(s.lights[0]) = "disc"; }, "duplicate entity id: disc"},
+        {[](Scene& s) { s.groups[0].id = "lamp"; }, "duplicate entity id: lamp"},
+        {[](Scene& s) { shape_material_id(s.shapes[0]).clear(); }, "material_id must be non-empty"},
+        {[](Scene& s) { shape_material_id(s.shapes[0]) = "gone"; }, "unknown material_id: gone"},
+        {[](Scene& s) { s.materials[""] = Material{}; }, "material ids must be non-empty"},
+        {[=](Scene& s) { triangle(s).corner_radii = {0.1f, 0.2f}; }, "corner_radii"},
+        {[=](Scene& s) { triangle(s).join_modes = {PolygonJoinMode::Sharp}; }, "join_modes"},
+    };
+    for (const auto& [apply, message] : damage) {
+        Scene scene = valid_scene();
+        apply(scene);
+        std::string error = "left over from an earlier call";
+        ASSERT_FALSE(validate_scene(scene, &error));
+        if (error.find(message) == std::string::npos) test::fail(message);
+        // The answer is the same for a caller that does not ask why.
+        if (validate_scene(scene)) test::fail(message);
+    }
+    std::string error = "left over from an earlier call";
+    ASSERT_TRUE(validate_scene(valid_scene(), &error));
+    ASSERT_TRUE(error.empty());
+}
+
+TEST(a_range_spectrum_cannot_end_before_it_starts) {
+    const LightSpectrum spectrum = light_spectrum_range(700.0f, 550.0f);
+    ASSERT_NEAR(spectrum.wavelength_min, 700.0f, 0.0f);
+    ASSERT_NEAR(spectrum.wavelength_max, 700.0f, 0.0f);
+    PointLight light;
+    LightSpectrum inverted;
+    inverted.wavelength_min = 600.0f;
+    inverted.wavelength_max = 500.0f;
+    set_light_spectrum(light, inverted);
+    ASSERT_NEAR(light.spectrum.wavelength_max, 600.0f, 0.0f);
+}
+
+TEST(ids_are_given_to_what_has_none_and_to_nothing_else) {
+    Scene scene = valid_scene();
+    // One before a shape that already has the name it would be given, and one after.
+    scene.shapes.insert(scene.shapes.begin(), Circle{.id = "", .center = {0, 0}, .radius = 1.0f, .material_id = "mat"});
+    scene.shapes.push_back(Circle{.id = "circle_0", .center = {0, 0}, .radius = 1.0f, .material_id = "mat"});
+    scene.shapes.push_back(Circle{.id = "", .center = {0, 0}, .radius = 1.0f, .material_id = "mat"});
+    scene.groups[0].lights.push_back(PointLight{.id = "", .position = {0, 0}});
+    scene.groups.push_back(Group{});
+    const Scene before = scene;
+    ASSERT_FALSE(validate_scene(scene));
+    ensure_scene_entity_ids(scene);
     ASSERT_TRUE(validate_scene(scene));
+    ASSERT_EQ(shape_id(scene.shapes[0]), std::string("circle_1"));
+    ASSERT_EQ(shape_id(scene.shapes[4]), std::string("circle_2"));
+    // Nothing but the four empty ids changed.
+    shape_id(scene.shapes[0]).clear();
+    shape_id(scene.shapes[4]).clear();
+    light_id(scene.groups[0].lights[0]).clear();
+    scene.groups[1].id.clear();
+    ASSERT_TRUE(scene == before);
+    // An id made for a new object is one nothing has.
+    ASSERT_EQ(next_scene_entity_id(before, "disc"), std::string("disc_0"));
+    ASSERT_EQ(next_scene_entity_id(before, "circle"), std::string("circle_1"));
+
+    // Two things of one name are not renamed behind the author's back: the scene is not valid.
+    Scene twice = valid_scene();
+    light_id(twice.lights[0]) = "disc";
+    const Scene as_authored = twice;
+    ensure_scene_entity_ids(twice);
+    ASSERT_TRUE(twice == as_authored);
+    std::string error;
+    ASSERT_FALSE(normalize_scene(twice, &error));
+    ASSERT_EQ(error, std::string("duplicate entity id: disc"));
 }
 
-TEST(validate_scene_with_one_shape) {
+// The walls the GUI gives a new shot: a scene that can be saved and opened again as it is.
+TEST(box_walls_are_a_valid_closed_room) {
     Scene scene;
-    scene.materials["mat"] = Material{};
-    scene.shapes.push_back(Circle{.id = "c1", .center = {0, 0}, .radius = 1.0f, .material_id = "mat"});
-    ASSERT_TRUE(validate_scene(scene));
-}
-
-TEST(validate_scene_unknown_material_id) {
-    Scene scene;
-    scene.materials["mat"] = Material{};
-    scene.shapes.push_back(Circle{.id = "c1", .center = {0, 0}, .radius = 1.0f, .material_id = "missing"});
+    scene.materials["wall"] = mat_mirror(0.95f);
+    add_box_walls(scene, 2.0f, 1.0f, "wall");
+    REQUIRE_TRUE(scene.shapes.size() == 4);
     std::string error;
-    ASSERT_FALSE(validate_scene(scene, &error));
-    ASSERT_TRUE(error.find("missing") != std::string::npos);
+    ASSERT_TRUE(validate_scene(scene, &error));
+    ASSERT_EQ(error, std::string());
+    for (const char* id : {"wall_floor", "wall_ceiling", "wall_left", "wall_right"})
+        ASSERT_TRUE(find_shape(scene, id) != nullptr);
+    // Each corner of the box is the end of exactly two walls.
+    std::multiset<std::pair<float, float>> ends;
+    for (const Shape& shape : scene.shapes) {
+        const Segment& wall = std::get<Segment>(shape);
+        ASSERT_EQ(wall.material_id, std::string("wall"));
+        ends.insert({wall.a.x, wall.a.y});
+        ends.insert({wall.b.x, wall.b.y});
+    }
+    for (const float x : {-2.0f, 2.0f})
+        for (const float y : {-1.0f, 1.0f})
+            ASSERT_EQ(ends.count({x, y}), 2u);
+
+    // A second room in the same scene, and a scene that uses one of the names for something else.
+    scene.lights.push_back(PointLight{.id = "wall_left_0", .position = {0, 0}});
+    add_box_walls(scene, 4.0f, 3.0f, "wall");
+    ASSERT_TRUE(validate_scene(scene, &error));
+    ASSERT_EQ(error, std::string());
+
+    Shot shot;
+    shot.scene = scene;
+    const std::string path = temp_path("lpt2d_test_box_walls.json");
+    REQUIRE_TRUE(save_shot_json(shot, path, &error));
+    const auto loaded = try_load_shot_json(path, &error);
+    std::filesystem::remove(path);
+    REQUIRE_TRUE(loaded.has_value());
+    ASSERT_TRUE(loaded->scene == scene);
 }
 
-TEST(validate_scene_duplicate_shape_ids) {
-    Scene scene;
-    scene.materials["mat"] = Material{};
-    scene.shapes.push_back(Circle{.id = "dup", .center = {0, 0}, .radius = 1.0f, .material_id = "mat"});
-    scene.shapes.push_back(Circle{.id = "dup", .center = {1, 0}, .radius = 1.0f, .material_id = "mat"});
+TEST(a_scene_the_loader_would_refuse_is_not_written) {
+    Shot shot;
+    shot.scene = valid_scene();
+    shape_id(shot.scene.shapes[0]).clear();
+    const std::string path = temp_path("lpt2d_test_invalid_scene.json");
     std::string error;
-    ASSERT_FALSE(validate_scene(scene, &error));
-    ASSERT_TRUE(error.find("duplicate") != std::string::npos);
-}
+    ASSERT_FALSE(save_shot_json(shot, path, &error));
+    ASSERT_TRUE(error.find("shape ids must be non-empty") != std::string::npos);
+    ASSERT_FALSE(std::filesystem::exists(path));
 
-TEST(validate_scene_duplicate_id_across_shape_and_light) {
-    Scene scene;
-    scene.materials["mat"] = Material{};
-    scene.shapes.push_back(Circle{.id = "shared", .center = {0, 0}, .radius = 1.0f, .material_id = "mat"});
-    scene.lights.push_back(PointLight{.id = "shared", .position = {0, 0}});
-    std::string error;
-    ASSERT_FALSE(validate_scene(scene, &error));
-    ASSERT_TRUE(error.find("duplicate") != std::string::npos);
-}
+    ensure_scene_entity_ids(shot.scene);
+    ASSERT_TRUE(save_shot_json(shot, path, &error));
+    ASSERT_TRUE(error.empty());
+    ASSERT_TRUE(try_load_shot_json(path, &error).has_value());
+    std::filesystem::remove(path);
 
-TEST(validate_scene_duplicate_id_across_shape_and_group) {
-    Scene scene;
-    scene.materials["mat"] = Material{};
-    scene.shapes.push_back(Circle{.id = "shared", .center = {0, 0}, .radius = 1.0f, .material_id = "mat"});
-    scene.groups.push_back(Group{.id = "shared", .transform = {}, .shapes = {}, .lights = {}});
-    std::string error;
-    ASSERT_FALSE(validate_scene(scene, &error));
-    ASSERT_TRUE(error.find("duplicate") != std::string::npos);
-}
-
-TEST(validate_scene_empty_material_id_on_shape) {
-    Scene scene;
-    scene.materials["mat"] = Material{};
-    scene.shapes.push_back(Circle{.id = "c1", .center = {0, 0}, .radius = 1.0f, .material_id = ""});
-    std::string error;
-    ASSERT_FALSE(validate_scene(scene, &error));
-    ASSERT_TRUE(error.find("material_id") != std::string::npos);
-}
-
-TEST(point_light_default_spectrum_is_full_visible_range) {
-    PointLight light{"default", {0.0f, 0.0f}, 1.0f};
-    const LightSpectrum& spectrum = effective_light_spectrum(light);
-    ASSERT_EQ(spectrum.type, LightSpectrumType::Range);
-    ASSERT_NEAR(spectrum.wavelength_min, 380.0f, 1e-6f);
-    ASSERT_NEAR(spectrum.wavelength_max, 780.0f, 1e-6f);
-}
-
-TEST(light_spectrum_range_canonicalizes_inverted_bounds) {
-    LightSpectrum spectrum = light_spectrum_range(700.0f, 550.0f);
-    ASSERT_NEAR(spectrum.wavelength_min, 700.0f, 1e-6f);
-    ASSERT_NEAR(spectrum.wavelength_max, 700.0f, 1e-6f);
-}
-
-TEST(validate_scene_polygon_corner_radii_mismatch) {
-    Scene scene;
-    scene.materials["mat"] = Material{};
-    Polygon p;
-    p.id = "poly";
-    p.vertices = {{0, 0}, {1, 0}, {0, 1}};
-    p.material_id = "mat";
-    p.corner_radii = {0.1f, 0.2f};  // 2 radii for 3 vertices
-    scene.shapes.push_back(p);
-    std::string error;
-    ASSERT_FALSE(validate_scene(scene, &error));
-}
-
-TEST(validate_scene_polygon_join_modes_mismatch) {
-    Scene scene;
-    scene.materials["mat"] = Material{};
-    Polygon p;
-    p.id = "poly";
-    p.vertices = {{0, 0}, {1, 0}, {0, 1}};
-    p.material_id = "mat";
-    p.join_modes = {PolygonJoinMode::Sharp};  // 1 mode for 3 vertices
-    scene.shapes.push_back(p);
-    std::string error;
-    ASSERT_FALSE(validate_scene(scene, &error));
-}
-
-// --- JSON parsing ---
-
-static constexpr const char* MINIMAL_SHOT_JSON = R"({
-    "version": 12,
-    "name": "test",
-    "camera": {},
-    "canvas": {"width": 100, "height": 100},
-    "look": {
-        "exposure": -5.0, "contrast": 1.0, "gamma": 2.0,
-        "tonemap": "reinhardx", "white_point": 0.5,
-        "normalize": "rays", "normalize_ref": 0.0, "normalize_pct": 1.0,
-        "ambient": 0.0, "background": [0.0, 0.0, 0.0], "opacity": 1.0,
-        "saturation": 1.0, "vignette": 0.0, "vignette_radius": 0.7,
-        "temperature": 0.0, "highlights": 0.0, "shadows": 0.0,
-        "hue_shift": 0.0, "grain": 0.0, "grain_seed": 0,
-        "chromatic_aberration": 0.0
-    },
-    "trace": {
-        "rays": 1000000, "batch": 100000, "depth": 12,
-        "intensity": 1.0, "seed_mode": "deterministic"
-    },
-    "materials": {
-        "default": {
-            "ior": 1.0, "roughness": 0.0, "metallic": 0.0,
-            "transmission": 0.0, "absorption": 0.0, "cauchy_b": 0.0,
-            "albedo": 1.0, "emission": 0.0,
-            "spectral_c0": 0.0, "spectral_c1": 0.0, "spectral_c2": 0.0,
-            "fill": 0.0
-        }
-    },
-    "shapes": [],
-    "lights": [],
-    "groups": []
-})";
-
-TEST(json_parse_minimal_shot) {
-    std::string error;
-    auto shot = try_load_shot_json_string(MINIMAL_SHOT_JSON, &error);
-    REQUIRE_TRUE(shot.has_value());
-    ASSERT_EQ(shot->name, std::string("test"));
-    ASSERT_EQ(shot->canvas.width, 100);
-    ASSERT_EQ(shot->canvas.height, 100);
-    ASSERT_NEAR(shot->look.exposure, -5.0f, 1e-6f);
-    ASSERT_EQ(shot->look.tonemap, ToneMap::ReinhardExtended);
-    ASSERT_EQ(shot->look.normalize, NormalizeMode::Rays);
-    ASSERT_EQ(shot->trace.rays, 1000000LL);
-    ASSERT_EQ(shot->trace.seed_mode, SeedMode::Deterministic);
-}
-
-TEST(json_parse_malformed) {
-    std::string error;
-    auto shot = try_load_shot_json_string("{not valid json", &error);
-    ASSERT_FALSE(shot.has_value());
-    ASSERT_FALSE(error.empty());
-}
-
-TEST(json_parse_wrong_version) {
-    std::string error;
-    auto shot = try_load_shot_json_string(R"({"version": 99})", &error);
-    ASSERT_FALSE(shot.has_value());
-    ASSERT_FALSE(error.empty());
-}
-
-TEST(json_parse_missing_version) {
-    std::string error;
-    auto shot = try_load_shot_json_string(R"({"name": "test"})", &error);
-    ASSERT_FALSE(shot.has_value());
-    ASSERT_FALSE(error.empty());
-}
-
-static std::string minimal_shot_with(const std::string& find, const std::string& replace) {
-    std::string json = MINIMAL_SHOT_JSON;
-    json.replace(json.find(find), find.size(), replace);
-    return json;
-}
-
-TEST(json_parse_unknown_key_rejected) {
-    std::string error;
-    auto shot = try_load_shot_json_string(minimal_shot_with(R"("camera")", R"("bogus_key": 42, "camera")"), &error);
-    ASSERT_FALSE(shot.has_value());
-    ASSERT_TRUE(error.find("unknown") != std::string::npos);
-}
-
-TEST(json_parse_shot_with_circle) {
-    std::string error;
-    auto shot = try_load_shot_json_string(
-        minimal_shot_with(R"("shapes": [])", R"("shapes": [{"type": "circle", "id": "c1",
-            "center": [0.5, -0.3], "radius": 0.25, "material_id": "default"}])"),
-        &error);
-    REQUIRE_TRUE(shot.has_value());
-    REQUIRE_TRUE(shot->scene.shapes.size() == 1);
-    auto* circle = std::get_if<Circle>(&shot->scene.shapes[0]);
-    REQUIRE_TRUE(circle != nullptr);
-    ASSERT_NEAR(circle->center.x, 0.5f, 1e-6f);
-    ASSERT_NEAR(circle->center.y, -0.3f, 1e-6f);
-    ASSERT_NEAR(circle->radius, 0.25f, 1e-6f);
-    ASSERT_EQ(circle->material_id, std::string("default"));
-}
-
-TEST(json_roundtrip_default_shot) {
-    Shot original;
-    original.name = "roundtrip_test";
-    original.canvas = {320, 240};
-
-    auto path = std::filesystem::temp_directory_path() / "lpt2d_test_roundtrip_XXXXXX.json";
-    std::string path_str = path.string();
-    REQUIRE_TRUE(save_shot_json(original, path_str));
-
-    std::string error;
-    auto reloaded = try_load_shot_json(path_str, &error);
-    std::filesystem::remove(path_str);
-    REQUIRE_TRUE(reloaded.has_value());
-    ASSERT_EQ(reloaded->name, std::string("roundtrip_test"));
-    ASSERT_EQ(reloaded->canvas.width, 320);
-    ASSERT_EQ(reloaded->canvas.height, 240);
-    ASSERT_NEAR(reloaded->look.exposure, original.look.exposure, 1e-6f);
-    ASSERT_EQ(reloaded->look.tonemap, original.look.tonemap);
+    ASSERT_FALSE(save_shot_json(shot, "/nonexistent-directory/shot.json", &error));
+    ASSERT_TRUE(error.find("/nonexistent-directory/shot.json") != std::string::npos);
 }

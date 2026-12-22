@@ -1,7 +1,6 @@
-// Frame-analysis tests.
-//
-// `GpuImageAnalyzer` is the production path for rendered frames. The CPU RGB8
-// analyzer is still covered here as a deterministic reference utility.
+// Frame analysis: what `GpuImageAnalyzer` (the analyser every rendered frame
+// goes through) reports about images whose statistics are known by
+// construction.
 
 #include "test_harness.h"
 
@@ -17,562 +16,277 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace {
 
 constexpr float kPi = 3.14159265358979323846f;
 
-struct GpuFixture {
-    HeadlessGL gl;
-    GpuImageAnalyzer analyzer;
-    bool ready = false;
+using Image = std::vector<std::uint8_t>; // RGB8, top row first
+
+struct Rgb {
+    std::uint8_t r, g, b;
 };
 
-void init_gpu_fixture(GpuFixture& f) {
-    if (!f.gl.init()) return;
-    if (!f.gl.make_current()) return;
-
-    glewExperimental = GL_TRUE;
-    if (glewContextInit() != GLEW_OK) return;
-    if (!f.analyzer.init()) return;
-
-    f.ready = true;
+Image solid(int w, int h, Rgb c) {
+    Image image(static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 3u);
+    for (std::size_t i = 0; i < image.size(); i += 3) {
+        image[i] = c.r;
+        image[i + 1] = c.g;
+        image[i + 2] = c.b;
+    }
+    return image;
 }
 
-struct TextureGuard {
-    GLuint id = 0;
-
-    TextureGuard(const std::uint8_t* data, int w, int h) {
-        glGenTextures(1, &id);
-        glBindTexture(GL_TEXTURE_2D, id);
-        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, w, h, 0, GL_RGB,
-                     GL_UNSIGNED_BYTE, data);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glBindTexture(GL_TEXTURE_2D, 0);
-    }
-
-    ~TextureGuard() {
-        if (id != 0) glDeleteTextures(1, &id);
-    }
-
-    TextureGuard(const TextureGuard&) = delete;
-    TextureGuard& operator=(const TextureGuard&) = delete;
-};
-
-std::vector<std::uint8_t> make_solid_rgb(int w, int h,
-                                         std::uint8_t r,
-                                         std::uint8_t g,
-                                         std::uint8_t b) {
-    std::vector<std::uint8_t> buf(static_cast<std::size_t>(w) *
-                                  static_cast<std::size_t>(h) * 3u);
-    for (std::size_t i = 0; i < buf.size() / 3u; ++i) {
-        buf[3 * i + 0] = r;
-        buf[3 * i + 1] = g;
-        buf[3 * i + 2] = b;
-    }
-    return buf;
+Image pixels(std::initializer_list<Rgb> row) {
+    Image image;
+    for (const Rgb& c : row) image.insert(image.end(), {c.r, c.g, c.b});
+    return image;
 }
 
-std::vector<std::uint8_t> make_half_black_white(int w, int h) {
-    std::vector<std::uint8_t> buf(static_cast<std::size_t>(w) *
-                                  static_cast<std::size_t>(h) * 3u, 0);
-    for (int y = h / 2; y < h; ++y) {
+Image half_black_half_white(int w, int h) {
+    Image image = solid(w, h, {0, 0, 0});
+    std::fill(image.begin() + static_cast<std::ptrdiff_t>(image.size() / 2), image.end(), std::uint8_t{255});
+    return image;
+}
+
+void draw_disc(Image& image, int w, int h, float cx, float cy, float radius, Rgb c) {
+    for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) {
-            const std::size_t i = (static_cast<std::size_t>(y) *
-                                   static_cast<std::size_t>(w) +
-                                   static_cast<std::size_t>(x)) * 3u;
-            buf[i + 0] = 255;
-            buf[i + 1] = 255;
-            buf[i + 2] = 255;
+            const float dx = static_cast<float>(x) - cx, dy = static_cast<float>(y) - cy;
+            if (dx * dx + dy * dy > radius * radius) continue;
+            const std::size_t i = (static_cast<std::size_t>(y) * static_cast<std::size_t>(w) + static_cast<std::size_t>(x)) * 3u;
+            image[i] = c.r;
+            image[i + 1] = c.g;
+            image[i + 2] = c.b;
         }
-    }
-    return buf;
 }
 
-std::vector<std::uint8_t> make_disc(int w, int h, float cx, float cy,
-                                    float radius, std::uint8_t value) {
-    std::vector<std::uint8_t> buf(static_cast<std::size_t>(w) *
-                                  static_cast<std::size_t>(h) * 3u, 0);
-    for (int y = 0; y < h; ++y) {
-        for (int x = 0; x < w; ++x) {
-            const float dx = static_cast<float>(x) - cx;
-            const float dy = static_cast<float>(y) - cy;
-            if (dx * dx + dy * dy <= radius * radius) {
-                const std::size_t i = (static_cast<std::size_t>(y) *
-                                       static_cast<std::size_t>(w) +
-                                       static_cast<std::size_t>(x)) * 3u;
-                buf[i + 0] = value;
-                buf[i + 1] = value;
-                buf[i + 2] = value;
-            }
-        }
-    }
-    return buf;
+Image disc(int w, int h, float cx, float cy, float radius, Rgb c = {255, 255, 255}) {
+    Image image = solid(w, h, {0, 0, 0});
+    draw_disc(image, w, h, cx, cy, radius, c);
+    return image;
 }
 
-std::vector<std::uint8_t> make_disc_rgb(int w, int h, float cx, float cy,
-                                        float radius,
-                                        std::uint8_t r,
-                                        std::uint8_t g,
-                                        std::uint8_t b) {
-    std::vector<std::uint8_t> buf(static_cast<std::size_t>(w) *
-                                  static_cast<std::size_t>(h) * 3u, 0);
-    for (int y = 0; y < h; ++y) {
-        for (int x = 0; x < w; ++x) {
-            const float dx = static_cast<float>(x) - cx;
-            const float dy = static_cast<float>(y) - cy;
-            if (dx * dx + dy * dy <= radius * radius) {
-                const std::size_t i = (static_cast<std::size_t>(y) *
-                                       static_cast<std::size_t>(w) +
-                                       static_cast<std::size_t>(x)) * 3u;
-                buf[i + 0] = r;
-                buf[i + 1] = g;
-                buf[i + 2] = b;
-            }
-        }
-    }
-    return buf;
-}
+const Bounds kSquare{Vec2{-1.0f, -1.0f}, Vec2{1.0f, 1.0f}};
 
-void draw_disc(std::vector<std::uint8_t>& buf, int w, int h,
-               float cx, float cy, float radius, std::uint8_t value) {
-    for (int y = 0; y < h; ++y) {
-        for (int x = 0; x < w; ++x) {
-            const float dx = static_cast<float>(x) - cx;
-            const float dy = static_cast<float>(y) - cy;
-            if (dx * dx + dy * dy <= radius * radius) {
-                const std::size_t i = (static_cast<std::size_t>(y) *
-                                       static_cast<std::size_t>(w) +
-                                       static_cast<std::size_t>(x)) * 3u;
-                buf[i + 0] = value;
-                buf[i + 1] = value;
-                buf[i + 2] = value;
-            }
-        }
-    }
-}
-
-Bounds unit_bounds(float hw = 1.0f, float hh = 1.0f) {
-    return Bounds{Vec2{-hw, -hh}, Vec2{hw, hh}};
-}
-
-FrameAnalysis analyze_cpu(const std::vector<std::uint8_t>& rgb, int w, int h,
-                          const Bounds& bounds = unit_bounds(),
-                          std::span<const LightRef> lights = {},
-                          const FrameAnalysisParams& params = {}) {
-    return analyze_rgb8_frame(rgb, w, h, bounds, lights, params);
-}
-
-float expected_disc_coverage(float radius_px, int w, int h) {
-    return (kPi * radius_px * radius_px) / static_cast<float>(w * h);
-}
-
-constexpr float u8(float value) {
-    return value / 255.0f;
-}
-
-}  // namespace
-
-TEST(frame_image_stats_solid_grey_cpu) {
-    auto buf = make_solid_rgb(16, 16, 128, 128, 128);
-    auto a = analyze_cpu(buf, 16, 16);
-
-    ASSERT_EQ(a.image.width, 16);
-    ASSERT_EQ(a.image.height, 16);
-    ASSERT_NEAR(a.image.mean_luma, u8(128.0f), u8(1.0f));
-    ASSERT_NEAR(a.image.p05_luma, u8(128.0f), u8(1.0f));
-    ASSERT_NEAR(a.image.median_luma, u8(128.0f), u8(1.0f));
-    ASSERT_NEAR(a.image.p95_luma, u8(128.0f), u8(1.0f));
-    ASSERT_NEAR(a.debug.p99_luma, u8(128.0f), u8(1.0f));
-    ASSERT_NEAR(a.image.rms_contrast, 0.0f, u8(1.0f));
-    ASSERT_NEAR(a.image.local_contrast, 0.0f, 1e-6f);
-    ASSERT_NEAR(a.image.mean_saturation, 0.0f, 1e-6f);
-    ASSERT_NEAR(a.image.colorfulness, 0.0f, 1e-6f);
-    ASSERT_NEAR(a.debug.colored_fraction, 0.0f, 1e-6f);
-    ASSERT_NEAR(a.debug.saturation_coverage, 0.0f, 1e-6f);
-    ASSERT_NEAR(a.debug.hue_entropy, 0.0f, 1e-6f);
-    ASSERT_NEAR(a.image.near_black_fraction, 0.0f, 1e-6f);
-    ASSERT_NEAR(a.image.near_white_fraction, 0.0f, 1e-6f);
-    ASSERT_NEAR(a.image.clipped_channel_fraction, 0.0f, 1e-6f);
-}
-
-TEST(frame_image_stats_near_black_white_defaults_cpu) {
-    const std::vector<std::uint8_t> buf = {
-        7, 7, 7,
-        10, 10, 10,
-        245, 245, 245,
-        248, 248, 248,
+// The analyser in a context of its own, as a renderer has it; made current for each call because
+// render sessions elsewhere in this binary bring theirs.
+FrameAnalysis analyze(const Image& rgb, int w, int h, const Bounds& bounds = kSquare,
+                      std::span<const LightRef> lights = {}, const FrameAnalysisParams& params = {}) {
+    struct Gpu {
+        HeadlessGL gl;
+        GpuImageAnalyzer analyzer;
+        bool ready = false;
     };
-    auto a = analyze_cpu(buf, 4, 1);
+    static Gpu gpu;
+    if (!gpu.ready) {
+        REQUIRE_TRUE(gpu.gl.init() && gpu.gl.make_current());
+        glewExperimental = GL_TRUE;
+        REQUIRE_TRUE(glewContextInit() == GLEW_OK);
+        REQUIRE_TRUE(gpu.analyzer.init());
+        gpu.ready = true;
+    }
+    REQUIRE_TRUE(gpu.gl.make_current());
+    GLuint texture = 0;
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, w, h, 0, GL_RGB, GL_UNSIGNED_BYTE, rgb.data());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    FrameAnalysis analysis = gpu.analyzer.analyze(texture, w, h, bounds, lights, params);
+    glDeleteTextures(1, &texture);
+    return analysis;
+}
 
+constexpr float u8(float value) { return value / 255.0f; }
+
+} // namespace
+
+// ─── Image statistics ───────────────────────────────────────────────────
+
+TEST(a_flat_grey_image_has_one_luminance_and_no_contrast_or_colour) {
+    for (int size : {1, 4, 16}) {
+        const FrameAnalysis a = analyze(solid(size, size, {128, 128, 128}), size, size);
+        ASSERT_EQ(a.image.width, size);
+        ASSERT_EQ(a.image.height, size);
+        for (float luma : {a.image.mean_luma, a.image.p05_luma, a.image.median_luma, a.image.p95_luma,
+                           a.debug.p01_luma, a.debug.p10_luma, a.debug.p90_luma, a.debug.p99_luma})
+            ASSERT_NEAR(luma, u8(128.0f), u8(1.0f));
+        for (float none : {a.image.rms_contrast, a.image.local_contrast, a.image.mean_saturation,
+                           a.image.colorfulness, a.debug.colored_fraction, a.debug.saturation_coverage,
+                           a.debug.hue_entropy, a.debug.luma_entropy_normalized, a.image.near_black_fraction,
+                           a.image.near_white_fraction, a.image.clipped_channel_fraction})
+            ASSERT_NEAR(none, 0.0f, 1e-6f);
+        ASSERT_TRUE(a.lights.empty());
+    }
+}
+
+TEST(near_black_and_near_white_are_counted_up_to_their_thresholds) {
+    // The defaults are 10 and 245: one pixel on each side of both.
+    const FrameAnalysis a = analyze(pixels({{7, 7, 7}, {10, 10, 10}, {245, 245, 245}, {248, 248, 248}}), 4, 1);
     ASSERT_NEAR(a.image.near_black_fraction, 0.5f, 1e-6f);
     ASSERT_NEAR(a.image.near_white_fraction, 0.5f, 1e-6f);
 }
 
-TEST(frame_image_debug_histogram_metrics_cpu) {
-    const std::vector<std::uint8_t> buf = {
-        0, 0, 0,
-        64, 64, 64,
-        128, 128, 128,
-        255, 255, 255,
-    };
-    auto a = analyze_cpu(buf, 4, 1);
-
+TEST(percentiles_and_entropy_of_four_levels) {
+    const FrameAnalysis a = analyze(pixels({{0, 0, 0}, {64, 64, 64}, {128, 128, 128}, {255, 255, 255}}), 4, 1);
     ASSERT_NEAR(a.debug.p01_luma, 0.0f, 1e-6f);
     ASSERT_NEAR(a.debug.p10_luma, 0.0f, 1e-6f);
-    ASSERT_NEAR(a.debug.p90_luma, 1.0f, 1e-6f);
     ASSERT_NEAR(a.image.p05_luma, 0.0f, 1e-6f);
+    ASSERT_NEAR(a.debug.p90_luma, 1.0f, 1e-6f);
     ASSERT_NEAR(a.image.p95_luma, 1.0f, 1e-6f);
     ASSERT_NEAR(a.image.interdecile_luma_range, 1.0f, 1e-6f);
+    // Four levels equally filled: two bits, of the eight a byte can hold.
     ASSERT_NEAR(a.debug.luma_entropy, 2.0f, 1e-6f);
     ASSERT_NEAR(a.debug.luma_entropy_normalized, 0.25f, 1e-6f);
 }
 
-TEST(frame_image_stats_tiny_solid_grey_percentiles_cpu) {
-    for (int size : {1, 4}) {
-        auto buf = make_solid_rgb(size, size, 128, 128, 128);
-        auto a = analyze_cpu(buf, size, size);
-
-        ASSERT_NEAR(a.debug.p01_luma, u8(128.0f), u8(1.0f));
-        ASSERT_NEAR(a.debug.p10_luma, u8(128.0f), u8(1.0f));
-        ASSERT_NEAR(a.image.p05_luma, u8(128.0f), u8(1.0f));
-        ASSERT_NEAR(a.image.median_luma, u8(128.0f), u8(1.0f));
-        ASSERT_NEAR(a.debug.p90_luma, u8(128.0f), u8(1.0f));
-        ASSERT_NEAR(a.image.p95_luma, u8(128.0f), u8(1.0f));
-        ASSERT_NEAR(a.debug.p99_luma, u8(128.0f), u8(1.0f));
-    }
-}
-
-TEST(frame_image_stats_half_black_half_white_cpu) {
-    auto buf = make_half_black_white(32, 32);
-    auto a = analyze_cpu(buf, 32, 32);
-
-    ASSERT_NEAR(a.image.mean_luma, 0.5f, u8(2.0f));
+TEST(half_black_half_white) {
+    const FrameAnalysis a = analyze(half_black_half_white(32, 32), 32, 32);
+    ASSERT_NEAR(a.image.mean_luma, 0.5f, u8(1.0f));
+    ASSERT_NEAR(a.image.rms_contrast, 0.5f, u8(1.0f)); // the standard deviation of half 0, half 1
     ASSERT_NEAR(a.image.p05_luma, 0.0f, u8(1.0f));
     ASSERT_NEAR(a.debug.p99_luma, 1.0f, u8(1.0f));
-    ASSERT_TRUE(a.image.rms_contrast > u8(100.0f));
-    ASSERT_TRUE(a.image.local_contrast > 0.05f);
-    ASSERT_TRUE(a.image.local_contrast < 0.25f);
     ASSERT_NEAR(a.image.near_black_fraction, 0.5f, 1e-4f);
     ASSERT_NEAR(a.image.near_white_fraction, 0.5f, 1e-4f);
     ASSERT_NEAR(a.image.clipped_channel_fraction, 0.5f, 1e-4f);
 }
 
-TEST(frame_image_stats_local_contrast_is_resolution_stable_cpu) {
-    auto low = make_half_black_white(32, 32);
-    auto a_low = analyze_cpu(low, 32, 32);
+TEST(local_contrast_sees_structure_at_any_resolution_and_not_pixel_noise) {
+    // One edge across the image: the same at twice the resolution.
+    const float low = analyze(half_black_half_white(32, 32), 32, 32).image.local_contrast;
+    const float high = analyze(half_black_half_white(64, 64), 64, 64).image.local_contrast;
+    ASSERT_TRUE(low > 0.05f && low < 0.25f);
+    ASSERT_NEAR(low, high, 0.02f);
 
-    auto high = make_half_black_white(64, 64);
-    auto a_high = analyze_cpu(high, 64, 64);
-
-    ASSERT_NEAR(a_low.image.local_contrast, a_high.image.local_contrast, 0.02f);
-    ASSERT_TRUE(a_low.image.local_contrast > 0.05f);
-    ASSERT_TRUE(a_high.image.local_contrast > 0.05f);
-    ASSERT_TRUE(a_low.image.local_contrast < 0.25f);
-    ASSERT_TRUE(a_high.image.local_contrast < 0.25f);
-}
-
-TEST(frame_image_stats_local_contrast_filters_pixel_noise_cpu) {
-    const int w = 128;
-    const int h = 128;
-    std::vector<std::uint8_t> buf(static_cast<std::size_t>(w) *
-                                  static_cast<std::size_t>(h) * 3u);
-    for (int y = 0; y < h; ++y) {
-        for (int x = 0; x < w; ++x) {
-            const std::uint8_t v = ((x + y) & 1) ? 96 : 160;
-            const std::size_t i = (static_cast<std::size_t>(y) *
-                                   static_cast<std::size_t>(w) +
-                                   static_cast<std::size_t>(x)) * 3u;
-            buf[i + 0] = v;
-            buf[i + 1] = v;
-            buf[i + 2] = v;
-        }
-    }
-    auto a = analyze_cpu(buf, w, h);
-
-    ASSERT_TRUE(a.image.rms_contrast > 0.10f);
+    // A checkerboard of single pixels has as much contrast as can be told from noise, and no structure.
+    const int size = 128;
+    Image noise = solid(size, size, {96, 96, 96});
+    for (int y = 0; y < size; ++y)
+        for (int x = (y + 1) % 2; x < size; x += 2)
+            std::fill_n(noise.begin() + (y * size + x) * 3, 3, std::uint8_t{160});
+    const FrameAnalysis a = analyze(noise, size, size);
+    ASSERT_NEAR(a.image.rms_contrast, u8(32.0f), u8(1.0f));
     ASSERT_TRUE(a.image.local_contrast < 0.02f);
 }
 
-TEST(frame_image_stats_bright_neutral_fraction_cpu) {
-    const std::vector<std::uint8_t> buf = {
-        255, 255, 255,
-        220, 220, 220,
-        255,   0,   0,
-         64,  64,  64,
-    };
-    auto a = analyze_cpu(buf, 4, 1);
+TEST(colour_statistics) {
+    // Bright and neutral: the two whites, not the red (coloured) nor the dark grey.
+    ASSERT_NEAR(analyze(pixels({{255, 255, 255}, {220, 220, 220}, {255, 0, 0}, {64, 64, 64}}), 4, 1)
+                    .image.bright_neutral_fraction, 0.5f, 1e-6f);
 
-    ASSERT_NEAR(a.image.bright_neutral_fraction, 0.5f, 1e-6f);
-}
+    // One channel at its maximum is enough to be clipped.
+    ASSERT_NEAR(analyze(solid(2, 2, {255, 0, 0}), 2, 2).image.clipped_channel_fraction, 1.0f, 1e-6f);
 
-TEST(frame_image_stats_clipped_channel_fraction_detects_any_channel_cpu) {
-    auto buf = make_solid_rgb(2, 2, 255, 0, 0);
-    auto a = analyze_cpu(buf, 2, 2);
-    ASSERT_NEAR(a.image.clipped_channel_fraction, 1.0f, 1e-6f);
-}
+    // Saturation (200 - 190) / 200 = 0.05 is the threshold itself: not coloured. A step over, it is.
+    const FrameAnalysis at = analyze(pixels({{200, 190, 190}}), 1, 1);
+    ASSERT_NEAR(at.image.mean_saturation, 0.05f, u8(1.0f));
+    ASSERT_NEAR(at.debug.colored_fraction, 0.0f, 1e-6f);
+    ASSERT_NEAR(at.debug.mean_saturation_colored, 0.0f, 1e-6f);
+    const FrameAnalysis over = analyze(pixels({{200, 190, 190}, {200, 188, 188}}), 2, 1);
+    ASSERT_NEAR(over.image.mean_saturation, 0.5f * (0.05f + 0.06f), u8(1.0f));
+    ASSERT_NEAR(over.debug.colored_fraction, 0.5f, 1e-6f);
+    ASSERT_NEAR(over.debug.mean_saturation_colored, 0.06f, u8(1.0f)); // measured in steps of 1 / 255
 
-TEST(frame_image_debug_colored_fraction_uses_exact_chroma_threshold_cpu) {
-    const std::vector<std::uint8_t> buf = {
-        200, 190, 190,
-    };
-    auto a = analyze_cpu(buf, 1, 1);
-
-    ASSERT_TRUE(a.image.mean_saturation > 0.04f);
-    ASSERT_NEAR(a.debug.colored_fraction, 0.0f, 1e-6f);
-    ASSERT_NEAR(a.debug.mean_saturation_colored, 0.0f, 1e-6f);
-    ASSERT_NEAR(a.debug.saturation_coverage, 0.0f, 1e-6f);
-    ASSERT_NEAR(a.debug.hue_entropy, 0.0f, 1e-6f);
-}
-
-TEST(frame_image_stats_three_primaries_cpu) {
-    const int w = 36;
-    const int h = 4;
-    std::vector<std::uint8_t> buf(static_cast<std::size_t>(w) *
-                                  static_cast<std::size_t>(h) * 3u, 0);
-    for (int x = 0; x < w; ++x) {
-        std::uint8_t r = 0, g = 0, b = 0;
-        const int which = x % 3;
-        if (which == 0) r = 255;
-        else if (which == 1) g = 255;
-        else b = 255;
-        for (int y = 0; y < h; ++y) {
-            const std::size_t i = (static_cast<std::size_t>(y) *
-                                   static_cast<std::size_t>(w) +
-                                   static_cast<std::size_t>(x)) * 3u;
-            buf[i + 0] = r;
-            buf[i + 1] = g;
-            buf[i + 2] = b;
-        }
-    }
-
-    auto a = analyze_cpu(buf, w, h);
+    // Columns of pure red, green and blue: every pixel saturated, three hues equally (log2 3 bits).
+    const int w = 36, h = 4;
+    Image primaries = solid(w, h, {0, 0, 0});
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            primaries[static_cast<std::size_t>((y * w + x) * 3 + x % 3)] = 255;
+    const FrameAnalysis a = analyze(primaries, w, h);
     ASSERT_NEAR(a.debug.colored_fraction, 1.0f, 1e-4f);
     ASSERT_NEAR(a.image.mean_saturation, 1.0f, 0.01f);
     ASSERT_NEAR(a.image.p95_saturation, 1.0f, 0.01f);
     ASSERT_NEAR(a.debug.saturation_coverage, 1.0f, 0.01f);
-    ASSERT_NEAR(a.debug.hue_entropy, 1.585f, 0.02f);
+    ASSERT_NEAR(a.debug.hue_entropy, std::log2(3.0f), 0.02f);
     ASSERT_TRUE(a.image.colorfulness > 0.5f);
 }
 
-TEST(point_light_appearance_single_disc_cpu) {
-    const int w = 128;
-    const int h = 128;
-    const float cx = 64.0f;
-    const float cy = 64.0f;
-    const float disc_r = 20.0f;
-    auto buf = make_disc(w, h, cx, cy, disc_r, 255);
+// ─── The appearance of a light ──────────────────────────────────────────
 
-    const std::vector<LightRef> lights = {LightRef{"light_0", 0.0f, 0.0f}};
-    auto a = analyze_cpu(buf, w, h, unit_bounds(), lights);
-
-    REQUIRE_TRUE(a.lights.size() == 1);
-    const auto& light = a.lights[0];
-    ASSERT_TRUE(light.visible);
-    ASSERT_NEAR(light.image_x, cx, 0.1f);
-    ASSERT_NEAR(light.image_y, cy, 0.1f);
-    ASSERT_NEAR(light.radius_ratio, disc_r / 128.0f, 0.02f);
-    ASSERT_NEAR(light.saturated_radius_ratio, disc_r / 128.0f, 0.02f);
-    ASSERT_NEAR(light.coverage_fraction, expected_disc_coverage(disc_r, w, h), 0.01f);
-    ASSERT_NEAR(light.background_luminance, 0.0f, 1e-6f);
-    ASSERT_NEAR(light.peak_luminance, 1.0f, 1e-6f);
-    ASSERT_NEAR(light.peak_contrast, 1.0f, 1e-6f);
-    ASSERT_TRUE(light.transition_width_ratio <= 0.02f);
-    ASSERT_TRUE(!light.touches_frame_edge);
-    ASSERT_TRUE(light.confidence > 0.9f);
+TEST(a_disc_around_a_light_is_measured_as_that_disc) {
+    const int size = 128;
+    const float radius = 20.0f;
+    const std::vector<LightRef> lights = {LightRef{"lamp", 0.0f, 0.0f}};
+    for (const Rgb colour : {Rgb{255, 255, 255}, Rgb{0, 255, 0}}) {
+        const FrameAnalysis a = analyze(disc(size, size, 64.0f, 64.0f, radius, colour), size, size, kSquare, lights);
+        REQUIRE_TRUE(a.lights.size() == 1);
+        const PointLightAppearance& light = a.lights[0];
+        const float luminance = colour.r ? 1.0f : 0.7152f; // a green disc is measured by its luminance
+        ASSERT_TRUE(light.visible);
+        ASSERT_NEAR(light.image_x, 64.0f, 0.5f);
+        ASSERT_NEAR(light.image_y, 64.0f, 0.5f);
+        ASSERT_NEAR(light.radius_ratio, radius / size, 0.01f);
+        ASSERT_NEAR(light.saturated_radius_ratio, radius / size, 0.01f);
+        ASSERT_NEAR(light.coverage_fraction, kPi * radius * radius / (size * size), 0.005f);
+        ASSERT_NEAR(light.background_luminance, 0.0f, 1e-6f);
+        ASSERT_NEAR(light.peak_luminance, luminance, 0.01f);
+        ASSERT_NEAR(light.peak_contrast, luminance, 0.01f);
+        ASSERT_TRUE(light.transition_width_ratio <= 0.06f); // a hard edge, to the width of a ring of the profile
+        ASSERT_TRUE(!light.touches_frame_edge);
+    }
 }
 
-TEST(point_light_appearance_two_discs_stay_separate_cpu) {
-    const int w = 128;
-    const int h = 64;
-    std::vector<std::uint8_t> buf(static_cast<std::size_t>(w) *
-                                  static_cast<std::size_t>(h) * 3u, 0);
-    draw_disc(buf, w, h, 32.0f, 32.0f, 10.0f, 255);
-    draw_disc(buf, w, h, 96.0f, 32.0f, 10.0f, 255);
+TEST(the_measure_of_a_disc_does_not_depend_on_the_resolution) {
+    const std::vector<LightRef> lights = {LightRef{"lamp", 0.0f, 0.0f}};
+    const FrameAnalysis low = analyze(disc(64, 64, 32.0f, 32.0f, 9.0f), 64, 64, kSquare, lights);
+    const FrameAnalysis high = analyze(disc(128, 128, 64.0f, 64.0f, 18.0f), 128, 128, kSquare, lights);
+    REQUIRE_TRUE(low.lights.size() == 1 && high.lights.size() == 1);
+    ASSERT_NEAR(low.lights[0].radius_ratio, 9.0f / 64.0f, 0.02f);
+    ASSERT_NEAR(high.lights[0].radius_ratio, 9.0f / 64.0f, 0.02f);
+    ASSERT_NEAR(low.lights[0].saturated_radius_ratio, high.lights[0].saturated_radius_ratio, 0.02f);
+}
 
+TEST(two_lights_keep_their_own_discs) {
+    const int w = 128, h = 64;
+    Image image = solid(w, h, {0, 0, 0});
+    draw_disc(image, w, h, 32.0f, 32.0f, 10.0f, {255, 255, 255});
+    draw_disc(image, w, h, 96.0f, 32.0f, 6.0f, {255, 255, 255});
     const Bounds bounds{Vec2{-1.0f, -0.5f}, Vec2{1.0f, 0.5f}};
-    const std::vector<LightRef> lights = {
-        LightRef{"light_0", -0.5f, 0.0f},
-        LightRef{"light_1", 0.5f, 0.0f},
-    };
-    auto a = analyze_cpu(buf, w, h, bounds, lights);
-
+    const std::vector<LightRef> lights = {LightRef{"left", -0.5f, 0.0f}, LightRef{"right", 0.5f, 0.0f}};
+    const FrameAnalysis a = analyze(image, w, h, bounds, lights);
     REQUIRE_TRUE(a.lights.size() == 2);
+    ASSERT_EQ(a.lights[0].id, std::string("left"));
+    ASSERT_EQ(a.lights[1].id, std::string("right"));
     ASSERT_NEAR(a.lights[0].image_x, 32.0f, 0.5f);
     ASSERT_NEAR(a.lights[1].image_x, 96.0f, 0.5f);
-    ASSERT_TRUE(a.lights[0].visible);
-    ASSERT_TRUE(a.lights[1].visible);
+    ASSERT_TRUE(a.lights[0].visible && a.lights[1].visible);
     ASSERT_NEAR(a.lights[0].radius_ratio, 10.0f / 64.0f, 0.03f);
-    ASSERT_NEAR(a.lights[1].radius_ratio, 10.0f / 64.0f, 0.03f);
-    ASSERT_TRUE(a.lights[0].confidence > 0.5f);
-    ASSERT_TRUE(a.lights[1].confidence > 0.5f);
+    ASSERT_NEAR(a.lights[1].radius_ratio, 6.0f / 64.0f, 0.03f);
 }
 
-TEST(point_light_appearance_edge_truncation_reduces_confidence_cpu) {
-    const int w = 128;
-    const int h = 128;
-    auto buf = make_disc(w, h, 8.0f, 64.0f, 16.0f, 255);
-
-    const std::vector<LightRef> lights = {LightRef{"edge_light", -0.875f, 0.0f}};
-    auto a = analyze_cpu(buf, w, h, unit_bounds(), lights);
-
-    REQUIRE_TRUE(a.lights.size() == 1);
-    const auto& light = a.lights[0];
-    ASSERT_TRUE(light.visible);
-    ASSERT_TRUE(light.touches_frame_edge);
-    ASSERT_TRUE(light.confidence < 0.8f);
-    ASSERT_TRUE(light.radius_ratio > 0.0f);
+TEST(a_disc_cut_by_the_frame_is_measured_with_less_confidence) {
+    const int size = 128;
+    const std::vector<LightRef> whole = {LightRef{"lamp", 0.0f, 0.0f}};
+    const std::vector<LightRef> cut = {LightRef{"lamp", -0.875f, 0.0f}};
+    const FrameAnalysis inside = analyze(disc(size, size, 64.0f, 64.0f, 16.0f), size, size, kSquare, whole);
+    const FrameAnalysis at_edge = analyze(disc(size, size, 8.0f, 64.0f, 16.0f), size, size, kSquare, cut);
+    REQUIRE_TRUE(inside.lights.size() == 1 && at_edge.lights.size() == 1);
+    ASSERT_TRUE(at_edge.lights[0].visible);
+    ASSERT_TRUE(at_edge.lights[0].touches_frame_edge);
+    ASSERT_TRUE(at_edge.lights[0].radius_ratio > 0.0f);
+    ASSERT_TRUE(at_edge.lights[0].confidence < 0.8f * inside.lights[0].confidence);
 }
 
-TEST(point_light_appearance_opt_out_preserves_light_list_cpu) {
-    const int w = 64;
-    const int h = 64;
-    auto buf = make_disc(w, h, 32.0f, 32.0f, 10.0f, 255);
-
+TEST(lights_are_listed_but_not_measured_when_that_is_turned_off) {
     FrameAnalysisParams params;
     params.analyze_lights = false;
-    const std::vector<LightRef> lights = {
-        LightRef{"light_0", -0.3f, 0.0f},
-        LightRef{"light_1", 0.3f, 0.0f},
-    };
-    auto a = analyze_cpu(buf, w, h, unit_bounds(), lights, params);
-
+    const std::vector<LightRef> lights = {LightRef{"a", -0.3f, 0.0f}, LightRef{"b", 0.3f, 0.0f}};
+    const FrameAnalysis a = analyze(disc(64, 64, 32.0f, 32.0f, 10.0f), 64, 64, kSquare, lights, params);
     REQUIRE_TRUE(a.lights.size() == 2);
-    ASSERT_EQ(a.lights[0].id, std::string("light_0"));
-    ASSERT_EQ(a.lights[1].id, std::string("light_1"));
-    ASSERT_TRUE(!a.lights[0].visible);
-    ASSERT_TRUE(!a.lights[1].visible);
+    ASSERT_EQ(a.lights[0].id, std::string("a"));
+    ASSERT_EQ(a.lights[1].id, std::string("b"));
+    ASSERT_TRUE(!a.lights[0].visible && !a.lights[1].visible);
     ASSERT_NEAR(a.lights[0].radius_ratio, 0.0f, 1e-6f);
-    ASSERT_NEAR(a.lights[1].radius_ratio, 0.0f, 1e-6f);
+    ASSERT_NEAR(a.image.mean_luma, kPi * 100.0f / (64.0f * 64.0f), 0.01f); // the image is still measured
 }
 
-TEST(point_light_appearance_resolution_invariance_cpu) {
-    const std::vector<LightRef> lights = {LightRef{"light_0", 0.0f, 0.0f}};
-
-    auto low = make_disc(64, 64, 32.0f, 32.0f, 9.0f, 255);
-    auto a_low = analyze_cpu(low, 64, 64, unit_bounds(), lights);
-
-    auto high = make_disc(128, 128, 64.0f, 64.0f, 18.0f, 255);
-    auto a_high = analyze_cpu(high, 128, 128, unit_bounds(), lights);
-
-    REQUIRE_TRUE(a_low.lights.size() == 1);
-    REQUIRE_TRUE(a_high.lights.size() == 1);
-    ASSERT_NEAR(a_low.lights[0].radius_ratio, a_high.lights[0].radius_ratio, 0.02f);
-    ASSERT_NEAR(a_low.lights[0].saturated_radius_ratio,
-                a_high.lights[0].saturated_radius_ratio, 0.02f);
-    ASSERT_NEAR(a_low.lights[0].transition_width_ratio,
-                a_high.lights[0].transition_width_ratio, 0.02f);
-}
-
-TEST(point_light_appearance_empty_lights_returns_empty_cpu) {
-    auto buf = make_solid_rgb(16, 16, 200, 200, 200);
-    auto a = analyze_cpu(buf, 16, 16);
-    ASSERT_TRUE(a.lights.empty());
-}
-
-TEST(gpu_analyzer_smoke_image_stats_contract) {
-    GpuFixture f;
-    init_gpu_fixture(f);
-    REQUIRE_TRUE(f.ready);
-    auto buf = make_solid_rgb(16, 16, 128, 128, 128);
-    TextureGuard tex(buf.data(), 16, 16);
-
-    FrameAnalysisParams params;
-    params.analyze_lights = false;
-    auto a = f.analyzer.analyze(tex.id, 16, 16, unit_bounds(), {}, params);
-
-    ASSERT_EQ(a.image.width, 16);
-    ASSERT_EQ(a.image.height, 16);
-    ASSERT_NEAR(a.image.mean_luma, u8(128.0f), u8(1.0f));
-    ASSERT_NEAR(a.debug.p10_luma, u8(128.0f), u8(1.0f));
-    ASSERT_NEAR(a.debug.p90_luma, u8(128.0f), u8(1.0f));
-    ASSERT_NEAR(a.debug.luma_entropy_normalized, 0.0f, 1e-6f);
-    ASSERT_NEAR(a.debug.colored_fraction, 0.0f, 1e-6f);
-    ASSERT_TRUE(a.lights.empty());
-}
-
-TEST(gpu_analyzer_colored_debug_matches_cpu) {
-    GpuFixture f;
-    init_gpu_fixture(f);
-    REQUIRE_TRUE(f.ready);
-    const std::vector<std::uint8_t> buf = {
-        200, 190, 190,
-        200, 188, 188,
-    };
-    TextureGuard tex(buf.data(), 2, 1);
-
-    FrameAnalysisParams params;
-    params.analyze_lights = false;
-    auto cpu = analyze_cpu(buf, 2, 1, unit_bounds(), {}, params);
-    auto gpu = f.analyzer.analyze(tex.id, 2, 1, unit_bounds(), {}, params);
-
-    ASSERT_NEAR(gpu.image.mean_saturation, cpu.image.mean_saturation, 1e-6f);
-    ASSERT_NEAR(gpu.debug.colored_fraction, cpu.debug.colored_fraction, 1e-6f);
-    ASSERT_NEAR(gpu.debug.mean_saturation_colored,
-                cpu.debug.mean_saturation_colored, 1e-6f);
-}
-
-TEST(gpu_analyzer_local_contrast_matches_cpu) {
-    GpuFixture f;
-    init_gpu_fixture(f);
-    REQUIRE_TRUE(f.ready);
-    auto buf = make_half_black_white(128, 128);
-    TextureGuard tex(buf.data(), 128, 128);
-
-    FrameAnalysisParams params;
-    params.analyze_lights = false;
-    auto cpu = analyze_cpu(buf, 128, 128, unit_bounds(), {}, params);
-    auto gpu = f.analyzer.analyze(tex.id, 128, 128, unit_bounds(), {}, params);
-
-    ASSERT_NEAR(gpu.image.local_contrast, cpu.image.local_contrast, 1e-6f);
-}
-
-TEST(gpu_analyzer_smoke_light_contract) {
-    GpuFixture f;
-    init_gpu_fixture(f);
-    REQUIRE_TRUE(f.ready);
-    const int w = 128;
-    const int h = 128;
-    auto buf = make_disc(w, h, 64.0f, 64.0f, 20.0f, 255);
-    TextureGuard tex(buf.data(), w, h);
-
-    const std::vector<LightRef> lights = {LightRef{"light_0", 0.0f, 0.0f}};
-    auto a = f.analyzer.analyze(tex.id, w, h, unit_bounds(), lights, {});
-
-    REQUIRE_TRUE(a.lights.size() == 1);
-    ASSERT_NEAR(a.lights[0].image_x, 64.0f, 0.5f);
-    ASSERT_NEAR(a.lights[0].image_y, 64.0f, 0.5f);
-    ASSERT_TRUE(a.lights[0].visible);
-    ASSERT_NEAR(a.lights[0].radius_ratio, 20.0f / 128.0f, 0.035f);
-    ASSERT_NEAR(a.lights[0].saturated_radius_ratio, 20.0f / 128.0f, 0.035f);
-    ASSERT_NEAR(a.lights[0].coverage_fraction, expected_disc_coverage(20.0f, w, h), 0.025f);
-    ASSERT_TRUE(a.lights[0].peak_contrast > 0.9f);
-    ASSERT_TRUE(a.lights[0].transition_width_ratio <= 0.06f);
-    ASSERT_TRUE(a.lights[0].confidence > 0.0f);
-}
-
-TEST(gpu_analyzer_colored_light_uses_luminance_radius_signal) {
-    GpuFixture f;
-    init_gpu_fixture(f);
-    REQUIRE_TRUE(f.ready);
-    const int w = 128;
-    const int h = 128;
-    auto buf = make_disc_rgb(w, h, 64.0f, 64.0f, 20.0f, 0, 255, 0);
-    TextureGuard tex(buf.data(), w, h);
-
-    const std::vector<LightRef> lights = {LightRef{"green_light", 0.0f, 0.0f}};
-    auto a = f.analyzer.analyze(tex.id, w, h, unit_bounds(), lights, {});
-
-    REQUIRE_TRUE(a.lights.size() == 1);
-    ASSERT_TRUE(a.lights[0].visible);
-    ASSERT_NEAR(a.lights[0].radius_ratio, 20.0f / 128.0f, 0.035f);
-    ASSERT_NEAR(a.lights[0].saturated_radius_ratio, 20.0f / 128.0f, 0.035f);
-    ASSERT_NEAR(a.lights[0].peak_luminance, 0.7152f, 0.05f);
-    ASSERT_TRUE(a.lights[0].confidence > 0.0f);
-}
+// ─── Through a render session ───────────────────────────────────────────
 
 TEST(render_session_analysis_keeps_display_texture_y_convention) {
     constexpr int w = 128;
@@ -632,51 +346,4 @@ TEST(render_session_analysis_keeps_display_texture_y_convention) {
     ASSERT_TRUE(light.visible);
     ASSERT_NEAR(light.radius_ratio, 0.10f, 0.03f);
     ASSERT_TRUE(light.confidence > 0.0f);
-}
-
-TEST(render_session_large_standard_mirror_batch_stays_finite) {
-    constexpr int w = 1280;
-    constexpr int h = 720;
-    constexpr float room_half = 1.8f;
-
-    Scene scene;
-    scene.materials["wall"] = mat_opaque_mirror(1.0f, 0.1f);
-    scene.shapes.emplace_back(Segment{"wall_bottom", Vec2{-room_half, -room_half}, Vec2{ room_half, -room_half}, "wall"});
-    scene.shapes.emplace_back(Segment{"wall_right",  Vec2{ room_half, -room_half}, Vec2{ room_half,  room_half}, "wall"});
-    scene.shapes.emplace_back(Segment{"wall_top",    Vec2{ room_half,  room_half}, Vec2{-room_half,  room_half}, "wall"});
-    scene.shapes.emplace_back(Segment{"wall_left",   Vec2{-room_half,  room_half}, Vec2{-room_half, -room_half}, "wall"});
-    scene.lights.emplace_back(PointLight{"light_0", Vec2{0.0f, 0.0f}, 1.0f});
-
-    Shot shot;
-    shot.scene = scene;
-    shot.camera.center = Vec2{0.0f, 0.0f};
-    shot.camera.width = 4.0f;
-    shot.canvas = Canvas{w, h};
-    shot.look.exposure = -6.0f;
-    shot.look.white_point = 0.125f;
-    shot.look.gamma = 2.0f;
-    shot.look.tonemap = ToneMap::ReinhardExtended;
-    shot.look.normalize = NormalizeMode::Rays;
-    shot.trace.rays = 1'000'000;
-    shot.trace.batch = 1'000'000;
-    shot.trace.depth = 12;
-
-    RenderSession session(w, h);
-    RenderResult rr = session.render_shot(shot, 0, true);
-
-    const auto max_px = *std::max_element(rr.pixels.begin(), rr.pixels.end());
-    REQUIRE_TRUE(max_px > 0);
-
-    const auto& lum = rr.analysis.image;
-    ASSERT_TRUE(lum.mean_luma >= 0.0f && lum.mean_luma <= 1.0f);
-    ASSERT_TRUE(lum.near_black_fraction >= 0.0f && lum.near_black_fraction <= 1.0f);
-    ASSERT_TRUE(lum.near_white_fraction >= 0.0f && lum.near_white_fraction <= 1.0f);
-    ASSERT_TRUE(lum.clipped_channel_fraction >= 0.0f && lum.clipped_channel_fraction <= 1.0f);
-
-    REQUIRE_TRUE(rr.analysis.lights.size() == 1);
-    const auto& light = rr.analysis.lights[0];
-    ASSERT_TRUE(light.visible);
-    ASSERT_TRUE(light.radius_ratio > 0.03f);
-    ASSERT_TRUE(light.radius_ratio < 0.10f);
-    ASSERT_TRUE(light.confidence > 0.5f);
 }

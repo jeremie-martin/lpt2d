@@ -12,11 +12,6 @@ struct SpectralCoeffs {
     float c0, c1, c2;
 };
 
-struct NamedColorEntry {
-    const char* name;
-    float r, g, b; // linear sRGB
-};
-
 struct RangeToColorSpectrum {
     LightSpectrum spectrum;
     float intensity_scale;
@@ -48,6 +43,3 @@ RangeToColorSpectrum range_to_color_spectrum(float wl_min, float wl_max, float h
 // Resolve a named color to spectral coefficients. Returns nullopt for unknown names.
 std::optional<SpectralCoeffs> named_color(std::string_view name);
 
-// List all known named colors (null-terminated array).
-const NamedColorEntry* named_colors();
-int named_color_count();

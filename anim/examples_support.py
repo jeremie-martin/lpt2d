@@ -26,7 +26,6 @@ def parse_example_args(
     parser.add_argument("--frame", type=int, help="render a still frame instead of a video")
     parser.add_argument("--output", type=Path, help="explicit output path")
     parser.add_argument("--save-json", type=Path, help="optional authored shot export path")
-    parser.add_argument("--fast", action="store_true", help="pass --fast to the renderer")
     parser.add_argument(
         "--quads",
         dest="line_space",
@@ -57,6 +56,7 @@ def run_example(
     if args.save_json is not None:
         frame_number = args.frame if args.frame is not None else 0
         shot = _resolve_frame_shot(settings, animate(timeline.context_at(frame_number)), None)
+        _lpt2d.normalize_scene(shot.scene)
         _lpt2d.save_shot(shot, str(args.save_json))
         print(f"saved {args.save_json}")
         return
@@ -69,7 +69,6 @@ def run_example(
             str(output),
             frame=args.frame,
             settings=settings,
-            fast=args.fast,
             line_space=args.line_space,
         )
         return
@@ -80,7 +79,6 @@ def run_example(
         timeline,
         str(output),
         settings=settings,
-        fast=args.fast,
         line_space=args.line_space,
         crf=hq_crf if args.hq else preview_crf,
     )

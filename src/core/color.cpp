@@ -254,6 +254,11 @@ SpectralCoeffs rgb_to_spectral(float r, float g, float b) {
 
 // ─── Named colors ──────────────────────────────────────────────────────
 
+struct NamedColorEntry {
+    const char* name;
+    float r, g, b; // linear sRGB
+};
+
 static const NamedColorEntry kNamedColors[] = {
     // Spectral colors
     {"red",     1.0f, 0.0f, 0.0f},
@@ -282,10 +287,3 @@ std::optional<SpectralCoeffs> named_color(std::string_view name) {
     return std::nullopt;
 }
 
-const NamedColorEntry* named_colors() { return kNamedColors; }
-
-int named_color_count() {
-    int n = 0;
-    for (const auto* e = kNamedColors; e->name; ++e) ++n;
-    return n;
-}

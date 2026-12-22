@@ -10,7 +10,7 @@
 //   - a per-(light, radial-bin, angular-sector) breakdown used for the
 //     public point-light appearance metrics
 //
-// The luminance and colour math mirrors the CPU RGB8 analyzer where possible
+// The luminance and colour math is in 8-bit steps, as the displayed image is
 // (same BT.709 integer weights and HSV formulas). Point-light bins keep RGB
 // radial/sector sums so the CPU side can derive BT.709 luminance fields,
 // low-gamma grayscale radius profiles, and saturated-core diagnostics from the

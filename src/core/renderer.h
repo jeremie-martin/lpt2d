@@ -28,7 +28,7 @@ public:
 
     // `line_space` replaces the blended-quad draw of traced segments by
     // line-space accumulation (see linespace.h); it suits offline renders.
-    bool init(int width, int height, bool half_float = false, bool line_space = false);
+    bool init(int width, int height, bool line_space = false);
     void resize(int width, int height);
     void shutdown();
     void clear();
@@ -45,12 +45,9 @@ public:
     // Re-render cached fill geometry with updated viewport (for pan/zoom)
     void redraw_fills(const Bounds& bounds);
 
-    GLuint fill_texture() const { return fill_texture_; }
-
-
     // Record only what the uploaded view shows (plus a small border), so
-    // that off-screen light costs nothing. Leave off when the traced segments
-    // are also drawn from another camera (draw_trace_output_from).
+    // that off-screen light costs nothing. Off, paths are recorded well beyond
+    // the view, which is what read_segments is for.
     void set_clip_to_view(bool clip) { clip_to_view_ = clip; }
 
     // Trace cfg.batch_size * num_dispatches rays into the segment buffer
@@ -82,12 +79,6 @@ public:
     // GPU reset the context meanwhile, in which case the frame is lost.
     void finish();
 
-    // Draw the most recent traced world-space line batch from another
-    // renderer into this renderer's accumulation buffer using this
-    // renderer's viewport transform. This lets the GUI reuse one trace for
-    // both the viewport and authored-camera analysis.
-    void draw_trace_output_from(const Renderer& source);
-
     // Post-process the current accumulation buffer into the final RGB8 display texture.
     void update_display(const PostProcess& pp, float display_aspect = 0.0f,
                         const VignetteFrame* vignette_frame = nullptr);
@@ -96,7 +87,6 @@ public:
     void read_pixels(std::vector<uint8_t>& out_rgb, const PostProcess& pp, float display_aspect = 0.0f,
                      const VignetteFrame* vignette_frame = nullptr, ImageStats* out_metrics = nullptr,
                      FrameAnalysis* out_analysis = nullptr);
-    void read_display_rgba(std::vector<uint8_t>& out_rgba);
     // The accumulated light itself, before the look is applied: linear sRGB
     // floats, three per pixel, top row first, per traced ray (the scale
     // NormalizeMode::Rays displays at exposure 0), so it does not depend on
@@ -109,8 +99,6 @@ public:
     int height() const { return height_; }
     int num_lights() const { return num_lights_; }
     int64_t total_rays() const { return total_rays_; }
-    int64_t last_trace_rays() const { return last_trace_rays_; }
-    uint64_t trace_generation() const { return trace_generation_; }
 
     // Compute current max luminance from the float accumulation buffer (CPU readback).
     // What turns an accumulated value into light: light is per ray traced and per world unit,
@@ -129,7 +117,6 @@ public:
 
 private:
     int width_ = 0, height_ = 0;
-    bool half_precision_ = false; // RGBA16F instead of RGBA32F (fast preview mode)
     bool line_space_ = false;     // accumulate segments in line space instead of drawing quads
     bool clip_to_view_ = false;
     int records_per_piece_ = 1;
@@ -138,7 +125,7 @@ private:
 
     // Float accumulation FBO
     GLuint fbo_ = 0;
-    GLuint float_texture_ = 0; // GL_RGB32F or GL_RGB16F
+    GLuint float_texture_ = 0; // GL_RGB32F
 
     // Display FBO (8-bit for ImGui / export)
     GLuint display_fbo_ = 0;
@@ -174,8 +161,6 @@ private:
     uint32_t batch_counter_ = 0;
     int64_t total_rays_ = 0;
     int64_t last_trace_rays_ = 0;
-    int last_trace_dispatches_ = 0;
-    uint64_t trace_generation_ = 0;
 
     // --- Instanced line drawing ---
     GLuint line_program_ = 0;
@@ -211,7 +196,6 @@ private:
     float viewport_scale_ = 1.0f;
     float viewport_offset_x_ = 0.0f;
     float viewport_offset_y_ = 0.0f;
-    std::vector<uint8_t> rgba_buffer_;
     std::vector<uint8_t> rgb_row_buffer_;
 
     // Cached from upload_scene() / update_viewport() so run_frame_analysis
