@@ -1,45 +1,38 @@
 #pragma once
 
 #include "scene.h"
+
+#include <cmath>
 #include <optional>
 #include <string_view>
 
-// Three-coefficient sigmoid spectral model (Jakob & Hanika 2019).
-// Reflectance R(λ) = sigmoid(c0 + c1·t + c2·t²) where t = (λ-380)/400.
-// All zeros = spectrally neutral (shader returns 1.0 for all wavelengths).
-
+// Colours as spectra.
+//
+// A colour is authored as linear sRGB and traced as a smooth spectrum that
+// looks like it: R(nm) = sigmoid(c0 + c1 t + c2 t^2) with t = (nm - 380) / 400
+// and sigmoid(x) = 1/2 + x / (2 sqrt(1 + x^2)) (Jakob & Hanika 2019). It is
+// what a surface reflects, what a glass lets through, or what a light emits,
+// at each wavelength, and lies in [0, 1]. A grey is the constant spectrum of
+// its value, and white is 1 everywhere.
 struct SpectralCoeffs {
     float c0, c1, c2;
 };
 
-struct RangeToColorSpectrum {
-    LightSpectrum spectrum;
-    float intensity_scale;
-    Vec3 averaged_rgb;
-    Vec3 fitted_rgb;
-};
+// c0 from which the sigmoid is 1 in single precision.
+inline constexpr float kSpectralWhite = 1.0e4f;
 
-// Convert linear sRGB to sigmoid spectral coefficients via Gauss-Newton optimization.
-// Uses the existing wavelength_to_rgb LUT for spectral integration.
-SpectralCoeffs rgb_to_spectral(float r, float g, float b);
+// The spectrum of a colour: exact for greys, fitted (Gauss-Newton) otherwise.
+SpectralCoeffs rgb_to_spectral(Vec3 color);
 
-// Compute perceived linear sRGB from spectral coefficients (for fill color, GUI, etc.)
+// The spectrum at a wavelength, between 0 and 1, as spectral_response in trace.comp.
+inline float spectral_response(float nm, const SpectralCoeffs& c) {
+    const float t = (nm - 380.0f) / 400.0f;
+    const float x = c.c0 + c.c1 * t + c.c2 * t * t;
+    return 0.5f + x / (2.0f * std::sqrt(1.0f + x * x));
+}
+
+// The colour of a spectrum: what a flat white light looks like through it.
 Vec3 spectral_to_rgb(float c0, float c1, float c2);
 
-// Build a light emission spectrum from authored RGB plus a perceptual white mix.
-// The resulting spectrum still emits sampled wavelengths; RGB is only the
-// authoring target used to fit the sigmoid spectral coefficients.
-LightSpectrum light_spectrum_color(float r, float g, float b, float white_mix = 0.0f);
-
-// Build a color spectrum directly from coefficients. Used for runtime shape
-// emission derived from material spectral coefficients.
-LightSpectrum light_spectrum_from_coeffs(float c0, float c1, float c2);
-
-// Convert a legacy uniform wavelength range to a fitted color spectrum plus a
-// scalar that should be multiplied into light intensity to preserve the old
-// range's linear RGB energy as closely as the three-coefficient model allows.
-RangeToColorSpectrum range_to_color_spectrum(float wl_min, float wl_max, float headroom = 1.0f);
-
-// Resolve a named color to spectral coefficients. Returns nullopt for unknown names.
-std::optional<SpectralCoeffs> named_color(std::string_view name);
-
+// A colour by name, or nothing if the name is not known.
+std::optional<Vec3> named_color(std::string_view name);

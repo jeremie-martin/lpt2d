@@ -30,7 +30,7 @@ def beam(
     """A collimated beam travelling in +x from the left edge."""
     return {
         "id": "beam", "type": "projector", "position": [-1.1, y], "direction": [1, 0], "source_radius": radius,
-        "spread": 0.0, "profile": "uniform", "source": "line", "softness": 0.0, "intensity": intensity,
+        "spread": 0.0, "source": "line", "softness": 0.0, "intensity": intensity,
         "spectrum": {"type": "range", "wavelength_min": nm[0], "wavelength_max": nm[1]},
     }  # fmt: skip
 
@@ -98,7 +98,7 @@ def test_absorption_fades_along_the_path(line_space):
     slab = {"id": "slab", "type": "polygon", "material_id": "slab",
             "vertices": [[-0.8, -0.3], [1.0, -0.3], [1.0, 0.3], [-0.8, 0.3]]}  # fmt: skip
     image = light(
-        shot({"slab": material(transmission=1.0, absorption=absorption)}, [slab], [beam()]),
+        shot({"slab": material("glass", ior=1.0, absorption=absorption)}, [slab], [beam()]),
         line_space=line_space,
     )
     rows = slice(H // 2 - 8, H // 2 + 8)
@@ -113,7 +113,7 @@ def test_absorption_fades_along_the_path(line_space):
 
 def test_refraction_does_not_depend_on_the_primitive():
     """A glass disc outlined by curves focuses a beam as a circle does."""
-    glass = {"glass": material(ior=1.5, transmission=1.0)}
+    glass = {"glass": material("glass", ior=1.5)}
     n, radius = 16, 0.3
     points = []
     for i in range(n):
@@ -157,9 +157,7 @@ def test_light_inside_glass_starts_inside():
     scale = W / (BOUNDS[2] - BOUNDS[0])
     within = np.hypot(xs + 0.5 - W / 2, ys + 0.5 - H / 2) < 0.29 * scale
     free = light(shot({}, [], lights))[within].sum()
-    glass = light(shot({"glass": material(ior=1.5, transmission=1.0)}, [disc], lights))[
-        within
-    ].sum()
+    glass = light(shot({"glass": material("glass", ior=1.5)}, [disc], lights))[within].sum()
     # From 0.9 of the radius, about half the rays meet the surface beyond the
     # critical angle and circle inside for the rest of their twelve bounces,
     # so the disc holds several times the light that crosses it once. Treated
@@ -303,7 +301,7 @@ def test_the_image_of_a_light_in_a_mirror_has_no_pattern_either():
     level = 1.0 - mirror_row * 2.0 / size
     mirror = {"type": "segment", "a": [-3.0, level], "b": [3.0, level], "material_id": "mirror"}
     lamp = point(px * 2.0 / size - 1.0, 1.0 - py * 2.0 / size)
-    sh = json_shot({"mirror": material(metallic=1.0)}, [mirror], [lamp], size=(size, size), rays=4_000_000, depth=2,
+    sh = json_shot({"mirror": material("mirror")}, [mirror], [lamp], size=(size, size), rays=4_000_000, depth=2,
                    seed_mode="decorrelated")  # fmt: skip
     frames = light(sh, frames=(0, 1)).sum(axis=3)
 
@@ -322,26 +320,27 @@ def test_the_image_of_a_light_in_a_mirror_has_no_pattern_either():
 def test_coloured_glass_filters_white_light_exactly(line_space):
     """White light in coloured glass is every wavelength fading at its own rate.
 
-    The glass's colour is what white light has become after a distance of
-    1 / absorption, so wavelength by wavelength the light left after a depth
-    d is colour ** (absorption * d). The sum over the spectrum is not an
+    Over a distance of 1 / absorption light falls to 1/e and white light
+    takes on the glass's colour, so wavelength by wavelength the light left
+    after a depth d is (colour / e) ** (absorption * d). The sum over the spectrum is not an
     exponential, and a ray that carries several wavelengths used to be drawn
     as if it were one: right at both ends of its path through the glass and
     up to 13 % off in between.
     """
-    coeffs, absorption = (-3.0, 9.0, 0.0), 1.5  # amber
+    amber, absorption = [1.0, 0.55, 0.1], 1.5
 
     def colour(nm: float) -> float:
-        t = (nm - 380.0) / 400.0
-        x = coeffs[0] + coeffs[1] * t + coeffs[2] * t * t
-        return 0.5 + x / (2.0 * math.sqrt(1.0 + x * x))
+        return _lpt2d.color_response(amber, float(nm)) / math.e
 
-    amber = material(transmission=1.0, absorption=absorption, spectral_c0=coeffs[0], spectral_c1=coeffs[1],
-                     spectral_c2=coeffs[2])  # fmt: skip
+    amber_glass = material("glass", ior=1.0, absorption=absorption, color=amber)
     block = {"id": "block", "type": "polygon", "material_id": "amber",
              "vertices": [[-0.6, -0.3], [0.6, -0.3], [0.6, 0.3], [-0.6, 0.3]]}  # fmt: skip
     sh = shot(
-        {"amber": amber}, [block], [beam(radius=0.1, nm=(380.0, 780.0))], rays=2_000_000, depth=3
+        {"amber": amber_glass},
+        [block],
+        [beam(radius=0.1, nm=(380.0, 780.0))],
+        rays=2_000_000,
+        depth=3,
     )
     row = light(sh, line_space=line_space)[H // 2 - 8 : H // 2 + 8].mean(axis=0)
     wavelengths = np.arange(380.5, 780.0, 1.0)

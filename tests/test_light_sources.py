@@ -14,11 +14,13 @@ import numpy as np
 import pytest
 from _render import flux, headings, light, make_shot, paths
 
+import _lpt2d
 from anim import (
     Arc,
     Circle,
     Ellipse,
     Group,
+    LightSpectrum,
     PointLight,
     ProjectorLight,
     Segment,
@@ -28,8 +30,8 @@ from anim import (
     diffuse,
     emissive,
     glass,
+    mirror,
     mirror_box,
-    opaque_mirror,
     polygon,
     rectangle,
 )
@@ -73,14 +75,14 @@ def test_image_does_not_depend_on_the_resolution():
     assert np.abs(averaged - coarse).sum() < 0.05 * coarse.sum()
 
 
-@pytest.mark.parametrize("wall", [opaque_mirror(0.9), diffuse(0.7)], ids=["mirror", "diffuse"])
-def test_walls_keep_their_albedo_at_each_bounce(wall):
-    """In a closed room the k-th piece of a path carries albedo ** k on average."""
+@pytest.mark.parametrize("wall", [mirror(0.9), diffuse(0.7)], ids=["mirror", "diffuse"])
+def test_walls_keep_their_reflectance_at_each_bounce(wall):
+    """In a closed room the k-th piece of a path carries reflectance ** k on average."""
     depth, rays = 10, 100_000
     room = mirror_box(0.9, 0.9, "wall", id_prefix="room")
     lamp = PointLight(id="lamp", position=[0.1, 0.05])
     s = paths(make_shot(room, [lamp], {"wall": wall}, depth=depth), rays)
-    expected = (1.0 - wall.albedo**depth) / (1.0 - wall.albedo)
+    expected = (1.0 - wall.reflectance**depth) / (1.0 - wall.reflectance)
     assert np.abs(s[:, 2:4]).max() < 0.9 + 1e-5  # nothing leaves the room
     assert flux(s).sum() / rays == pytest.approx(expected, rel=0.01)
 
@@ -90,6 +92,81 @@ def test_point_light_shines_evenly_in_all_directions():
     angles = np.arctan2(*headings(s).T[::-1])
     counts, _ = np.histogram(angles, bins=36, range=(-math.pi, math.pi))
     assert counts == pytest.approx(np.full(36, len(s) / 36), rel=0.02)
+
+
+# ── Spectra ─────────────────────────────────────────────────────────────
+
+WAVELENGTHS = np.arange(380.5, 780.0, 1.0)
+RGB = np.array([_lpt2d.wavelength_to_rgb(float(nm)) for nm in WAVELENGTHS])
+
+
+def colour_of(spectrum) -> np.ndarray:
+    """What a lamp of intensity 1 with this spectrum sends out, a white lamp sending (1, 1, 1)."""
+    lamp = PointLight(id="lamp", position=[0.1, 0.05], spectrum=spectrum)
+    white = PointLight(id="lamp", position=[0.1, 0.05])
+    sums = [
+        light(make_shot([], [source], size=(64, 64), rays=400_000)).sum(axis=(0, 1))
+        for source in (lamp, white)
+    ]
+    return sums[0] / sums[1]
+
+
+@pytest.mark.parametrize("kelvin", [3000.0, 5500.0, 9000.0])
+def test_a_black_body_emits_by_plancks_law_with_the_power_of_its_intensity(kelvin):
+    """Its radiance per wavelength, brought to a mean of 1 over the visible range as an even spectrum has."""
+    planck = 1.0 / (WAVELENGTHS**5 * np.expm1(1.438776877e7 / (WAVELENGTHS * kelvin)))
+    expected = (planck[:, None] * RGB).mean(axis=0) / planck.mean()
+    assert colour_of(LightSpectrum.blackbody(kelvin)) == pytest.approx(expected, rel=0.02)
+    # Redder when cooler: the red there is to the blue falls with the temperature.
+    assert (expected[0] / expected[2] > 1.0) == (kelvin < 5400.0)
+
+
+@pytest.mark.parametrize(
+    "colour", [(0.8, 0.3, 0.2), (0.2, 0.6, 0.3), (0.3, 0.4, 0.9), (0.5, 0.5, 0.5)]
+)
+def test_a_coloured_light_is_white_light_through_a_filter_of_that_colour(colour):
+    response = np.array([_lpt2d.color_response(colour, float(nm)) for nm in WAVELENGTHS])
+    measured = colour_of(LightSpectrum.colored(colour))
+    assert measured == pytest.approx((response[:, None] * RGB).mean(axis=0), rel=0.02)
+    assert measured == pytest.approx(
+        colour, abs=0.02
+    )  # and the filter looks the colour it is named by
+
+
+def test_a_band_of_wavelengths_has_the_colour_of_that_part_of_the_spectrum():
+    band = (WAVELENGTHS > 560.0) & (WAVELENGTHS < 640.0)
+    measured = colour_of(LightSpectrum.range(560.0, 640.0))
+    assert measured[:2] == pytest.approx(RGB[band].mean(axis=0)[:2], rel=0.02)
+    assert measured[2] < 0.01  # sRGB has no blue this yellow: the light is outside its gamut
+
+
+# ── Beams ───────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("softness", [0.0, 0.4, 1.0])
+@pytest.mark.parametrize("spread", [0.05, 1.2, 2.0 * math.pi])
+def test_a_beam_is_even_in_the_middle_and_fades_as_a_raised_cosine_at_its_edge(softness, spread):
+    """The share `softness` of the way from the axis to the edge is the fade; every ray carries the same."""
+    lamp = ProjectorLight(id="lamp", position=[0.0, 0.0], direction=[0.6, 0.8], source_radius=0.0,
+                          spread=spread, softness=softness)  # fmt: skip
+    s = paths(make_shot([], [lamp]), 100_000)
+    assert len(s) == 100_000 and flux(s).std() < 1e-3 * flux(s).mean()
+    turn = np.arctan2(headings(s) @ [-0.8, 0.6], headings(s) @ [0.6, 0.8])  # from the axis
+    half = spread / 2.0
+    fade = softness * half
+    flat = half - fade
+
+    def within(angle):
+        """The share of the beam's light no further than `angle` from its axis."""
+        x = np.clip((angle - flat) / fade, 0.0, 1.0) if fade > 0.0 else 0.0
+        return (np.minimum(angle, flat) + 0.5 * fade * (x + np.sin(np.pi * x) / np.pi)) / (
+            flat + 0.5 * fade
+        )
+
+    away = np.sort(np.abs(turn))
+    assert away[-1] <= half + 1e-6  # a direction is a pair of floats
+    assert np.abs(within(away) - (np.arange(len(away)) + 0.5) / len(away)).max() < 2e-3
+    assert abs(np.mean(turn > 0.0) - 0.5) < 2e-3  # as much on one side as on the other
 
 
 GLOWING = {"glowing": emissive(2.0, absorber())}

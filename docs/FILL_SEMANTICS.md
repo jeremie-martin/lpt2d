@@ -1,6 +1,6 @@
 # Fill Semantics
 
-Interior fill for closed shapes (circle, polygon, ellipse). Rasterized as flat-colored
+Interior fill for closed shapes. Rasterized as flat-colored
 triangles into a separate RGB16F texture, composited additively onto ray-traced light
 during post-processing.
 
@@ -34,13 +34,14 @@ no longer share a tone curve.
 
 ## Shape support
 
-- Circle, polygon, ellipse: fully supported (CPU triangulation, 4x MSAA).
-- Segment, arc, bezier, path (closed or not): ignored.
-- Polygon fill boundary uses 8 arc samples per rounded corner (hardcoded).
+Every closed shape is filled: a circle, an ellipse, a polygon with whatever
+corners, a closed path. What is filled is the outline that is traced
+([OUTLINES.md](OUTLINES.md)), with 4x multisampling at its edge; an outline
+that crosses itself is not supported. Open shapes have no inside.
 
 ## Material interaction
 
-`Material.fill` is a float intensity multiplier. Fill color comes from the material's
-spectral coefficients, normalized so the brightest RGB channel = 1.0, then scaled by
-`fill`. Fill does not participate in ray tracing — no emission, no refraction, no
-secondary bounces from filled interiors.
+`Material.fill` multiplies the material's `color` (linear sRGB): a white
+material with `fill` 0.1 adds 0.1 to every channel. Fill does not participate
+in ray tracing: no emission, no refraction, no secondary bounces from filled
+interiors.

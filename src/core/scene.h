@@ -51,63 +51,91 @@ struct Vec3 {
     bool operator==(const Vec3&) const = default;
 };
 
-// --- Materials (Principled BSDF) ---
+// --- Materials ---
 //
-// Decision tree per bounce (Russian roulette):
+// What a surface does to a ray, and what the inside of a shape does to it.
+// A material is of one kind, and each kind has the few numbers that mean
+// something for it; the others are ignored and kept at their defaults.
 //
-//   F_eff = mix(F_fresnel, albedo, metallic)   [TIR forces F_eff = 1]
+//   Glass     A transparent medium. At its surface a ray is reflected or
+//             refracted as Fresnel's and Snell's laws say for `ior`, which
+//             grows towards the blue by `dispersion` (Cauchy's B, in nm^2:
+//             the index at a wavelength is ior + dispersion / wavelength^2).
+//             Inside, light fades with distance: over 1 / `absorption` it
+//             falls to 1/e and white light takes on `color`.
+//   Mirror    Reflects the share `reflectance` of what reaches it, tinted
+//             by `color`, and absorbs the rest.
+//   Splitter  A half-silvered mirror: reflects the share `reflectance`,
+//             tinted by `color`, and lets the rest through unbent.
+//   Diffuse   Scatters the share `reflectance` of what reaches it, tinted
+//             by `color`, evenly over every direction on the side it came
+//             from (Lambert's law), and absorbs the rest.
+//   Absorber  Stops everything.
 //
-//   [P = F_eff]           REFLECT  (specular/rough/Lambertian per roughness)
-//   [P = 1 - F_eff]       NON-REFLECTED:
-//     [P = transmission]     REFRACT  (Snell, Beer-Lambert, Cauchy dispersion)
-//     [P = 1-transmission]   SURFACE:
-//       [P = (1-metallic)*albedo]  DIFFUSE scatter
-//       [else]                     ABSORB (metal absorption + dielectric loss)
+// `roughness` spreads what a glass, a mirror or a splitter reflects or lets
+// through about the exact direction: 0 not at all, 1 as widely as a diffuse
+// surface does.
 //
-// Energy is always conserved (probabilities sum to 1).
+// Any material can also glow (`emission`: light sent per unit length of its
+// surface, in its colour) and be shown filled in the picture (`fill`: how
+// bright, in its colour; see docs/FILL_SEMANTICS.md).
+
+enum class MaterialKind : int { Glass, Mirror, Splitter, Diffuse, Absorber };
+
+inline std::optional<MaterialKind> parse_material_kind(std::string_view s) {
+    if (s == "glass") return MaterialKind::Glass;
+    if (s == "mirror") return MaterialKind::Mirror;
+    if (s == "splitter") return MaterialKind::Splitter;
+    if (s == "diffuse") return MaterialKind::Diffuse;
+    if (s == "absorber") return MaterialKind::Absorber;
+    return std::nullopt;
+}
+
+inline const char* material_kind_to_string(MaterialKind kind) {
+    switch (kind) {
+        case MaterialKind::Glass: return "glass";
+        case MaterialKind::Mirror: return "mirror";
+        case MaterialKind::Splitter: return "splitter";
+        case MaterialKind::Diffuse: return "diffuse";
+        case MaterialKind::Absorber: return "absorber";
+    }
+    return "absorber";
+}
 
 struct Material {
-    float ior = 1.0f;          // Index of refraction (1.0 = no boundary)
-    float roughness = 0.0f;    // 0 = specular, 1 = Lambertian (applies to both reflect & refract)
-    float metallic = 0.0f;     // 0 = dielectric (Fresnel), 1 = conductor (flat reflectance = albedo)
-    float transmission = 0.0f; // Fraction of non-reflected light that refracts (0 = opaque, 1 = glass)
-    float absorption = 0.0f;   // Beer-Lambert, per unit distance: over 1 / absorption light falls to 1/e,
-                               // or, in a material with a colour, white light becomes that colour
-    float cauchy_b = 0.0f;     // Cauchy dispersion: ior_eff = ior + cauchy_b / lambda_nm^2
-    float albedo = 1.0f;       // Metallic: reflectance F0. Dielectric: diffuse scatter probability.
-    float emission = 0.0f;     // Emissive intensity (adds energy at hit wavelength)
-    float spectral_c0 = 0.0f;  // Sigmoid spectral coefficients (Jakob & Hanika model)
-    float spectral_c1 = 0.0f;  // R(λ) = sigmoid(c0 + c1·t + c2·t²), t = (λ-380)/400
-    float spectral_c2 = 0.0f;  // All zeros = spectrally neutral (R=0.5, shader returns 1.0)
-    float fill = 0.0f;         // Interior fill intensity (0 = no fill, >0 = rasterized fill)
+    MaterialKind kind = MaterialKind::Diffuse;
+    float ior = 1.5f;         // glass
+    float dispersion = 0.0f;  // glass
+    float absorption = 0.0f;  // glass
+    float reflectance = 1.0f; // mirror, splitter, diffuse
+    float roughness = 0.0f;   // glass, mirror, splitter
+    Vec3 color{1.0f, 1.0f, 1.0f}; // linear sRGB, each channel in [0, 1]
+    float emission = 0.0f;
+    float fill = 0.0f;
 
     bool operator==(const Material&) const = default;
 };
 
-// Convenience constructors
-// A material bounds a medium when light passes through it and it bends or
-// absorbs that light. Other transmitting materials are thin surfaces.
-inline bool bounds_medium(const Material& m) {
-    return m.transmission > 0.0f && (m.ior != 1.0f || m.cauchy_b != 0.0f || m.absorption > 0.0f);
+inline Material mat_glass(float ior, float dispersion = 0.0f, float absorption = 0.0f) {
+    return {.kind = MaterialKind::Glass, .ior = ior, .dispersion = dispersion, .absorption = absorption};
 }
-
-inline Material mat_absorber() { return {.albedo = 0.0f}; }
-inline Material mat_diffuse(float reflectance) { return {.albedo = reflectance}; }
 inline Material mat_mirror(float reflectance, float roughness = 0.0f) {
-    // Beam splitter behavior: reflects (reflectance), transmits the rest.
-    // metallic=1 makes reflectance flat (angle-independent), ior=1 = no bending.
-    return {.roughness = roughness, .metallic = 1.0f, .transmission = 1.0f, .albedo = reflectance};
+    return {.kind = MaterialKind::Mirror, .reflectance = reflectance, .roughness = roughness};
 }
-inline Material mat_opaque_mirror(float reflectance, float roughness = 0.0f) {
-    // Opaque mirror: reflects (reflectance), absorbs the rest (no transmission).
-    return {.roughness = roughness, .metallic = 1.0f, .transmission = 0.0f, .albedo = reflectance};
+inline Material mat_splitter(float reflectance, float roughness = 0.0f) {
+    return {.kind = MaterialKind::Splitter, .reflectance = reflectance, .roughness = roughness};
 }
-inline Material mat_glass(float ior, float cauchy_b = 0.0f, float absorption = 0.0f) {
-    return {.ior = ior, .transmission = 1.0f, .absorption = absorption, .cauchy_b = cauchy_b};
-}
-inline Material mat_emissive(float emission, Material base = {}) {
+inline Material mat_diffuse(float reflectance) { return {.kind = MaterialKind::Diffuse, .reflectance = reflectance}; }
+inline Material mat_absorber() { return {.kind = MaterialKind::Absorber}; }
+inline Material mat_emissive(float emission, Material base = mat_absorber()) {
     base.emission = emission;
     return base;
+}
+
+// A material bounds a medium when light goes on inside its shapes and is bent
+// or absorbed there: a glass, unless it does neither, which no ray notices.
+inline bool bounds_medium(const Material& m) {
+    return m.kind == MaterialKind::Glass && (m.ior != 1.0f || m.dispersion != 0.0f || m.absorption > 0.0f);
 }
 
 using MaterialMap = std::map<std::string, Material>;
@@ -352,14 +380,24 @@ using Shape = std::variant<Circle, Segment, Arc, Bezier, Polygon, Ellipse, Path>
 
 // --- Lights ---
 
+// What a light emits at each wavelength:
+//   Range      evenly between two wavelengths (the same one twice: a laser);
+//   Color      the smooth spectrum that looks `color` (linear sRGB);
+//   Blackbody  what a body at `temperature` kelvin radiates (a candle is
+//              1900, a filament 2800, the sun 5800).
+// A light's intensity is the power it emits when its spectrum is a range or a
+// black body, whatever the range or the temperature. A colour is white light
+// through a filter: a darker colour is a dimmer light.
 enum class LightSpectrumType : int {
     Range,
     Color,
+    Blackbody,
 };
 
 inline std::optional<LightSpectrumType> parse_light_spectrum_type(const std::string& s) {
     if (s == "range") return LightSpectrumType::Range;
     if (s == "color") return LightSpectrumType::Color;
+    if (s == "blackbody") return LightSpectrumType::Blackbody;
     return std::nullopt;
 }
 
@@ -367,30 +405,39 @@ inline const char* light_spectrum_type_to_string(LightSpectrumType type) {
     switch (type) {
         case LightSpectrumType::Range: return "range";
         case LightSpectrumType::Color: return "color";
+        case LightSpectrumType::Blackbody: return "blackbody";
     }
     return "range";
 }
 
 struct LightSpectrum {
     LightSpectrumType type = LightSpectrumType::Range;
-    float wavelength_min = 380.0f;
+    float wavelength_min = 380.0f; // range
     float wavelength_max = 780.0f;
-    float spectral_c0 = 0.0f;
-    float spectral_c1 = 0.0f;
-    float spectral_c2 = 0.0f;
-    float linear_r = 1.0f;
-    float linear_g = 1.0f;
-    float linear_b = 1.0f;
-    float white_mix = 0.0f;
+    Vec3 color{1.0f, 1.0f, 1.0f};  // color
+    float temperature = 6500.0f;   // blackbody
 
     bool operator==(const LightSpectrum&) const = default;
 };
 
 inline LightSpectrum light_spectrum_range(float wl_min = 380.0f, float wl_max = 780.0f) {
     LightSpectrum s;
-    s.type = LightSpectrumType::Range;
     s.wavelength_min = wl_min;
     s.wavelength_max = wl_max < wl_min ? wl_min : wl_max;
+    return s;
+}
+
+inline LightSpectrum light_spectrum_color(Vec3 color) {
+    LightSpectrum s;
+    s.type = LightSpectrumType::Color;
+    s.color = color;
+    return s;
+}
+
+inline LightSpectrum light_spectrum_blackbody(float kelvin) {
+    LightSpectrum s;
+    s.type = LightSpectrumType::Blackbody;
+    s.temperature = kelvin;
     return s;
 }
 
@@ -409,28 +456,6 @@ struct SegmentLight {
     LightSpectrum spectrum = light_spectrum_range();
     bool operator==(const SegmentLight&) const = default;
 };
-
-enum class ProjectorProfile : int {
-    Uniform,
-    Soft,
-    Gaussian,
-};
-
-inline std::optional<ProjectorProfile> parse_projector_profile(const std::string& s) {
-    if (s == "uniform") return ProjectorProfile::Uniform;
-    if (s == "soft") return ProjectorProfile::Soft;
-    if (s == "gaussian") return ProjectorProfile::Gaussian;
-    return std::nullopt;
-}
-
-inline const char* projector_profile_to_string(ProjectorProfile profile) {
-    switch (profile) {
-        case ProjectorProfile::Uniform: return "uniform";
-        case ProjectorProfile::Soft: return "soft";
-        case ProjectorProfile::Gaussian: return "gaussian";
-    }
-    return "uniform";
-}
 
 enum class ProjectorSource : int {
     Line,
@@ -451,38 +476,22 @@ inline const char* projector_source_to_string(ProjectorSource source) {
     return "line";
 }
 
+// A beam from an aperture. Its rays leave within `spread` about `direction`,
+// most along it: evenly over the middle of the beam, fading smoothly to
+// nothing over the share `softness` of the way from the axis to the edge.
+// With no softness the beam has a hard edge; with 1 it is a bell.
 struct ProjectorLight {
     std::string id;
     Vec2 position;
-    Vec2 direction{1.0f, 0.0f};       // normalized
-    float source_radius = 0.03f;      // world-space radius; aperture length = 2 * radius
-    float spread = 0.1f;              // full cone angle in radians; 0 = perfectly collimated
-    ProjectorProfile profile = ProjectorProfile::Uniform;
-    ProjectorSource source = ProjectorSource::Line; // ray origin shape: line aperture or circle boundary
-    float softness = 0.0f;            // normalized [0, 1], ignored for uniform profile
-    float intensity = 1.0f;           // total emitted power
+    Vec2 direction{1.0f, 0.0f};  // of any length but none
+    float source_radius = 0.03f; // the aperture is twice this wide; 0 is a point
+    float spread = 0.1f;         // the full angle of the beam in radians: 0 is collimated, 2 pi every direction
+    ProjectorSource source = ProjectorSource::Line; // rays start along the aperture, or around a circle of its radius
+    float softness = 0.0f;       // from 0 to 1
+    float intensity = 1.0f;      // the power it emits
     LightSpectrum spectrum = light_spectrum_range();
     bool operator==(const ProjectorLight&) const = default;
 };
-
-inline void sanitize_projector_light(ProjectorLight& light) {
-    light.direction = light.direction.length_sq() > 1e-6f ? light.direction.normalized() : Vec2{1.0f, 0.0f};
-    light.source_radius = std::max(light.source_radius, 0.0f);
-    light.spread = std::clamp(light.spread, 0.0f, PI);
-    light.softness = std::clamp(light.softness, 0.0f, 1.0f);
-}
-
-template <typename LightT>
-inline void set_light_spectrum(LightT& light, LightSpectrum spectrum) {
-    if (spectrum.type == LightSpectrumType::Range && spectrum.wavelength_min > spectrum.wavelength_max)
-        spectrum.wavelength_max = spectrum.wavelength_min;
-    light.spectrum = spectrum;
-}
-
-template <typename LightT>
-inline const LightSpectrum& effective_light_spectrum(const LightT& light) {
-    return light.spectrum;
-}
 
 using Light = std::variant<PointLight, SegmentLight, ProjectorLight>;
 
@@ -509,6 +518,11 @@ struct Scene {
 
 std::string shape_type_name(const Shape& shape);
 std::string light_type_name(const Light& light);
+// What is wrong with a material's or a light's numbers (an index below 1, a
+// share outside 0 to 1, a colour outside the gamut, ...), or nothing.
+std::string material_fault(const Material& m);
+std::string light_fault(const Light& light);
+
 bool validate_scene(const Scene& scene, std::string* error = nullptr);
 // Give an id to every shape, light and group that has none. Ids that are there are kept, even
 // when two are the same, which validate_scene reports.

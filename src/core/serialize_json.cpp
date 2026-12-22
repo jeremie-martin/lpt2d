@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <exception>
 #include <fstream>
 #include <initializer_list>
@@ -27,9 +28,29 @@
 namespace {
 
 using Json = nlohmann::ordered_json;
-constexpr int SHOT_JSON_VERSION = 12;
+constexpr int SHOT_JSON_VERSION = 13;
 
 [[noreturn]] void fail(std::string message) { throw std::runtime_error(std::move(message)); }
+
+// Every authored number is a float: written with the fewest digits that read
+// back as the same float (0.3, not the 0.30000001192092896 it is as a double).
+void shorten_numbers(Json& json) {
+    if (json.is_number_float()) {
+        char text[32];
+        const auto end = std::to_chars(text, text + sizeof text, json.get<float>()).ptr;
+        double value = 0.0;
+        std::from_chars(text, end, value);
+        json = value;
+    } else if (json.is_structured()) {
+        for (auto& child : json)
+            shorten_numbers(child);
+    }
+}
+
+std::string text_of(Json json) {
+    shorten_numbers(json);
+    return json.dump(2) + "\n";
+}
 
 void expect_object(const Json& json, std::string_view context) {
     if (!json.is_object()) fail(std::string(context) + " must be an object");
@@ -164,52 +185,86 @@ SeedMode read_seed_mode(const Json& json, std::string_view context) {
     fail("invalid seed mode: " + value);
 }
 
-ProjectorProfile read_projector_profile(const Json& json, std::string_view context) {
-    const std::string value = read_string(json, context);
-    if (auto parsed = parse_projector_profile(value)) return *parsed;
-    fail("invalid projector profile: " + value);
-}
-
 ProjectorSource read_projector_source(const Json& json, std::string_view context) {
     const std::string value = read_string(json, context);
     if (auto parsed = parse_projector_source(value)) return *parsed;
     fail("invalid projector source: " + value);
 }
 
-Material read_material(const Json& json, std::string_view context) {
-    reject_unknown_keys(json, {"ior", "roughness", "metallic", "transmission", "absorption",
-                               "cauchy_b", "albedo", "emission",
-                               "spectral_c0", "spectral_c1", "spectral_c2", "fill"}, context);
-    Material material;
-        material.ior = read_required_float(json, "ior", context);
-        material.roughness = read_required_float(json, "roughness", context);
-        material.metallic = read_required_float(json, "metallic", context);
-        material.transmission = read_required_float(json, "transmission", context);
-        material.absorption = read_required_float(json, "absorption", context);
-        material.cauchy_b = read_required_float(json, "cauchy_b", context);
-        material.albedo = read_required_float(json, "albedo", context);
-        material.emission = read_required_float(json, "emission", context);
-        material.spectral_c0 = read_required_float(json, "spectral_c0", context);
-        material.spectral_c1 = read_required_float(json, "spectral_c1", context);
-        material.spectral_c2 = read_required_float(json, "spectral_c2", context);
-        material.fill = read_required_float(json, "fill", context);
-    return material;
+Vec3 read_color(const Json& json, std::string_view context) {
+    const auto rgb = read_rgb(json, context);
+    return {rgb[0], rgb[1], rgb[2]};
 }
 
-Json write_material(const Material& material) {
+Json color_json(Vec3 c) { return Json::array({c.r, c.g, c.b}); }
+
+// Each kind of material is written with the fields that mean something for
+// it, and read with exactly those.
+Material read_material(const Json& json, std::string_view context) {
+    expect_object(json, context);
+    const std::string type = read_required_string(json, "type", context);
+    const auto kind = parse_material_kind(type);
+    if (!kind) fail(std::string(context) + ".type must be one of glass, mirror, splitter, diffuse, absorber");
+    Material m;
+    m.kind = *kind;
+    const auto color = [&] { m.color = read_color(require_key(json, "color", context), std::string(context) + ".color"); };
+    switch (m.kind) {
+        case MaterialKind::Glass:
+            reject_unknown_keys(json, {"type", "ior", "dispersion", "absorption", "color", "roughness", "emission", "fill"},
+                                context);
+            m.ior = read_required_float(json, "ior", context);
+            m.dispersion = read_required_float(json, "dispersion", context);
+            m.absorption = read_required_float(json, "absorption", context);
+            color();
+            m.roughness = read_required_float(json, "roughness", context);
+            break;
+        case MaterialKind::Mirror:
+        case MaterialKind::Splitter:
+            reject_unknown_keys(json, {"type", "reflectance", "color", "roughness", "emission", "fill"}, context);
+            m.reflectance = read_required_float(json, "reflectance", context);
+            color();
+            m.roughness = read_required_float(json, "roughness", context);
+            break;
+        case MaterialKind::Diffuse:
+            reject_unknown_keys(json, {"type", "reflectance", "color", "emission", "fill"}, context);
+            m.reflectance = read_required_float(json, "reflectance", context);
+            color();
+            break;
+        case MaterialKind::Absorber:
+            reject_unknown_keys(json, {"type", "emission", "fill"}, context);
+            break;
+    }
+    m.emission = read_required_float(json, "emission", context);
+    m.fill = read_required_float(json, "fill", context);
+    return m;
+}
+
+Json write_material(const Material& m) {
     Json json = Json::object();
-    json["ior"] = material.ior;
-    json["roughness"] = material.roughness;
-    json["metallic"] = material.metallic;
-    json["transmission"] = material.transmission;
-    json["absorption"] = material.absorption;
-    json["cauchy_b"] = material.cauchy_b;
-    json["albedo"] = material.albedo;
-    json["emission"] = material.emission;
-    json["spectral_c0"] = material.spectral_c0;
-    json["spectral_c1"] = material.spectral_c1;
-    json["spectral_c2"] = material.spectral_c2;
-    json["fill"] = material.fill;
+    json["type"] = material_kind_to_string(m.kind);
+    switch (m.kind) {
+        case MaterialKind::Glass:
+            json["ior"] = m.ior;
+            json["dispersion"] = m.dispersion;
+            json["absorption"] = m.absorption;
+            json["color"] = color_json(m.color);
+            json["roughness"] = m.roughness;
+            break;
+        case MaterialKind::Mirror:
+        case MaterialKind::Splitter:
+            json["reflectance"] = m.reflectance;
+            json["color"] = color_json(m.color);
+            json["roughness"] = m.roughness;
+            break;
+        case MaterialKind::Diffuse:
+            json["reflectance"] = m.reflectance;
+            json["color"] = color_json(m.color);
+            break;
+        case MaterialKind::Absorber:
+            break;
+    }
+    json["emission"] = m.emission;
+    json["fill"] = m.fill;
     return json;
 }
 
@@ -388,116 +443,69 @@ LightSpectrum read_light_spectrum(const Json& json, std::string_view context) {
     const std::string type = read_required_string(json, "type", context);
     if (type == "range") {
         reject_unknown_keys(json, {"type", "wavelength_min", "wavelength_max"}, context);
-        return light_spectrum_range(
-            read_required_float(json, "wavelength_min", context),
-            read_required_float(json, "wavelength_max", context));
-    }
-    if (type == "color") {
-        reject_unknown_keys(json, {"type", "linear_rgb", "white_mix",
-                                   "spectral_c0", "spectral_c1", "spectral_c2"}, context);
-        const auto rgb = read_rgb(require_key(json, "linear_rgb", context),
-                                  std::string(context) + ".linear_rgb");
-        const float white_mix = read_required_float(json, "white_mix", context);
-        const Json* spectral_c0 = find_key(json, "spectral_c0");
-        const Json* spectral_c1 = find_key(json, "spectral_c1");
-        const Json* spectral_c2 = find_key(json, "spectral_c2");
-        const bool has_any_spectral_coeff = spectral_c0 || spectral_c1 || spectral_c2;
-        if (has_any_spectral_coeff && !(spectral_c0 && spectral_c1 && spectral_c2))
-            fail(std::string(context) + ".color spectra must provide spectral_c0, spectral_c1, and spectral_c2 together");
-        if (!has_any_spectral_coeff)
-            return light_spectrum_color(rgb[0], rgb[1], rgb[2], white_mix);
-
-        LightSpectrum spectrum = light_spectrum_from_coeffs(
-            read_float(*spectral_c0, std::string(context) + ".spectral_c0"),
-            read_float(*spectral_c1, std::string(context) + ".spectral_c1"),
-            read_float(*spectral_c2, std::string(context) + ".spectral_c2"));
-        spectrum.linear_r = rgb[0];
-        spectrum.linear_g = rgb[1];
-        spectrum.linear_b = rgb[2];
-        spectrum.white_mix = white_mix;
+        const float lo = read_required_float(json, "wavelength_min", context);
+        const float hi = read_required_float(json, "wavelength_max", context);
+        LightSpectrum spectrum;
+        spectrum.wavelength_min = lo;
+        spectrum.wavelength_max = hi;
         return spectrum;
     }
-    fail(std::string(context) + ".type must be one of range, color");
+    if (type == "color") {
+        reject_unknown_keys(json, {"type", "color"}, context);
+        return light_spectrum_color(read_color(require_key(json, "color", context), std::string(context) + ".color"));
+    }
+    if (type == "blackbody") {
+        reject_unknown_keys(json, {"type", "temperature"}, context);
+        const float kelvin = read_required_float(json, "temperature", context);
+        return light_spectrum_blackbody(kelvin);
+    }
+    fail(std::string(context) + ".type must be one of range, color, blackbody");
 }
 
 Json write_light_spectrum(const LightSpectrum& spectrum) {
-    if (spectrum.type == LightSpectrumType::Color) {
-        return Json{{"type", "color"},
-                    {"linear_rgb", Json::array({spectrum.linear_r, spectrum.linear_g, spectrum.linear_b})},
-                    {"white_mix", spectrum.white_mix},
-                    {"spectral_c0", spectrum.spectral_c0},
-                    {"spectral_c1", spectrum.spectral_c1},
-                    {"spectral_c2", spectrum.spectral_c2}};
+    switch (spectrum.type) {
+        case LightSpectrumType::Color: return Json{{"type", "color"}, {"color", color_json(spectrum.color)}};
+        case LightSpectrumType::Blackbody: return Json{{"type", "blackbody"}, {"temperature", spectrum.temperature}};
+        case LightSpectrumType::Range: break;
     }
     return Json{{"type", "range"},
                 {"wavelength_min", spectrum.wavelength_min},
                 {"wavelength_max", spectrum.wavelength_max}};
 }
 
-Light read_light(const Json& json, std::string_view context, int version) {
+Light read_light(const Json& json, std::string_view context) {
     const std::string type = read_required_string(json, "type", context);
     const std::string id = read_required_string(json, "id", context);
     if (id.empty()) fail("light ids must be non-empty");
     if (type == "point") {
-        reject_unknown_keys(json, version == 11
-                            ? std::initializer_list<std::string_view>{"id", "type", "position", "intensity", "wavelength_min", "wavelength_max"}
-                            : std::initializer_list<std::string_view>{"id", "type", "position", "intensity", "spectrum"}, context);
+        reject_unknown_keys(json, {"id", "type", "position", "intensity", "spectrum"}, context);
         PointLight light{id, {}, 1.0f};
         light.position = read_vec2(require_key(json, "position", context), std::string(context) + ".position");
         light.intensity = read_required_float(json, "intensity", context);
-        if (version == 11) {
-            set_light_spectrum(light, light_spectrum_range(read_required_float(json, "wavelength_min", context),
-                                                           read_required_float(json, "wavelength_max", context)));
-        } else {
-            set_light_spectrum(light, read_light_spectrum(require_key(json, "spectrum", context),
-                                                          std::string(context) + ".spectrum"));
-        }
+        light.spectrum = read_light_spectrum(require_key(json, "spectrum", context), std::string(context) + ".spectrum");
         return light;
     }
     if (type == "segment") {
-        reject_unknown_keys(json, version == 11
-                            ? std::initializer_list<std::string_view>{"id", "type", "a", "b", "intensity", "wavelength_min", "wavelength_max"}
-                            : std::initializer_list<std::string_view>{"id", "type", "a", "b", "intensity", "spectrum"}, context);
+        reject_unknown_keys(json, {"id", "type", "a", "b", "intensity", "spectrum"}, context);
         SegmentLight light{id, {}, {}, 1.0f};
         light.a = read_vec2(require_key(json, "a", context), std::string(context) + ".a");
         light.b = read_vec2(require_key(json, "b", context), std::string(context) + ".b");
         light.intensity = read_required_float(json, "intensity", context);
-        if (version == 11) {
-            set_light_spectrum(light, light_spectrum_range(read_required_float(json, "wavelength_min", context),
-                                                           read_required_float(json, "wavelength_max", context)));
-        } else {
-            set_light_spectrum(light, read_light_spectrum(require_key(json, "spectrum", context),
-                                                          std::string(context) + ".spectrum"));
-        }
+        light.spectrum = read_light_spectrum(require_key(json, "spectrum", context), std::string(context) + ".spectrum");
         return light;
     }
     if (type == "projector") {
-        reject_unknown_keys(json, version == 11
-                            ? std::initializer_list<std::string_view>{"id", "type", "position", "direction", "source_radius", "spread",
-                                                                       "profile", "source", "softness", "intensity", "wavelength_min", "wavelength_max"}
-                            : std::initializer_list<std::string_view>{"id", "type", "position", "direction", "source_radius", "spread",
-                                                                       "profile", "source", "softness", "intensity", "spectrum"}, context);
-        ProjectorLight light{id, {}, {1.0f, 0.0f}, 0.03f, 0.1f, ProjectorProfile::Uniform, ProjectorSource::Line, 0.0f, 1.0f};
+        reject_unknown_keys(json, {"id", "type", "position", "direction", "source_radius", "spread",
+                                                                       "source", "softness", "intensity", "spectrum"}, context);
+        ProjectorLight light{id, {}, {1.0f, 0.0f}, 0.03f, 0.1f, ProjectorSource::Line, 0.0f, 1.0f};
         light.position = read_vec2(require_key(json, "position", context), std::string(context) + ".position");
         light.direction = read_vec2(require_key(json, "direction", context), std::string(context) + ".direction");
         light.source_radius = read_required_float(json, "source_radius", context);
         light.spread = read_required_float(json, "spread", context);
-        light.profile = read_projector_profile(require_key(json, "profile", context), std::string(context) + ".profile");
-        if (json.contains("source"))
-            light.source = read_projector_source(require_key(json, "source", context), std::string(context) + ".source");
+        light.source = read_projector_source(require_key(json, "source", context), std::string(context) + ".source");
         light.softness = read_required_float(json, "softness", context);
         light.intensity = read_required_float(json, "intensity", context);
-        if (version == 11) {
-            set_light_spectrum(light, light_spectrum_range(read_required_float(json, "wavelength_min", context),
-                                                           read_required_float(json, "wavelength_max", context)));
-        } else {
-            set_light_spectrum(light, read_light_spectrum(require_key(json, "spectrum", context),
-                                                          std::string(context) + ".spectrum"));
-        }
-        light.direction = light.direction.length_sq() > 1e-6f ? light.direction.normalized() : Vec2{1, 0};
-        light.source_radius = std::max(light.source_radius, 0.0f);
-        light.spread = std::clamp(light.spread, 0.0f, PI);
-        light.softness = std::clamp(light.softness, 0.0f, 1.0f);
+        light.spectrum = read_light_spectrum(require_key(json, "spectrum", context), std::string(context) + ".spectrum");
         return light;
     }
     fail("unknown light type: " + type);
@@ -507,17 +515,17 @@ Json write_light(const Light& light) {
     return std::visit(overloaded{
         [](const PointLight& value) { return Json{{"id", value.id}, {"type", "point"}, {"position", vec2_json(value.position)},
                                                   {"intensity", value.intensity},
-                                                  {"spectrum", write_light_spectrum(effective_light_spectrum(value))}}; },
+                                                  {"spectrum", write_light_spectrum(value.spectrum)}}; },
         [](const SegmentLight& value) { return Json{{"id", value.id}, {"type", "segment"}, {"a", vec2_json(value.a)},
                                                     {"b", vec2_json(value.b)}, {"intensity", value.intensity},
-                                                    {"spectrum", write_light_spectrum(effective_light_spectrum(value))}}; },
+                                                    {"spectrum", write_light_spectrum(value.spectrum)}}; },
         [](const ProjectorLight& value) {
             return Json{{"id", value.id}, {"type", "projector"}, {"position", vec2_json(value.position)},
                         {"direction", vec2_json(value.direction)}, {"source_radius", value.source_radius},
-                        {"spread", value.spread}, {"profile", projector_profile_to_string(value.profile)},
+                        {"spread", value.spread},
                         {"source", projector_source_to_string(value.source)},
                         {"softness", value.softness}, {"intensity", value.intensity},
-                        {"spectrum", write_light_spectrum(effective_light_spectrum(value))}};
+                        {"spectrum", write_light_spectrum(value.spectrum)}};
         },
     }, light);
 }
@@ -535,7 +543,7 @@ Json write_transform(const Transform2D& transform) {
 }
 
 Group read_group(const Json& json, const std::map<std::string, Material>& materials,
-                 std::string_view context, int version) {
+                 std::string_view context) {
     reject_unknown_keys(json, {"id", "transform", "shapes", "lights"}, context);
     Group group;
     group.id = read_required_string(json, "id", context);
@@ -548,8 +556,7 @@ Group read_group(const Json& json, const std::map<std::string, Material>& materi
     expect_array(require_key(json, "lights", context), std::string(context) + ".lights");
     for (size_t i = 0; i < json["lights"].size(); ++i)
         group.lights.push_back(read_light(json["lights"][i],
-                                          std::string(context) + ".lights[" + std::to_string(i) + "]",
-                                          version));
+                                          std::string(context) + ".lights[" + std::to_string(i) + "]"));
     return group;
 }
 
@@ -668,7 +675,7 @@ Json write_trace(const TraceDefaults& trace) {
                 {"seed_mode", seed_mode_to_string(trace.seed_mode)}};
 }
 
-Scene read_scene(const Json& root, int version) {
+Scene read_scene(const Json& root) {
     Scene scene;
     const Json& materials = require_key(root, "materials", "shot");
     expect_object(materials, "materials");
@@ -686,13 +693,13 @@ Scene read_scene(const Json& root, int version) {
     const Json& lights = require_key(root, "lights", "shot");
     expect_array(lights, "lights");
     for (size_t i = 0; i < lights.size(); ++i)
-        scene.lights.push_back(read_light(lights[i], "lights[" + std::to_string(i) + "]", version));
+        scene.lights.push_back(read_light(lights[i], "lights[" + std::to_string(i) + "]"));
 
     const Json& groups = require_key(root, "groups", "shot");
     expect_array(groups, "groups");
     for (size_t i = 0; i < groups.size(); ++i)
         scene.groups.push_back(read_group(groups[i], scene.materials,
-                                          "groups[" + std::to_string(i) + "]", version));
+                                          "groups[" + std::to_string(i) + "]"));
 
     std::string error;
     if (!validate_scene(scene, &error)) fail("Invalid scene: " + error);
@@ -723,22 +730,22 @@ int read_version(const Json& root) {
     if (!version || (!version->is_number_integer() && !version->is_number_unsigned()))
         fail("Unsupported shot version");
     const int value = version->get<int>();
-    if (value != 11 && value != SHOT_JSON_VERSION)
-        fail("Unsupported shot version (expected 11 or " + std::to_string(SHOT_JSON_VERSION) + ")");
+    if (value != SHOT_JSON_VERSION)
+        fail("Unsupported shot version (expected " + std::to_string(SHOT_JSON_VERSION) + ")");
     return value;
 }
 
 Shot read_authored_shot(const Json& root) {
     reject_unknown_keys(root, {"version", "name", "camera", "canvas", "look", "trace",
                                "materials", "shapes", "lights", "groups"}, "shot");
-    int version = read_version(root);
+    read_version(root);
     Shot shot;
     shot.name = read_required_string(root, "name", "shot");
     shot.camera = read_camera(require_key(root, "camera", "shot"), "camera");
     shot.canvas = read_canvas(require_key(root, "canvas", "shot"), "canvas");
     shot.look = read_look(require_key(root, "look", "shot"), "look");
     shot.trace = read_trace(require_key(root, "trace", "shot"), "trace");
-    shot.scene = read_scene(root, version);
+    shot.scene = read_scene(root);
     return shot;
 }
 
@@ -785,7 +792,7 @@ bool save_shot_json(const Shot& shot, const std::string& path, std::string* erro
     if (!validate_scene(shot.scene, &why)) return fail("Invalid scene: " + why);
     std::ofstream file(path);
     if (!file) return fail("Failed to open " + path + " for writing");
-    file << write_shot(shot).dump(2) << '\n';
+    file << text_of(write_shot(shot));
     return true;
 }
 
@@ -793,7 +800,7 @@ std::optional<Shot> try_load_shot_json_string(std::string_view json_content, std
     return parse_shot(json_content, error, [](const Json& root) { return read_authored_shot(root); });
 }
 
-std::string look_to_json(const Look& look) { return write_look(look).dump(2) + "\n"; }
+std::string look_to_json(const Look& look) { return text_of(write_look(look)); }
 
 std::optional<Look> try_parse_look_json(std::string_view json_content, std::string* error) {
     if (error) error->clear();

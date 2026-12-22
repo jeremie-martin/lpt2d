@@ -50,21 +50,24 @@ void name_field(const char* label, const std::string& current, IsFree&& is_free,
 }
 
 void edit_spectrum(LightSpectrum& spectrum) {
-    const char* const types[] = {"Wavelength range", "Colour"};
-    LightSpectrumType type = spectrum.type;
-    if (combo_enum("Spectrum", type, types, 2)) {
-        // A colour starts white and a range whole: neither is derived from the other.
-        spectrum = type == LightSpectrumType::Range ? light_spectrum_range() : light_spectrum_color(1.0f, 1.0f, 1.0f);
-    }
-    if (spectrum.type == LightSpectrumType::Range) {
-        ImGui::DragFloatRange2("Wavelengths", &spectrum.wavelength_min, &spectrum.wavelength_max, 1.0f, 380.0f, 780.0f, "%.0f nm", "%.0f nm",
-                               ImGuiSliderFlags_AlwaysClamp);
-    } else {
-        float rgb[3] = {spectrum.linear_r, spectrum.linear_g, spectrum.linear_b};
-        float white = spectrum.white_mix;
-        bool changed = ImGui::ColorEdit3("Colour", rgb, ImGuiColorEditFlags_Float);
-        changed |= ImGui::SliderFloat("White mix", &white, 0.0f, 1.0f, "%.2f");
-        if (changed) spectrum = light_spectrum_color(rgb[0], rgb[1], rgb[2], white);
+    const char* const types[] = {"Wavelength range", "Colour", "Black body"};
+    // Each kind keeps its own numbers, so going from one to another and back loses nothing.
+    combo_enum("Spectrum", spectrum.type, types, 3);
+    switch (spectrum.type) {
+        case LightSpectrumType::Range:
+            ImGui::DragFloatRange2("Wavelengths", &spectrum.wavelength_min, &spectrum.wavelength_max, 1.0f, 380.0f, 780.0f,
+                                   "%.0f nm", "%.0f nm", ImGuiSliderFlags_AlwaysClamp);
+            hint("Evenly between the two; the same wavelength twice is a laser.");
+            break;
+        case LightSpectrumType::Color:
+            ImGui::ColorEdit3("Colour", &spectrum.color.r, ImGuiColorEditFlags_Float);
+            hint("White light through a filter of this colour: a darker colour is a dimmer light.");
+            break;
+        case LightSpectrumType::Blackbody:
+            ImGui::SliderFloat("Temperature", &spectrum.temperature, 1000.0f, 12000.0f, "%.0f K",
+                               ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+            hint("What a body this hot radiates: a candle is 1900 K, a filament 2800 K, the sun 5800 K.");
+            break;
     }
 }
 
@@ -193,20 +196,18 @@ void edit_light(Light& light) {
         },
         [&](ProjectorLight& l) {
             if (ImGui::BeginCombo("Start from", "Choose...")) {
-                // radius, spread, source, profile, softness
-                struct { const char* name; float radius, spread; ProjectorSource source; ProjectorProfile profile; float softness; } const kinds[] = {
-                    {"Beam", 0.03f, 0.10f, ProjectorSource::Line, ProjectorProfile::Uniform, 0.0f},
-                    {"Spot", 0.03f, 0.50f, ProjectorSource::Line, ProjectorProfile::Soft, 0.5f},
-                    {"Laser", 0.015f, 0.02f, ProjectorSource::Line, ProjectorProfile::Gaussian, 0.8f},
-                    {"Parallel", 0.15f, 0.0f, ProjectorSource::Line, ProjectorProfile::Uniform, 0.0f},
-                    {"Bulb", 0.05f, 0.50f, ProjectorSource::Ball, ProjectorProfile::Soft, 0.3f},
+                struct { const char* name; float radius, spread; ProjectorSource source; float softness; } const kinds[] = {
+                    {"Beam", 0.03f, 0.10f, ProjectorSource::Line, 0.0f},
+                    {"Spot", 0.03f, 0.50f, ProjectorSource::Line, 0.5f},
+                    {"Laser", 0.015f, 0.02f, ProjectorSource::Line, 1.0f},
+                    {"Parallel", 0.15f, 0.0f, ProjectorSource::Line, 0.0f},
+                    {"Bulb", 0.05f, 0.50f, ProjectorSource::Ball, 0.3f},
                 };
                 for (const auto& k : kinds)
                     if (ImGui::Selectable(k.name)) {
                         l.source_radius = k.radius;
                         l.spread = k.spread;
                         l.source = k.source;
-                        l.profile = k.profile;
                         l.softness = k.softness;
                     }
                 ImGui::EndCombo();
@@ -216,15 +217,12 @@ void edit_light(Light& light) {
             float heading = std::atan2(l.direction.y, l.direction.x);
             if (drag_angle("Direction", heading, -360.0f, 360.0f)) l.direction = {std::cos(heading), std::sin(heading)};
             ImGui::DragFloat("Source radius", &l.source_radius, 0.001f, 0.0f, 1e6f, "%.4f", ImGuiSliderFlags_AlwaysClamp);
-            drag_angle("Spread", l.spread, 0.0f, 180.0f);
+            drag_angle("Spread", l.spread, 0.0f, 360.0f);
             hint("The full angle of the beam; 0 is collimated.");
             const char* const sources[] = {"Line", "Ball"};
             combo_enum("Source", l.source, sources, 2);
-            const char* const profiles[] = {"Uniform", "Soft", "Gaussian"};
-            combo_enum("Profile", l.profile, profiles, 3);
-            ImGui::BeginDisabled(l.profile == ProjectorProfile::Uniform);
-            ImGui::SliderFloat("Softness", &l.softness, 0.0f, 1.0f, "%.2f");
-            ImGui::EndDisabled();
+            ImGui::SliderFloat("Softness", &l.softness, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            hint("How much of the beam, from its edge inwards, fades out: 0 is a hard edge, 1 a bell.");
             ImGui::DragFloat("Intensity", &l.intensity, 0.01f, 0.0f, 1e6f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
             edit_spectrum(l.spectrum);
         },
@@ -245,42 +243,51 @@ void edit_group(App& app, Group& group) {
 }
 
 void edit_material(Material& m) {
-    if (ImGui::BeginCombo("Start from", "Choose...")) {
-        if (ImGui::Selectable("Glass")) m = mat_glass(1.5f, 20000.0f, 0.3f);
-        if (ImGui::Selectable("Mirror")) m = mat_mirror(0.95f);
-        if (ImGui::Selectable("Diffuse")) m = mat_diffuse(0.5f);
-        if (ImGui::Selectable("Absorber")) m = mat_absorber();
-        ImGui::EndCombo();
-    }
-    ImGui::SliderFloat("Index of refraction", &m.ior, 1.0f, 3.0f, "%.3f");
-    ImGui::SliderFloat("Dispersion", &m.cauchy_b, 0.0f, 50000.0f, "%.0f");
-    hint("Cauchy's B, in nm^2: the index is this much over the wavelength squared higher.");
-    ImGui::SliderFloat("Transmission", &m.transmission, 0.0f, 1.0f, "%.2f");
-    ImGui::SliderFloat("Absorption", &m.absorption, 0.0f, 5.0f, "%.3f");
-    hint("Per unit of distance travelled inside: light falls to 1/e over 1 / absorption.");
-    ImGui::SliderFloat("Roughness", &m.roughness, 0.0f, 1.0f, "%.2f");
-    ImGui::SliderFloat("Metallic", &m.metallic, 0.0f, 1.0f, "%.2f");
-    ImGui::SliderFloat("Albedo", &m.albedo, 0.0f, 1.0f, "%.2f");
-    ImGui::SliderFloat("Emission", &m.emission, 0.0f, 10.0f, "%.3f", ImGuiSliderFlags_Logarithmic);
-
-    bool coloured = m.spectral_c0 != 0.0f || m.spectral_c1 != 0.0f || m.spectral_c2 != 0.0f;
-    const auto set_colour = [&](float r, float g, float b) {
-        const SpectralCoeffs c = rgb_to_spectral(r, g, b);
-        m.spectral_c0 = c.c0;
-        m.spectral_c1 = c.c1;
-        m.spectral_c2 = c.c2;
+    const char* const kinds[] = {"Glass", "Mirror", "Splitter", "Diffuse", "Absorber"};
+    // The numbers of the other kinds are kept, so trying one and coming back loses nothing.
+    combo_enum("Kind", m.kind, kinds, 5);
+    const auto colour = [&](const char* what) {
+        ImGui::ColorEdit3("Colour", &m.color.r, ImGuiColorEditFlags_Float);
+        hint(what);
     };
-    if (ImGui::Checkbox("Coloured", &coloured)) {
-        if (coloured) set_colour(0.8f, 0.2f, 0.2f);
-        else m.spectral_c0 = m.spectral_c1 = m.spectral_c2 = 0.0f;
+    const auto roughness = [&] {
+        ImGui::SliderFloat("Roughness", &m.roughness, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        hint("Spreads the light about its exact direction: 0 not at all, 1 as widely as a diffuse surface.");
+    };
+    switch (m.kind) {
+        case MaterialKind::Glass:
+            ImGui::TextDisabled("Bends light at its surface; fades it inside.");
+            ImGui::SliderFloat("Index of refraction", &m.ior, 1.0f, 3.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Dispersion", &m.dispersion, 0.0f, 50000.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp);
+            hint("Cauchy's B, in nm^2: the index is this much over the wavelength squared higher. 20000 is a strong "
+                 "flint glass.");
+            ImGui::SliderFloat("Absorption", &m.absorption, 0.0f, 5.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+            hint("Per unit of distance inside: over 1 / absorption light falls to 1/e and white light takes on the colour.");
+            colour("What white light becomes inside, with absorption above 0.");
+            roughness();
+            break;
+        case MaterialKind::Mirror:
+        case MaterialKind::Splitter:
+            ImGui::TextDisabled(m.kind == MaterialKind::Mirror ? "Reflects a share of the light and absorbs the rest."
+                                                               : "Reflects a share of the light; the rest goes through unbent.");
+            ImGui::SliderFloat("Reflectance", &m.reflectance, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+            colour("Tints what is reflected.");
+            roughness();
+            break;
+        case MaterialKind::Diffuse:
+            ImGui::TextDisabled("Scatters a share of the light every way and absorbs the rest.");
+            ImGui::SliderFloat("Reflectance", &m.reflectance, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+            colour("Tints what is scattered.");
+            break;
+        case MaterialKind::Absorber:
+            ImGui::TextDisabled("Stops all light.");
+            break;
     }
-    if (coloured) {
-        const Vec3 rgb = spectral_to_rgb(m.spectral_c0, m.spectral_c1, m.spectral_c2);
-        float c[3] = {rgb.r, rgb.g, rgb.b};
-        if (ImGui::ColorEdit3("Colour", c, ImGuiColorEditFlags_Float)) set_colour(c[0], c[1], c[2]);
-    }
-    ImGui::SliderFloat("Fill", &m.fill, 0.0f, 1.0f, "%.2f");
-    hint("Paints the inside of closed shapes of this material into the image.");
+    ImGui::SeparatorText("Also");
+    ImGui::SliderFloat("Emission", &m.emission, 0.0f, 10.0f, "%.3f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+    hint("Light its surface sends out, per unit of length, in its colour.");
+    ImGui::SliderFloat("Fill", &m.fill, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+    hint("Paints the inside of closed shapes of this material into the image, in its colour.");
 }
 
 } // namespace

@@ -24,11 +24,11 @@ from _render import ROOT, flux, headings, json_shot, light, make_shot, material
 from _render import paths as trace
 
 import _lpt2d
-from anim import PolygonJoinMode, ProjectorLight, opaque_mirror, thick_arc
+from anim import PolygonJoinMode, ProjectorLight, mirror, thick_arc
 
 
 def glass(ior: float = 1.5, **fields) -> dict:
-    return material(ior=ior, transmission=1.0, **fields)
+    return material("glass", ior=ior, **fields)
 
 
 WHITE = (380.0, 780.0)
@@ -39,7 +39,7 @@ def beam(position, direction, radius: float = 0.0, nm=WHITE, spread: float = 0.0
     nm = (nm, nm) if isinstance(nm, (int, float)) else nm
     return {
         "id": "beam", "type": "projector", "position": list(position), "direction": list(direction),
-        "source_radius": radius, "spread": spread, "profile": "uniform", "source": "line", "softness": 0.0,
+        "source_radius": radius, "spread": spread, "source": "line", "softness": 0.0,
         "intensity": 1.0, "spectrum": {"type": "range", "wavelength_min": nm[0], "wavelength_max": nm[1]},
     }  # fmt: skip
 
@@ -146,7 +146,7 @@ def test_mirror_reflects_at_the_angle_of_incidence(tilt):
         "material_id": "mirror",
     }
     s = paths(
-        {"mirror": material(metallic=1.0)},
+        {"mirror": material("mirror")},
         [mirror],
         [beam((-1.5, 0.0), (1, 0), radius=0.2)],
         depth=2,
@@ -158,14 +158,45 @@ def test_mirror_reflects_at_the_angle_of_incidence(tilt):
     assert np.abs(headings(reflected) - expected).max() < 2e-6
 
 
+@pytest.mark.parametrize("share", [0.0, 0.3, 1.0])
+def test_a_splitter_reflects_a_share_and_passes_the_rest_unbent(share):
+    """Whatever the angle, and with no other effect on the light that goes through."""
+    d = downwards(0.9)
+    floor = {"type": "segment", "a": [-2.0, 0.0], "b": [2.0, 0.0], "material_id": "splitter"}
+    s = paths({"splitter": material("splitter", reflectance=share)}, [floor],
+              [beam(-1.5 * d, d, radius=0.05)], depth=2)  # fmt: skip
+    arriving, leaving = s[s[:, 3] == 0.0], s[s[:, 1] == 0.0]
+    assert len(arriving) == 20_000
+    reflected, passed = leaving[leaving[:, 3] > 0.0], leaving[leaving[:, 3] < 0.0]
+    assert flux(reflected).sum() + flux(passed).sum() == pytest.approx(
+        flux(arriving).sum(), rel=1e-5
+    )
+    assert flux(reflected).sum() == pytest.approx(share * flux(arriving).sum(), rel=0.03, abs=1e-9)
+    assert np.allclose(headings(reflected), [d[0], -d[1]], atol=1e-6)
+    assert np.allclose(headings(passed), d, atol=1e-6)
+
+
+@pytest.mark.parametrize("kind", ["mirror", "splitter", "diffuse"])
+@pytest.mark.parametrize("nm", [450.0, 550.0, 650.0])
+def test_a_coloured_surface_returns_each_wavelength_by_its_reflectance_and_its_colour(kind, nm):
+    brick, share = [0.7, 0.25, 0.15], 0.8
+    floor = {"type": "segment", "a": [-2.0, 0.0], "b": [2.0, 0.0], "material_id": "wall"}
+    s = paths({"wall": material(kind, reflectance=share, color=brick)}, [floor],
+              [beam((0.0, 1.0), (0, -1), radius=0.05, nm=nm)], depth=2)  # fmt: skip
+    arriving, returned = s[s[:, 3] == 0.0], s[(s[:, 1] == 0.0) & (s[:, 3] > 0.0)]
+    assert len(arriving) == 20_000
+    expected = share * _lpt2d.color_response(brick, nm)
+    assert flux(returned).sum() == pytest.approx(expected * flux(arriving).sum(), rel=0.03)
+
+
 @pytest.mark.parametrize("nm", [400.0, 550.0, 700.0])
 @pytest.mark.parametrize("incidence", [0.0, 0.5, 1.2])
 def test_refraction_follows_snell_with_dispersion(nm, incidence):
-    ior, cauchy_b = 1.5, 12_000.0
-    n = ior + cauchy_b / nm**2
+    ior, dispersion = 1.5, 12_000.0
+    n = ior + dispersion / nm**2
     d = downwards(incidence)  # onto the top of the block
     origin = np.array([0.0, 0.0]) - 0.8 * d
-    s = paths({"glass": glass(ior, cauchy_b=cauchy_b)}, [box(-1.5, -1.0, 1.5, 0.0)],
+    s = paths({"glass": glass(ior, dispersion=dispersion)}, [box(-1.5, -1.0, 1.5, 0.0)],
               [beam(origin, d, radius=0.05, nm=nm)], depth=2)  # fmt: skip
     inside = starting_on(s, lambda x, y: y)
     inside = inside[headings(inside)[:, 1] < 0.0]
@@ -177,8 +208,8 @@ def test_refraction_follows_snell_with_dispersion(nm, incidence):
 @pytest.mark.parametrize("nm", [420.0, 550.0, 680.0])
 def test_prism_at_minimum_deviation(nm):
     """An equilateral prism crossed symmetrically deviates by 2 asin(n sin(A/2)) - A."""
-    ior, cauchy_b, apex = 1.5, 15_000.0, math.radians(60.0)
-    n = ior + cauchy_b / nm**2
+    ior, dispersion, apex = 1.5, 15_000.0, math.radians(60.0)
+    n = ior + dispersion / nm**2
     deviation = 2.0 * math.asin(n * math.sin(apex / 2.0)) - apex
     side = 0.8
     top = (0.0, side * math.sqrt(3.0) / 3.0)
@@ -187,7 +218,7 @@ def test_prism_at_minimum_deviation(nm):
     # Symmetric passage: the ray is horizontal inside, so it arrives rising by half the deviation.
     d = unit(deviation / 2.0)
     aim = np.array([(left[0] + top[0]) / 2.0, (left[1] + top[1]) / 2.0])
-    s = paths({"glass": glass(ior, cauchy_b=cauchy_b)}, [polygon([left, right, top])],
+    s = paths({"glass": glass(ior, dispersion=dispersion)}, [polygon([left, right, top])],
               [beam(aim - 0.9 * d, d, radius=0.02, nm=nm)], depth=3)  # fmt: skip
     out = s[(s[:, 0] > 0.05) & (headings(s)[:, 0] > 0.5) & (length(s) > 1.0)]
     assert len(out) > 15_000
@@ -259,19 +290,11 @@ def test_absorption_is_exponential_in_the_distance(absorption):
 
 
 @pytest.mark.parametrize("nm", [420.0, 480.0, 550.0, 620.0, 700.0])
-def test_coloured_glass_passes_its_colour_after_one_absorption_length(nm):
-    """Each wavelength is left with colour(wavelength) ** (absorption * distance)."""
-    coeffs, absorption = (-3.0, 9.0, 0.0), 1.5
-    t = (nm - 380.0) / 400.0
-    x = coeffs[0] + coeffs[1] * t + coeffs[2] * t * t
-    colour = 0.5 + x / (2.0 * math.sqrt(1.0 + x * x))
-    amber = glass(
-        1.0,
-        absorption=absorption,
-        spectral_c0=coeffs[0],
-        spectral_c1=coeffs[1],
-        spectral_c2=coeffs[2],
-    )
+def test_coloured_glass_dims_light_and_gives_it_its_colour_over_one_absorption_length(nm):
+    """Each wavelength is left with (colour(wavelength) / e) ** (absorption * distance)."""
+    amber, absorption = [1.0, 0.55, 0.1], 1.5
+    colour = _lpt2d.color_response(amber, nm) / math.e
+    amber = glass(1.0, absorption=absorption, color=amber)
     s = paths(
         {"glass": amber},
         [box(-0.6, -1.0, 0.6, 1.0)],
@@ -410,7 +433,7 @@ def test_a_ray_knows_where_it_meets_its_neighbours(kind, light):
 
 
 def test_a_flat_mirror_puts_the_meeting_point_as_far_behind_as_the_light_is_in_front():
-    s = paths({"mirror": material(metallic=1.0)}, [box(-1.0, -1.2, 1.0, -1.0, "mirror")],
+    s = paths({"mirror": material("mirror")}, [box(-1.0, -1.2, 1.0, -1.0, "mirror")],
               [beam((0.1, 0.3), (0, -1), spread=1.0)], depth=2)  # fmt: skip
     reflected = s[s[:, 1] == -1.0]
     assert len(reflected) > 15_000
@@ -422,7 +445,7 @@ def test_a_curved_mirror_follows_the_mirror_equation():
     """Light from u in front of a convex mirror of radius R seems to come from v behind it,
     with 1 / v = 1 / u + 2 / R, for rays close to the axis."""
     radius, u = 0.5, 0.8
-    s = paths({"mirror": material(metallic=1.0)}, [circle((0.0, 0.0), radius, "mirror")],
+    s = paths({"mirror": material("mirror")}, [circle((0.0, 0.0), radius, "mirror")],
               [beam((-radius - u, 0.0), (1, 0), spread=0.02)], depth=2)  # fmt: skip
     reflected = s[np.abs(np.hypot(s[:, 0], s[:, 1]) - radius) < 1e-4]
     assert len(reflected) > 15_000
@@ -431,7 +454,7 @@ def test_a_curved_mirror_follows_the_mirror_equation():
 
 def test_a_scattered_ray_has_no_neighbours():
     """After a rough or a diffuse surface, and from a light that has a size."""
-    for wall in (material(metallic=1.0, roughness=0.2), material(albedo=0.8)):
+    for wall in (material("mirror", roughness=0.2), material("diffuse", reflectance=0.8)):
         s = paths({"wall": wall}, [box(-1.0, -1.2, 1.0, -1.0, "wall")], [beam((0.1, 0.3), (0, -1), spread=1.0)],
                   depth=2)  # fmt: skip
         after = s[s[:, 1] == -1.0]
@@ -698,7 +721,7 @@ def test_no_light_leaves_a_closed_mirror(kind):
     through such a point meets exactly one of them.
     """
     rays, depth = 100_000, 60
-    mirror = material(metallic=1.0, albedo=1.0)
+    mirror = material("mirror")
     lamp = beam((0.03, 0.02), (1.0, 0.0), spread=2.0 * math.pi)
     s = paths({"mirror": mirror}, closed_shapes(kind, "mirror"), [lamp], rays=rays, depth=depth)
     assert len(s) == rays * depth
@@ -713,7 +736,7 @@ def test_smooth_regular_polygon_is_its_inscribed_circle(sides):
     inradius = circumradius * math.cos(math.pi / sides)
     shape = polygon(ring(circumradius, sides, 0.3), "wall", join_modes=["smooth"] * sides)
     lamp = beam((0.1, -0.05), (1.0, 0.0), spread=2.0 * math.pi)
-    s = paths({"wall": material(albedo=0.0)}, [shape], [lamp], rays=50_000, depth=2)
+    s = paths({"wall": material("absorber")}, [shape], [lamp], rays=50_000, depth=2)
     assert np.hypot(*end(s).T) == pytest.approx(inradius, abs=2e-6)
 
 
@@ -725,7 +748,7 @@ def test_rounded_corner_is_a_circle_of_its_radius():
     )
     toward = np.array([-1.0, -1.0]) / math.sqrt(2.0)
     s = paths(
-        {"wall": material(albedo=0.0)}, [shape], [beam((1.2, 1.2), toward, radius=0.12)], depth=2
+        {"wall": material("absorber")}, [shape], [beam((1.2, 1.2), toward, radius=0.12)], depth=2
     )
     centre = np.array([0.5 - radius, 0.5 - radius])
     assert len(s) == 20_000
@@ -749,7 +772,7 @@ def reflected_by_thick_arc(side: str, sharp: bool = False) -> tuple[np.ndarray, 
     lamp = ProjectorLight(
         id="beam", position=[x, 0.0], direction=[dx, 0.0], source_radius=0.2, spread=0.0
     )
-    s = trace(make_shot([arc], [lamp], {"mirror": opaque_mirror(1.0)}, depth=2), 20_000)
+    s = trace(make_shot([arc], [lamp], {"mirror": mirror(1.0)}, depth=2), 20_000)
     reflected = s[np.abs(s[:, 0] - x) > 1e-5]
     assert len(reflected) == 20_000
     if not sharp:  # every ray was turned back on the circle itself
@@ -778,7 +801,7 @@ def test_sharp_corners_reflect_in_one_direction_per_edge(side):
 
 # ── Surfaces that shine ──────────────────────────────────────────────────
 
-GLOW = {"glow": material(emission=1.0, albedo=0.0)}
+GLOW = {"glow": material("absorber", emission=1.0)}
 
 
 def uniform(values, low, high, weights=None, bins: int = 20):

@@ -52,33 +52,35 @@ consistently across C++, Python, JSON, shaders, GUI, and documentation.
 |------|-----------|
 | **PointLight** | Omnidirectional point source. Fields: `position`, `intensity`, `spectrum`. |
 | **SegmentLight** | Linear source between two points. Fields: `a`, `b`, `intensity`, `spectrum`. |
-| **ProjectorLight** | Directional beam. Fields: `position`, `direction`, `source_radius`, `spread`, `profile`, `source`, `softness`, `intensity`, `spectrum`. |
-| **LightSpectrum** | Wavelength emission model for a light. `range` preserves uniform wavelength bands; `color` fits an RGB target to sigmoid spectral coefficients. |
+| **ProjectorLight** | A beam from an aperture. Fields: `position`, `direction`, `source_radius` (half the aperture; 0 a point), `spread` (full angle; 0 collimated), `source` (`line` or `ball`), `softness` (the share of the beam, from its edge inwards, that fades out: 0 a hard edge, 1 a bell), `intensity`, `spectrum`. |
+| **LightSpectrum** | What a light emits at each wavelength: `range` evenly between two wavelengths, `color` white light through a filter of a colour, `blackbody` Planck's law at a temperature. |
 | **Light** | Union type of all light variants. |
-| **intensity** | Total emitted power of a light source. |
+| **intensity** | Total emitted power of a light source whose spectrum is a range or a black body; of the white light behind the filter when it is a colour. |
 | **emission** | Material field: power per unit length that the surface of a shape gives off, evenly along it and by Lambert's law, outwards from a closed shape and on both sides of an open one. |
 
 ## Materials
 
 | Term | Definition |
 |------|-----------|
-| **Material** | Principled BSDF with 12 fields. |
-| **ior** | Index of refraction (1.0 = vacuum). |
-| **roughness** | 0 = specular mirror, 1 = Lambertian diffuse. |
-| **metallic** | 0 = dielectric (Fresnel), 1 = conductor (flat reflectance = albedo). |
-| **transmission** | Fraction of non-reflected light that refracts. 0 = opaque, 1 = glass. |
-| **absorption** | Beer-Lambert absorption inside a medium: light falls to 1/e over a distance of 1 / absorption. If the material has a colour, white light has instead become that colour after that distance (coefficient `-absorption * ln(colour)` at each wavelength). |
-| **cauchy_b** | Cauchy dispersion: `ior_eff = ior + cauchy_b / lambda_nm^2`. |
-| **albedo** | Metallic: reflectance F0. Dielectric: diffuse scatter probability. |
-| **spectral_c0/c1/c2** | Sigmoid spectral color coefficients (Jakob & Hanika model). |
+| **Material** | What a surface does to light, and what its inside is. One of five kinds; the fields of each are in [AUTHORED.md](AUTHORED.md). |
+| **glass** | Kind: reflects and refracts (Fresnel, Snell), and fills the inside of its shapes as a medium. |
+| **mirror** | Kind: reflects a share and absorbs the rest. |
+| **splitter** | Kind: reflects a share; the rest goes through unbent. |
+| **diffuse** | Kind: scatters a share every way by Lambert's law and absorbs the rest. |
+| **absorber** | Kind: stops all light. |
+| **ior** | Index of refraction of a glass, at least 1. |
+| **dispersion** | Cauchy's B of a glass, in nm²: `ior_eff = ior + dispersion / lambda_nm^2`. |
+| **absorption** | Beer-Lambert absorption inside a glass: over a distance of 1 / absorption light falls to 1/e and white light takes on the material's colour (coefficient `absorption * (1 - ln(colour))` at each wavelength). |
+| **reflectance** | The share of the light a mirror or a splitter reflects, or a diffuse surface scatters. |
+| **roughness** | 0 = light keeps its exact direction, 1 = spread as widely as by a diffuse surface. |
+| **color** | Linear sRGB, 0 to 1 per channel, realised as the smooth spectrum that looks that colour (Jakob & Hanika). Greys are exactly flat. |
 | **fill** | Interior fill intensity. 0 = no fill, >0 = rasterized solid interior. |
 | **material_id** | String reference to a named entry in `Scene.materials`. |
 
 ### Material Constructors
 
-`glass()`, `mirror()`, `opaque_mirror()`, `diffuse()`, `absorber()`, `emissive()`
-
-Python wrappers in `anim/types.py` add a `color: ColorSpec` keyword for spectral color.
+`glass()`, `mirror()`, `splitter()`, `diffuse()`, `absorber()`, `emissive()` in `anim/types.py`. `color` is a
+name, three numbers, or nothing for white.
 
 ## Transform & Groups
 
@@ -158,7 +160,7 @@ Python wrappers in `anim/types.py` add a `color: ColorSpec` keyword for spectral
 
 | Term | Definition |
 |------|-----------|
-| **version** | Integer. Current: **12**. Loaders also accept 11 and upgrade it; anything else is rejected. |
+| **version** | Integer. Current: **13**. Anything else is rejected. |
 | **Authored format** | Full explicit field sets for all blocks. No sparse keys in committed scenes. |
 | **Named materials** | Top-level `materials` map. Shapes reference via `material_id`. |
 

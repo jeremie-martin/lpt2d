@@ -24,7 +24,6 @@ from .builders import (
 )
 from .colors import resolve_color
 from .easing import EASING_DERIVATIVES, EASINGS, resolve_easing_derivative, smoothstep
-from .light_intensity import intensity_for_spectrum, spectral_luminance_boost
 from .renderer import (
     FFmpegOutput,
     render,
@@ -52,7 +51,6 @@ from .types import (
     Polygon,
     PolygonJoinMode,
     ProjectorLight,
-    ProjectorProfile,
     ProjectorSource,
     Quality,
     Scene,
@@ -68,7 +66,7 @@ from .types import (
     emissive,
     glass,
     mirror,
-    opaque_mirror,
+    splitter,
 )
 
 __all__ = [
@@ -94,7 +92,6 @@ __all__ = [
     "Polygon",
     "PolygonJoinMode",
     "ProjectorLight",
-    "ProjectorProfile",
     "ProjectorSource",
     "Quality",
     "Scene",
@@ -118,11 +115,10 @@ __all__ = [
     "glass",
     "grating",
     "hemispherical_lens",
-    "intensity_for_spectrum",
     "mirror",
     "mirror_block",
     "mirror_box",
-    "opaque_mirror",
+    "splitter",
     "path",
     "path_from_samples",
     "plano_convex_lens",
@@ -138,7 +134,6 @@ __all__ = [
     "save_image",
     "slit",
     "smoothstep",
-    "spectral_luminance_boost",
     "thick_arc",
     "thick_segment",
     "waveguide",

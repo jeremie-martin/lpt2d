@@ -5,17 +5,6 @@
 #include <algorithm>
 #include <cmath>
 
-static float shader_light_response(float nm, const LightSpectrum& spectrum) {
-    if (spectrum.spectral_c0 == 0.0f &&
-        spectrum.spectral_c1 == 0.0f &&
-        spectrum.spectral_c2 == 0.0f)
-        return 1.0f;
-
-    float t = (nm - 380.0f) / 400.0f;
-    float x = spectrum.spectral_c0 + spectrum.spectral_c1 * t + spectrum.spectral_c2 * t * t;
-    return 0.5f + x / (2.0f * std::sqrt(1.0f + x * x));
-}
-
 static float luminance(float r, float g, float b) {
     return 0.2126f * r + 0.7152f * g + 0.0722f * b;
 }
@@ -96,152 +85,99 @@ TEST(wavelength_clamps_out_of_range) {
     ASSERT_NEAR(above.b, at780.b, 1e-6f);
 }
 
-// --- spectral_fill_rgb ---
+// --- A colour as a spectrum ---
 
-TEST(spectral_fill_rgb_neutral_white) {
-    Vec3 rgb = spectral_fill_rgb(0.0f, 0.0f, 0.0f);
-    ASSERT_NEAR(rgb.r, 1.0f, 1e-6f);
-    ASSERT_NEAR(rgb.g, 1.0f, 1e-6f);
-    ASSERT_NEAR(rgb.b, 1.0f, 1e-6f);
-}
-
-TEST(spectral_fill_rgb_max_channel_is_one) {
-    // Any non-zero coefficients: max channel should be normalized to 1.0
-    auto coeffs = rgb_to_spectral(1.0f, 0.0f, 0.0f);  // pure red
-    Vec3 rgb = spectral_fill_rgb(coeffs.c0, coeffs.c1, coeffs.c2);
-    float m = std::max({rgb.r, rgb.g, rgb.b});
-    ASSERT_NEAR(m, 1.0f, 1e-4f);
-}
-
-// --- spectral_to_rgb ---
-
-TEST(spectral_to_rgb_neutral_white) {
-    Vec3 rgb = spectral_to_rgb(0.0f, 0.0f, 0.0f);
-    ASSERT_NEAR(rgb.r, 1.0f, 1e-6f);
-    ASSERT_NEAR(rgb.g, 1.0f, 1e-6f);
-    ASSERT_NEAR(rgb.b, 1.0f, 1e-6f);
-}
-
-TEST(range_to_color_spectrum_orange_is_reddish_and_scales_energy) {
-    auto converted = range_to_color_spectrum(550.0f, 700.0f);
-    ASSERT_EQ(converted.spectrum.type, LightSpectrumType::Color);
-    ASSERT_NEAR(converted.spectrum.linear_r, 1.0f, 1e-6f);
-    ASSERT_TRUE(converted.spectrum.linear_g > 0.27f);
-    ASSERT_TRUE(converted.spectrum.linear_g < 0.35f);
-    ASSERT_TRUE(converted.spectrum.linear_b < 0.01f);
-    ASSERT_TRUE(converted.intensity_scale > 1.0f);
-}
-
-TEST(range_to_color_spectrum_headroom_dims_rgb_and_raises_scale) {
-    auto full = range_to_color_spectrum(550.0f, 700.0f, 1.0f);
-    auto half = range_to_color_spectrum(550.0f, 700.0f, 0.5f);
-    ASSERT_NEAR(half.spectrum.linear_r, 0.5f, 1e-6f);
-    ASSERT_TRUE(half.spectrum.linear_g < full.spectrum.linear_g);
-    ASSERT_TRUE(half.intensity_scale > full.intensity_scale);
-}
-
-TEST(light_spectrum_color_mid_gray_avoids_white_sentinel) {
-    LightSpectrum gray = light_spectrum_color(0.5f, 0.5f, 0.5f);
-    ASSERT_EQ(gray.type, LightSpectrumType::Color);
-    ASSERT_FALSE(gray.spectral_c0 == 0.0f &&
-                 gray.spectral_c1 == 0.0f &&
-                 gray.spectral_c2 == 0.0f);
-    ASSERT_NEAR(shader_light_response(380.0f, gray), 0.5f, 1e-5f);
-    ASSERT_NEAR(shader_light_response(580.0f, gray), 0.5f, 1e-5f);
-    ASSERT_NEAR(shader_light_response(780.0f, gray), 0.5f, 1e-5f);
-
-    LightSpectrum mixed_black = light_spectrum_color(0.0f, 0.0f, 0.0f, 0.5f);
-    ASSERT_FALSE(mixed_black.spectral_c0 == 0.0f &&
-                 mixed_black.spectral_c1 == 0.0f &&
-                 mixed_black.spectral_c2 == 0.0f);
-    ASSERT_NEAR(shader_light_response(580.0f, mixed_black), 0.5f, 1e-5f);
-}
-
-TEST(light_spectrum_color_white_keeps_white_sentinel) {
-    LightSpectrum white = light_spectrum_color(1.0f, 1.0f, 1.0f);
-    ASSERT_EQ(white.type, LightSpectrumType::Color);
-    ASSERT_TRUE(white.spectral_c0 == 0.0f &&
-                white.spectral_c1 == 0.0f &&
-                white.spectral_c2 == 0.0f);
-    ASSERT_NEAR(shader_light_response(580.0f, white), 1.0f, 1e-6f);
-}
-
-TEST(light_spectrum_color_fit_preserves_ambient_luminance_targets) {
-    struct Case { float r, g, b, white_mix; };
-    const Case cases[] = {
-        {0.0f, 0.0f, 1.0f, 0.25f},
-        {0.0f, 0.0f, 1.0f, 0.50f},
-        {0.0f, 0.0f, 1.0f, 0.75f},
-        {0.0f, 1.0f, 1.0f, 0.50f},
-        {0.5f, 0.0f, 1.0f, 0.50f},
-        {1.0f, 0.4f, 0.0f, 0.50f},
-        {0.0f, 1.0f, 0.0f, 0.25f},
-        {1.0f, 0.0f, 0.0f, 0.25f},
-    };
-
-    for (const Case& c : cases) {
-        LightSpectrum spectrum = light_spectrum_color(c.r, c.g, c.b, c.white_mix);
-        Vec3 fitted = spectral_to_rgb(spectrum.spectral_c0, spectrum.spectral_c1, spectrum.spectral_c2);
-        float tr = c.r + (1.0f - c.r) * c.white_mix;
-        float tg = c.g + (1.0f - c.g) * c.white_mix;
-        float tb = c.b + (1.0f - c.b) * c.white_mix;
-        float target_luminance = luminance(tr, tg, tb);
-        ASSERT_TRUE(std::abs(luminance(fitted) - target_luminance) / target_luminance < 0.05f);
+TEST(a_grey_is_a_flat_spectrum_of_its_own_value) {
+    for (float grey : {0.0f, 0.03f, 0.18f, 0.5f, 0.9f, 1.0f}) {
+        const SpectralCoeffs c = rgb_to_spectral({grey, grey, grey});
+        ASSERT_TRUE(c.c1 == 0.0f && c.c2 == 0.0f);
+        for (float nm : {380.0f, 500.0f, 640.0f, 780.0f})
+            ASSERT_NEAR(spectral_response(nm, c), grey, 2e-6f);
     }
 }
 
-// --- rgb_to_spectral / spectral_to_rgb roundtrip ---
-
-TEST(spectral_roundtrip_red) {
-    // Sigmoid model is an approximation; pure primaries don't round-trip exactly.
-    // The key contract is that the dominant channel stays dominant.
-    auto c = rgb_to_spectral(1.0f, 0.0f, 0.0f);
-    Vec3 rgb = spectral_to_rgb(c.c0, c.c1, c.c2);
-    ASSERT_TRUE(rgb.r > rgb.g);
-    ASSERT_TRUE(rgb.r > rgb.b);
-    ASSERT_TRUE(rgb.r > 0.5f);
+TEST(a_colour_comes_back_from_its_spectrum) {
+    // Colours inside the gamut are met closely; the corners of the gamut,
+    // which no smooth spectrum reaches, only in which channel leads.
+    const Vec3 inside[] = {{0.8f, 0.3f, 0.2f}, {0.2f, 0.6f, 0.3f}, {0.2f, 0.3f, 0.8f}, {0.9f, 0.8f, 0.3f},
+                           {0.5f, 0.2f, 0.6f}, {0.1f, 0.12f, 0.1f}};
+    for (const Vec3& colour : inside) {
+        const SpectralCoeffs c = rgb_to_spectral(colour);
+        const Vec3 back = spectral_to_rgb(c.c0, c.c1, c.c2);
+        ASSERT_NEAR(back.r, colour.r, 0.01f);
+        ASSERT_NEAR(back.g, colour.g, 0.01f);
+        ASSERT_NEAR(back.b, colour.b, 0.01f);
+    }
+    for (int lead = 0; lead < 3; ++lead) {
+        float corner[3] = {0.0f, 0.0f, 0.0f};
+        corner[lead] = 1.0f;
+        const SpectralCoeffs c = rgb_to_spectral({corner[0], corner[1], corner[2]});
+        const Vec3 back = spectral_to_rgb(c.c0, c.c1, c.c2);
+        const float v[] = {back.r, back.g, back.b};
+        ASSERT_TRUE(v[lead] > 0.5f && v[lead] > v[(lead + 1) % 3] && v[lead] > v[(lead + 2) % 3]);
+    }
 }
 
-TEST(spectral_roundtrip_green) {
-    auto c = rgb_to_spectral(0.0f, 1.0f, 0.0f);
-    Vec3 rgb = spectral_to_rgb(c.c0, c.c1, c.c2);
-    ASSERT_TRUE(rgb.g > rgb.r);
-    ASSERT_TRUE(rgb.g > rgb.b);
-    ASSERT_TRUE(rgb.g > 0.5f);
+TEST(a_spectrum_of_a_colour_stays_between_nothing_and_everything) {
+    for (const char* name : {"red", "orange", "yellow", "green", "cyan", "blue", "violet", "magenta", "pink", "warm", "cool"}) {
+        const auto colour = named_color(name);
+        REQUIRE_TRUE(colour.has_value());
+        const SpectralCoeffs c = rgb_to_spectral(*colour);
+        for (float nm = 380.0f; nm <= 780.0f; nm += 10.0f) {
+            const float r = spectral_response(nm, c);
+            ASSERT_TRUE(r >= 0.0f && r <= 1.0f);
+        }
+    }
 }
 
-TEST(spectral_roundtrip_blue) {
-    auto c = rgb_to_spectral(0.0f, 0.0f, 1.0f);
-    Vec3 rgb = spectral_to_rgb(c.c0, c.c1, c.c2);
-    ASSERT_TRUE(rgb.b > rgb.r);
-    ASSERT_TRUE(rgb.b > rgb.g);
-    ASSERT_TRUE(rgb.b > 0.5f);
-}
-
-TEST(spectral_roundtrip_neutral) {
-    // White (1,1,1) roundtrips through spectral_to_rgb back to balanced channels
-    auto c = rgb_to_spectral(1.0f, 1.0f, 1.0f);
-    Vec3 rgb = spectral_to_rgb(c.c0, c.c1, c.c2);
-    // Should be roughly balanced (all channels within 20% of each other)
-    float range = std::max({rgb.r, rgb.g, rgb.b}) - std::min({rgb.r, rgb.g, rgb.b});
-    ASSERT_TRUE(range < 0.2f);
-}
-
-// --- Named colors ---
+// --- Named colours ---
 
 TEST(named_color_unknown_returns_nullopt) {
-    auto c = named_color("nonexistent_color_xyz");
-    ASSERT_FALSE(c.has_value());
+    ASSERT_FALSE(named_color("nonexistent_color_xyz").has_value());
 }
 
 TEST(named_primaries_have_their_own_channel_dominant) {
     const char* names[] = {"red", "green", "blue"};
     for (int i = 0; i < 3; ++i) {
-        auto c = named_color(names[i]);
+        const auto c = named_color(names[i]);
         REQUIRE_TRUE(c.has_value());
-        Vec3 rgb = spectral_to_rgb(c->c0, c->c1, c->c2);
-        const float v[] = {rgb.r, rgb.g, rgb.b};
+        const float v[] = {c->r, c->g, c->b};
         ASSERT_TRUE(v[i] > v[(i + 1) % 3]);
         ASSERT_TRUE(v[i] > v[(i + 2) % 3]);
+    }
+}
+
+// --- Black body ---
+
+TEST(a_black_body_peaks_where_wien_says) {
+    // The peak of Planck's law per unit wavelength is at 2.897772e6 nm K / T.
+    for (double kelvin : {4000.0, 5000.0, 6500.0}) {
+        double best = 0.0, at = 0.0;
+        for (double nm = 380.0; nm <= 780.0; nm += 0.25) {
+            const double b = blackbody_radiance(nm, kelvin);
+            if (b > best) { best = b; at = nm; }
+        }
+        ASSERT_NEAR((float)at, (float)(2.897772e6 / kelvin), 0.5f);
+    }
+}
+
+TEST(a_black_body_has_the_chromaticity_of_the_planckian_locus) {
+    // CIE 1931 chromaticities of a black body, from the tables: illuminant A
+    // is one at 2856 K. The accumulation basis is XYZ with each of the three
+    // scaled to 1 for an even spectrum, which is what XYZ already is.
+    struct { double kelvin, x, y; } const locus[] = {
+        {2856.0, 0.4476, 0.4074}, {4000.0, 0.3805, 0.3768}, {5000.0, 0.3451, 0.3516},
+        {6500.0, 0.3135, 0.3237}, {10000.0, 0.2807, 0.2884},
+    };
+    for (const auto& point : locus) {
+        double xyz[3] = {0.0, 0.0, 0.0};
+        for (int i = 0; i <= 400; ++i) {
+            const Vec3 c = wavelength_to_wxyz(380.0f + (float)i);
+            const double b = blackbody_radiance(380.0 + i, point.kelvin);
+            xyz[0] += b * c.r; xyz[1] += b * c.g; xyz[2] += b * c.b;
+        }
+        const double sum = xyz[0] + xyz[1] + xyz[2];
+        ASSERT_NEAR((float)(xyz[0] / sum), (float)point.x, 0.002f);
+        ASSERT_NEAR((float)(xyz[1] / sum), (float)point.y, 0.002f);
     }
 }

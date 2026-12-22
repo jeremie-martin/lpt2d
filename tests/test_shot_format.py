@@ -48,7 +48,7 @@ def full_shot() -> Shot:
     return Shot(
         name="full",
         scene=Scene(
-            materials={"glass": Material(ior=1.5, transmission=1.0, cauchy_b=5000.0, fill=0.25)},
+            materials={"glass": Material(kind="glass", ior=1.5, dispersion=5000.0, color=(0.5, 0.75, 1.0), fill=0.25)},
             shapes=[
                 Circle(id="circle", center=[-0.5, 0.0], radius=0.25, **m),
                 Segment(id="segment", a=[-0.5, -0.25], b=[0.5, -0.25], **m),
@@ -70,9 +70,10 @@ def full_shot() -> Shot:
                 PointLight(id="lamp", position=[0.0, 0.5], spectrum=LightSpectrum.range(550, 700)),
                 SegmentLight(
                     id="tube", a=[-1.0, 0.0], b=[1.0, 0.0],
-                    spectrum=LightSpectrum.from_coeffs(-3.0, 0.5, 0.25),
+                    spectrum=LightSpectrum.colored((1.0, 0.5, 0.25)),
                 ),
-                ProjectorLight(id="beam", position=[-1.0, 0.0], direction=[1.0, 0.0], source_radius=0.125, spread=0.25),
+                ProjectorLight(id="beam", position=[-1.0, 0.0], direction=[1.0, 0.0], source_radius=0.125, spread=0.25,
+                               softness=0.5, source="ball", spectrum=LightSpectrum.blackbody(2800.0)),
             ],
             groups=[
                 Group(
@@ -106,7 +107,13 @@ def test_everything_survives_a_round_trip(tmp_path):
     assert lights["lamp"]["spectrum"] == {
         "type": "range", "wavelength_min": 550.0, "wavelength_max": 700.0,
     }  # fmt: skip
-    assert lights["tube"]["spectrum"]["spectral_c0"] == -3.0
+    assert lights["tube"]["spectrum"] == {"type": "color", "color": [1.0, 0.5, 0.25]}
+    assert lights["beam"]["spectrum"] == {"type": "blackbody", "temperature": 2800.0}
+    assert (lights["beam"]["softness"], lights["beam"]["source"]) == (0.5, "ball")
+    assert data["materials"]["glass"] == {
+        "type": "glass", "ior": 1.5, "dispersion": 5000.0, "absorption": 0.0, "color": [0.5, 0.75, 1.0],
+        "roughness": 0.0, "emission": 0.0, "fill": 0.25,
+    }  # fmt: skip
     assert data["groups"][0]["transform"]["scale"] == [1.0, 2.0]
     assert data["camera"] == {"center": [0.5, 0.25], "width": 3.0}
     assert data["look"]["saturation"] == 1.75
@@ -130,7 +137,7 @@ def test_edits_after_loading_are_saved(tmp_path):
 def test_defaults_are_written_out(tmp_path):
     """A file states every value it relies on, so changing a default cannot change a saved shot."""
     data = saved(Shot(name="empty"), tmp_path / "a.json")
-    assert data["version"] == 12
+    assert data["version"] == 13
     fields = {n for n in dir(_lpt2d.Look()) if not n.startswith("_")}
     assert set(data["look"]) == {n for n in fields if not callable(getattr(_lpt2d.Look(), n))}
     assert set(data["trace"]) == {"rays", "batch", "depth", "intensity", "seed_mode"}
@@ -182,23 +189,6 @@ def test_saving_names_what_has_no_id_and_writes_nothing_the_loader_would_refuse(
     assert not (tmp_path / "c.json").exists()
 
 
-def test_version_11_range_lights_are_upgraded(tmp_path):
-    data = saved(full_shot(), tmp_path / "a.json")
-    data["version"] = 11
-    data["lights"] = [
-        {
-            "id": "orange", "type": "point", "position": [0.0, 0.0], "intensity": 1.0,
-            "wavelength_min": 550.0, "wavelength_max": 700.0,
-        }
-    ]  # fmt: skip
-    (tmp_path / "v11.json").write_text(json.dumps(data))
-    upgraded = saved(Shot.load(tmp_path / "v11.json"), tmp_path / "v12.json")
-    assert upgraded["version"] == 12
-    assert upgraded["lights"][0]["spectrum"] == {
-        "type": "range", "wavelength_min": 550.0, "wavelength_max": 700.0,
-    }  # fmt: skip
-
-
 @pytest.mark.parametrize(
     ("damage", "message"),
     [
@@ -213,6 +203,40 @@ def test_version_11_range_lights_are_upgraded(tmp_path):
         (lambda d: d["shapes"][4].update(join_modes=["auto"]), "join_modes"),
         (lambda d: d["shapes"][4].update(join_modes=["auto", "bogus", "auto"]), "join_modes"),
         (lambda d: d["shapes"][0].update(typo=1), "typo"),
+        (
+            lambda d: d["materials"]["glass"].update(type="metal"),
+            "type must be one of glass, mirror",
+        ),
+        (lambda d: d["materials"]["glass"].update(reflectance=0.5), "reflectance"),
+        (lambda d: d["materials"]["glass"].pop("dispersion"), "requires key: dispersion"),
+        (lambda d: d["materials"]["glass"].update(ior=0.9), "material glass: ior must be >= 1"),
+        (
+            lambda d: d["materials"]["glass"].update(roughness=1.5),
+            "roughness must be between 0 and 1",
+        ),
+        (
+            lambda d: d["materials"]["glass"].update(color=[1.0, 0.5, 1.5]),
+            "color must have each channel",
+        ),
+        (lambda d: d["materials"]["glass"].update(absorption=-1.0), "absorption must be >= 0"),
+        (lambda d: d["lights"][0].update(intensity=-1.0), "light lamp: intensity must be >= 0"),
+        (
+            lambda d: d["lights"][0]["spectrum"].update(wavelength_min=300.0),
+            "380 <= wavelength_min",
+        ),
+        (
+            lambda d: d["lights"][0]["spectrum"].update(wavelength_max=500.0),
+            "wavelength_min <= wavelength_max",
+        ),
+        (lambda d: d["lights"][1]["spectrum"].update(white_mix=0.5), "white_mix"),
+        (
+            lambda d: d["lights"][2]["spectrum"].update(temperature=100.0),
+            "between 500 and 40000 kelvin",
+        ),
+        (lambda d: d["lights"][2].update(direction=[0.0, 0.0]), "direction must have a length"),
+        (lambda d: d["lights"][2].update(softness=2.0), "softness must be between 0 and 1"),
+        (lambda d: d["lights"][2].update(profile="soft"), "profile"),
+        (lambda d: d["lights"][2].pop("source"), "requires key: source"),
     ],
     ids=lambda v: v.replace(" ", "_") if isinstance(v, str) else "",
 )
@@ -318,7 +342,7 @@ def test_cli_refuses_bad_input_and_writes_nothing(tmp_path):
     bad, output = tmp_path / "bad.json", tmp_path / "out.png"
     good = json.dumps(saved(full_shot(), tmp_path / "a.json"))
     for text, message in [
-        (good.replace('"version": 12', '"version": 4'), "Unsupported shot version"),
+        (good.replace('"version": 13', '"version": 4'), "Unsupported shot version"),
         (good + " trailing", "Invalid JSON"),
     ]:
         bad.write_text(text)

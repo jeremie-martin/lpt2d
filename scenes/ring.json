@@ -1,12 +1,12 @@
 {
-  "version": 12,
+  "version": 13,
   "name": "ring",
   "camera": {
     "bounds": [
-      -1.0666667222976685,
-      -0.6000000238418579,
-      1.0666667222976685,
-      0.6000000238418579
+      -1.0666667,
+      -0.6,
+      1.0666667,
+      0.6
     ]
   },
   "canvas": {
@@ -31,7 +31,7 @@
     "opacity": 1.0,
     "saturation": 1.0,
     "vignette": 0.0,
-    "vignette_radius": 0.699999988079071,
+    "vignette_radius": 0.7,
     "temperature": 0.0,
     "highlights": 0.0,
     "shadows": 0.0,
@@ -49,31 +49,29 @@
   },
   "materials": {
     "ring_glass": {
+      "type": "glass",
       "ior": 1.5,
+      "dispersion": 20000.0,
+      "absorption": 0.4,
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
       "roughness": 0.0,
-      "metallic": 0.0,
-      "transmission": 1.0,
-      "absorption": 0.4000000059604645,
-      "cauchy_b": 20000.0,
-      "albedo": 1.0,
       "emission": 0.0,
-      "spectral_c0": 0.0,
-      "spectral_c1": 0.0,
-      "spectral_c2": 0.0,
       "fill": 0.0
     },
     "wall_mirror": {
-      "ior": 1.0,
-      "roughness": 0.10000000149011612,
-      "metallic": 1.0,
-      "transmission": 1.0,
-      "absorption": 0.0,
-      "cauchy_b": 0.0,
-      "albedo": 0.949999988079071,
+      "type": "splitter",
+      "reflectance": 0.95,
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "roughness": 0.1,
       "emission": 0.0,
-      "spectral_c0": 0.0,
-      "spectral_c1": 0.0,
-      "spectral_c2": 0.0,
       "fill": 0.0
     }
   },
@@ -85,17 +83,17 @@
         0.5,
         0.0
       ],
-      "radius": 0.10000000149011612,
+      "radius": 0.1,
       "material_id": "ring_glass"
     },
     {
       "id": "orb_northeast",
       "type": "circle",
       "center": [
-        0.3535533845424652,
-        0.3535533845424652
+        0.35355338,
+        0.35355338
       ],
-      "radius": 0.10000000149011612,
+      "radius": 0.1,
       "material_id": "ring_glass"
     },
     {
@@ -105,17 +103,17 @@
         0.0,
         0.5
       ],
-      "radius": 0.10000000149011612,
+      "radius": 0.1,
       "material_id": "ring_glass"
     },
     {
       "id": "orb_northwest",
       "type": "circle",
       "center": [
-        -0.3535533845424652,
-        0.3535533845424652
+        -0.35355338,
+        0.35355338
       ],
-      "radius": 0.10000000149011612,
+      "radius": 0.1,
       "material_id": "ring_glass"
     },
     {
@@ -125,17 +123,17 @@
         -0.5,
         0.0
       ],
-      "radius": 0.10000000149011612,
+      "radius": 0.1,
       "material_id": "ring_glass"
     },
     {
       "id": "orb_southwest",
       "type": "circle",
       "center": [
-        -0.35355332493782043,
-        -0.35355344414711
+        -0.35355332,
+        -0.35355344
       ],
-      "radius": 0.10000000149011612,
+      "radius": 0.1,
       "material_id": "ring_glass"
     },
     {
@@ -145,29 +143,29 @@
         0.0,
         -0.5
       ],
-      "radius": 0.10000000149011612,
+      "radius": 0.1,
       "material_id": "ring_glass"
     },
     {
       "id": "orb_southeast",
       "type": "circle",
       "center": [
-        0.35355350375175476,
-        -0.35355326533317566
+        0.3535535,
+        -0.35355327
       ],
-      "radius": 0.10000000149011612,
+      "radius": 0.1,
       "material_id": "ring_glass"
     },
     {
       "id": "wall_floor",
       "type": "segment",
       "a": [
-        -1.0666667222976685,
-        -0.6000000238418579
+        -1.0666667,
+        -0.6
       ],
       "b": [
-        1.0666667222976685,
-        -0.6000000238418579
+        1.0666667,
+        -0.6
       ],
       "material_id": "wall_mirror"
     },
@@ -175,12 +173,12 @@
       "id": "wall_ceiling",
       "type": "segment",
       "a": [
-        1.0666667222976685,
-        0.6000000238418579
+        1.0666667,
+        0.6
       ],
       "b": [
-        -1.0666667222976685,
-        0.6000000238418579
+        -1.0666667,
+        0.6
       ],
       "material_id": "wall_mirror"
     },
@@ -188,12 +186,12 @@
       "id": "wall_left",
       "type": "segment",
       "a": [
-        -1.0666667222976685,
-        0.6000000238418579
+        -1.0666667,
+        0.6
       ],
       "b": [
-        -1.0666667222976685,
-        -0.6000000238418579
+        -1.0666667,
+        -0.6
       ],
       "material_id": "wall_mirror"
     },
@@ -201,12 +199,12 @@
       "id": "wall_right",
       "type": "segment",
       "a": [
-        1.0666667222976685,
-        -0.6000000238418579
+        1.0666667,
+        -0.6
       ],
       "b": [
-        1.0666667222976685,
-        0.6000000238418579
+        1.0666667,
+        0.6
       ],
       "material_id": "wall_mirror"
     }

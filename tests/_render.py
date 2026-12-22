@@ -18,15 +18,26 @@ from anim import Camera2D, Canvas, Look, Scene, Shot, TraceDefaults
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Every field of a material: an opaque surface that reflects all light diffusely.
-MATERIAL = {
-    "ior": 1.0, "roughness": 0.0, "metallic": 0.0, "transmission": 0.0, "absorption": 0.0, "cauchy_b": 0.0,
-    "albedo": 1.0, "emission": 0.0, "spectral_c0": 0.0, "spectral_c1": 0.0, "spectral_c2": 0.0, "fill": 0.0,
-}  # fmt: skip
+WHITE_COLOUR = [1.0, 1.0, 1.0]
+# Every field of each kind of material (docs/AUTHORED.md), at the value that does the least.
+MATERIALS = {
+    "glass": {
+        "ior": 1.5,
+        "dispersion": 0.0,
+        "absorption": 0.0,
+        "color": WHITE_COLOUR,
+        "roughness": 0.0,
+    },
+    "mirror": {"reflectance": 1.0, "color": WHITE_COLOUR, "roughness": 0.0},
+    "splitter": {"reflectance": 0.5, "color": WHITE_COLOUR, "roughness": 0.0},
+    "diffuse": {"reflectance": 1.0, "color": WHITE_COLOUR},
+    "absorber": {},
+}
 
 
-def material(**fields) -> dict:
-    return {**MATERIAL, **fields}
+def material(kind: str, **fields) -> dict:
+    """A material of a kind as authored JSON: `material("glass", ior=1.6)`."""
+    return {"type": kind, **MATERIALS[kind], "emission": 0.0, "fill": 0.0, **fields}
 
 
 def scene_json(name: str) -> dict:

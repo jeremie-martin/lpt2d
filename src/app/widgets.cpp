@@ -58,13 +58,17 @@ void apply_style(float s) {
 
 ImVec4 material_swatch(const Material& m) {
     if (m.emission > 0.0f) return {1.0f, 0.95f, 0.3f, 1.0f};
-    if (m.spectral_c0 != 0.0f || m.spectral_c1 != 0.0f || m.spectral_c2 != 0.0f) {
-        const Vec3 rgb = spectral_to_rgb(m.spectral_c0, m.spectral_c1, m.spectral_c2);
-        return {rgb.r, rgb.g, rgb.b, 1.0f};
+    const bool white = m.color == Vec3{1.0f, 1.0f, 1.0f};
+    switch (m.kind) {
+        case MaterialKind::Glass: return white ? ImVec4{0.6f, 0.85f, 1.0f, 1.0f} : ImVec4{m.color.r, m.color.g, m.color.b, 1.0f};
+        case MaterialKind::Mirror:
+        case MaterialKind::Splitter:
+            return white ? ImVec4{0.85f, 0.85f, 0.9f, 1.0f} : ImVec4{m.color.r, m.color.g, m.color.b, 1.0f};
+        case MaterialKind::Diffuse:
+            return {m.color.r * m.reflectance, m.color.g * m.reflectance, m.color.b * m.reflectance, 1.0f};
+        case MaterialKind::Absorber: break;
     }
-    if (m.transmission > 0.5f && m.metallic < 0.5f) return {0.6f, 0.85f, 1.0f, 1.0f};
-    if (m.metallic > 0.5f) return {0.85f, 0.85f, 0.9f, 1.0f};
-    return {m.albedo, m.albedo, m.albedo, 1.0f};
+    return {0.08f, 0.08f, 0.08f, 1.0f};
 }
 
 bool drag_vec2(const char* label, Vec2& value, float speed) {

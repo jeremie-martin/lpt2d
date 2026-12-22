@@ -127,8 +127,8 @@ Vec3 to_srgb_gamut(Vec3 rgb) {
             std::max(lum + (rgb.b - lum) * keep, 0.0f)};
 }
 
-Vec3 spectral_fill_rgb(float c0, float c1, float c2) {
-    Vec3 raw = to_srgb_gamut(spectral_to_rgb(c0, c1, c2));
-    float m = std::max({raw.r, raw.g, raw.b, 1e-6f});
-    return {raw.r / m, raw.g / m, raw.b / m};
+double blackbody_radiance(double nm, double kelvin) {
+    // Planck's law per unit wavelength, without the constant factor: only its shape is used.
+    const double c2 = 1.438776877e7; // h c / k, in nm K
+    return 1.0 / (std::pow(nm * 1e-3, 5.0) * std::expm1(c2 / (nm * kelvin)));
 }

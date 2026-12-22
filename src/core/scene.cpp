@@ -2,7 +2,10 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <initializer_list>
+#include <limits>
 #include <set>
+#include <string>
 #include <type_traits>
 #include <utility>
 
@@ -113,6 +116,75 @@ std::string next_scene_entity_id(const Scene& scene, std::string_view prefix) {
     }
 }
 
+// What is wrong with a number that has a range, or nothing.
+namespace {
+
+std::string out_of(const char* name, float v, float lo, float hi, const char* range) {
+    return v >= lo && v <= hi ? std::string() : std::string(name) + " must be " + range;
+}
+
+std::string first_of(std::initializer_list<std::string> faults) {
+    for (const std::string& fault : faults)
+        if (!fault.empty()) return fault;
+    return {};
+}
+
+constexpr float kMost = std::numeric_limits<float>::max();
+
+std::string color_fault(const char* name, Vec3 c) {
+    for (float v : {c.r, c.g, c.b})
+        if (!(v >= 0.0f && v <= 1.0f)) return std::string(name) + " must have each channel between 0 and 1";
+    return {};
+}
+
+} // namespace
+
+std::string material_fault(const Material& m) {
+    std::string kind;
+    switch (m.kind) {
+        case MaterialKind::Glass:
+            kind = first_of({out_of("ior", m.ior, 1.0f, kMost, ">= 1"), out_of("dispersion", m.dispersion, 0.0f, kMost, ">= 0"),
+                             out_of("absorption", m.absorption, 0.0f, kMost, ">= 0"), color_fault("color", m.color),
+                             out_of("roughness", m.roughness, 0.0f, 1.0f, "between 0 and 1")});
+            break;
+        case MaterialKind::Mirror:
+        case MaterialKind::Splitter:
+            kind = first_of({out_of("reflectance", m.reflectance, 0.0f, 1.0f, "between 0 and 1"), color_fault("color", m.color),
+                             out_of("roughness", m.roughness, 0.0f, 1.0f, "between 0 and 1")});
+            break;
+        case MaterialKind::Diffuse:
+            kind = first_of({out_of("reflectance", m.reflectance, 0.0f, 1.0f, "between 0 and 1"), color_fault("color", m.color)});
+            break;
+        case MaterialKind::Absorber: break;
+    }
+    return first_of({kind, out_of("emission", m.emission, 0.0f, kMost, ">= 0"), out_of("fill", m.fill, 0.0f, kMost, ">= 0")});
+}
+
+std::string light_fault(const Light& light) {
+    const auto spectrum_fault = [](const LightSpectrum& s) -> std::string {
+        switch (s.type) {
+            case LightSpectrumType::Range:
+                if (!(s.wavelength_min >= 380.0f && s.wavelength_min <= s.wavelength_max && s.wavelength_max <= 780.0f))
+                    return "spectrum must have 380 <= wavelength_min <= wavelength_max <= 780";
+                return {};
+            case LightSpectrumType::Color: return color_fault("spectrum.color", s.color);
+            case LightSpectrumType::Blackbody:
+                return out_of("spectrum.temperature", s.temperature, 500.0f, 40000.0f, "between 500 and 40000 kelvin");
+        }
+        return {};
+    };
+    return std::visit([&](const auto& l) {
+        std::string own;
+        if constexpr (std::is_same_v<std::decay_t<decltype(l)>, ProjectorLight>) {
+            own = first_of({l.direction.length_sq() > 0.0f ? std::string() : std::string("direction must have a length"),
+                            out_of("source_radius", l.source_radius, 0.0f, kMost, ">= 0"),
+                            out_of("spread", l.spread, 0.0f, TWO_PI, "an angle between 0 and 2 pi"),
+                            out_of("softness", l.softness, 0.0f, 1.0f, "between 0 and 1")});
+        }
+        return first_of({own, out_of("intensity", l.intensity, 0.0f, kMost, ">= 0"), spectrum_fault(l.spectrum)});
+    }, light);
+}
+
 bool validate_scene(const Scene& scene, std::string* error) {
     // The first thing wrong with the scene; found whether or not the caller wants to read it.
     std::string why;
@@ -121,8 +193,12 @@ bool validate_scene(const Scene& scene, std::string* error) {
         if (!used_ids.insert(id).second) why = "duplicate entity id: " + id;
     };
 
-    for (const auto& [material_id, _] : scene.materials)
+    for (const auto& [material_id, material] : scene.materials) {
+        if (!why.empty()) break;
         if (material_id.empty()) why = "material ids must be non-empty";
+        else if (const std::string fault = material_fault(material); !fault.empty())
+            why = "material " + material_id + ": " + fault;
+    }
 
     for_each_shape(scene, [&](const Shape& shape) {
         std::visit([&](const auto& value) {
@@ -147,6 +223,8 @@ bool validate_scene(const Scene& scene, std::string* error) {
             if (!why.empty()) return;
             if (value.id.empty()) why = "light ids must be non-empty";
             else taken(value.id);
+            if (!why.empty()) return;
+            if (const std::string fault = light_fault(light); !fault.empty()) why = "light " + value.id + ": " + fault;
         }, light);
     });
 

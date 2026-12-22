@@ -24,6 +24,7 @@ from anim import (
     glass,
     mirror,
     mirror_box,
+    splitter,
     thick_segment,
 )
 from anim.examples_support import run_example
@@ -34,9 +35,9 @@ DURATION = 12.0
 CAMERA = Camera2D(bounds=[-1.35, -0.82, 1.35, 0.82])
 
 WALL = mirror(0.95, roughness=0.02)
-PRIMARY_GLASS = glass(1.48, cauchy_b=16_000, absorption=0.08)
-SECONDARY_GLASS = glass(1.6, cauchy_b=28_000, absorption=0.15)
-SPLITTER = mirror(0.42, roughness=0.01)
+PRIMARY_GLASS = glass(1.48, dispersion=16_000, absorption=0.08)
+SECONDARY_GLASS = glass(1.6, dispersion=28_000, absorption=0.15)
+SPLITTER = splitter(0.42, roughness=0.01)
 
 BEAM_ANGLE = Track(
     [

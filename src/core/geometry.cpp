@@ -477,11 +477,27 @@ Light transform_light(const Light& l, const Transform2D& t) {
         [&](const ProjectorLight& pl) -> Light {
             ProjectorLight r = pl;
             r.position = t.apply(pl.position);
+            // The beam is what lies between its two edges, and those are
+            // directions like any other: an even scale leaves the angle
+            // between them as it is, an uneven one opens or closes it. A beam
+            // wider than half a turn is followed by the edges of what it leaves out.
             r.direction = t.apply_direction(pl.direction);
-            float uniform_scale = std::sqrt(std::abs(t.scale.x * t.scale.y));
-            r.source_radius = pl.source_radius * uniform_scale;
-            r.spread = pl.spread * uniform_scale;
-            sanitize_projector_light(r);
+            if (std::abs(t.scale.x) != std::abs(t.scale.y) && pl.spread > 0.0f && pl.spread < TWO_PI) {
+                const float axis = std::atan2(pl.direction.y, pl.direction.x);
+                const bool wide = pl.spread > PI;
+                const float half = 0.5f * (wide ? TWO_PI - pl.spread : pl.spread);
+                const float middle = wide ? axis + PI : axis;
+                const Vec2 one = t.apply_direction({std::cos(middle + half), std::sin(middle + half)}).normalized();
+                const Vec2 other = t.apply_direction({std::cos(middle - half), std::sin(middle - half)}).normalized();
+                const float between = std::atan2(std::abs(one.x * other.y - one.y * other.x), one.dot(other));
+                const Vec2 bisector = one + other;
+                // Edges that have become opposite have no bisector: the axis, though no longer in the middle, is kept.
+                if (bisector.length_sq() > 1e-12f) r.direction = wide ? -bisector : bisector;
+                r.spread = wide ? TWO_PI - between : between;
+            }
+            // The aperture lies across the beam, and is scaled as that direction is.
+            const Vec2 across = t.apply_direction({-pl.direction.y, pl.direction.x});
+            r.source_radius = pl.source_radius * across.length() / std::max(pl.direction.length(), 1e-30f);
             return r;
         },
     }, l);

@@ -29,6 +29,6 @@ Vec3 wavelength_to_rgb(float nm);
 // moving it towards grey of the same luminance, as the display shader does.
 Vec3 to_srgb_gamut(Vec3 rgb);
 
-// Compute fill RGB from sigmoid spectral coefficients. Returns neutral white
-// {1,1,1} when all coefficients are zero. Result is normalized so max channel = 1.
-Vec3 spectral_fill_rgb(float c0, float c1, float c2);
+// What a black body at `kelvin` radiates at a wavelength, per unit wavelength,
+// up to a constant factor.
+double blackbody_radiance(double nm, double kelvin);

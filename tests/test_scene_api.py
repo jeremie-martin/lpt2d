@@ -22,7 +22,7 @@ from anim import (
 
 def make_scene() -> Scene:
     return Scene(
-        materials={"glass": Material(ior=1.5)},
+        materials={"glass": Material(kind="glass", ior=1.5)},
         shapes=[Circle(id="lens", radius=0.25, material_id="glass")],
         lights=[PointLight(id="lamp")],
         groups=[Group(id="group", shapes=[Circle(id="member", radius=0.5, material_id="glass")])],
@@ -58,9 +58,13 @@ def test_clone_shares_nothing():
     ids=lambda light: light.id,
 )
 def test_spectrum_can_be_edited_in_place(light):
-    light.spectrum = LightSpectrum.color(0.2, 0.4, 0.6, 0.1)
-    light.spectrum.white_mix = 0.5
-    assert light.spectrum.white_mix == 0.5
+    light.spectrum = LightSpectrum.colored((0.25, 0.5, 0.75))
+    assert (light.spectrum.type, light.spectrum.color) == ("color", (0.25, 0.5, 0.75))
+    light.spectrum.color = (1.0, 0.5, 0.0)
+    assert light.spectrum.color == (1.0, 0.5, 0.0)
+    light.spectrum = LightSpectrum.blackbody(2800.0)
+    light.spectrum.temperature = 3200.0
+    assert (light.spectrum.type, light.spectrum.temperature) == ("blackbody", 3200.0)
     light.spectrum = LightSpectrum.range(550.0, 700.0)
     light.spectrum.wavelength_min = 400.0
     assert light.spectrum.wavelength_min == 400.0

@@ -114,8 +114,8 @@ struct GPUMaterial {
 
 struct GPULight {
     uint type;    // 0 = point, 1 = segment, 2 = projector, 3 = the surface of a primitive
-    uint profile; // projector: 0 = uniform, 1 = soft, 2 = gaussian
-    float intensity;
+    uint around; // projector: rays start around a circle of its radius, not along its aperture
+    float level; // what its spectrum is multiplied by: for a black body, what brings its mean to 1
     float softness;
     vec2 pos_a;
     vec2 pos_b; // projector: x > 0.5 selects a ball source
@@ -124,7 +124,7 @@ struct GPULight {
     float source_radius;
     float wavelength_min;
     float wavelength_max;
-    uint spectrum_type; // 0 = range, 1 = colour
+    uint spectrum_type; // 0 = range, 1 = colour, 2 = black body at spectral_c0 kelvin
     float spectral_c0, spectral_c1, spectral_c2;
     float whole_x, whole_y, whole_z; // colour of the light's whole spectrum
     int from;                        // type 3: the primitive that shines
@@ -249,10 +249,8 @@ vec4 sobol(uint index, uint seed, out float fifth) {
 
 vec3 wavelength_colour(float nm) { return texture(uSpectrumLUT, (nm - 380.0 + 0.5) / 401.0).rgb; }
 
-// Sigmoid spectral reflectance (Jakob & Hanika). All-zero coefficients mean neutral.
+// The spectrum of a colour (color.h): the share reflected, let through or emitted at a wavelength.
 float spectral_response(float nm, vec3 c) {
-    if (c == vec3(0.0))
-        return 1.0;
     float t = (nm - 380.0) / 400.0;
     float x = c.x + c.y * t + c.z * t * t;
     return 0.5 + x / (2.0 * sqrt(1.0 + x * x));
@@ -283,25 +281,29 @@ vec2 rotate_2d(vec2 v, float angle) {
     return normalize(vec2(v.x * cs - v.y * sn, v.x * sn + v.y * cs));
 }
 
-float sample_soft_angle(float half_angle, float softness) {
-    float exponent = mix(1.0, 16.0, clamp(softness, 0.0, 1.0));
-    for (int i = 0; i < 24; ++i) {
-        float theta = (2.0 * rand01() - 1.0) * half_angle;
-        if (rand01() <= pow(max(cos(theta), 0.0), exponent))
-            return theta;
+// Where in a projector's beam a ray goes, as an angle from its axis, for x in
+// [0, 1): the beam is even in the middle and fades to nothing as a raised
+// cosine over the share `softness` of the way out to `half_angle`. Equal steps
+// of x are equal shares of the light, so evenly spaced rays stay evenly
+// spaced in what they carry and none is thrown away.
+float beam_angle(float x, float half_angle, float softness) {
+    float edge = clamp(softness, 0.0, 1.0) * half_angle;
+    float flat_part = half_angle - edge;
+    // Light from the axis to this side's edge: all of the flat part, half of the fading one.
+    float light = abs(2.0 * x - 1.0) * (flat_part + 0.5 * edge);
+    float angle = light;
+    if (light > flat_part) {
+        // Across the fade, the light up to the share s of its width is
+        // (s + sin(pi s) / pi) / 2 of the width: solved for s by halving.
+        float want = 2.0 * (light - flat_part) / edge;
+        float lo = 0.0, hi = 1.0;
+        for (int i = 0; i < 24; ++i) {
+            float s = 0.5 * (lo + hi);
+            if (s + sin(PI * s) / PI < want) lo = s; else hi = s;
+        }
+        angle = flat_part + edge * 0.5 * (lo + hi);
     }
-    return (2.0 * rand01() - 1.0) * half_angle;
-}
-
-float sample_gaussian_angle(float half_angle, float softness) {
-    float sigma = max(half_angle * mix(0.45, 0.12, clamp(softness, 0.0, 1.0)), 1e-4);
-    for (int i = 0; i < 24; ++i) {
-        float radius = sigma * sqrt(-2.0 * log(max(rand01(), 1e-6)));
-        float theta = radius * cos(TWO_PI * rand01());
-        if (abs(theta) <= half_angle)
-            return theta;
-    }
-    return clamp((2.0 * rand01() - 1.0) * sigma, -half_angle, half_angle);
+    return x < 0.5 ? -angle : angle;
 }
 
 // ── Intersection ────────────────────────────────────────────────────────
@@ -511,7 +513,9 @@ void hit_conic(vec2 ro, vec2 rd, GPUConic k, int prim, bool leaving, inout Hit b
     int joint_0 = -1, joint_2 = -1;
     if (leaving) {
         u = vec2(other_u);
-        met = bvec2(other_ahead && other_u > 0.0 && other_u < 1.0, false);
+        // `leave` puts an end the line passes exactly through on the side that has the
+        // line cross the piece before it, so the piece is met there: 0 and 1 included.
+        met = bvec2(other_ahead && other_u >= 0.0 && other_u <= 1.0, false);
     } else {
         float a = beside_end(ro, rd, k.p0, joint_0), b = k.w * beside(ro, rd, k.p1),
               c = beside_end(ro, rd, k.p2, joint_2);
@@ -874,20 +878,15 @@ void main() {
     } else {
         ro = lt.pos_a;
         if (lt.source_radius > 0.0) {
-            if (lt.pos_b.x > 0.5) {
+            if (lt.around != 0u) {
                 ro += lt.source_radius * direction(u_light * TWO_PI);
             } else {
                 ro += vec2(-lt.dir.y, lt.dir.x) * ((2.0 * u_light - 1.0) * lt.source_radius);
             }
         }
         float theta = 0.0;
-        if (lt.spread > 1e-6) {
-            if (lt.profile == 1u)
-                theta = sample_soft_angle(lt.spread, lt.softness);
-            else if (lt.profile == 2u)
-                theta = sample_gaussian_angle(lt.spread, lt.softness);
-            else
-                theta = (2.0 * qmc.x - 1.0) * lt.spread;
+        if (lt.spread > 0.0) {
+            theta = beam_angle(qmc.x, lt.spread, lt.softness);
         }
         rd = rotate_2d(lt.dir, theta);
     }
@@ -895,9 +894,16 @@ void main() {
     // Four wavelengths, evenly spaced over the light's range from a random
     // start, and what the light emits at each.
     vec3 light_coeffs = vec3(lt.spectral_c0, lt.spectral_c1, lt.spectral_c2);
-    vec2 range = lt.spectrum_type == 1u ? vec2(380.0, 780.0) : vec2(lt.wavelength_min, lt.wavelength_max);
+    vec2 range = vec2(lt.wavelength_min, lt.wavelength_max);
     vec4 sampled = range.x + fract(qmc.y + vec4(0.0, 0.25, 0.5, 0.75)) * (range.y - range.x);
-    vec4 emission = lt.spectrum_type == 1u ? spectral_response(sampled, light_coeffs) : vec4(1.0);
+    vec4 emission = vec4(lt.level);
+    if (lt.spectrum_type == 1u) {
+        emission *= spectral_response(sampled, light_coeffs);
+    } else if (lt.spectrum_type == 2u) {
+        // Planck's law per unit wavelength, up to a constant factor.
+        vec4 um = sampled * 1e-3;
+        emission /= um * um * um * um * um * (exp(1.438776877e7 / (sampled * light_coeffs.x)) - 1.0);
+    }
 
     // The first search, which also tells what the ray starts inside.
     int from_prim = lt.type == 3u ? lt.from : NO_PRIM;
@@ -930,22 +936,22 @@ void main() {
     // A point is where its rays meet; those of a beam meet nowhere, but are
     // neighbours all the same; those of any other light are not.
     bool point_source = lt.type == 0u || (lt.type == 2u && lt.source_radius <= 0.0);
-    bool together = point_source || (lt.type == 2u && lt.spread <= 1e-6);
+    bool together = point_source || (lt.type == 2u && lt.spread == 0.0);
     behind = point_source ? 0.0 : ALONE;
     bool first_event = true;
     for (uint depth = 0u; depth < uMaxDepth; depth++) {
         Hit h = depth == 0u ? first : hit_scene(ro, rd, from_prim, from_u);
 
-        // Beer-Lambert absorption in the medium the ray is in. Its colour is
-        // what white light has become after a distance of 1 / absorption, so
-        // the coefficient at each wavelength is -absorption * ln(colour); a
-        // medium with no colour takes the same share, 1 - 1/e, of everything.
+        // Beer-Lambert absorption in the medium the ray is in. Over a distance
+        // of 1 / absorption light falls to 1/e and white light takes on the
+        // medium's colour, so the coefficient at each wavelength is
+        // absorption * (1 - ln(colour)): the same for all in a white medium.
         int inside = current_medium();
         vec4 sigma = vec4(0.0);
         if (inside >= 0) {
             GPUMaterial m = materials[material_of(uint(inside))];
             vec3 mc = vec3(m.spectral_c0, m.spectral_c1, m.spectral_c2);
-            sigma = m.absorption * (mc == vec3(0.0) ? vec4(1.0) : -log(max(spectral_response(lambda, mc), 1e-6)));
+            sigma = m.absorption * (1.0 - log(max(spectral_response(lambda, mc), 1e-6)));
         }
         bool apart = sigma.x != sigma.y || sigma.x != sigma.z || sigma.x != sigma.w;
 

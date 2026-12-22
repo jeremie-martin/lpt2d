@@ -74,12 +74,6 @@ TEST(a_range_spectrum_cannot_end_before_it_starts) {
     const LightSpectrum spectrum = light_spectrum_range(700.0f, 550.0f);
     ASSERT_NEAR(spectrum.wavelength_min, 700.0f, 0.0f);
     ASSERT_NEAR(spectrum.wavelength_max, 700.0f, 0.0f);
-    PointLight light;
-    LightSpectrum inverted;
-    inverted.wavelength_min = 600.0f;
-    inverted.wavelength_max = 500.0f;
-    set_light_spectrum(light, inverted);
-    ASSERT_NEAR(light.spectrum.wavelength_max, 600.0f, 0.0f);
 }
 
 TEST(ids_are_given_to_what_has_none_and_to_nothing_else) {

@@ -10,7 +10,7 @@ from anim import Circle, Material, PointLight
 
 
 def shot():
-    glass = Material(ior=1.5, transmission=1.0)
+    glass = Material(kind="glass", ior=1.5)
     return make_shot(
         [Circle(id="ball", center=[0.3, 0.0], radius=0.3, material_id="glass")],
         [PointLight(id="lamp", position=[-0.6, 0.2], intensity=1.0)],

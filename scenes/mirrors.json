@@ -1,12 +1,12 @@
 {
-  "version": 12,
+  "version": 13,
   "name": "mirrors",
   "camera": {
     "bounds": [
-      -1.100000023841858,
-      -0.800000011920929,
-      1.100000023841858,
-      0.800000011920929
+      -1.1,
+      -0.8,
+      1.1,
+      0.8
     ]
   },
   "canvas": {
@@ -31,7 +31,7 @@
     "opacity": 1.0,
     "saturation": 1.0,
     "vignette": 0.0,
-    "vignette_radius": 0.699999988079071,
+    "vignette_radius": 0.7,
     "temperature": 0.0,
     "highlights": 0.0,
     "shadows": 0.0,
@@ -49,185 +49,159 @@
   },
   "materials": {
     "mirror_finish_01": {
-      "ior": 1.0,
+      "type": "splitter",
+      "reflectance": 0.48783,
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
       "roughness": 0.0,
-      "metallic": 1.0,
-      "transmission": 1.0,
-      "absorption": 0.0,
-      "cauchy_b": 0.0,
-      "albedo": 0.48783010244369507,
       "emission": 0.0,
-      "spectral_c0": 0.0,
-      "spectral_c1": 0.0,
-      "spectral_c2": 0.0,
       "fill": 0.0
     },
     "mirror_finish_02": {
-      "ior": 1.0,
+      "type": "splitter",
+      "reflectance": 0.797317,
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
       "roughness": 0.0,
-      "metallic": 1.0,
-      "transmission": 1.0,
-      "absorption": 0.0,
-      "cauchy_b": 0.0,
-      "albedo": 0.7973171472549438,
       "emission": 0.0,
-      "spectral_c0": 0.0,
-      "spectral_c1": 0.0,
-      "spectral_c2": 0.0,
       "fill": 0.0
     },
     "mirror_finish_03": {
-      "ior": 1.0,
+      "type": "splitter",
+      "reflectance": 0.598235,
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
       "roughness": 0.0,
-      "metallic": 1.0,
-      "transmission": 1.0,
-      "absorption": 0.0,
-      "cauchy_b": 0.0,
-      "albedo": 0.5982348918914795,
       "emission": 0.0,
-      "spectral_c0": 0.0,
-      "spectral_c1": 0.0,
-      "spectral_c2": 0.0,
       "fill": 0.0
     },
     "mirror_finish_04": {
-      "ior": 1.0,
+      "type": "splitter",
+      "reflectance": 0.744734,
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
       "roughness": 0.0,
-      "metallic": 1.0,
-      "transmission": 1.0,
-      "absorption": 0.0,
-      "cauchy_b": 0.0,
-      "albedo": 0.7447344660758972,
       "emission": 0.0,
-      "spectral_c0": 0.0,
-      "spectral_c1": 0.0,
-      "spectral_c2": 0.0,
       "fill": 0.0
     },
     "mirror_finish_05": {
-      "ior": 1.0,
+      "type": "splitter",
+      "reflectance": 0.771561,
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
       "roughness": 0.0,
-      "metallic": 1.0,
-      "transmission": 1.0,
-      "absorption": 0.0,
-      "cauchy_b": 0.0,
-      "albedo": 0.771560788154602,
       "emission": 0.0,
-      "spectral_c0": 0.0,
-      "spectral_c1": 0.0,
-      "spectral_c2": 0.0,
       "fill": 0.0
     },
     "mirror_finish_06": {
-      "ior": 1.0,
+      "type": "splitter",
+      "reflectance": 0.330352,
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
       "roughness": 0.0,
-      "metallic": 1.0,
-      "transmission": 1.0,
-      "absorption": 0.0,
-      "cauchy_b": 0.0,
-      "albedo": 0.33035242557525635,
       "emission": 0.0,
-      "spectral_c0": 0.0,
-      "spectral_c1": 0.0,
-      "spectral_c2": 0.0,
       "fill": 0.0
     },
     "mirror_finish_07": {
-      "ior": 1.0,
+      "type": "splitter",
+      "reflectance": 0.640459,
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
       "roughness": 0.0,
-      "metallic": 1.0,
-      "transmission": 1.0,
-      "absorption": 0.0,
-      "cauchy_b": 0.0,
-      "albedo": 0.6404590606689453,
       "emission": 0.0,
-      "spectral_c0": 0.0,
-      "spectral_c1": 0.0,
-      "spectral_c2": 0.0,
       "fill": 0.0
     },
     "mirror_finish_08": {
-      "ior": 1.0,
+      "type": "splitter",
+      "reflectance": 0.659309,
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
       "roughness": 0.0,
-      "metallic": 1.0,
-      "transmission": 1.0,
-      "absorption": 0.0,
-      "cauchy_b": 0.0,
-      "albedo": 0.6593090295791626,
       "emission": 0.0,
-      "spectral_c0": 0.0,
-      "spectral_c1": 0.0,
-      "spectral_c2": 0.0,
       "fill": 0.0
     },
     "mirror_finish_09": {
-      "ior": 1.0,
+      "type": "splitter",
+      "reflectance": 0.523689,
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
       "roughness": 0.0,
-      "metallic": 1.0,
-      "transmission": 1.0,
-      "absorption": 0.0,
-      "cauchy_b": 0.0,
-      "albedo": 0.5236892700195313,
       "emission": 0.0,
-      "spectral_c0": 0.0,
-      "spectral_c1": 0.0,
-      "spectral_c2": 0.0,
       "fill": 0.0
     },
     "mirror_finish_10": {
-      "ior": 1.0,
+      "type": "splitter",
+      "reflectance": 0.494706,
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
       "roughness": 0.0,
-      "metallic": 1.0,
-      "transmission": 1.0,
-      "absorption": 0.0,
-      "cauchy_b": 0.0,
-      "albedo": 0.4947056770324707,
       "emission": 0.0,
-      "spectral_c0": 0.0,
-      "spectral_c1": 0.0,
-      "spectral_c2": 0.0,
       "fill": 0.0
     },
     "mirror_finish_11": {
-      "ior": 1.0,
+      "type": "splitter",
+      "reflectance": 0.466984,
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
       "roughness": 0.0,
-      "metallic": 1.0,
-      "transmission": 1.0,
-      "absorption": 0.0,
-      "cauchy_b": 0.0,
-      "albedo": 0.4669841527938843,
       "emission": 0.0,
-      "spectral_c0": 0.0,
-      "spectral_c1": 0.0,
-      "spectral_c2": 0.0,
       "fill": 0.0
     },
     "mirror_finish_12": {
-      "ior": 1.0,
+      "type": "splitter",
+      "reflectance": 0.591161,
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
       "roughness": 0.0,
-      "metallic": 1.0,
-      "transmission": 1.0,
-      "absorption": 0.0,
-      "cauchy_b": 0.0,
-      "albedo": 0.5911614894866943,
       "emission": 0.0,
-      "spectral_c0": 0.0,
-      "spectral_c1": 0.0,
-      "spectral_c2": 0.0,
       "fill": 0.0
     },
     "wall_mirror": {
-      "ior": 1.0,
+      "type": "splitter",
+      "reflectance": 0.9,
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
       "roughness": 0.0,
-      "metallic": 1.0,
-      "transmission": 1.0,
-      "absorption": 0.0,
-      "cauchy_b": 0.0,
-      "albedo": 0.8999999761581421,
       "emission": 0.0,
-      "spectral_c0": 0.0,
-      "spectral_c1": 0.0,
-      "spectral_c2": 0.0,
       "fill": 0.0
     }
   },
@@ -236,12 +210,12 @@
       "id": "mirror_01",
       "type": "segment",
       "a": [
-        -0.32587188482284546,
-        -0.45485106110572815
+        -0.32587188,
+        -0.45485106
       ],
       "b": [
-        -0.3675616979598999,
-        -0.2865239083766937
+        -0.3675617,
+        -0.2865239
       ],
       "material_id": "mirror_finish_01"
     },
@@ -249,12 +223,12 @@
       "id": "mirror_02",
       "type": "segment",
       "a": [
-        -0.8176431655883789,
-        -0.10739273577928543
+        -0.81764317,
+        -0.107392736
       ],
       "b": [
-        -0.510498046875,
-        0.012498974800109863
+        -0.51049805,
+        0.012498975
       ],
       "material_id": "mirror_finish_02"
     },
@@ -262,12 +236,12 @@
       "id": "mirror_03",
       "type": "segment",
       "a": [
-        0.5649732351303101,
-        -0.14767666161060333
+        0.56497324,
+        -0.14767666
       ],
       "b": [
-        0.4239943325519562,
-        0.1470947414636612
+        0.42399433,
+        0.14709474
       ],
       "material_id": "mirror_finish_03"
     },
@@ -275,12 +249,12 @@
       "id": "mirror_04",
       "type": "segment",
       "a": [
-        -0.4041004180908203,
-        -0.3505063056945801
+        -0.40410042,
+        -0.3505063
       ],
       "b": [
-        -0.7417992353439331,
-        -0.2971160411834717
+        -0.74179924,
+        -0.29711604
       ],
       "material_id": "mirror_finish_04"
     },
@@ -288,12 +262,12 @@
       "id": "mirror_05",
       "type": "segment",
       "a": [
-        0.0849832221865654,
-        -0.377485990524292
+        0.08498322,
+        -0.377486
       ],
       "b": [
-        0.0564400777220726,
-        -0.19758421182632446
+        0.056440078,
+        -0.19758421
       ],
       "material_id": "mirror_finish_05"
     },
@@ -301,12 +275,12 @@
       "id": "mirror_06",
       "type": "segment",
       "a": [
-        0.5498613119125366,
-        -0.36948972940444946
+        0.5498613,
+        -0.36948973
       ],
       "b": [
-        0.35034137964248657,
-        -0.25098127126693726
+        0.35034138,
+        -0.25098127
       ],
       "material_id": "mirror_finish_06"
     },
@@ -314,12 +288,12 @@
       "id": "mirror_07",
       "type": "segment",
       "a": [
-        -0.5296149253845215,
-        -0.048637062311172485
+        -0.5296149,
+        -0.048637062
       ],
       "b": [
-        -0.807510495185852,
-        0.11575676500797272
+        -0.8075105,
+        0.115756765
       ],
       "material_id": "mirror_finish_07"
     },
@@ -327,12 +301,12 @@
       "id": "mirror_08",
       "type": "segment",
       "a": [
-        -0.08283256739377975,
-        -0.041470229625701904
+        -0.08283257,
+        -0.04147023
       ],
       "b": [
-        -0.251044899225235,
-        0.19565249979496002
+        -0.2510449,
+        0.1956525
       ],
       "material_id": "mirror_finish_08"
     },
@@ -340,12 +314,12 @@
       "id": "mirror_09",
       "type": "segment",
       "a": [
-        0.6073075532913208,
-        -0.07035347074270248
+        0.60730755,
+        -0.07035347
       ],
       "b": [
-        0.7654972076416016,
-        -0.020091475918889046
+        0.7654972,
+        -0.020091476
       ],
       "material_id": "mirror_finish_09"
     },
@@ -353,12 +327,12 @@
       "id": "mirror_10",
       "type": "segment",
       "a": [
-        -0.4767661690711975,
-        0.09206816554069519
+        -0.47676617,
+        0.092068166
       ],
       "b": [
-        -0.5676307082176208,
-        0.3917085528373718
+        -0.5676307,
+        0.39170855
       ],
       "material_id": "mirror_finish_10"
     },
@@ -366,12 +340,12 @@
       "id": "mirror_11",
       "type": "segment",
       "a": [
-        -0.4911121726036072,
-        -0.21074046194553375
+        -0.49111217,
+        -0.21074046
       ],
       "b": [
-        -0.304734468460083,
-        -0.199552521109581
+        -0.30473447,
+        -0.19955252
       ],
       "material_id": "mirror_finish_11"
     },
@@ -379,12 +353,12 @@
       "id": "mirror_12",
       "type": "segment",
       "a": [
-        0.4007003903388977,
-        0.31664544343948364
+        0.4007004,
+        0.31664544
       ],
       "b": [
-        0.6713246703147888,
-        0.5039349794387817
+        0.6713247,
+        0.503935
       ],
       "material_id": "mirror_finish_12"
     },
@@ -393,11 +367,11 @@
       "type": "segment",
       "a": [
         -1.0,
-        -0.699999988079071
+        -0.7
       ],
       "b": [
         1.0,
-        -0.699999988079071
+        -0.7
       ],
       "material_id": "wall_mirror"
     },
@@ -406,11 +380,11 @@
       "type": "segment",
       "a": [
         1.0,
-        0.699999988079071
+        0.7
       ],
       "b": [
         -1.0,
-        0.699999988079071
+        0.7
       ],
       "material_id": "wall_mirror"
     },
@@ -419,11 +393,11 @@
       "type": "segment",
       "a": [
         -1.0,
-        0.699999988079071
+        0.7
       ],
       "b": [
         -1.0,
-        -0.699999988079071
+        -0.7
       ],
       "material_id": "wall_mirror"
     },
@@ -432,11 +406,11 @@
       "type": "segment",
       "a": [
         1.0,
-        -0.699999988079071
+        -0.7
       ],
       "b": [
         1.0,
-        0.699999988079071
+        0.7
       ],
       "material_id": "wall_mirror"
     }
@@ -446,7 +420,7 @@
       "id": "source_left",
       "type": "point",
       "position": [
-        -0.699999988079071,
+        -0.7,
         0.0
       ],
       "intensity": 1.0,
@@ -461,9 +435,9 @@
       "type": "point",
       "position": [
         0.5,
-        0.4000000059604645
+        0.4
       ],
-      "intensity": 0.800000011920929,
+      "intensity": 0.8,
       "spectrum": {
         "type": "range",
         "wavelength_min": 380.0,

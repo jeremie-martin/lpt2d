@@ -1,12 +1,12 @@
 {
-  "version": 12,
+  "version": 13,
   "name": "fiber",
   "camera": {
     "bounds": [
-      -1.649999976158142,
-      -0.27000001072883606,
-      1.649999976158142,
-      0.27000001072883606
+      -1.65,
+      -0.27,
+      1.65,
+      0.27
     ]
   },
   "canvas": {
@@ -31,7 +31,7 @@
     "opacity": 1.0,
     "saturation": 1.0,
     "vignette": 0.0,
-    "vignette_radius": 0.699999988079071,
+    "vignette_radius": 0.7,
     "temperature": 0.0,
     "highlights": 0.0,
     "shadows": 0.0,
@@ -49,45 +49,34 @@
   },
   "materials": {
     "fiber_glass": {
+      "type": "glass",
       "ior": 1.5,
-      "roughness": 0.0,
-      "metallic": 0.0,
-      "transmission": 1.0,
+      "dispersion": 15000.0,
       "absorption": 0.5,
-      "cauchy_b": 15000.0,
-      "albedo": 1.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "roughness": 0.0,
       "emission": 0.0,
-      "spectral_c0": 0.0,
-      "spectral_c1": 0.0,
-      "spectral_c2": 0.0,
       "fill": 0.0
     },
     "guide_wall": {
-      "ior": 1.0,
+      "type": "splitter",
+      "reflectance": 0.98,
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
       "roughness": 0.0,
-      "metallic": 1.0,
-      "transmission": 1.0,
-      "absorption": 0.0,
-      "cauchy_b": 0.0,
-      "albedo": 0.9800000190734863,
       "emission": 0.0,
-      "spectral_c0": 0.0,
-      "spectral_c1": 0.0,
-      "spectral_c2": 0.0,
       "fill": 0.0
     },
     "stop_absorber": {
-      "ior": 1.0,
-      "roughness": 0.0,
-      "metallic": 0.0,
-      "transmission": 0.0,
-      "absorption": 0.0,
-      "cauchy_b": 0.0,
-      "albedo": 0.0,
+      "type": "absorber",
       "emission": 0.0,
-      "spectral_c0": 0.0,
-      "spectral_c1": 0.0,
-      "spectral_c2": 0.0,
       "fill": 0.0
     }
   },
@@ -97,11 +86,11 @@
       "type": "segment",
       "a": [
         -1.5,
-        -0.11999999731779099
+        -0.12
       ],
       "b": [
         1.5,
-        -0.11999999731779099
+        -0.12
       ],
       "material_id": "guide_wall"
     },
@@ -110,11 +99,11 @@
       "type": "segment",
       "a": [
         -1.5,
-        0.11999999731779099
+        0.12
       ],
       "b": [
         1.5,
-        0.11999999731779099
+        0.12
       ],
       "material_id": "guide_wall"
     },
@@ -125,7 +114,7 @@
         0.0,
         0.0
       ],
-      "radius": 0.05999999865889549,
+      "radius": 0.06,
       "material_id": "fiber_glass"
     },
     {
@@ -135,7 +124,7 @@
         0.5,
         0.0
       ],
-      "radius": 0.05999999865889549,
+      "radius": 0.06,
       "material_id": "fiber_glass"
     },
     {
@@ -145,7 +134,7 @@
         -0.5,
         0.0
       ],
-      "radius": 0.05999999865889549,
+      "radius": 0.06,
       "material_id": "fiber_glass"
     },
     {
@@ -153,11 +142,11 @@
       "type": "segment",
       "a": [
         1.5,
-        -0.11999999731779099
+        -0.12
       ],
       "b": [
         1.5,
-        0.11999999731779099
+        0.12
       ],
       "material_id": "stop_absorber"
     }
@@ -168,11 +157,11 @@
       "type": "segment",
       "a": [
         -1.5,
-        0.11999999731779099
+        0.12
       ],
       "b": [
         -1.5,
-        -0.11999999731779099
+        -0.12
       ],
       "intensity": 1.0,
       "spectrum": {

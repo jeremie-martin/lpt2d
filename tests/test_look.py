@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pytest
 from _render import make_shot, pixels, render
 
 import _lpt2d
-from anim import Circle, Look, PointLight, glass
+from anim import Circle, Ellipse, Look, PointLight, Polygon, diffuse, glass
+from anim import Path as PathShape
 
-GLASS = {"glass": glass(1.45, cauchy_b=5_000, absorption=0.1)}
+GLASS = {"glass": glass(1.45, dispersion=5_000, absorption=0.1)}
 LENS = Circle(id="lens", center=[0.0, 0.0], radius=0.3, material_id="glass")
 LAMP = PointLight(id="lamp", position=[-0.6, 0.2])
 
@@ -130,6 +133,51 @@ def test_fill_is_not_exposed():
         image = pixels(render(shot))
         assert image[80, 80] == pytest.approx(np.full(3, 0.25 * 255), abs=2)
         assert image[5, 5].max() == 0
+
+
+def test_every_closed_shape_is_filled_as_it_is_traced():
+    """A path of curves, a polygon with a rounded and an inward corner, an ellipse: the area that is filled."""
+    shapes = {
+        "path": PathShape(id="s", points=[[0.6, 0.0], [0.7, 0.7], [0.0, 0.5], [-0.8, 0.8], [-0.5, 0.0], [-0.7, -0.8],
+                                          [0.0, -0.5], [0.5, -0.8], [0.6, 0.0]], closed=True, material_id="solid"),
+        "polygon": Polygon(id="s", vertices=[[-0.6, -0.6], [0.6, -0.6], [0.6, 0.6], [0.0, 0.1], [-0.6, 0.6]],
+                           corner_radii=[0.2, 0.0, 0.0, 0.0, 0.0], material_id="solid"),
+        "ellipse": Ellipse(id="s", center=[0.1, 0.0], semi_a=0.7, semi_b=0.3, rotation=0.5, material_id="solid"),
+        "open path": PathShape(id="s", points=[[0.6, 0.0], [0.7, 0.7], [0.0, 0.5]], closed=False, material_id="solid"),
+    }  # fmt: skip
+    for name, shape in shapes.items():
+        solid = {"solid": diffuse(1.0, color=(1.0, 0.5, 0.25), fill=0.8)}
+        shot = make_shot([shape], [], solid, tonemap="none", gamma=1.0, size=(200, 200))
+        image = pixels(render(shot)) / 255.0
+        pieces, closed = _lpt2d.trace_outline(shot.to_cpp().scene.shapes[0])
+        if name == "ellipse":
+            area = math.pi * 0.7 * 0.3
+        elif not closed:
+            area = 0.0
+        else:  # the shoelace formula over the outline, finely cut
+            fine = np.array(
+                [
+                    _conic_point(p, u)
+                    for p in pieces
+                    for u in np.linspace(0.0, 1.0, 200, endpoint=False)
+                ]
+            )
+            area = 0.5 * abs(
+                np.sum(fine[:, 0] * np.roll(fine[:, 1], -1) - np.roll(fine[:, 0], -1) * fine[:, 1])
+            )
+        # Each pixel is (2 / 200) ** 2 of the world, and a filled one has the material's colour times its fill.
+        filled = image.sum(axis=(0, 1)) * (2.0 / 200) ** 2
+        assert filled == pytest.approx(
+            area * 0.8 * np.array([1.0, 0.5, 0.25]), rel=0.01, abs=1e-6
+        ), name
+
+
+def _conic_point(piece, u: float) -> np.ndarray:
+    p0, p1, p2, w = np.array(piece[0:2]), np.array(piece[2:4]), np.array(piece[4:6]), piece[6]
+    if w == 0.0:
+        return p0 + (p2 - p0) * u
+    a, b, c = (1.0 - u) ** 2, 2.0 * w * u * (1.0 - u), u * u
+    return (a * p0 + b * p1 + c * p2) / (a + b + c)
 
 
 # ── Replaying the look on a traced frame ────────────────────────────────

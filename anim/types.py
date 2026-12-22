@@ -40,103 +40,86 @@ Canvas: TypeAlias = _lpt2d.Canvas
 Look: TypeAlias = _lpt2d.Look
 TraceDefaults: TypeAlias = _lpt2d.TraceDefaults
 SeedMode: TypeAlias = _lpt2d.SeedMode
-ProjectorProfile: TypeAlias = _lpt2d.ProjectorProfile
 RenderSession: TypeAlias = _lpt2d.RenderSession
 
-# ─── Color-aware material constructors ───────────────────────────
+# ─── Materials ───────────────────────────────────────────────────
 
 from .colors import resolve_color  # noqa: E402
 
-# Color type accepted by all material constructors
+# A colour: a name ("red", "warm", ...), linear sRGB in [0, 1], or None for white.
 ColorSpec = str | tuple[float, float, float] | None
-
-
-def _sc(color: ColorSpec) -> dict:
-    """Resolve color to spectral coefficient kwargs for Material()."""
-    c0, c1, c2 = resolve_color(color)
-    return {"spectral_c0": c0, "spectral_c1": c1, "spectral_c2": c2}
 
 
 def glass(
     ior: float = 1.5,
-    cauchy_b: float = 0.0,
+    dispersion: float = 0.0,
     absorption: float = 0.0,
     *,
     color: ColorSpec = None,
-    fill: float = 0.0,
     roughness: float = 0.0,
+    fill: float = 0.0,
 ) -> Material:
+    """A transparent medium: index `ior`, higher towards the blue by `dispersion` / wavelength_nm ** 2.
+
+    Inside, light falls to 1/e over a distance of 1 / `absorption`, and white light takes on `color`.
+    """
     return Material(
+        kind="glass",
         ior=ior,
-        transmission=1.0,
+        dispersion=dispersion,
         absorption=absorption,
-        cauchy_b=cauchy_b,
-        fill=fill,
+        color=resolve_color(color),
         roughness=roughness,
-        **_sc(color),
+        fill=fill,
     )
 
 
 def mirror(
-    reflectance: float, roughness: float = 0.0, *, color: ColorSpec = None, fill: float = 0.0
+    reflectance: float = 1.0, roughness: float = 0.0, *, color: ColorSpec = None, fill: float = 0.0
 ) -> Material:
+    """Reflects the share `reflectance` of the light, tinted by `color`, and absorbs the rest."""
     return Material(
+        kind="mirror",
+        reflectance=reflectance,
         roughness=roughness,
-        metallic=1.0,
-        transmission=1.0,
-        albedo=reflectance,
+        color=resolve_color(color),
         fill=fill,
-        **_sc(color),
     )
 
 
-def opaque_mirror(
-    reflectance: float,
-    roughness: float = 0.0,
-    *,
-    color: ColorSpec = None,
-    fill: float = 0.0,
+def splitter(
+    reflectance: float = 0.5, roughness: float = 0.0, *, color: ColorSpec = None, fill: float = 0.0
 ) -> Material:
+    """A half-silvered mirror: reflects the share `reflectance`; the rest goes through unbent."""
     return Material(
+        kind="splitter",
+        reflectance=reflectance,
         roughness=roughness,
-        metallic=1.0,
-        transmission=0.0,
-        albedo=reflectance,
+        color=resolve_color(color),
         fill=fill,
-        **_sc(color),
     )
 
 
 def diffuse(reflectance: float, *, color: ColorSpec = None, fill: float = 0.0) -> Material:
-    return Material(albedo=reflectance, fill=fill, **_sc(color))
+    """Scatters the share `reflectance` of the light every way, tinted by `color`, and absorbs the rest."""
+    return Material(kind="diffuse", reflectance=reflectance, color=resolve_color(color), fill=fill)
 
 
 def absorber() -> Material:
-    return Material(albedo=0.0)
+    """Stops all light."""
+    return Material(kind="absorber")
 
 
 def emissive(emission: float, base: Material | None = None, *, color: ColorSpec = None) -> Material:
-    if base is None:
-        base = Material()
+    """`base` (an absorber if none is given), glowing: `emission` per unit length of its surface, in its colour."""
+    base = base if base is not None else absorber()
     m = Material(
-        ior=base.ior,
-        roughness=base.roughness,
-        metallic=base.metallic,
-        transmission=base.transmission,
-        absorption=base.absorption,
-        cauchy_b=base.cauchy_b,
-        albedo=base.albedo,
-        emission=emission,
-        spectral_c0=base.spectral_c0,
-        spectral_c1=base.spectral_c1,
-        spectral_c2=base.spectral_c2,
+        kind=base.kind, ior=base.ior, dispersion=base.dispersion, absorption=base.absorption,
+        reflectance=base.reflectance, roughness=base.roughness, color=base.color, emission=emission,
         fill=base.fill,
-    )
+    )  # fmt: skip
     if color is not None:
-        c0, c1, c2 = resolve_color(color)
-        m.spectral_c0 = c0
-        m.spectral_c1 = c1
-        m.spectral_c2 = c2
+        m.color = resolve_color(color)
     return m
 
 

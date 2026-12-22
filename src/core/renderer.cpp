@@ -151,8 +151,8 @@ static_assert(sizeof(GPUMaterial) == 48);
 
 struct GPULight {
     uint32_t type;    // 0=point, 1=segment, 2=projector, 3=the surface of a primitive
-    uint32_t profile; // ProjectorProfile for type=2, ignored otherwise
-    float intensity;
+    uint32_t around;  // projector: rays start around a circle of its radius, not along its aperture
+    float level;      // what its spectrum is multiplied by: 1, but for a black body what brings its mean to 1
     float softness;
     float pos_a[2];
     float pos_b[2];
@@ -161,7 +161,7 @@ struct GPULight {
     float source_radius;  // projector aperture radius, 0 for point/segment
     float wavelength_min; // nm, default 380
     float wavelength_max; // nm, default 780
-    uint32_t spectrum_type; // LightSpectrumType: 0=range, 1=color
+    uint32_t spectrum_type; // LightSpectrumType; black body: c0 is the temperature
     float spectral_c0;
     float spectral_c1;
     float spectral_c2;
@@ -172,19 +172,45 @@ struct GPULight {
 };
 static_assert(sizeof(GPULight) == 96);
 
-// Whether a ray needs wavelengths to interact with the material: dispersion,
-// or a coloured response (all-zero coefficients mean neutral).
-static bool depends_on_wavelength(const Material& m) {
-    return m.cauchy_b != 0.0f || m.spectral_c0 != 0.0f || m.spectral_c1 != 0.0f || m.spectral_c2 != 0.0f;
-}
-
-// Sigmoid spectral response, as spectral_response in trace.comp.
-static float spectral_response(float nm, const Vec3& c) {
-    if (c.r == 0.0f && c.g == 0.0f && c.b == 0.0f)
-        return 1.0f;
-    const float t = (nm - 380.0f) / 400.0f;
-    const float x = c.r + c.g * t + c.b * t * t;
-    return 0.5f + x / (2.0f * std::sqrt(1.0f + x * x));
+// An authored material as the tracer has it: one surface model whose numbers
+// say which of reflection, refraction, scattering and absorption happen
+// (GPUMaterial in trace.comp).
+static GPUMaterial gpu_material(const Material& m) {
+    const SpectralCoeffs c = rgb_to_spectral(m.color);
+    const bool coloured = c.c1 != 0.0f || c.c2 != 0.0f;
+    GPUMaterial g{};
+    g.ior = 1.0f;
+    g.spectral_c0 = c.c0;
+    g.spectral_c1 = c.c1;
+    g.spectral_c2 = c.c2;
+    switch (m.kind) {
+        case MaterialKind::Glass:
+            g.ior = m.ior;
+            g.cauchy_b = m.dispersion;
+            g.absorption = m.absorption;
+            g.roughness = m.roughness;
+            g.transmission = 1.0f;
+            g.albedo = 1.0f;
+            // A glass that neither bends nor absorbs is no medium: a ray does not notice it.
+            g.medium = bounds_medium(m) ? 1.0f : 0.0f;
+            g.spectral = m.dispersion != 0.0f || (coloured && m.absorption > 0.0f) ? 1.0f : 0.0f;
+            break;
+        case MaterialKind::Mirror:
+        case MaterialKind::Splitter:
+            g.metallic = 1.0f;
+            g.transmission = m.kind == MaterialKind::Splitter ? 1.0f : 0.0f;
+            g.albedo = m.reflectance;
+            g.roughness = m.roughness;
+            g.spectral = coloured ? 1.0f : 0.0f;
+            break;
+        case MaterialKind::Diffuse:
+            g.albedo = m.reflectance;
+            g.spectral = coloured ? 1.0f : 0.0f;
+            break;
+        case MaterialKind::Absorber:
+            break;
+    }
+    return g;
 }
 
 // Traced segment record: p0, p1, colour at p0, colour at p1 (see trace.comp).
@@ -550,9 +576,7 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
         if (auto it = material_index.find(id); it != material_index.end())
             return it->second;
         const Material& m = resolve_material_id(id, scene.materials);
-        gpu_materials.push_back({m.ior, m.roughness, m.metallic, m.transmission, m.absorption, m.cauchy_b, m.albedo,
-                                 bounds_medium(m) ? 1.0f : 0.0f, m.spectral_c0, m.spectral_c1, m.spectral_c2,
-                                 depends_on_wavelength(m) ? 1.0f : 0.0f});
+        gpu_materials.push_back(gpu_material(m));
         const auto index = static_cast<uint32_t>(gpu_materials.size() - 1);
         material_index.emplace(std::string(id), index);
         return index;
@@ -647,8 +671,7 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
         const auto shines = [&](PrimitiveKind kind, size_t index, float length, int interior) {
             if (authored.emission > 0.0f && length > 0.0f)
                 emitters.push_back({kind << 28 | (uint32_t)index, length, authored.emission * length, interior,
-                                    light_spectrum_from_coeffs(authored.spectral_c0, authored.spectral_c1,
-                                                               authored.spectral_c2)});
+                                    light_spectrum_color(authored.color)});
         };
         std::visit(overloaded{
             [&](const Circle& c) {
@@ -700,32 +723,50 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
     last_upload_bounds_ = bounds;
 
     // What every kind of light shares: its spectrum and its share of the rays.
-    const auto add_light = [&](GPULight gl, const LightSpectrum& spectrum) {
-        gl.wavelength_min = spectrum.wavelength_min;
-        gl.wavelength_max = spectrum.wavelength_max;
+    const auto add_light = [&](GPULight gl, const LightSpectrum& spectrum, float intensity) {
+        gl.wavelength_min = spectrum.type == LightSpectrumType::Range ? spectrum.wavelength_min : 380.0f;
+        gl.wavelength_max = spectrum.type == LightSpectrumType::Range ? spectrum.wavelength_max : 780.0f;
         gl.spectrum_type = static_cast<uint32_t>(spectrum.type);
-        gl.spectral_c0 = spectrum.spectral_c0;
-        gl.spectral_c1 = spectrum.spectral_c1;
-        gl.spectral_c2 = spectrum.spectral_c2;
+        const SpectralCoeffs coeffs = rgb_to_spectral(spectrum.color);
+        const double kelvin = spectrum.temperature;
+        if (spectrum.type == LightSpectrumType::Color) {
+            gl.spectral_c0 = coeffs.c0;
+            gl.spectral_c1 = coeffs.c1;
+            gl.spectral_c2 = coeffs.c2;
+        } else if (spectrum.type == LightSpectrumType::Blackbody) {
+            gl.spectral_c0 = (float)kelvin;
+        }
 
-        // The colour of everything the light emits: the mean over its range,
-        // which is what the tracer's wavelengths average to.
-        const bool coloured = spectrum.type == LightSpectrumType::Color;
-        const float lo = coloured ? 380.0f : spectrum.wavelength_min;
-        const float hi = coloured ? 780.0f : spectrum.wavelength_max;
-        const Vec3 coeffs{spectrum.spectral_c0, spectrum.spectral_c1, spectrum.spectral_c2};
-        constexpr int kSteps = 256;
+        // What the light emits at each wavelength of its range, and the colour
+        // of all of it together: the mean, which is what the tracer's
+        // wavelengths average to. An even spectrum emits 1 everywhere, a colour
+        // what a filter of that colour lets through of it, and a black body is
+        // brought to 1 on average over the visible range, so that a light's
+        // intensity is the power it emits whatever its temperature.
+        constexpr int kSteps = 400;
+        const auto shape = [&](float nm) -> double {
+            switch (spectrum.type) {
+                case LightSpectrumType::Color: return spectral_response(nm, coeffs);
+                case LightSpectrumType::Blackbody: return blackbody_radiance(nm, kelvin);
+                case LightSpectrumType::Range: break;
+            }
+            return 1.0;
+        };
         double sum[3] = {0.0, 0.0, 0.0};
+        double power = 0.0;
         for (int i = 0; i < kSteps; ++i) {
-            const float nm = lo + (hi - lo) * ((float)i + 0.5f) / (float)kSteps;
+            const float nm = gl.wavelength_min + (gl.wavelength_max - gl.wavelength_min) * ((float)i + 0.5f) / (float)kSteps;
             const Vec3 c = wavelength_to_wxyz(nm);
-            const float e = coloured ? spectral_response(nm, coeffs) : 1.0f;
+            const double e = shape(nm);
+            power += e;
             sum[0] += e * c.r; sum[1] += e * c.g; sum[2] += e * c.b;
         }
+        const double level = spectrum.type == LightSpectrumType::Blackbody ? kSteps / power : 1.0;
+        gl.level = (float)level;
         for (int c = 0; c < 3; ++c)
-            gl.whole[c] = (float)(sum[c] / kSteps);
+            gl.whole[c] = (float)(sum[c] / kSteps * level);
 
-        total += gl.intensity;
+        total += intensity;
         cum_weights.push_back(total);
         gpu_lights.push_back(gl);
     };
@@ -737,42 +778,37 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
         std::visit(overloaded{
             [&](const PointLight& l) {
                 gl.type = 0;
-                gl.intensity = l.intensity;
                 gl.pos_a[0] = l.position.x; gl.pos_a[1] = l.position.y;
-                spectrum = effective_light_spectrum(l);
+                spectrum = l.spectrum;
                 light_refs_.push_back(LightRef{l.id, l.position.x, l.position.y});
             },
             [&](const SegmentLight& l) {
                 gl.type = 1;
-                gl.intensity = l.intensity;
                 gl.pos_a[0] = l.a.x; gl.pos_a[1] = l.a.y;
                 gl.pos_b[0] = l.b.x; gl.pos_b[1] = l.b.y;
-                spectrum = effective_light_spectrum(l);
+                spectrum = l.spectrum;
             },
             [&](const ProjectorLight& l) {
                 gl.type = 2;
-                gl.profile = static_cast<uint32_t>(l.profile);
-                gl.intensity = l.intensity;
                 gl.softness = l.softness;
                 gl.pos_a[0] = l.position.x; gl.pos_a[1] = l.position.y;
-                gl.pos_b[0] = (l.source == ProjectorSource::Ball) ? 1.0f : 0.0f;
+                gl.around = l.source == ProjectorSource::Ball ? 1u : 0u;
                 Vec2 d = l.direction.normalized();
                 gl.dir[0] = d.x; gl.dir[1] = d.y;
                 gl.spread = l.spread * 0.5f; // store half-angle
                 gl.source_radius = l.source_radius;
-                spectrum = effective_light_spectrum(l);
+                spectrum = l.spectrum;
             },
         }, light);
-        add_light(gl, spectrum);
+        add_light(gl, spectrum, std::visit([](const auto& l) { return l.intensity; }, light));
     }
     for (const Emitter& e : emitters) {
         GPULight gl{};
         gl.type = 3;
-        gl.intensity = e.intensity;
         gl.from = (int32_t)e.prim;
         gl.interior = e.interior;
         gl.length = e.length;
-        add_light(gl, e.spectrum);
+        add_light(gl, e.spectrum, e.intensity);
     }
 
     // Ends of pieces from different shapes that were meant to be one point,
@@ -830,8 +866,7 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
     num_lights_ = (int)gpu_lights.size();
     records_per_piece_ = 1;
     for (const GPUMaterial& m : gpu_materials)
-        if (m.medium > 0.5f && m.absorption > 0.0f &&
-            (m.spectral_c0 != 0.0f || m.spectral_c1 != 0.0f || m.spectral_c2 != 0.0f))
+        if (m.medium > 0.5f && m.absorption > 0.0f && (m.spectral_c1 != 0.0f || m.spectral_c2 != 0.0f))
             records_per_piece_ = 4;
     total_light_intensity_ = total;
 
@@ -881,8 +916,7 @@ void Renderer::upload_fills(const Scene& scene, const Bounds& bounds) {
     auto resolve_fill = [&](std::string_view material_id) -> std::optional<FillColor> {
         const Material& mat = resolve_material_id(material_id, scene.materials);
         if (mat.fill <= 0.0f) return std::nullopt;
-        Vec3 rgb = spectral_fill_rgb(mat.spectral_c0, mat.spectral_c1, mat.spectral_c2);
-        return FillColor{rgb.r * mat.fill, rgb.g * mat.fill, rgb.b * mat.fill};
+        return FillColor{mat.color.r * mat.fill, mat.color.g * mat.fill, mat.color.b * mat.fill};
     };
 
     std::vector<Shape> all_shapes(scene.shapes.begin(), scene.shapes.end());
@@ -890,61 +924,38 @@ void Renderer::upload_fills(const Scene& scene, const Bounds& bounds) {
         for (const auto& shape : group.shapes)
             all_shapes.push_back(transform_shape(shape, group.transform));
 
+    // The inside of every closed shape, as triangles: a fan for a circle and an
+    // ellipse, and for the others the outline that is traced, cut into
+    // triangles. A curve is drawn as straight pieces far shorter than a pixel
+    // of any image a shape fits in.
+    constexpr int kAround = 512;
+    constexpr int kPerCurve = 64;
+    const auto triangle = [&](Vec2 a, Vec2 b, Vec2 c, const FillColor& fc) {
+        for (Vec2 v : {a, b, c})
+            vertices.push_back({{v.x, v.y}, {fc.r, fc.g, fc.b}});
+    };
+    const auto fan = [&](Vec2 center, Vec2 u, Vec2 v, const FillColor& fc) {
+        const auto at = [&](int i) {
+            const float angle = TWO_PI * (float)i / (float)kAround;
+            return center + u * cosf(angle) + v * sinf(angle);
+        };
+        for (int i = 0; i < kAround; ++i)
+            triangle(center, at(i), at(i + 1), fc);
+    };
     for (const auto& shape : all_shapes) {
-        std::visit(overloaded{
-            [&](const Circle& c) {
-                auto fc = resolve_fill(c.material_id);
-                if (!fc) return;
-                float fr = fc->r, fg = fc->g, fb = fc->b;
-                // 64-vertex fan from center
-                constexpr int N = 64;
-                for (int i = 0; i < N; ++i) {
-                    float a0 = TWO_PI * i / N;
-                    float a1 = TWO_PI * (i + 1) / N;
-                    vertices.push_back({{c.center.x, c.center.y}, {fr, fg, fb}});
-                    vertices.push_back({{c.center.x + c.radius * cosf(a0), c.center.y + c.radius * sinf(a0)}, {fr, fg, fb}});
-                    vertices.push_back({{c.center.x + c.radius * cosf(a1), c.center.y + c.radius * sinf(a1)}, {fr, fg, fb}});
-                }
-            },
-            [&](const Polygon& p) {
-                if (p.vertices.size() < 3) return;
-                auto fc = resolve_fill(p.material_id);
-                if (!fc) return;
-                float fr = fc->r, fg = fc->g, fb = fc->b;
-
-                constexpr int ARC_SAMPLES = 8;
-                std::vector<Vec2> boundary = polygon_fill_boundary(p, ARC_SAMPLES);
-                std::vector<uint32_t> tris = triangulate_simple_polygon(boundary);
-                for (size_t i = 0; i + 2 < tris.size(); i += 3) {
-                    const Vec2& a = boundary[tris[i]];
-                    const Vec2& b = boundary[tris[i + 1]];
-                    const Vec2& c = boundary[tris[i + 2]];
-                    vertices.push_back({{a.x, a.y}, {fr, fg, fb}});
-                    vertices.push_back({{b.x, b.y}, {fr, fg, fb}});
-                    vertices.push_back({{c.x, c.y}, {fr, fg, fb}});
-                }
-            },
-            [&](const Ellipse& e) {
-                auto fc = resolve_fill(e.material_id);
-                if (!fc) return;
-                float fr = fc->r, fg = fc->g, fb = fc->b;
-                float cr = cosf(e.rotation), sr = sinf(e.rotation);
-                constexpr int N = 64;
-                for (int i = 0; i < N; ++i) {
-                    float a0 = TWO_PI * i / N;
-                    float a1 = TWO_PI * (i + 1) / N;
-                    auto ellipse_point = [&](float angle) -> Vec2 {
-                        float lx = e.semi_a * cosf(angle), ly = e.semi_b * sinf(angle);
-                        return {e.center.x + lx * cr - ly * sr, e.center.y + lx * sr + ly * cr};
-                    };
-                    Vec2 p0 = ellipse_point(a0), p1 = ellipse_point(a1);
-                    vertices.push_back({{e.center.x, e.center.y}, {fr, fg, fb}});
-                    vertices.push_back({{p0.x, p0.y}, {fr, fg, fb}});
-                    vertices.push_back({{p1.x, p1.y}, {fr, fg, fb}});
-                }
-            },
-            [&](const auto&) {} // Segment, Arc, Bezier: no fillable interior
-        }, shape);
+        const auto fc = resolve_fill(shape_material_id(shape));
+        if (!fc) continue;
+        if (const auto* c = std::get_if<Circle>(&shape)) {
+            fan(c->center, {c->radius, 0.0f}, {0.0f, c->radius}, *fc);
+        } else if (const auto* e = std::get_if<Ellipse>(&shape)) {
+            const Vec2 along{cosf(e->rotation), sinf(e->rotation)};
+            fan(e->center, along * e->semi_a, Vec2{-along.y, along.x} * e->semi_b, *fc);
+        } else if (const Outline outline = trace_outline(shape); outline.closed) {
+            const std::vector<Vec2> boundary = outline.flatten(kPerCurve);
+            const std::vector<uint32_t> tris = triangulate_simple_polygon(boundary);
+            for (size_t i = 0; i + 2 < tris.size(); i += 3)
+                triangle(boundary[tris[i]], boundary[tris[i + 1]], boundary[tris[i + 2]], *fc);
+        }
     }
 
     fill_vertex_count_ = (int)vertices.size();

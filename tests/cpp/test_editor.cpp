@@ -173,7 +173,6 @@ TEST(document_saves_every_kind_of_field) {
     add_shape(scene, Path{{}, {{0, 0}, {1, 1}, {2, 0}, {3, -1}, {4, 0}}, "glass", true});
     ProjectorLight projector;
     projector.direction = Vec2{0.6f, 0.8f};
-    projector.profile = ProjectorProfile::Gaussian;
     projector.source = ProjectorSource::Ball;
     projector.softness = 0.4f;
     projector.spectrum = light_spectrum_range(450.0f, 650.0f);

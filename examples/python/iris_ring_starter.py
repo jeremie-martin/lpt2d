@@ -63,7 +63,7 @@ def frame(ctx: a.FrameContext) -> a.Frame:
         materials={
             "wall": a.mirror(0.96, roughness=0.015),
             "glass": a.glass(
-                1.56, cauchy_b=26_000, roughness=0.01, fill=0.1, color=(0.97, 0.98, 1.0)
+                1.56, dispersion=26_000, roughness=0.01, fill=0.1, color=(0.97, 0.98, 1.0)
             ),
         },
         shapes=a.mirror_box(0.9, 1.6, "wall", id_prefix="wall"),
@@ -75,14 +75,12 @@ def frame(ctx: a.FrameContext) -> a.Frame:
                 direction=[SWEEP(ctx.time), -1.0],
                 source_radius=0.18,
                 spread=0.03,
-                intensity=a.intensity_for_spectrum(0.65, WARM),
+                intensity=0.39,
                 spectrum=WARM,
             )
         ],
     )
-    return a.Frame(
-        scene=scene, look={"exposure": -3.1 + 0.15 * math.sin(math.tau * ctx.progress)}
-    )
+    return a.Frame(scene=scene, look={"exposure": -3.1 + 0.15 * math.sin(math.tau * ctx.progress)})
 
 
 def main(argv: list[str] | None = None) -> None:

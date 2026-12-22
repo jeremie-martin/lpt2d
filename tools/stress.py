@@ -43,32 +43,31 @@ ON = 3e-5  # how near a surface an end must be, and how near the ends of a piece
 TURN = 5e-4  # how far a direction may be from the law, as a sine
 ROUNDING = 1e-6  # how well single precision places a point: what the two conditions above must allow for
 
-BASE = {
-    "ior": 1.0, "roughness": 0.0, "metallic": 0.0, "transmission": 0.0, "absorption": 0.0, "cauchy_b": 0.0,
-    "albedo": 1.0, "emission": 0.0, "spectral_c0": 0.0, "spectral_c1": 0.0, "spectral_c2": 0.0, "fill": 0.0,
-}  # fmt: skip
+WHITE = [1.0, 1.0, 1.0]
 
 
 # ── Random scenes ────────────────────────────────────────────────────────
 
 
 def random_materials(rng) -> dict:
+    also = {"emission": 0.0, "fill": 0.0}
     out = {}
     for i in range(3):
-        m = dict(BASE, ior=float(rng.uniform(1.2, 2.0)), transmission=1.0)
+        m = {"type": "glass", "ior": float(rng.uniform(1.2, 2.0)), "dispersion": 0.0, "absorption": 0.0,
+             "color": WHITE, "roughness": 0.0, **also}  # fmt: skip
         if rng.random() < 0.3:
             m["absorption"] = float(rng.uniform(0.2, 3.0))
             if rng.random() < 0.5:
-                c = _lpt2d.rgb_to_spectral(*rng.uniform(0.2, 1.0, 3))
-                m.update(spectral_c0=c[0], spectral_c1=c[1], spectral_c2=c[2])
+                m["color"] = [float(c) for c in rng.uniform(0.2, 1.0, 3)]
         if rng.random() < 0.3:
-            m["cauchy_b"] = float(rng.uniform(3000.0, 20000.0))
+            m["dispersion"] = float(rng.uniform(3000.0, 20000.0))
         out[f"glass{i}"] = m
-    out["mirror"] = dict(BASE, metallic=1.0, albedo=float(rng.uniform(0.85, 1.0)))
-    out["rough"] = dict(BASE, metallic=1.0, albedo=0.9, roughness=float(rng.uniform(0.05, 0.4)))
-    out["matte"] = dict(BASE, albedo=float(rng.uniform(0.3, 0.9)), roughness=1.0)
-    out["black"] = dict(BASE, albedo=0.0)
-    out["glow"] = dict(BASE, albedo=0.0, emission=1.0)
+    mirror = {"type": "mirror", "color": WHITE, **also}
+    out["mirror"] = dict(mirror, reflectance=float(rng.uniform(0.85, 1.0)), roughness=0.0)
+    out["rough"] = dict(mirror, reflectance=0.9, roughness=float(rng.uniform(0.05, 0.4)))
+    out["matte"] = {"type": "diffuse", "reflectance": float(rng.uniform(0.3, 0.9)), "color": WHITE, **also}
+    out["black"] = {"type": "absorber", **also}
+    out["glow"] = {"type": "absorber", "emission": 1.0, "fill": 0.0}
     return out
 
 
@@ -196,7 +195,7 @@ def random_scene(seed: int) -> dict:
                            "direction": (aim / np.hypot(*aim)).tolist(),
                            "source_radius": 0.0 if kind == "fan" else float(rng.uniform(0.02, 0.4)),
                            "spread": float(rng.uniform(0.1, 0.8)) if kind == "fan" else 0.0,
-                           "profile": "uniform", "source": "line", "softness": 0.0})  # fmt: skip
+                           "source": "line", "softness": 0.0})  # fmt: skip
         lights[-1].update(id=f"light_{i}", intensity=float(rng.uniform(0.5, 2.0)), spectrum=white)
 
     doc = json.loads((ROOT / "scenes" / "prism.json").read_text())
@@ -350,11 +349,11 @@ class Model:
         best_area = np.full(len(x), np.inf)
         ior = np.ones(len(x))
         for shape, material in enumerate(self.materials):
-            if not self.closed[shape] or material["transmission"] <= 0.0:
+            if not self.closed[shape] or material["type"] != "glass":
                 continue
             inside = self.contains(shape, x) & (self.area[shape] < best_area)
             best_area = np.where(inside, self.area[shape], best_area)
-            ior = np.where(inside, material["ior"] + material["cauchy_b"] * wavelength_factor, ior)
+            ior = np.where(inside, material["ior"] + material["dispersion"] * wavelength_factor, ior)
         return ior
 
 
@@ -393,13 +392,13 @@ def build_model(doc: dict, shot) -> Model:
 def kind_of(material: dict) -> str:
     if material["emission"] > 0.0:
         return "glow"  # rays start on it as well as end on it; nothing is said about a turn there
-    if material["albedo"] <= 0.0 and material["transmission"] <= 0.0:
+    if material["type"] == "absorber":
         return "black"
-    if material["transmission"] > 0.0:
+    if material["type"] == "diffuse":
+        return "matte"
+    if material["type"] == "glass":
         return "glass"
-    if material["roughness"] > 0.0:
-        return "rough"
-    return "mirror" if material["metallic"] > 0.0 else "matte"
+    return "rough" if material["roughness"] > 0.0 else "mirror"
 
 
 def check_paths(doc: dict, shot, pieces: np.ndarray) -> dict:
@@ -513,7 +512,7 @@ def check_paths(doc: dict, shot, pieces: np.ndarray) -> dict:
         r = np.nonzero(refracted)[0]
         mid_in, mid_out = 0.5 * (start[b[r]] + end[b[r]]), 0.5 * (start[a[r]] + end[a[r]])
         sin_in, sin_out = cross(n[r], d_in[r]), cross(n[r], d_out[r])
-        # Between the reddest and the bluest light, the index is ior + cauchy_b / wavelength^2.
+        # Between the reddest and the bluest light, the index is ior + dispersion / wavelength^2.
         lo = model.index_at(mid_in, 1.0 / 780.0**2) * sin_in - model.index_at(mid_out, 1.0 / 780.0**2) * sin_out
         hi = model.index_at(mid_in, 1.0 / 380.0**2) * sin_in - model.index_at(mid_out, 1.0 / 380.0**2) * sin_out
         count("refraction off Snell's law", (np.minimum(lo, hi) > TURN) | (np.maximum(lo, hi) < -TURN), r)
@@ -531,7 +530,7 @@ def check_paths(doc: dict, shot, pieces: np.ndarray) -> dict:
 def lossless(doc: dict) -> bool:
     used = {s["material_id"] for s in doc["shapes"]}
     return all(
-        (m["transmission"] >= 1.0 and m["absorption"] == 0.0) or (m["metallic"] >= 1.0 and m["albedo"] >= 1.0)
+        (m["type"] == "glass" and m["absorption"] == 0.0) or (m["type"] == "mirror" and m["reflectance"] >= 1.0)
         for name, m in doc["materials"].items()
         if name in used
     )

@@ -47,6 +47,28 @@ template <> struct type_caster<Vec2> {
         return nb::make_tuple(v.x, v.y).release();
     }
 };
+
+template <> struct type_caster<Vec3> {
+    NB_TYPE_CASTER(Vec3, const_name("Vec3"))
+
+    bool from_python(handle src, uint8_t, cleanup_list*) noexcept {
+        if (isinstance<nb::tuple>(src) || isinstance<nb::list>(src)) {
+            nb::sequence seq = nb::borrow<nb::sequence>(src);
+            if (nb::len(seq) != 3) return false;
+            try {
+                value.r = nb::cast<float>(seq[0]);
+                value.g = nb::cast<float>(seq[1]);
+                value.b = nb::cast<float>(seq[2]);
+                return true;
+            } catch (...) { return false; }
+        }
+        return false;
+    }
+
+    static handle from_cpp(const Vec3& v, rv_policy, cleanup_list*) noexcept {
+        return nb::make_tuple(v.r, v.g, v.b).release();
+    }
+};
 }} // namespace nanobind::detail
 
 // ─── Helpers ─────────────────────────────────────────────────────
@@ -78,15 +100,6 @@ static SeedMode parse_seed_mode_arg(nb::object obj) {
     return nb::cast<SeedMode>(obj);
 }
 
-static ProjectorProfile parse_projector_profile_arg(nb::object obj) {
-    if (nb::isinstance<nb::str>(obj)) {
-        auto s = nb::cast<std::string>(obj);
-        if (auto profile = parse_projector_profile(s)) return *profile;
-        throw nb::value_error(("invalid projector profile: " + s).c_str());
-    }
-    return nb::cast<ProjectorProfile>(obj);
-}
-
 static ProjectorSource parse_projector_source_arg(nb::object obj) {
     if (nb::isinstance<nb::str>(obj)) {
         auto s = nb::cast<std::string>(obj);
@@ -105,8 +118,8 @@ static LightSpectrumType parse_light_spectrum_type_arg(nb::object obj) {
     return nb::cast<LightSpectrumType>(obj);
 }
 
-static LightSpectrum parse_light_spectrum_arg(nb::object obj, float wl_min, float wl_max) {
-    if (obj.is_none()) return light_spectrum_range(wl_min, wl_max);
+static LightSpectrum parse_light_spectrum_arg(nb::object obj) {
+    if (obj.is_none()) return light_spectrum_range();
     return nb::cast<LightSpectrum>(obj);
 }
 
@@ -176,11 +189,6 @@ NB_MODULE(_lpt2d, m) {
         .value("deterministic", SeedMode::Deterministic)
         .value("decorrelated", SeedMode::Decorrelated);
 
-    nb::enum_<ProjectorProfile>(m, "ProjectorProfile")
-        .value("uniform", ProjectorProfile::Uniform)
-        .value("soft", ProjectorProfile::Soft)
-        .value("gaussian", ProjectorProfile::Gaussian);
-
     nb::enum_<ProjectorSource>(m, "ProjectorSource")
         .value("line", ProjectorSource::Line)
         .value("ball", ProjectorSource::Ball);
@@ -192,59 +200,49 @@ NB_MODULE(_lpt2d, m) {
 
     // ── Material ─────────────────────────────────────────────────
     nb::class_<Material>(m, "Material")
-        .def("__init__", [](Material* mat,
-                            float ior, float roughness, float metallic, float transmission,
-                            float absorption, float cauchy_b, float albedo, float emission,
-                            float spectral_c0, float spectral_c1, float spectral_c2, float fill) {
-            new (mat) Material{ior, roughness, metallic, transmission, absorption, cauchy_b, albedo, emission,
-                               spectral_c0, spectral_c1, spectral_c2, fill};
-        }, "ior"_a = 1.0f, "roughness"_a = 0.0f, "metallic"_a = 0.0f, "transmission"_a = 0.0f,
-           "absorption"_a = 0.0f, "cauchy_b"_a = 0.0f, "albedo"_a = 1.0f, "emission"_a = 0.0f,
-           "spectral_c0"_a = 0.0f, "spectral_c1"_a = 0.0f, "spectral_c2"_a = 0.0f, "fill"_a = 0.0f)
+        .def("__init__", [](Material* mat, const std::string& kind, float ior, float dispersion, float absorption,
+                            float reflectance, float roughness, Vec3 color, float emission, float fill) {
+            const auto parsed = parse_material_kind(kind);
+            if (!parsed) throw nb::value_error(("invalid material kind: " + kind).c_str());
+            new (mat) Material{*parsed, ior, dispersion, absorption, reflectance, roughness, color, emission, fill};
+        }, "kind"_a = "diffuse", "ior"_a = 1.5f, "dispersion"_a = 0.0f, "absorption"_a = 0.0f,
+           "reflectance"_a = 1.0f, "roughness"_a = 0.0f, "color"_a = Vec3{1.0f, 1.0f, 1.0f}, "emission"_a = 0.0f,
+           "fill"_a = 0.0f)
+        .def_prop_rw("kind",
+            [](const Material& mat) { return material_kind_to_string(mat.kind); },
+            [](Material& mat, const std::string& kind) {
+                const auto parsed = parse_material_kind(kind);
+                if (!parsed) throw nb::value_error(("invalid material kind: " + kind).c_str());
+                mat.kind = *parsed;
+            })
         .def_rw("ior", &Material::ior)
-        .def_rw("roughness", &Material::roughness)
-        .def_rw("metallic", &Material::metallic)
-        .def_rw("transmission", &Material::transmission)
+        .def_rw("dispersion", &Material::dispersion)
         .def_rw("absorption", &Material::absorption)
-        .def_rw("cauchy_b", &Material::cauchy_b)
-        .def_rw("albedo", &Material::albedo)
+        .def_rw("reflectance", &Material::reflectance)
+        .def_rw("roughness", &Material::roughness)
+        .def_rw("color", &Material::color)
         .def_rw("emission", &Material::emission)
-        .def_rw("spectral_c0", &Material::spectral_c0)
-        .def_rw("spectral_c1", &Material::spectral_c1)
-        .def_rw("spectral_c2", &Material::spectral_c2)
         .def_rw("fill", &Material::fill)
         .def("__eq__", &Material::operator==)
         .def("__repr__", [](const Material& mat) {
             std::ostringstream os;
-            os << "Material(ior=" << mat.ior << ", roughness=" << mat.roughness
-               << ", metallic=" << mat.metallic << ", transmission=" << mat.transmission
-               << ", absorption=" << mat.absorption << ", cauchy_b=" << mat.cauchy_b
-               << ", albedo=" << mat.albedo << ", emission=" << mat.emission
-               << ", spectral_c0=" << mat.spectral_c0
-               << ", spectral_c1=" << mat.spectral_c1
-               << ", spectral_c2=" << mat.spectral_c2
+            os << "Material(kind='" << material_kind_to_string(mat.kind) << "', ior=" << mat.ior
+               << ", dispersion=" << mat.dispersion << ", absorption=" << mat.absorption
+               << ", reflectance=" << mat.reflectance << ", roughness=" << mat.roughness << ", color=("
+               << mat.color.r << ", " << mat.color.g << ", " << mat.color.b << "), emission=" << mat.emission
                << ", fill=" << mat.fill << ")";
             return os.str();
         });
 
-    // Material convenience constructors
-    m.def("glass", &mat_glass, "ior"_a = 1.5f, "cauchy_b"_a = 0.0f, "absorption"_a = 0.0f);
-    m.def("mirror", &mat_mirror, "reflectance"_a, "roughness"_a = 0.0f);
-    m.def("opaque_mirror", &mat_opaque_mirror, "reflectance"_a, "roughness"_a = 0.0f);
-    m.def("diffuse", &mat_diffuse, "reflectance"_a);
-    m.def("absorber", &mat_absorber);
-    m.def("emissive", &mat_emissive, "emission"_a, "base"_a = Material{});
-
-    // ── Color convenience ───────────────────────────────────────
-    m.def("named_color", [](const std::string& name) -> nb::tuple {
+    // ── Colour ───────────────────────────────────────────────────
+    m.def("named_color", [](const std::string& name) -> Vec3 {
         auto result = named_color(name);
         if (!result) throw nb::value_error(("unknown color name: " + name).c_str());
-        return nb::make_tuple(result->c0, result->c1, result->c2);
+        return *result;
     }, "name"_a);
-    m.def("rgb_to_spectral", [](float r, float g, float b) -> nb::tuple {
-        SpectralCoeffs sc = rgb_to_spectral(r, g, b);
-        return nb::make_tuple(sc.c0, sc.c1, sc.c2);
-    }, "r"_a, "g"_a, "b"_a);
+    m.def("color_response", [](Vec3 color, float nm) { return spectral_response(nm, rgb_to_spectral(color)); },
+          "color"_a, "nm"_a,
+          "How much of the light of a wavelength a colour lets through or reflects: its spectrum there.");
     m.def("wavelength_to_rgb", [](float nm) -> nb::tuple {
         Vec3 rgb = wavelength_to_rgb(nm);
         return nb::make_tuple(rgb.r, rgb.g, rgb.b);
@@ -365,90 +363,70 @@ NB_MODULE(_lpt2d, m) {
     // ── Light types ──────────────────────────────────────────────
     nb::enum_<LightSpectrumType>(m, "LightSpectrumType")
         .value("range", LightSpectrumType::Range)
-        .value("color", LightSpectrumType::Color);
+        .value("color", LightSpectrumType::Color)
+        .value("blackbody", LightSpectrumType::Blackbody);
 
     nb::class_<LightSpectrum>(m, "LightSpectrum")
         .def("__init__", [](LightSpectrum* s) { new (s) LightSpectrum{}; })
         .def_static("range", [](float wl_min, float wl_max) {
             return light_spectrum_range(wl_min, wl_max);
         }, "wavelength_min"_a = 380.0f, "wavelength_max"_a = 780.0f)
-        .def_static("color", [](float r, float g, float b, float white_mix) {
-            return light_spectrum_color(r, g, b, white_mix);
-        }, "r"_a, "g"_a, "b"_a, "white_mix"_a = 0.0f)
-        .def_static("from_coeffs", [](float c0, float c1, float c2) {
-            return light_spectrum_from_coeffs(c0, c1, c2);
-        }, "spectral_c0"_a, "spectral_c1"_a, "spectral_c2"_a)
-        .def_static("from_range_as_color", [](float wl_min, float wl_max, float headroom) {
-            auto converted = range_to_color_spectrum(wl_min, wl_max, headroom);
-            return nb::make_tuple(converted.spectrum, converted.intensity_scale);
-        }, "wavelength_min"_a, "wavelength_max"_a, "headroom"_a = 1.0f)
+        .def_static("colored", [](Vec3 color) { return light_spectrum_color(color); }, "color"_a)
+        .def_static("blackbody", [](float kelvin) { return light_spectrum_blackbody(kelvin); }, "temperature"_a)
         .def_prop_rw("type",
             [](const LightSpectrum& s) { return light_spectrum_type_to_string(s.type); },
             [](LightSpectrum& s, nb::object obj) { s.type = parse_light_spectrum_type_arg(obj); })
         .def_rw("wavelength_min", &LightSpectrum::wavelength_min)
         .def_rw("wavelength_max", &LightSpectrum::wavelength_max)
-        .def_rw("spectral_c0", &LightSpectrum::spectral_c0)
-        .def_rw("spectral_c1", &LightSpectrum::spectral_c1)
-        .def_rw("spectral_c2", &LightSpectrum::spectral_c2)
-        .def_rw("linear_r", &LightSpectrum::linear_r)
-        .def_rw("linear_g", &LightSpectrum::linear_g)
-        .def_rw("linear_b", &LightSpectrum::linear_b)
-        .def_rw("white_mix", &LightSpectrum::white_mix);
+        .def_rw("color", &LightSpectrum::color)
+        .def_rw("temperature", &LightSpectrum::temperature)
+        .def("__eq__", &LightSpectrum::operator==);
 
     nb::class_<PointLight>(m, "PointLight")
-        .def("__init__", [](PointLight* l, std::string id, Vec2 position, float intensity,
-                            float wl_min, float wl_max, nb::object spectrum_obj) {
+        .def("__init__", [](PointLight* l, std::string id, Vec2 position, float intensity, nb::object spectrum_obj) {
             new (l) PointLight{std::move(id), position, intensity};
-            set_light_spectrum(*l, parse_light_spectrum_arg(spectrum_obj, wl_min, wl_max));
-        }, "id"_a = "", "position"_a = Vec2{}, "intensity"_a = 1.0f,
-           "wavelength_min"_a = 380.0f, "wavelength_max"_a = 780.0f, "spectrum"_a = nb::none())
+            l->spectrum = parse_light_spectrum_arg(spectrum_obj);
+        }, "id"_a = "", "position"_a = Vec2{}, "intensity"_a = 1.0f, "spectrum"_a = nb::none())
         .def_rw("id", &PointLight::id)
         .def_rw("position", &PointLight::position)
         .def_rw("intensity", &PointLight::intensity)
         .def_prop_rw("spectrum",
             [](PointLight& l) -> LightSpectrum& { return l.spectrum; },
-            [](PointLight& l, LightSpectrum s) { set_light_spectrum(l, s); },
+            [](PointLight& l, LightSpectrum s) { l.spectrum = s; },
             nb::rv_policy::reference_internal);
 
     nb::class_<SegmentLight>(m, "SegmentLight")
         .def("__init__", [](SegmentLight* l, std::string id, Vec2 a, Vec2 b,
-                            float intensity, float wl_min, float wl_max, nb::object spectrum_obj) {
+                            float intensity, nb::object spectrum_obj) {
             new (l) SegmentLight{std::move(id), a, b, intensity};
-            set_light_spectrum(*l, parse_light_spectrum_arg(spectrum_obj, wl_min, wl_max));
+            l->spectrum = parse_light_spectrum_arg(spectrum_obj);
         }, "id"_a = "", "a"_a = Vec2{}, "b"_a = Vec2{},
-           "intensity"_a = 1.0f, "wavelength_min"_a = 380.0f, "wavelength_max"_a = 780.0f,
-           "spectrum"_a = nb::none())
+           "intensity"_a = 1.0f, "spectrum"_a = nb::none())
         .def_rw("id", &SegmentLight::id)
         .def_rw("a", &SegmentLight::a)
         .def_rw("b", &SegmentLight::b)
         .def_rw("intensity", &SegmentLight::intensity)
         .def_prop_rw("spectrum",
             [](SegmentLight& l) -> LightSpectrum& { return l.spectrum; },
-            [](SegmentLight& l, LightSpectrum s) { set_light_spectrum(l, s); },
+            [](SegmentLight& l, LightSpectrum s) { l.spectrum = s; },
             nb::rv_policy::reference_internal);
 
     nb::class_<ProjectorLight>(m, "ProjectorLight")
         .def("__init__", [](ProjectorLight* l, std::string id, Vec2 position, Vec2 direction,
-                            float source_radius, float spread, nb::object profile_obj,
-                            nb::object source_obj, float softness, float intensity,
-                            float wl_min, float wl_max, nb::object spectrum_obj) {
+                            float source_radius, float spread,
+                            nb::object source_obj, float softness, float intensity, nb::object spectrum_obj) {
             new (l) ProjectorLight{std::move(id), position, direction, source_radius, spread,
-                                   parse_projector_profile_arg(profile_obj),
                                    parse_projector_source_arg(source_obj),
                                    softness, intensity};
-            set_light_spectrum(*l, parse_light_spectrum_arg(spectrum_obj, wl_min, wl_max));
+            l->spectrum = parse_light_spectrum_arg(spectrum_obj);
         }, "id"_a = "", "position"_a = Vec2{}, "direction"_a = Vec2{1.0f, 0.0f},
-           "source_radius"_a = 0.03f, "spread"_a = 0.1f, "profile"_a = nb::cast("uniform"),
-           "source"_a = nb::cast("line"), "softness"_a = 0.0f, "intensity"_a = 1.0f,
-           "wavelength_min"_a = 380.0f, "wavelength_max"_a = 780.0f, "spectrum"_a = nb::none())
+           "source_radius"_a = 0.03f, "spread"_a = 0.1f,
+           "source"_a = nb::cast("line"), "softness"_a = 0.0f, "intensity"_a = 1.0f, "spectrum"_a = nb::none())
         .def_rw("id", &ProjectorLight::id)
         .def_rw("position", &ProjectorLight::position)
         .def_rw("direction", &ProjectorLight::direction)
         .def_rw("source_radius", &ProjectorLight::source_radius)
         .def_rw("spread", &ProjectorLight::spread)
-        .def_prop_rw("profile",
-            [](const ProjectorLight& l) { return projector_profile_to_string(l.profile); },
-            [](ProjectorLight& l, nb::object obj) { l.profile = parse_projector_profile_arg(obj); })
         .def_prop_rw("source",
             [](const ProjectorLight& l) { return projector_source_to_string(l.source); },
             [](ProjectorLight& l, nb::object obj) { l.source = parse_projector_source_arg(obj); })
@@ -456,7 +434,7 @@ NB_MODULE(_lpt2d, m) {
         .def_rw("intensity", &ProjectorLight::intensity)
         .def_prop_rw("spectrum",
             [](ProjectorLight& l) -> LightSpectrum& { return l.spectrum; },
-            [](ProjectorLight& l, LightSpectrum s) { set_light_spectrum(l, s); },
+            [](ProjectorLight& l, LightSpectrum s) { l.spectrum = s; },
             nb::rv_policy::reference_internal);
 
     // ── Transform2D & Group ──────────────────────────────────────
