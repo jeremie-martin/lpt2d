@@ -48,6 +48,37 @@ template <> struct type_caster<Vec2> {
     }
 };
 
+// A path's vertex is (x, y), (x, y, radius) or (x, y, "smooth"), as in the JSON.
+template <> struct type_caster<PathVertex> {
+    NB_TYPE_CASTER(PathVertex, const_name("PathVertex"))
+
+    bool from_python(handle src, uint8_t, cleanup_list*) noexcept {
+        if (!isinstance<nb::tuple>(src) && !isinstance<nb::list>(src)) return false;
+        nb::sequence seq = nb::borrow<nb::sequence>(src);
+        const size_t n = nb::len(seq);
+        if (n != 2 && n != 3) return false;
+        try {
+            value = PathVertex{{nb::cast<float>(seq[0]), nb::cast<float>(seq[1])}};
+            if (n == 3) {
+                nb::object corner = seq[2];
+                if (isinstance<nb::str>(corner)) {
+                    if (nb::cast<std::string>(corner) != "smooth") return false;
+                    value.smooth = true;
+                } else {
+                    value.radius = nb::cast<float>(corner);
+                }
+            }
+            return true;
+        } catch (...) { return false; }
+    }
+
+    static handle from_cpp(const PathVertex& v, rv_policy, cleanup_list*) noexcept {
+        if (v.smooth) return nb::make_tuple(v.at.x, v.at.y, "smooth").release();
+        if (v.radius > 0.0f) return nb::make_tuple(v.at.x, v.at.y, v.radius).release();
+        return nb::make_tuple(v.at.x, v.at.y).release();
+    }
+};
+
 template <> struct type_caster<Vec3> {
     NB_TYPE_CASTER(Vec3, const_name("Vec3"))
 
@@ -123,29 +154,6 @@ static LightSpectrum parse_light_spectrum_arg(nb::object obj) {
     return nb::cast<LightSpectrum>(obj);
 }
 
-static PolygonJoinMode parse_polygon_join_mode_arg(nb::object obj) {
-    if (nb::isinstance<nb::str>(obj)) {
-        auto s = nb::cast<std::string>(obj);
-        if (auto mode = parse_polygon_join_mode(s)) return *mode;
-        throw nb::value_error(("invalid polygon join mode: " + s).c_str());
-    }
-    return nb::cast<PolygonJoinMode>(obj);
-}
-
-static std::vector<PolygonJoinMode> parse_polygon_join_modes_arg(nb::object obj) {
-    if (obj.is_none())
-        return {};
-    if (!(nb::isinstance<nb::tuple>(obj) || nb::isinstance<nb::list>(obj)))
-        throw nb::type_error("join_modes must be a sequence");
-
-    nb::sequence seq = nb::borrow<nb::sequence>(obj);
-    std::vector<PolygonJoinMode> join_modes;
-    join_modes.reserve((size_t)nb::len(seq));
-    for (nb::handle item : seq)
-        join_modes.push_back(parse_polygon_join_mode_arg(nb::borrow<nb::object>(item)));
-    return join_modes;
-}
-
 static std::string require_non_empty_material_id(std::string material_id) {
     if (material_id.empty())
         throw nb::value_error("material_id must be non-empty");
@@ -193,10 +201,7 @@ NB_MODULE(_lpt2d, m) {
         .value("line", ProjectorSource::Line)
         .value("ball", ProjectorSource::Ball);
 
-    nb::enum_<PolygonJoinMode>(m, "PolygonJoinMode")
-        .value("auto", PolygonJoinMode::Auto)
-        .value("sharp", PolygonJoinMode::Sharp)
-        .value("smooth", PolygonJoinMode::Smooth);
+
 
     // ── Material ─────────────────────────────────────────────────
     nb::class_<Material>(m, "Material")
@@ -286,33 +291,6 @@ NB_MODULE(_lpt2d, m) {
         .def_rw("sweep", &Arc::sweep)
         .def_prop_rw("material_id", &shape_material_id<Arc>, &set_shape_material_id<Arc>);
 
-    nb::class_<Polygon>(m, "Polygon")
-        .def("__init__", [](Polygon* p, std::string material_id, std::string id, std::vector<Vec2> vertices,
-                            float corner_radius,
-                            std::vector<float> corner_radii, float smooth_angle, nb::object join_modes_obj) {
-            new (p) Polygon{};
-            p->id = std::move(id);
-            p->vertices = std::move(vertices);
-            p->material_id = require_non_empty_material_id(std::move(material_id));
-            p->corner_radius = corner_radius;
-            p->corner_radii = std::move(corner_radii);
-            p->smooth_angle = smooth_angle;
-            p->join_modes = parse_polygon_join_modes_arg(join_modes_obj);
-        }, "material_id"_a, "id"_a = "", "vertices"_a = std::vector<Vec2>{},
-           "corner_radius"_a = 0.0f,
-           "corner_radii"_a = std::vector<float>{}, "smooth_angle"_a = 0.0f, "join_modes"_a = nb::none())
-        .def_rw("id", &Polygon::id)
-        .def_rw("vertices", &Polygon::vertices)
-        .def_prop_rw("material_id", &shape_material_id<Polygon>, &set_shape_material_id<Polygon>)
-        .def_rw("corner_radius", &Polygon::corner_radius)
-        .def_rw("corner_radii", &Polygon::corner_radii)
-        .def_prop_rw("join_modes",
-            [](const Polygon& p) { return p.join_modes; },
-            [](Polygon& p, nb::object obj) { p.join_modes = parse_polygon_join_modes_arg(obj); })
-        .def_rw("smooth_angle", &Polygon::smooth_angle);
-
-    m.def("_polygon_fill_boundary", &polygon_fill_boundary,
-          "polygon"_a, "arc_segments"_a = 8);
     m.def("_triangulate_simple_polygon", &triangulate_simple_polygon,
           "vertices"_a);
     m.def("trace_outline", [](const Shape& shape) {
@@ -341,12 +319,15 @@ NB_MODULE(_lpt2d, m) {
         .def_prop_rw("material_id", &shape_material_id<Ellipse>, &set_shape_material_id<Ellipse>);
 
     nb::class_<Path>(m, "Path")
-        .def("__init__", [](Path* p, std::string material_id, std::string id, std::vector<Vec2> points,
+        .def("__init__", [](Path* p, std::string material_id, std::string id, std::vector<PathVertex> vertices,
                             bool closed) {
-            new (p) Path{std::move(id), std::move(points), require_non_empty_material_id(std::move(material_id)), closed};
-        }, "material_id"_a, "id"_a = "", "points"_a = std::vector<Vec2>{}, "closed"_a = false)
+            new (p) Path{std::move(id), std::move(vertices), require_non_empty_material_id(std::move(material_id)), closed};
+        }, "material_id"_a, "id"_a = "", "vertices"_a = std::vector<PathVertex>{}, "closed"_a = false,
+        "An outline through vertices, open or closed. A vertex is (x, y) for a sharp corner, "
+        "(x, y, radius) for one cut by a circle of that radius, or (x, y, \"smooth\") for one the "
+        "outline curves past.")
         .def_rw("id", &Path::id)
-        .def_rw("points", &Path::points)
+        .def_rw("vertices", &Path::vertices)
         .def_rw("closed", &Path::closed)
         .def_prop_rw("material_id", &shape_material_id<Path>, &set_shape_material_id<Path>);
 

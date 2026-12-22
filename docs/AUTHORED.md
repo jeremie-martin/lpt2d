@@ -1,10 +1,10 @@
 # Authored Format
 
-This repo treats authored shot JSON as a strict `version: 13` format.
+This repo treats authored shot JSON as a strict `version: 14` format.
 
 ## Policy
 
-- Python and C++ writers always emit authored JSON as `version: 13`, and
+- Python and C++ writers always emit authored JSON as `version: 14`, and
   loaders accept nothing else.
 - A loader refuses what it does not understand: an unknown key, a missing
   one, a number outside its range (an index below 1, a share outside 0 to 1,
@@ -120,77 +120,60 @@ same, so a soft beam costs no more rays than a hard one.
 In a group, a projector's beam is transformed by its two edges: an even scale
 leaves its angle as it is, an uneven one opens or closes it.
 
-## Polygon Fields
+## Paths
 
-`Polygon` has four corner controls:
+`Path` is the shape for anything made of joined lines: `vertices`, and
+`closed` (false: a line with two ends; true: an outline that returns to its
+first vertex and, with three vertices or more, has an inside).
 
-- `corner_radius`
-  Radius of the circular arc that cuts every corner, inward-pointing ones
-  included.
-- `corner_radii`
-  The same per vertex. When non-empty, it must match `vertices.size()` and
-  overrides `corner_radius`.
-- `join_modes`
-  Per vertex, `auto`, `sharp` or `smooth`. When non-empty, it must match
-  `vertices.size()`.
-- `smooth_angle`
-  An `auto` corner is smooth when its two edges turn by no more than this many
-  radians.
+A vertex is written `[x, y]` for a sharp corner, `[x, y, radius]` for one cut
+by a circular arc of that radius, or `[x, y, "smooth"]` for one the outline
+curves past. The two ends of an open path are always sharp. What each corner
+is exactly is in [OUTLINES.md](OUTLINES.md); all of it is geometry: rays,
+fill, perimeter and emission follow the same outline.
 
-A smooth corner is replaced by a curve that touches both of its edges and
-takes as much of each as the corner at its other end leaves free: all of it up
-to a sharp corner, up to the arc of a rounded one, half when that corner is
-smooth too. All of this is geometry: rays, fill, perimeter
-and emission follow the same outline. See [OUTLINES.md](OUTLINES.md).
-
-## Polygon Examples
-
-Python authoring example:
+Python:
 
 ```python
-from anim import Polygon, Scene, mirror
+from anim import Path, Scene, mirror
 
 scene = Scene(
     materials={"steel": mirror(1.0)},
     shapes=[
-        Polygon(
+        Path(
             id="blade",
-            vertices=[
-                [-0.8, -0.2],
-                [-0.8, 0.2],
-                [0.7, 0.2],
-                [1.0, 0.0],
-                [0.7, -0.2],
-            ],
+            vertices=[(-0.8, -0.2), (-0.8, 0.2), (0.7, 0.2, 0.02), (1.0, 0.0, "smooth"), (0.7, -0.2)],
+            closed=True,
             material_id="steel",
-            join_modes=["auto", "sharp", "smooth", "smooth", "auto"],
-            corner_radii=[0.0, 0.0, 0.02, 0.0, 0.0],
-            smooth_angle=0.9,
         )
     ],
 )
 ```
 
-Authored JSON example:
+JSON:
 
 ```json
 {
   "id": "blade",
-  "type": "polygon",
-  "vertices": [[-0.8, -0.2], [-0.8, 0.2], [0.7, 0.2], [1.0, 0.0], [0.7, -0.2]],
-  "join_modes": ["auto", "sharp", "smooth", "smooth", "auto"],
-  "corner_radii": [0.0, 0.0, 0.02, 0.0, 0.0],
-  "smooth_angle": 0.9,
+  "type": "path",
+  "vertices": [[-0.8, -0.2], [-0.8, 0.2], [0.7, 0.2, 0.02], [1.0, 0.0, "smooth"], [0.7, -0.2]],
+  "closed": true,
   "material_id": "steel"
 }
 ```
 
-`builders.thick_arc(...)` builds such a polygon: its curved sides are smooth
-corners placed so that the curve between them is the circle exactly, and the
-corners of its two flat caps are sharp or rounded.
-`builders.biconvex_lens(...)`, `plano_convex_lens(...)` and
-`hemispherical_lens(...)` build a lens the same way: one closed polygon whose
-convex faces are exact circular arcs.
+The builders make paths: `polygon(vertices, ...)` and `polyline(vertices,
+...)` take `corner_radius=` or `smooth=True` for every vertex that does not
+carry its own corner; `curve(points)` is the smooth curve past its points;
+`rectangle`, `regular_polygon`, `prism`, `thick_segment` and `waveguide` (one
+band along a line) are polygons. `thick_arc(...)` is a path whose curved
+sides are smooth vertices placed so that the curve between them is the circle
+exactly; `biconvex_lens(...)`, `plano_convex_lens(...)` and
+`hemispherical_lens(...)` build a lens the same way, with convex faces that
+are exact circular arcs.
+
+A shape's own numbers are checked on load and on save: a radius or a
+semi-axis must be positive, a path needs 2 vertices (3 when closed).
 
 ## Media
 

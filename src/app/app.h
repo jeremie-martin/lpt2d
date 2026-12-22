@@ -194,7 +194,7 @@ void group_selection(App& app);
 void ungroup_selection(App& app);
 void toggle_hidden(App& app);
 void next_material(App& app, int step);
-void next_join_mode(App& app);
+void next_corner_kind(App& app);
 void set_tool(App& app, Tool tool);
 // Looking at something makes the view a free one; the frame view is the way back.
 void fit_scene(App& app);

@@ -163,7 +163,7 @@ void draw_objects(const Painter& paint, const App& app, const Scene& outlined) {
 }
 
 // What a selected shape is authored as, where that is not its outline: the
-// control points of a curve, the corners of a polygon that are rounded off.
+// vertices of a path whose corners are cut.
 void draw_scaffold(const Painter& paint, const App& app) {
     const ImU32 col = IM_COL32(255, 255, 255, 70);
     for (const ObjectRef& ref : app.selection.items) {
@@ -171,11 +171,12 @@ void draw_scaffold(const Painter& paint, const App& app) {
         if (!local) continue;
         const Shape shape = transform_shape(*local, placement(app.doc.shot.scene, ref));
         std::visit(overloaded{
-            [&](const Path& p) { paint.curve({p.points, false}, col, 1.0f); },
-            [&](const Polygon& p) {
-                if (std::any_of(app.handles.begin(), app.handles.end(),
-                                [&](const Handle& h) { return h.object == ref && h.kind == Handle::Control; }))
-                    paint.curve({p.vertices, true}, col, 1.0f);
+            [&](const Path& p) {
+                if (std::all_of(p.vertices.begin(), p.vertices.end(), [](const PathVertex& v) { return v.sharp(); }))
+                    return;
+                std::vector<Vec2> through;
+                for (const PathVertex& v : p.vertices) through.push_back(v.at);
+                paint.curve({through, p.closed}, col, 1.0f);
             },
             [&](const Arc& a) { paint.line(a.center, arc_mid_point(a), col); },
             [&](const auto&) {},

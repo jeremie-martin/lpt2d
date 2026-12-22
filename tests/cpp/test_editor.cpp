@@ -22,12 +22,13 @@
 
 namespace {
 
-Polygon regular_polygon(int sides, float radius) {
-    Polygon p;
+Path regular_polygon(int sides, float radius) {
+    Path p;
     p.material_id = "glass";
+    p.closed = true;
     for (int i = 0; i < sides; ++i) {
         const float a = TWO_PI * (float)i / (float)sides;
-        p.vertices.push_back({radius * std::cos(a), radius * std::sin(a)});
+        p.vertices.push_back({{radius * std::cos(a), radius * std::sin(a)}});
     }
     return p;
 }
@@ -120,7 +121,7 @@ TEST(document_modified_means_different_from_the_file) {
 
 TEST(document_refuses_to_save_an_invalid_scene) {
     Document doc;
-    Polygon p = regular_polygon(4, 1.0f);
+    Path p = regular_polygon(4, 1.0f);
     p.material_id = "no_such_material";
     add_shape(doc.shot.scene, p);
     const std::string path = temp_json("lpt2d_test_document_invalid.json");
@@ -163,21 +164,20 @@ TEST(document_saves_every_kind_of_field) {
     Scene& scene = shot.scene;
     scene.materials["glass"] = mat_glass(1.6f, 12000.0f, 0.2f);
     scene.materials["lamp"] = mat_emissive(2.0f);
-    Polygon poly = regular_polygon(5, 0.4f);
-    poly.corner_radii = {0.0f, 0.05f, 0.0f, 0.02f, 0.0f};
-    poly.join_modes.assign(5, PolygonJoinMode::Auto);
-    poly.join_modes[2] = PolygonJoinMode::Smooth;
-    poly.smooth_angle = 0.3f;
+    Path poly = regular_polygon(5, 0.4f);
+    poly.vertices[1].radius = 0.05f;
+    poly.vertices[2].smooth = true;
+    poly.vertices[3].radius = 0.02f;
     add_shape(scene, poly);
     add_shape(scene, Arc{{}, {1, 0}, 0.3f, 0.5f, 2.0f, "lamp"});
-    add_shape(scene, Path{{}, {{0, 0}, {1, 1}, {2, 0}, {3, -1}, {4, 0}}, "glass", true});
+    add_shape(scene, Path{{}, {{{0, 0}}, {{1, 1}, 0.0f, true}, {{2, 0}, 0.1f}, {{3, -1}, 0.0f, true}, {{4, 0}}}, "glass", false});
     ProjectorLight projector;
     projector.direction = Vec2{0.6f, 0.8f};
     projector.source = ProjectorSource::Ball;
     projector.softness = 0.4f;
     projector.spectrum = light_spectrum_range(450.0f, 650.0f);
     add_light(scene, projector);
-    const Selection all{{{ObjectRef::Shape, "polygon_0", {}}, {ObjectRef::Light, "projector_light_0", {}}}};
+    const Selection all{{{ObjectRef::Shape, "path_0", {}}, {ObjectRef::Light, "projector_light_0", {}}}};
     REQUIRE_TRUE(exists(scene, all.items[0]) && exists(scene, all.items[1]));
     const auto group = group_objects(scene, all);
     REQUIRE_TRUE(group.has_value());
@@ -196,10 +196,7 @@ TEST(document_saves_every_kind_of_field) {
 // ─── Picking and bounds follow the traced outline ───────────────────────
 
 TEST(pick_follows_a_rounded_corner_not_the_authored_vertex) {
-    Polygon square;
-    square.material_id = "glass";
-    square.vertices = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
-    square.corner_radius = 0.5f;
+    const Path square{{}, {{{-1, -1}, 0.5f}, {{1, -1}, 0.5f}, {{1, 1}, 0.5f}, {{-1, 1}, 0.5f}}, "glass", true};
     ObjectRef ref;
     const Scene scene = scene_with(square, &ref);
 
@@ -212,8 +209,8 @@ TEST(pick_follows_a_rounded_corner_not_the_authored_vertex) {
 }
 
 TEST(a_smooth_regular_polygon_is_picked_and_bounded_as_its_inscribed_circle) {
-    Polygon hexagon = regular_polygon(6, 1.0f);
-    hexagon.join_modes.assign(6, PolygonJoinMode::Smooth);
+    Path hexagon = regular_polygon(6, 1.0f);
+    for (PathVertex& v : hexagon.vertices) v.smooth = true;
     ObjectRef ref;
     const Scene scene = scene_with(hexagon, &ref);
     const float inscribed = std::cos(PI / 6.0f);
@@ -230,12 +227,14 @@ TEST(a_smooth_regular_polygon_is_picked_and_bounded_as_its_inscribed_circle) {
 TEST(curves_of_arcs_and_paths_lie_on_the_shape) {
     const Arc arc{{}, {0.5f, -0.25f}, 2.0f, 0.3f, 4.0f, "glass"};
     for (Vec2 p : shape_curve(arc).points) ASSERT_NEAR((p - arc.center).length(), arc.radius, 1e-4f);
-    const Path curve{{}, {{0, 0}, {1, 2}, {2, 0}}, "glass", false};
-    // A parabola's top is half way to its control point; the control point itself is off the curve.
+    const Path curve{{}, {{{0, 0}}, {{1, 2}, 0.0f, true}, {{2, 0}}}, "glass", false};
+    // The curve past a smooth vertex is the conic of weight w, the sine of half the angle there:
+    // its top is w / (1 + w) of the way to the vertex, which is itself off the curve.
+    const float w = std::sin(0.5f * std::acos(0.6f));
     const auto box = bounds(shape_curve(curve));
     REQUIRE_TRUE(box.has_value());
-    ASSERT_NEAR(box->max.y, 1.0f, 1e-3f);
-    ASSERT_TRUE(distance(shape_curve(curve), curve.points[1]) > 0.9f);
+    ASSERT_NEAR(box->max.y, 2.0f * w / (1.0f + w), 1e-3f);
+    ASSERT_TRUE(distance(shape_curve(curve), curve.vertices[1].at) > 0.7f);
 }
 
 TEST(pick_prefers_the_nearest_outline_then_the_smallest_enclosing_shape) {
@@ -290,21 +289,18 @@ struct Grouped {
 Grouped grouped_square() {
     Grouped g;
     g.scene.materials["glass"] = mat_glass(1.5f);
-    Polygon square;
-    square.material_id = "glass";
-    square.vertices = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
-    add_shape(g.scene, square);
+    add_shape(g.scene, Path{{}, {{{-1, -1}}, {{1, -1}}, {{1, 1}}, {{-1, 1}}}, "glass", true});
     add_light(g.scene, PointLight{});
-    g.group = *group_objects(g.scene, {{{ObjectRef::Shape, "polygon_0", {}}, {ObjectRef::Light, "point_light_0", {}}}});
+    g.group = *group_objects(g.scene, {{{ObjectRef::Shape, "path_0", {}}, {ObjectRef::Light, "point_light_0", {}}}});
     Group* group = group_at(g.scene, g.group);
     group->transform = {{3.0f, -2.0f}, 0.6f, {2.0f, 2.0f}};
-    g.member = {ObjectRef::Shape, "polygon_0", g.group.id};
+    g.member = {ObjectRef::Shape, "path_0", g.group.id};
     return g;
 }
 
 Vec2 world_vertex(const Grouped& g, int i) {
     const Group* group = group_at(g.scene, g.group);
-    return group->transform.apply(std::get<Polygon>(group->shapes[0]).vertices[i]);
+    return group->transform.apply(std::get<Path>(group->shapes[0]).vertices[i].at);
 }
 
 } // namespace
@@ -468,31 +464,44 @@ TEST(removing_a_group_member_leaves_a_top_level_namesake_alone) {
     ASSERT_EQ(g.scene.shapes.size(), (size_t)1);
 }
 
-TEST(polygon_vertex_edits_keep_the_per_vertex_lists_in_step) {
-    Polygon p = regular_polygon(4, 1.0f);
-    p.corner_radius = 0.1f;
-    set_corner_radius(p, 1, 0.3f);
-    ASSERT_EQ(p.corner_radii.size(), (size_t)4);
-    ASSERT_NEAR(p.corner_radii[0], 0.1f, 1e-9f); // the others keep the radius they had
-    ASSERT_NEAR(p.corner_radii[1], 0.3f, 1e-9f);
-    set_join_mode(p, 3, PolygonJoinMode::Sharp);
+TEST(path_vertex_edits_keep_each_corner_with_its_vertex_and_the_path_valid) {
+    Path p = regular_polygon(4, 1.0f);
+    set_corner(p, 1, 0.3f, false);
+    set_corner(p, 3, 0.0f, true);
+    ASSERT_NEAR(p.vertices[1].radius, 0.3f, 1e-9f);
+    ASSERT_TRUE(p.vertices[3].smooth && p.vertices[0].sharp());
 
-    insert_vertex(p, 1);
+    insert_vertex(p, 1); // half way from vertex 1 to vertex 2, and sharp
     ASSERT_EQ(p.vertices.size(), (size_t)5);
-    ASSERT_TRUE(validate_polygon_fields(p).error == PolygonFieldValidationError::None);
-    ASSERT_NEAR(p.corner_radii[1], 0.3f, 1e-9f);
-    ASSERT_TRUE(p.join_modes[4] == PolygonJoinMode::Sharp); // moved along with its vertex
+    ASSERT_NEAR(p.vertices[2].at.x, -0.5f, 1e-6f);
+    ASSERT_TRUE(p.vertices[2].sharp());
+    ASSERT_NEAR(p.vertices[1].radius, 0.3f, 1e-9f);
+    ASSERT_TRUE(p.vertices[4].smooth); // moved along with its vertex
 
     remove_vertex(p, 0);
-    ASSERT_TRUE(validate_polygon_fields(p).error == PolygonFieldValidationError::None);
-    ASSERT_NEAR(p.corner_radii[0], 0.3f, 1e-9f);
-    ASSERT_TRUE(p.join_modes[3] == PolygonJoinMode::Sharp);
+    ASSERT_NEAR(p.vertices[0].radius, 0.3f, 1e-9f);
+    ASSERT_TRUE(p.vertices[3].smooth);
+    ASSERT_TRUE(path_fault(p).empty());
 
-    set_join_mode(p, 3, PolygonJoinMode::Auto);
-    ASSERT_TRUE(p.join_modes.empty()); // all auto again
+    // Opened, its two ends have no corner; a smooth vertex cannot be given a radius as well.
+    p.closed = false;
+    settle(p);
+    ASSERT_TRUE(p.vertices.front().sharp() && p.vertices.back().sharp());
+    set_corner(p, 1, 0.2f, true);
+    ASSERT_TRUE(p.vertices[1].smooth && p.vertices[1].radius == 0.0f);
+    set_corner(p, 3, 0.2f, false); // an end: left sharp
+    ASSERT_TRUE(p.vertices[3].sharp());
+    ASSERT_TRUE(path_fault(p).empty());
+    insert_vertex(p, 3); // nothing follows the last vertex of an open path
+    ASSERT_EQ(p.vertices.size(), (size_t)4);
+
     remove_vertex(p, 0);
     remove_vertex(p, 0);
-    ASSERT_EQ(p.vertices.size(), (size_t)3); // a polygon keeps three
+    remove_vertex(p, 0);
+    ASSERT_EQ(p.vertices.size(), (size_t)2); // an open path keeps two
+    p.closed = true;
+    settle(p);
+    ASSERT_FALSE(p.closed); // and two cannot be closed
 }
 
 TEST(solo_leaves_one_light_and_no_shining_surface) {

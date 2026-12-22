@@ -25,25 +25,19 @@ consistently across C++, Python, JSON, shaders, GUI, and documentation.
 | **Circle** | Center + radius. Fields: `center`, `radius`. |
 | **Segment** | Line segment between two points. Fields: `a`, `b`. |
 | **Arc** | Circular arc. Fields: `center`, `radius`, `angle_start`, `sweep`. |
-| **Polygon** | Closed polyline from `vertices`. Supports `corner_radius`, `corner_radii`, `join_modes`, and `smooth_angle`. |
 | **Ellipse** | Axis-aligned then rotated ellipse. Fields: `center`, `semi_a`, `semi_b`, `rotation`. |
-| **Path** | Chain of quadratic Bezier curves. Fields: `points` (2N+1 for N curves: the even ones on the path, the odd ones control points; three points are one curve), `closed`. |
+| **Path** | An outline through `vertices`, open or `closed`: a polyline, a polygon, a lens, a curve. A vertex is `[x, y]` (sharp), `[x, y, radius]` (rounded) or `[x, y, "smooth"]`. |
 | **Shape** | Union type of all shape variants. |
 
-## Polygon Geometry
+## Path Geometry
 
 | Term | Definition |
 |------|-----------|
-| **vertex / vertices** | Polygon corner positions. Always `vertices`, never "points" or "corners". |
-| **edge** | Implicit segment connecting `vertices[i]` to `vertices[(i+1) % n]`. |
+| **vertex / vertices** | The points a path is given by. Always `vertices`, never "points" or "corners". |
+| **edge** | The line from one vertex to the next; a closed path has one more, back to the first. |
 | **outline** | What a shape other than a circle or an ellipse is traced as: a chain of straight pieces and conic arcs that share their end points. See `OUTLINES.md`. |
-| **join** | Where two edges of a polygon meet: `sharp` (the vertex), rounded (a circular arc of the corner's radius) or `smooth` (a curve from mid-edge to mid-edge). All are geometry. |
-| **PolygonJoinMode** | Per-vertex enum: `auto`, `sharp`, or `smooth`. |
-| **corner_radius** | Radius of the arc that cuts every corner of a polygon, inward ones included. 0 = sharp. |
-| **corner_radii** | The same per vertex. Must match `vertices.size()` if non-empty. |
-| **join_modes** | Per-vertex `auto`, `sharp`, or `smooth`. Must match `vertices.size()` if non-empty. |
-| **smooth_angle** | An `auto` corner is smooth when its edges turn by no more than this many radians. |
-| **winding** | Polygon orientation. `polygon_is_clockwise()` tests signed area. |
+| **corner** | How the outline passes a vertex: sharp (through it), rounded (a circular arc of the vertex's radius) or smooth (a curve touching both edges, the vertex a control point). All are geometry. |
+| **winding** | Which way round a closed path runs. It does not matter: outlines are made counter-clockwise (`path_signed_area2()`). |
 
 ## Lights
 
@@ -159,7 +153,7 @@ name, three numbers, or nothing for white.
 
 | Term | Definition |
 |------|-----------|
-| **version** | Integer. Current: **13**. Anything else is rejected. |
+| **version** | Integer. Current: **14**. Anything else is rejected. |
 | **Authored format** | Full explicit field sets for all blocks. No sparse keys in committed scenes. |
 | **Named materials** | Top-level `materials` map. Shapes reference via `material_id`. |
 

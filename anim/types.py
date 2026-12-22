@@ -21,10 +21,10 @@ Material: TypeAlias = _lpt2d.Material
 Circle: TypeAlias = _lpt2d.Circle
 Segment: TypeAlias = _lpt2d.Segment
 Arc: TypeAlias = _lpt2d.Arc
-Polygon: TypeAlias = _lpt2d.Polygon
-PolygonJoinMode: TypeAlias = _lpt2d.PolygonJoinMode
 Ellipse: TypeAlias = _lpt2d.Ellipse
 Path: TypeAlias = _lpt2d.Path
+# A path's vertex: (x, y), (x, y, radius) or (x, y, "smooth").
+Vertex: TypeAlias = tuple[float, float] | tuple[float, float, float] | tuple[float, float, str]
 PointLight: TypeAlias = _lpt2d.PointLight
 SegmentLight: TypeAlias = _lpt2d.SegmentLight
 ProjectorLight: TypeAlias = _lpt2d.ProjectorLight
@@ -124,7 +124,7 @@ def emissive(emission: float, base: Material | None = None, *, color: ColorSpec 
 
 # ─── Type aliases ────────────────────────────────────────────────
 
-Shape: TypeAlias = Circle | Segment | Arc | Polygon | Ellipse | Path
+Shape: TypeAlias = Circle | Segment | Arc | Ellipse | Path
 Light: TypeAlias = PointLight | SegmentLight | ProjectorLight
 
 

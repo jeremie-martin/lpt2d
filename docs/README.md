@@ -12,7 +12,7 @@ useful over time.
 - [GLOSSARY.md](GLOSSARY.md)
   Canonical terminology across the engine and authoring surfaces.
 - [OUTLINES.md](OUTLINES.md)
-  Sharp, smooth and rounded polygon joins.
+  What shapes are traced as; paths and their sharp, rounded and smooth corners.
 - [SEED_MODE.md](SEED_MODE.md)
   Shared semantics for deterministic and decorrelated rendering.
 - [FILL_SEMANTICS.md](FILL_SEMANTICS.md)

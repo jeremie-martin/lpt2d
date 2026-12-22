@@ -226,20 +226,26 @@ Candidate candidate(const App& app, std::span<const Vec2> world_points) {
     case Tool::Segment: c.shape = Segment{{}, p, q, {}}; break;
     // A half turn, bulging towards the pointer.
     case Tool::Arc: c.shape = Arc{{}, p, std::max(length, 1e-3f), normalize_angle(std::atan2(d.y, d.x) - 0.5f * PI), PI, {}}; break;
-    // One curve: a path of three points.
-    case Tool::Curve: c.shape = Path{{}, {p, (p + q) * 0.5f + d.perp() * 0.25f, q}, {}, false}; break;
+    // One curve: past a smooth vertex, from one end to the other.
+    case Tool::Curve: c.shape = Path{{}, {{p}, {(p + q) * 0.5f + d.perp() * 0.25f, 0.0f, true}, {q}}, {}, false}; break;
     case Tool::Ellipse: c.shape = Ellipse{{}, p, std::max(std::abs(d.x), 1e-3f), std::max(std::abs(d.y), 1e-3f), 0.0f, {}}; break;
     case Tool::Polygon:
         if (pts.size() >= 3) {
-            Polygon polygon;
-            polygon.vertices = pts;
+            Path polygon;
+            polygon.closed = true;
+            for (Vec2 at : pts) polygon.vertices.push_back({at});
             c.shape = polygon;
         } else if (pts.size() == 2) {
             c.shape = Segment{{}, p, q, {}}; // shown while there is no area yet; never added
         }
         break;
     case Tool::Path:
-        if (pts.size() >= 2) c.shape = fit_path_from_samples(pts, {});
+        // A smooth curve from the first point to the last, past those between.
+        if (pts.size() >= 2) {
+            Path path;
+            for (size_t i = 0; i < pts.size(); ++i) path.vertices.push_back({pts[i], 0.0f, i > 0 && i + 1 < pts.size()});
+            c.shape = path;
+        }
         break;
     case Tool::PointLight: c.light = PointLight{{}, q}; break;
     case Tool::SegmentLight: c.light = SegmentLight{{}, p, q}; break;

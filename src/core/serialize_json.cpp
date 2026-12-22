@@ -28,7 +28,7 @@
 namespace {
 
 using Json = nlohmann::ordered_json;
-constexpr int SHOT_JSON_VERSION = 13;
+constexpr int SHOT_JSON_VERSION = 14;
 
 [[noreturn]] void fail(std::string message) { throw std::runtime_error(std::move(message)); }
 
@@ -137,30 +137,6 @@ std::string read_required_string(const Json& json, std::string_view key, std::st
 
 float read_required_float(const Json& json, std::string_view key, std::string_view context) {
     return read_float(require_key(json, key, context), std::string(context) + "." + std::string(key));
-}
-
-std::vector<float> read_float_array(const Json& json, std::string_view context) {
-    expect_array(json, context);
-    std::vector<float> values;
-    values.reserve(json.size());
-    for (size_t i = 0; i < json.size(); ++i)
-        values.push_back(read_float(json[i], std::string(context) + "[" + std::to_string(i) + "]"));
-    return values;
-}
-
-std::vector<PolygonJoinMode> read_polygon_join_mode_array(const Json& json, std::string_view context) {
-    expect_array(json, context);
-    std::vector<PolygonJoinMode> values;
-    values.reserve(json.size());
-    for (size_t i = 0; i < json.size(); ++i) {
-        std::string value = read_string(json[i], std::string(context) + "[" + std::to_string(i) + "]");
-        if (auto parsed = parse_polygon_join_mode(value)) {
-            values.push_back(*parsed);
-            continue;
-        }
-        fail(std::string(context) + "[" + std::to_string(i) + "] must be one of auto, sharp, smooth");
-    }
-    return values;
 }
 
 Json vec2_json(Vec2 value) { return Json::array({value.x, value.y}); }
@@ -309,31 +285,6 @@ Shape read_shape(const Json& json, const std::map<std::string, Material>& materi
                 arc.sweep = clamp_arc_sweep(read_required_float(json, "sweep", context));
         return arc;
     }
-    if (type == "polygon") {
-        reject_unknown_keys(json, {"id", "type", "vertices", "corner_radius", "corner_radii",
-                                   "join_modes", "smooth_angle", "material_id"}, context);
-        Polygon polygon;
-        polygon.id = id;
-        polygon.material_id = material_id;
-         {
-            expect_array(require_key(json, "vertices", context), std::string(context) + ".vertices");
-            for (size_t i = 0; i < json["vertices"].size(); ++i)
-                polygon.vertices.push_back(read_vec2(json["vertices"][i],
-                                                     std::string(context) + ".vertices[" + std::to_string(i) + "]"));
-        }
-        if (json.contains("corner_radius"))
-            polygon.corner_radius = read_float(json["corner_radius"], std::string(context) + ".corner_radius");
-        if (json.contains("corner_radii"))
-            polygon.corner_radii = read_float_array(json["corner_radii"], std::string(context) + ".corner_radii");
-        if (json.contains("join_modes"))
-            polygon.join_modes = read_polygon_join_mode_array(json["join_modes"], std::string(context) + ".join_modes");
-        if (json.contains("smooth_angle"))
-            polygon.smooth_angle = read_float(json["smooth_angle"], std::string(context) + ".smooth_angle");
-        if (PolygonFieldValidationResult polygon_validation = validate_polygon_fields(polygon);
-            polygon_validation.error != PolygonFieldValidationError::None)
-            fail(format_polygon_field_validation_error(polygon_validation, context, true));
-        return polygon;
-    }
     if (type == "ellipse") {
         reject_unknown_keys(json, {"id", "type", "center", "semi_a", "semi_b", "rotation",
                                    "material_id"}, context);
@@ -345,21 +296,37 @@ Shape read_shape(const Json& json, const std::map<std::string, Material>& materi
         return ellipse;
     }
     if (type == "path") {
-        reject_unknown_keys(json, {"id", "type", "points", "closed", "material_id"}, context);
+        reject_unknown_keys(json, {"id", "type", "vertices", "closed", "material_id"}, context);
         Path path;
         path.id = id;
         path.material_id = material_id;
-         {
-            expect_array(require_key(json, "points", context), std::string(context) + ".points");
-            for (size_t i = 0; i < json["points"].size(); ++i)
-                path.points.push_back(read_vec2(json["points"][i],
-                                                 std::string(context) + ".points[" + std::to_string(i) + "]"));
+        const Json& vertices = require_key(json, "vertices", context);
+        expect_array(vertices, std::string(context) + ".vertices");
+        for (size_t i = 0; i < vertices.size(); ++i) {
+            // [x, y], [x, y, radius] or [x, y, "smooth"]
+            const std::string where = std::string(context) + ".vertices[" + std::to_string(i) + "]";
+            const Json& entry = vertices[i];
+            if (!entry.is_array() || entry.size() < 2 || entry.size() > 3)
+                fail(where + " must be [x, y], [x, y, radius] or [x, y, \"smooth\"]");
+            PathVertex vertex;
+            vertex.at = {read_float(entry[0], where + "[0]"), read_float(entry[1], where + "[1]")};
+            if (entry.size() == 3) {
+                if (entry[2].is_string()) {
+                    if (entry[2].get<std::string>() != "smooth")
+                        fail(where + "[2] must be a radius or \"smooth\"");
+                    vertex.smooth = true;
+                } else {
+                    vertex.radius = read_float(entry[2], where + "[2]");
+                }
+            }
+            path.vertices.push_back(vertex);
         }
-        if ((path.points.size() < 3 || path.points.size() % 2 == 0))
-            fail(std::string(context) + ".points must have 2N+1 entries (N >= 1), got " +
-                 std::to_string(path.points.size()));
-        if (json.contains("closed"))
+        if (json.contains("closed")) {
+            if (!json["closed"].is_boolean()) fail(std::string(context) + ".closed must be true or false");
             path.closed = json["closed"].get<bool>();
+        }
+        if (const std::string fault = path_fault(path); !fault.empty())
+            fail(std::string(context) + ": " + fault);
         return path;
     }
     fail("unknown shape type: " + type);
@@ -383,29 +350,6 @@ Json write_shape(const Shape& shape) {
                          {"sweep", value.sweep}, {"material_id", value.material_id}};
             return json;
         },
-        [&](const Polygon& value) {
-            Json vertices = Json::array();
-            for (Vec2 vertex : value.vertices) vertices.push_back(vec2_json(vertex));
-            Json json = {{"id", value.id}, {"type", "polygon"}, {"vertices", std::move(vertices)},
-                         {"material_id", value.material_id}};
-            if (value.corner_radius > 0.0f)
-                json["corner_radius"] = value.corner_radius;
-            if (!value.corner_radii.empty()) {
-                Json corner_radii = Json::array();
-                for (float radius : value.corner_radii)
-                    corner_radii.push_back(radius);
-                json["corner_radii"] = std::move(corner_radii);
-            }
-            if (!value.join_modes.empty()) {
-                Json join_modes = Json::array();
-                for (PolygonJoinMode mode : value.join_modes)
-                    join_modes.push_back(polygon_join_mode_to_string(mode));
-                json["join_modes"] = std::move(join_modes);
-            }
-            if (value.smooth_angle > 0.0f)
-                json["smooth_angle"] = value.smooth_angle;
-            return json;
-        },
         [&](const Ellipse& value) {
             Json json = {{"id", value.id}, {"type", "ellipse"}, {"center", vec2_json(value.center)},
                          {"semi_a", value.semi_a}, {"semi_b", value.semi_b},
@@ -413,12 +357,15 @@ Json write_shape(const Shape& shape) {
             return json;
         },
         [&](const Path& value) {
-            Json points = Json::array();
-            for (Vec2 p : value.points) points.push_back(vec2_json(p));
-            Json json = {{"id", value.id}, {"type", "path"}, {"points", std::move(points)},
-                         {"material_id", value.material_id}};
-            if (value.closed)
-                json["closed"] = true;
+            Json vertices = Json::array();
+            for (const PathVertex& v : value.vertices) {
+                Json entry = Json::array({v.at.x, v.at.y});
+                if (v.smooth) entry.push_back("smooth");
+                else if (v.radius > 0.0f) entry.push_back(v.radius);
+                vertices.push_back(std::move(entry));
+            }
+            Json json = {{"id", value.id}, {"type", "path"}, {"vertices", std::move(vertices)},
+                         {"closed", value.closed}, {"material_id", value.material_id}};
             return json;
         },
     }, shape);

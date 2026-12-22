@@ -19,15 +19,10 @@ Vec2 arc_mid_point(const Arc& arc);
 bool angle_in_arc(float angle, const Arc& arc);
 Bounds arc_bounds(const Arc& arc);
 
-// ─── Polygon fill ───────────────────────────────────────────────
+// ─── Fill ────────────────────────────────────────────────────────
 
-// The polygon as it is traced (outline.h), its curved corners as `arc_segments` points each.
-std::vector<Vec2> polygon_fill_boundary(const Polygon& poly, int arc_segments = 8);
+// Triangles covering a simple polygon, as indices into its vertices; none if it is not simple.
 std::vector<uint32_t> triangulate_simple_polygon(const std::vector<Vec2>& vertices);
-
-// ─── Path fitting ──────────────────────────────────────────────
-
-Path fit_path_from_samples(const std::vector<Vec2>& samples, std::string material_id, bool closed = false);
 
 // ─── Primitive bounds ─────────────────────────────────────────────
 

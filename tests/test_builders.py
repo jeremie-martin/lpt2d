@@ -8,25 +8,24 @@ import pytest
 
 import _lpt2d
 from anim import (
-    PolygonJoinMode,
     biconvex_lens,
+    curve,
     double_slit,
     function_curve,
     grating,
     hemispherical_lens,
     mirror_block,
     mirror_box,
-    path,
-    path_from_samples,
     plano_convex_lens,
+    polygon,
+    polyline,
     rectangle,
     regular_polygon,
     slit,
     thick_arc,
+    thick_segment,
     waveguide,
 )
-
-AUTO, SHARP, SMOOTH = PolygonJoinMode.auto, PolygonJoinMode.sharp, PolygonJoinMode.smooth
 
 
 def test_thick_arc_is_a_ring_sector_with_rounded_caps():
@@ -34,10 +33,11 @@ def test_thick_arc_is_a_ring_sector_with_rounded_caps():
     last = len(arc.vertices) - 1
     end = last // 2  # outer side first, from the end cap, then back along the inner one
     caps = {end: 0.05, end + 1: 0.05, 0: 0.08, last: 0.08}
-    assert arc.corner_radii == pytest.approx([caps.get(i, 0.0) for i in range(last + 1)])
-    assert list(arc.join_modes) == [SHARP if i in caps else SMOOTH for i in range(last + 1)]
+    assert [v[2] for v in arc.vertices] == [
+        pytest.approx(caps[i]) if i in caps else "smooth" for i in range(last + 1)
+    ]
     # The four cap corners are on the two circles, at the two angles.
-    corners = [arc.vertices[i] for i in (0, end, end + 1, last)]
+    corners = [arc.vertices[i][:2] for i in (0, end, end + 1, last)]
     assert [math.hypot(x - 1.0, y + 0.5) for x, y in corners] == pytest.approx([2.2, 2.2, 1.8, 1.8])
     assert [math.atan2(y + 0.5, x - 1.0) for x, y in corners] == pytest.approx(
         [1.75, 0.25, 0.25, 1.75]
@@ -59,18 +59,91 @@ def test_thick_arc_sides_are_circles():
             assert min(abs(r - 1.8), abs(r - 2.2)) < 2e-6
 
 
-@pytest.mark.parametrize("n", [4, 5])
-def test_polygon_builders_pass_corner_options_on(n):
-    options = dict(
-        corner_radius=0.25, corner_radii=[0.125] * n, join_modes=[SMOOTH] * n, smooth_angle=1.0
-    )
-    if n == 4:
-        shape = rectangle((0.0, 0.0), 2.0, 1.0, "glass", **options)
-    else:
-        shape = regular_polygon((0.0, 0.0), 1.0, n, "glass", **options)
-    assert len(shape.vertices) == n
-    assert {k: list(v) if k.startswith(("corner_radii", "join")) else v
-            for k in options for v in [getattr(shape, k)]} == options  # fmt: skip
+def test_a_corner_asked_for_all_goes_to_every_vertex_without_its_own():
+    square = [(0.0, 0.0), (1.0, 0.0, "smooth"), (1.0, 1.0, 0.5), (0.0, 1.0)]
+    assert polygon(square, "glass").vertices == square
+    assert polygon(square, "glass", corner_radius=0.25).vertices == [
+        (0.0, 0.0, 0.25), (1.0, 0.0, "smooth"), (1.0, 1.0, 0.5), (0.0, 1.0, 0.25),
+    ]  # fmt: skip
+    assert polygon(square, "glass", smooth=True).vertices == [
+        (0.0, 0.0, "smooth"), (1.0, 0.0, "smooth"), (1.0, 1.0, 0.5), (0.0, 1.0, "smooth"),
+    ]  # fmt: skip
+    # The ends of an open line have no corner.
+    line = polyline([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)], "glass", corner_radius=0.25)
+    assert not line.closed
+    assert line.vertices == [(0.0, 0.0), (1.0, 0.0, 0.25), (1.0, 1.0, 0.25), (0.0, 1.0)]
+    assert curve([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)], "glass").vertices == [
+        (0.0, 0.0), (1.0, 0.0, "smooth"), (1.0, 1.0),
+    ]  # fmt: skip
+    assert all(len(v) == 3 for v in curve([(0, 0), (1, 0), (1, 1)], "glass", closed=True).vertices)
+    for shape in (
+        rectangle((0.0, 0.0), 2.0, 1.0, "glass", corner_radius=0.25),
+        regular_polygon((0.0, 0.0), 1.0, 5, "glass", corner_radius=0.25),
+        thick_segment((0.0, 0.0), (1.0, 0.0), 0.5, "glass", corner_radius=0.25),
+    ):
+        assert shape.closed and [v[2] for v in shape.vertices] == [0.25] * len(shape.vertices)
+    with pytest.raises(ValueError):
+        polygon(square, "glass", corner_radius=-1.0)
+    with pytest.raises(ValueError):
+        curve([(0.0, 0.0)], "glass")
+
+
+def outline_points(shape, per_piece=20):
+    """Points along the pieces of a shape's outline."""
+    pieces, _ = _lpt2d.trace_outline(shape)
+    for x0, y0, x1, y1, x2, y2, w in pieces:
+        for k in range(per_piece + 1):
+            u = k / per_piece
+            b = ((1 - u) ** 2, 2 * w * u * (1 - u), u**2) if w else (1 - u, 0.0, u)
+            yield (
+                (b[0] * x0 + b[1] * x1 + b[2] * x2) / sum(b),
+                (b[0] * y0 + b[1] * y1 + b[2] * y2) / sum(b),
+            )
+
+
+def test_an_open_line_with_a_rounded_corner_is_two_lines_and_an_arc():
+    line = polyline([(-1.0, 0.0), (0.0, 0.0), (0.0, 1.0)], "glass", corner_radius=0.25)
+    pieces, closed = _lpt2d.trace_outline(line)
+    assert not closed and [p[6] != 0.0 for p in pieces] == [False, True, False]
+    assert pieces[0][:2] == (-1.0, 0.0) and pieces[0][4:6] == (-0.25, 0.0)
+    assert pieces[2][:2] == (0.0, 0.25) and pieces[2][4:6] == (0.0, 1.0)
+    arc = list(outline_points(line))[21:42]
+    assert [math.hypot(x + 0.25, y - 0.25) for x, y in arc] == pytest.approx([0.25] * 21, abs=1e-6)
+
+
+def test_a_curve_touches_the_middle_of_every_line_between_its_points():
+    points = [(0.0, 0.0), (1.0, 0.2), (1.5, 1.0), (0.5, 1.4), (-0.5, 1.0)]
+    pieces, closed = _lpt2d.trace_outline(curve(points, "glass"))
+    assert not closed and len(pieces) == 3 and all(p[6] != 0.0 for p in pieces)
+    # From the first point, past each point between, to the last; pieces meet half way between two.
+    assert pieces[0][:2] == points[0] and pieces[-1][4:6] == points[-1]
+    for piece, (a, b) in zip(pieces[1:], zip(points[1:], points[2:], strict=False), strict=False):
+        assert piece[:2] == pytest.approx(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2), abs=1e-6)
+    assert [p[2:4] for p in pieces] == [pytest.approx(v, abs=1e-6) for v in points[1:4]]
+
+
+def test_a_waveguide_is_one_band_of_its_width_along_its_line():
+    line = [(-1.0, 0.0), (0.0, 0.5), (1.0, 0.0), (1.5, -1.0)]
+    (band,) = waveguide(line, 0.2, "glass")
+    assert band.closed and len(band.vertices) == 2 * len(line)
+
+    def distance_to_line(x, y):
+        best = math.inf
+        for (ax, ay), (bx, by) in zip(line, line[1:], strict=False):
+            t = ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2)
+            t = min(max(t, 0.0), 1.0)
+            best = min(best, math.hypot(x - ax - t * (bx - ax), y - ay - t * (by - ay)))
+        return best
+
+    # Every point of its outline but those on the two end caps and in the mitres is half a width away,
+    # and none of its long sides is nearer.
+    away = [distance_to_line(x, y) for x, y in outline_points(band)]
+    assert math.dist(band.vertices[0], line[0]) == pytest.approx(0.1, abs=1e-6)
+    assert math.dist(band.vertices[-1], line[0]) == pytest.approx(0.1, abs=1e-6)
+    assert sum(abs(d - 0.1) < 1e-6 for d in away) > 0.7 * len(away)
+    assert max(away) < 0.1 / math.cos(math.radians(45)) + 1e-6
+    with pytest.raises(ValueError):
+        waveguide([(0.0, 0.0), (1.0, 0.0), (0.0, 0.0)], 0.2, "glass")
 
 
 def test_mirror_block_outlines_the_box_with_a_material_per_face():
@@ -95,44 +168,25 @@ def test_mirror_block_outlines_the_box_with_a_material_per_face():
             "body",
         ),
         (double_slit((0.0, 0.0), 4.0, 0.3, 1.0, "m", id_prefix="x"), "barrier_0 barrier_1 barrier_2"),
-        (waveguide([(-1.0, 0.0), (0.0, 0.5), (1.0, 0.0)], 0.2, "m", id_prefix="x"), "segment_0 segment_1"),
-        ([path([[0, 0], [0.5, 1], [1, 0]], "m", id_prefix="x")], "body"),
+        (waveguide([(-1.0, 0.0), (0.0, 0.5), (1.0, 0.0)], 0.2, "m", id_prefix="x"), "body"),
+        ([curve([[0, 0], [0.5, 1], [1, 0]], "m", id_prefix="x")], "body"),
     ],
-    ids=["mirror_box", "biconvex_lens", "double_slit", "waveguide", "path"],
+    ids=["mirror_box", "biconvex_lens", "double_slit", "waveguide", "curve"],
 )  # fmt: skip
 def test_builders_name_their_parts(shapes, ids):
     assert [s.id for s in shapes] == [f"x_{part}" for part in ids.split()]
 
 
-@pytest.mark.parametrize("points", [[[0, 0]], [[0, 0], [1, 1]], [[0, 0]] * 4])
-def test_path_needs_whole_bezier_pieces(points):
-    with pytest.raises(ValueError):
-        path(points, "glass")
-
-
-def curve(shape, per_piece=20):
-    """Points along the quadratic pieces of a path."""
-    p = shape.points
-    for i in range(0, len(p) - 2, 2):
-        for k in range(per_piece + 1):
-            t = k / per_piece
-            w = ((1 - t) ** 2, 2 * t * (1 - t), t * t)
-            yield tuple(sum(w[j] * p[i + j][axis] for j in range(3)) for axis in (0, 1))
-
-
 def test_function_curve_follows_the_function():
-    fitted = list(curve(function_curve(math.sin, (0.0, math.pi), "glass", samples=33)))
+    """It passes through the graph where it was sampled and stays close to it between."""
+    shape = function_curve(math.sin, (0.0, 2.0 * math.pi), "glass", samples=16)
+    on_graph = [v for v in shape.vertices if len(v) == 2]
+    assert len(on_graph) == 17
+    assert [y for _, y in on_graph] == pytest.approx([math.sin(x) for x, _ in on_graph], abs=1e-6)
+    fitted = list(outline_points(shape))
     assert fitted[0] == pytest.approx((0.0, 0.0), abs=1e-6)
-    assert fitted[-1] == pytest.approx((math.pi, 0.0), abs=1e-6)
-    assert max(abs(y - math.sin(x)) for x, y in fitted) < 0.01
-
-
-@pytest.mark.parametrize("n", [2, 3, 4, 9])
-def test_path_from_samples_starts_and_ends_on_the_samples(n):
-    samples = [(float(i), float(i % 2)) for i in range(n)]
-    fitted = path_from_samples(samples, "glass").points
-    assert len(fitted) % 2 == 1
-    assert (fitted[0], fitted[-1]) == (samples[0], samples[-1])
+    assert fitted[-1] == pytest.approx((2.0 * math.pi, 0.0), abs=1e-5)
+    assert max(abs(y - math.sin(x)) for x, y in fitted) < 2e-3
 
 
 def on_outline(pieces, u):

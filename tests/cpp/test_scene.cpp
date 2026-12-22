@@ -17,11 +17,7 @@ Scene valid_scene() {
     Scene scene;
     scene.materials["mat"] = Material{};
     scene.shapes.push_back(Circle{.id = "disc", .center = {0, 0}, .radius = 1.0f, .material_id = "mat"});
-    Polygon triangle;
-    triangle.id = "triangle";
-    triangle.vertices = {{0, 0}, {1, 0}, {0, 1}};
-    triangle.material_id = "mat";
-    scene.shapes.push_back(triangle);
+    scene.shapes.push_back(Path{.id = "triangle", .vertices = {{{0, 0}}, {{1, 0}}, {{0, 1}}}, .material_id = "mat", .closed = true});
     scene.lights.push_back(PointLight{.id = "lamp", .position = {0, 0}});
     scene.groups.push_back(Group{.id = "group", .transform = {}, .shapes = {}, .lights = {}});
     scene.groups[0].shapes.push_back(Circle{.id = "member", .center = {0, 0}, .radius = 1.0f, .material_id = "mat"});
@@ -40,7 +36,7 @@ TEST(validate_scene_says_what_is_wrong) {
     ASSERT_TRUE(validate_scene(Scene{}));
     ASSERT_TRUE(validate_scene(valid_scene()));
 
-    Polygon& (*triangle)(Scene&) = [](Scene& s) -> Polygon& { return std::get<Polygon>(s.shapes[1]); };
+    Path& (*triangle)(Scene&) = [](Scene& s) -> Path& { return std::get<Path>(s.shapes[1]); };
     const std::vector<std::pair<std::function<void(Scene&)>, const char*>> damage = {
         {[](Scene& s) { shape_id(s.shapes[0]).clear(); }, "shape ids must be non-empty"},
         {[](Scene& s) { shape_id(s.groups[0].shapes[0]).clear(); }, "shape ids must be non-empty"},
@@ -53,8 +49,11 @@ TEST(validate_scene_says_what_is_wrong) {
         {[](Scene& s) { shape_material_id(s.shapes[0]).clear(); }, "material_id must be non-empty"},
         {[](Scene& s) { shape_material_id(s.shapes[0]) = "gone"; }, "unknown material_id: gone"},
         {[](Scene& s) { s.materials[""] = Material{}; }, "material ids must be non-empty"},
-        {[=](Scene& s) { triangle(s).corner_radii = {0.1f, 0.2f}; }, "corner_radii"},
-        {[=](Scene& s) { triangle(s).join_modes = {PolygonJoinMode::Sharp}; }, "join_modes"},
+        {[=](Scene& s) { triangle(s).vertices.resize(2); }, "a closed path needs at least 3 vertices"},
+        {[=](Scene& s) { triangle(s).vertices[1].radius = -0.1f; }, "vertices[1] radius must be >= 0"},
+        {[=](Scene& s) { triangle(s).vertices[1] = {{1, 0}, 0.1f, true}; }, "either smooth or rounded"},
+        {[=](Scene& s) { triangle(s).closed = false; triangle(s).vertices[2].smooth = true; }, "end of an open path"},
+        {[](Scene& s) { std::get<Circle>(s.shapes[0]).radius = 0.0f; }, "shape disc: radius must be > 0"},
     };
     for (const auto& [apply, message] : damage) {
         Scene scene = valid_scene();

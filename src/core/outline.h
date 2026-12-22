@@ -12,9 +12,9 @@
 // A conic arc is a rational quadratic Bezier curve: it runs from p0 to p2,
 // leaves p0 towards p1 and arrives at p2 from p1, and the weight w of p1 says
 // which conic: 1 a parabola (the ordinary quadratic Bezier), less an ellipse,
-// and the sine of half the angle at p1 a circle when p1 is as far from p0 as
-// from p2. Rounding a corner, a circular arc and a curve of a path are all
-// this one piece.
+// and the sine of half the angle at p1, the weight used throughout, a circle
+// when p1 is as far from p0 as from p2. A rounded corner, a circular arc and
+// the curve past a smooth vertex are all this one piece.
 
 #include "scene.h"
 
@@ -41,11 +41,12 @@ struct Outline {
 
 // The outline of a shape. Empty for a circle and an ellipse, which are traced as themselves.
 //
-// A polygon's corners are cut by conic arcs that touch both edges. A corner
-// with a radius is cut where a circle of that radius touches them, or half
-// way along the shorter edge if that comes first. A smooth corner is cut from
-// as far along each edge as the corner at its other end leaves free: all the
-// way to a sharp corner, up to the arc of a rounded one, and half way to
-// another smooth one. So smooth corners in a row are one curve with no
-// straight part, and a regular polygon of them is a circle.
+// The corners of a path are cut by conic arcs that touch both edges
+// (PathVertex in scene.h). A corner with a radius is cut where a circle of
+// that radius touches them, or half way along the shorter edge if that comes
+// first. A smooth corner is cut from as far along each edge as the corner at
+// its other end leaves free: all the way to a sharp corner or to the end of
+// an open path, up to the arc of a rounded one, and half way to another
+// smooth one. So smooth corners in a row are one curve with no straight
+// part, and a regular polygon of them is a circle.
 Outline trace_outline(const Shape& shape);

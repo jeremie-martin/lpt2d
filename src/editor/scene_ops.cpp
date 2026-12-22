@@ -25,11 +25,6 @@ ObjectRef add_group_copy(Scene& scene, const Group& group) {
 
 Vec2 center(const Bounds& b) { return (b.min + b.max) * 0.5f; }
 
-template <class T>
-void spell_out(std::vector<T>& per_vertex, size_t n, T fill) {
-    if (per_vertex.size() != n) per_vertex.assign(n, fill);
-}
-
 } // namespace
 
 std::string material_named(Scene& scene, std::string_view name, const Material& otherwise) {
@@ -183,36 +178,34 @@ Selection paste_objects(Scene& scene, const Clipboard& clip, Vec2 at) {
     return pasted;
 }
 
-// ─── Polygon vertices ───────────────────────────────────────────────────
+// ─── Path vertices ──────────────────────────────────────────────────────
 
-void insert_vertex(Polygon& p, int after) {
+void settle(Path& p) {
+    if (p.vertices.size() < 3) p.closed = false;
+    if (!p.closed && !p.vertices.empty()) {
+        p.vertices.front().radius = p.vertices.back().radius = 0.0f;
+        p.vertices.front().smooth = p.vertices.back().smooth = false;
+    }
+}
+
+void insert_vertex(Path& p, int after) {
     const int n = (int)p.vertices.size();
-    if (after < 0 || after >= n) return;
-    const Vec2 middle = (p.vertices[after] + p.vertices[(after + 1) % n]) * 0.5f;
-    p.vertices.insert(p.vertices.begin() + after + 1, middle);
-    if (!p.corner_radii.empty()) p.corner_radii.insert(p.corner_radii.begin() + after + 1, 0.0f);
-    if (!p.join_modes.empty()) p.join_modes.insert(p.join_modes.begin() + after + 1, PolygonJoinMode::Auto);
+    if (after < 0 || after >= n || (!p.closed && after == n - 1)) return;
+    const Vec2 middle = (p.vertices[after].at + p.vertices[(after + 1) % n].at) * 0.5f;
+    p.vertices.insert(p.vertices.begin() + after + 1, PathVertex{middle});
 }
 
-void remove_vertex(Polygon& p, int index) {
-    if (index < 0 || index >= (int)p.vertices.size() || p.vertices.size() <= 3) return;
+void remove_vertex(Path& p, int index) {
+    if (index < 0 || index >= (int)p.vertices.size() || p.vertices.size() <= (p.closed ? 3u : 2u)) return;
     p.vertices.erase(p.vertices.begin() + index);
-    if (!p.corner_radii.empty()) p.corner_radii.erase(p.corner_radii.begin() + index);
-    if (!p.join_modes.empty()) p.join_modes.erase(p.join_modes.begin() + index);
+    settle(p);
 }
 
-void set_corner_radius(Polygon& p, int index, float radius) {
+void set_corner(Path& p, int index, float radius, bool smooth) {
     if (index < 0 || index >= (int)p.vertices.size()) return;
-    spell_out(p.corner_radii, p.vertices.size(), p.corner_radius);
-    p.corner_radii[index] = std::max(radius, 0.0f);
-}
-
-void set_join_mode(Polygon& p, int index, PolygonJoinMode mode) {
-    if (index < 0 || index >= (int)p.vertices.size()) return;
-    spell_out(p.join_modes, p.vertices.size(), PolygonJoinMode::Auto);
-    p.join_modes[index] = mode;
-    if (std::all_of(p.join_modes.begin(), p.join_modes.end(), [](PolygonJoinMode m) { return m == PolygonJoinMode::Auto; }))
-        p.join_modes.clear(); // all auto is what an empty list says
+    p.vertices[index].smooth = smooth;
+    p.vertices[index].radius = smooth ? 0.0f : std::max(radius, 0.0f);
+    settle(p);
 }
 
 // ─── Visibility ─────────────────────────────────────────────────────────

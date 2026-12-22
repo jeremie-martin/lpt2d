@@ -44,12 +44,12 @@ Clipboard copy_objects(const Scene& scene, const Selection& selection);
 // one it has under the same name but with other values is added under a new name.
 Selection paste_objects(Scene& scene, const Clipboard& clipboard, Vec2 at);
 
-// Polygon vertices carry `corner_radii` and `join_modes` entries; these keep them in step.
-void insert_vertex(Polygon& polygon, int after);
-void remove_vertex(Polygon& polygon, int index);
-// Give vertex `index` its own radius or join mode, spelling out the per-vertex list if there is none yet.
-void set_corner_radius(Polygon& polygon, int index, float radius);
-void set_join_mode(Polygon& polygon, int index, PolygonJoinMode mode);
+// Path vertices. A path stays one the loader accepts: `settle` opens a path too short to be
+// closed and makes the two ends of an open one sharp.
+void settle(Path& path);
+void insert_vertex(Path& path, int after); // half way to the next
+void remove_vertex(Path& path, int index); // unless that leaves too few
+void set_corner(Path& path, int index, float radius, bool smooth);
 
 // What the preview leaves out. Never saved: the document is rendered whole by the CLI and on export.
 struct Visibility {

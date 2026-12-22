@@ -9,7 +9,7 @@ import pytest
 from _render import make_shot, pixels, render
 
 import _lpt2d
-from anim import Circle, Ellipse, Look, PointLight, Polygon, diffuse, glass
+from anim import Circle, Ellipse, Look, PointLight, diffuse, glass
 from anim import Path as PathShape
 
 GLASS = {"glass": glass(1.45, dispersion=5_000, absorption=0.1)}
@@ -136,14 +136,16 @@ def test_fill_is_not_exposed():
 
 
 def test_every_closed_shape_is_filled_as_it_is_traced():
-    """A path of curves, a polygon with a rounded and an inward corner, an ellipse: the area that is filled."""
+    """A path of curves, one with a rounded and an inward corner, an ellipse: the area that is filled."""
     shapes = {
-        "path": PathShape(id="s", points=[[0.6, 0.0], [0.7, 0.7], [0.0, 0.5], [-0.8, 0.8], [-0.5, 0.0], [-0.7, -0.8],
-                                          [0.0, -0.5], [0.5, -0.8], [0.6, 0.0]], closed=True, material_id="solid"),
-        "polygon": Polygon(id="s", vertices=[[-0.6, -0.6], [0.6, -0.6], [0.6, 0.6], [0.0, 0.1], [-0.6, 0.6]],
-                           corner_radii=[0.2, 0.0, 0.0, 0.0, 0.0], material_id="solid"),
+        "curves": PathShape(id="s", vertices=[(0.6, 0.0), (0.7, 0.7, "smooth"), (0.0, 0.5), (-0.8, 0.8, "smooth"),
+                                              (-0.5, 0.0), (-0.7, -0.8, "smooth"), (0.0, -0.5), (0.5, -0.8, "smooth")],
+                            closed=True, material_id="solid"),
+        "polygon": PathShape(id="s", vertices=[(-0.6, -0.6, 0.2), (0.6, -0.6), (0.6, 0.6), (0.0, 0.1), (-0.6, 0.6)],
+                             closed=True, material_id="solid"),
         "ellipse": Ellipse(id="s", center=[0.1, 0.0], semi_a=0.7, semi_b=0.3, rotation=0.5, material_id="solid"),
-        "open path": PathShape(id="s", points=[[0.6, 0.0], [0.7, 0.7], [0.0, 0.5]], closed=False, material_id="solid"),
+        "open path": PathShape(id="s", vertices=[(0.6, 0.0), (0.7, 0.7, "smooth"), (0.0, 0.5)], closed=False,
+                               material_id="solid"),
     }  # fmt: skip
     for name, shape in shapes.items():
         solid = {"solid": diffuse(1.0, color=(1.0, 0.5, 0.25), fill=0.8)}

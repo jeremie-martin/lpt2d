@@ -13,7 +13,7 @@ is meant to be used now.
   Composition: a ring of prisms from builders and groups, under a coloured
   projector.
 - [thick_arc_demo.py](python/thick_arc_demo.py)
-  A curved mirror as one polygon: smooth corners that are exact arcs, sharp
+  A curved mirror as one closed path: smooth corners that are exact arcs, sharp
   cap corners and one rounded cap.
 - [twin_prisms_scene_patch.py](python/twin_prisms_scene_patch.py)
   Load, patch, and animate an authored shot.
@@ -40,12 +40,12 @@ Shared example flags:
   space, the default: several times slower on anything but very short
   renders, and a little blurrier (`docs/LINE_SPACE.md`)
 
-## Polygon Corners
+## Corners
 
-`thick_arc_demo.py` shows a polygon with smooth corners (its curved sides,
+`thick_arc_demo.py` shows a path with smooth corners (its curved sides,
 exact circular arcs), sharp ones and a rounded one. What each means, and how
 shapes are traced, is in [docs/OUTLINES.md](../docs/OUTLINES.md);
-`Polygon(..., join_modes=[...], corner_radii=[...])` sets them per vertex.
+a vertex is `(x, y)`, `(x, y, radius)` or `(x, y, "smooth")`.
 
 ## Practical Heuristics
 

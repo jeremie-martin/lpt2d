@@ -6,7 +6,7 @@ import math
 from collections.abc import Sequence
 from typing import Literal
 
-from .types import Circle, Ellipse, Path, Polygon, PolygonJoinMode, Segment, Shape
+from .types import Circle, Ellipse, Path, Segment, Shape, Vertex
 
 
 def _shape_id(id_prefix: str | None, suffix: str) -> str:
@@ -15,31 +15,68 @@ def _shape_id(id_prefix: str | None, suffix: str) -> str:
     return f"{id_prefix}_{suffix}"
 
 
+def _vertices(
+    points: Sequence[Sequence[float | str]], corner_radius: float, smooth: bool, ends: bool
+) -> list[Vertex]:
+    """Path vertices from points. A point given as (x, y) takes the corner asked for all;
+    one given with its own, (x, y, radius) or (x, y, "smooth"), keeps it. With *ends*,
+    the first and last are the ends of an open path and stay sharp."""
+    if corner_radius < 0:
+        raise ValueError("corner_radius must be >= 0")
+    out: list[Vertex] = []
+    for i, point in enumerate(points):
+        own = tuple(point)
+        if len(own) == 2 and not (ends and i in (0, len(points) - 1)):
+            if smooth:
+                own = (*own, "smooth")
+            elif corner_radius > 0:
+                own = (*own, corner_radius)
+        out.append(own)
+    return out
+
+
 def polygon(
-    vertices: list[list[float]],
+    vertices: Sequence[Sequence[float | str]],
     material_id: str,
     *,
     corner_radius: float = 0.0,
-    corner_radii: Sequence[float] | None = None,
-    join_modes: Sequence[PolygonJoinMode | str] | None = None,
-    smooth_angle: float = 0.0,
+    smooth: bool = False,
     id_prefix: str | None = None,
-) -> Polygon:
-    """Closed polygon from a list of [x, y] vertices.
+) -> Path:
+    """Closed path through *vertices*.
 
-    ``corner_radius`` rounds every corner with a circular arc, ``corner_radii``
-    each corner with its own. ``join_modes`` says per vertex whether the corner
-    is ``sharp``, ``smooth`` (curved from edge to edge) or ``auto``: smooth
-    when the edges turn by no more than ``smooth_angle`` radians.
+    A vertex is ``(x, y)``, or carries its own corner: ``(x, y, radius)`` is cut
+    by a circle of that radius, ``(x, y, "smooth")`` is one the outline curves
+    past. ``corner_radius`` rounds, and ``smooth`` smooths, every vertex given
+    as a plain ``(x, y)``.
     """
-    return Polygon(
+    return Path(
         id=_shape_id(id_prefix, "body"),
-        vertices=[list(v) for v in vertices],
+        vertices=_vertices(vertices, corner_radius, smooth, ends=False),
         material_id=material_id,
-        corner_radius=corner_radius,
-        corner_radii=[] if corner_radii is None else list(corner_radii),
-        join_modes=[] if join_modes is None else list(join_modes),
-        smooth_angle=smooth_angle,
+        closed=True,
+    )
+
+
+def polyline(
+    vertices: Sequence[Sequence[float | str]],
+    material_id: str,
+    *,
+    corner_radius: float = 0.0,
+    smooth: bool = False,
+    id_prefix: str | None = None,
+) -> Path:
+    """Open path through *vertices*: lines joined end to end, as one shape.
+
+    Corners as in :func:`polygon`; the two ends have none. With ``smooth`` it
+    is one curve from the first point to the last that touches the middle of
+    every line between the points in between.
+    """
+    return Path(
+        id=_shape_id(id_prefix, "body"),
+        vertices=_vertices(vertices, corner_radius, smooth, ends=True),
+        material_id=material_id,
+        closed=False,
     )
 
 
@@ -51,32 +88,24 @@ def regular_polygon(
     rotation: float = 0.0,
     *,
     corner_radius: float = 0.0,
-    corner_radii: Sequence[float] | None = None,
-    join_modes: Sequence[PolygonJoinMode | str] | None = None,
-    smooth_angle: float = 0.0,
+    smooth: bool = False,
     id_prefix: str | None = None,
-) -> Polygon:
+) -> Path:
     """Regular *n*-sided polygon inscribed in a circle.
 
-    *rotation* offsets the first vertex (radians, 0 = right). Polygon corner
-    Corner options forward to :func:`polygon`.
+    *rotation* offsets the first vertex (radians, 0 = right). With ``smooth``
+    it is exactly the circle inscribed in the polygon.
     """
     cx, cy = center
     verts = [
-        [
+        (
             cx + radius * math.cos(rotation - i * math.tau / n),
             cy + radius * math.sin(rotation - i * math.tau / n),
-        ]
+        )
         for i in range(n)
     ]
     return polygon(
-        verts,
-        material_id,
-        corner_radius=corner_radius,
-        corner_radii=corner_radii,
-        join_modes=join_modes,
-        smooth_angle=smooth_angle,
-        id_prefix=id_prefix,
+        verts, material_id, corner_radius=corner_radius, smooth=smooth, id_prefix=id_prefix
     )
 
 
@@ -87,24 +116,15 @@ def rectangle(
     material_id: str,
     *,
     corner_radius: float = 0.0,
-    corner_radii: Sequence[float] | None = None,
-    join_modes: Sequence[PolygonJoinMode | str] | None = None,
-    smooth_angle: float = 0.0,
     id_prefix: str | None = None,
-) -> Polygon:
-    """Axis-aligned rectangle centered at *center*.
-
-    Corner options forward to :func:`polygon`.
-    """
+) -> Path:
+    """Axis-aligned rectangle centered at *center*."""
     cx, cy = center
     hw, hh = width / 2, height / 2
     return polygon(
-        [[cx - hw, cy - hh], [cx - hw, cy + hh], [cx + hw, cy + hh], [cx + hw, cy - hh]],
+        [(cx - hw, cy - hh), (cx - hw, cy + hh), (cx + hw, cy + hh), (cx + hw, cy - hh)],
         material_id,
         corner_radius=corner_radius,
-        corner_radii=corner_radii,
-        join_modes=join_modes,
-        smooth_angle=smooth_angle,
         id_prefix=id_prefix,
     )
 
@@ -160,8 +180,8 @@ def thick_arc(
 
     *radius* is that of the mid-line; the shape spans ``radius - thickness/2``
     to ``radius + thickness/2``. It is one polygon whose curved sides are
-    exact circular arcs: their vertices are smooth corners placed so that the
-    curve between them is the circle (see ``docs/OUTLINES.md``), and the four
+    exact circular arcs: their vertices are smooth, placed so that the curve
+    between them is the circle (see ``docs/OUTLINES.md``), and the four
     corners of the two flat caps are sharp. ``end_cap_radii`` rounds those
     corners instead: one radius for both caps or ``(start_cap, end_cap)``.
     """
@@ -203,14 +223,18 @@ def thick_arc(
         count - 1: end_cap_radius,
     }
     return [
-        Polygon(
+        Path(
             id=_shape_id(id_prefix, "sector"),
-            vertices=outer + inner,
-            material_id=material_id,
-            corner_radii=[caps.get(i, 0.0) for i in range(count)] if any(caps.values()) else [],
-            join_modes=[
-                PolygonJoinMode.sharp if i in caps else PolygonJoinMode.smooth for i in range(count)
+            vertices=[
+                (x, y, caps[i])
+                if caps.get(i, 0.0) > 0
+                else (x, y)
+                if i in caps
+                else (x, y, "smooth")
+                for i, (x, y) in enumerate(outer + inner)
             ],
+            material_id=material_id,
+            closed=True,
         )
     ]
 
@@ -245,7 +269,7 @@ def _build_lens(
     *,
     id_prefix: str | None = None,
 ) -> list[Shape]:
-    """A lens as one polygon. A face with a radius is convex, an exact circular arc; without, flat.
+    """A lens as one closed path. A face with a radius is convex, an exact circular arc; without, flat.
 
     The outline runs up the left face, along the top edge if the faces do not
     meet there, down the right face and back along the bottom edge.
@@ -284,14 +308,13 @@ def _build_lens(
         vertices.append([right_x, cy - half])
         sharp.append(len(vertices) - 1)
     return [
-        Polygon(
+        Path(
             id=_shape_id(id_prefix, "body"),
-            vertices=vertices,
-            material_id=material_id,
-            join_modes=[
-                PolygonJoinMode.sharp if i in sharp else PolygonJoinMode.smooth
-                for i in range(len(vertices))
+            vertices=[
+                (x, y) if i in sharp else (x, y, "smooth") for i, (x, y) in enumerate(vertices)
             ],
+            material_id=material_id,
+            closed=True,
         )
     ]
 
@@ -388,8 +411,8 @@ def thick_segment(
     *,
     corner_radius: float = 0.0,
     id_prefix: str | None = None,
-) -> Polygon:
-    """Segment with physical width — creates a rectangle Polygon.
+) -> Path:
+    """Segment with physical width: a rectangle.
 
     The rectangle is centered on the line from *a* to *b*, with total width
     *thickness* perpendicular to the segment direction.
@@ -401,16 +424,11 @@ def thick_segment(
     if length < 1e-10:
         raise ValueError("thick_segment endpoints must be distinct")
     nx, ny = -dy / length * thickness / 2, dx / length * thickness / 2
-    return Polygon(
-        id=_shape_id(id_prefix, "body"),
-        vertices=[
-            [ax + nx, ay + ny],
-            [bx + nx, by + ny],
-            [bx - nx, by - ny],
-            [ax - nx, ay - ny],
-        ],
-        material_id=material_id,
+    return polygon(
+        [(ax + nx, ay + ny), (bx + nx, by + ny), (bx - nx, by - ny), (ax - nx, ay - ny)],
+        material_id,
         corner_radius=corner_radius,
+        id_prefix=id_prefix,
     )
 
 
@@ -425,7 +443,7 @@ def prism(
     *,
     corner_radius: float = 0.0,
     id_prefix: str | None = None,
-) -> Polygon:
+) -> Path:
     """Equilateral triangular prism (2D cross-section).
 
     Convenience wrapper around :func:`regular_polygon` with *n=3*.
@@ -464,7 +482,7 @@ def mirror_block(
     if height <= 0:
         raise ValueError("height must be positive")
 
-    verts = rectangle(center, width, height, material_id).vertices
+    verts = [v[:2] for v in rectangle(center, width, height, material_id).vertices]
     face_materials = [
         left if left is not None else material_id,
         top if top is not None else material_id,
@@ -518,7 +536,7 @@ def slit(
     """Barrier with a centered opening.
 
     *width* is the total barrier extent, *gap* is the opening width.
-    If *thickness* > 0, uses :func:`thick_segment` (Polygons); otherwise bare Segments.
+    If *thickness* > 0, uses :func:`thick_segment` (rectangles); otherwise bare Segments.
     """
     cx, cy = center
     hw, hg = width / 2, gap / 2
@@ -609,88 +627,70 @@ def grating(
 
 
 def waveguide(
-    points: list[tuple[float, float]],
+    points: Sequence[tuple[float, float]],
     width: float,
     material_id: str,
     *,
+    corner_radius: float = 0.0,
     id_prefix: str | None = None,
-) -> list[Polygon]:
-    """Chain of thick segments following a path."""
-    shapes = [
-        thick_segment(points[i], points[i + 1], width, material_id) for i in range(len(points) - 1)
-    ]
-    for i, shape in enumerate(shapes):
-        shape.id = _shape_id(id_prefix, f"segment_{i}")
-    return shapes
+) -> list[Shape]:
+    """A band of *width* along the line through *points*: one closed path.
 
-
-# ─── Path builders ───────────────────────────────────────────────
-
-
-def path(
-    points: list[list[float]],
-    material_id: str,
-    *,
-    closed: bool = False,
-    id_prefix: str | None = None,
-) -> Path:
-    """Quadratic Bezier chain from explicit control points.
-
-    *points* must have 2N+1 entries for N Bezier segments.
-    Even-indexed points are on-curve, odd-indexed are control points.
+    Its two sides run parallel to the line, half the width away, and meet at
+    each bend in a mitre; ``corner_radius`` rounds the bends.
     """
-    if len(points) < 3 or len(points) % 2 == 0:
-        raise ValueError("points must have 2N+1 entries (N >= 1)")
-    return Path(
-        id=_shape_id(id_prefix, "body"),
-        points=[list(p) for p in points],
-        material_id=material_id,
-        closed=closed,
+    if len(points) < 2:
+        raise ValueError("waveguide needs at least 2 points")
+    if width <= 0:
+        raise ValueError("width must be positive")
+    normals = []
+    for (ax, ay), (bx, by) in zip(points, points[1:], strict=False):
+        length = math.hypot(bx - ax, by - ay)
+        if length < 1e-10:
+            raise ValueError("waveguide points must be distinct")
+        normals.append((-(by - ay) / length, (bx - ax) / length))
+    left, right = [], []
+    for i, (x, y) in enumerate(points):
+        n1, n2 = normals[max(i - 1, 0)], normals[min(i, len(normals) - 1)]
+        # The point both sides' offsets pass through: along n1 + n2, far enough to be
+        # half a width from each line.
+        facing = 1.0 + n1[0] * n2[0] + n1[1] * n2[1]
+        if facing < 1e-6:
+            raise ValueError("waveguide cannot turn straight back on itself")
+        ox, oy = (n1[0] + n2[0]) / facing * width / 2, (n1[1] + n2[1]) / facing * width / 2
+        left.append((x + ox, y + oy))
+        right.append((x - ox, y - oy))
+    outline = _vertices(left, corner_radius, False, ends=True) + _vertices(
+        right[::-1], corner_radius, False, ends=True
     )
+    return [
+        Path(
+            id=_shape_id(id_prefix, "body"), vertices=outline, material_id=material_id, closed=True
+        )
+    ]
 
 
-def path_from_samples(
+# ─── Curves ──────────────────────────────────────────────────────
+
+
+def curve(
     points: Sequence[Sequence[float]],
     material_id: str,
     *,
     closed: bool = False,
     id_prefix: str | None = None,
 ) -> Path:
-    """Fit a smooth quadratic Bezier chain through sample points.
+    """A smooth curve past *points*.
 
-    Uses B-spline midpoint method: original samples become control points,
-    midpoints between consecutive samples become on-curve points.
-    C1 continuous at interior joints.
+    Open, it runs from the first point to the last and touches the middle of
+    every line between the points in between; closed, it touches the middle of
+    every side of the polygon they make.
     """
-    import numpy as np
-
-    pts = np.asarray(points, dtype=float)
-    n = len(pts)
-    if n < 2:
-        raise ValueError("need at least 2 sample points")
-    if n == 2:
-        mid = ((pts[0] + pts[1]) / 2).tolist()
-        chain = [pts[0].tolist(), mid, pts[1].tolist()]
-        return Path(
-            id=_shape_id(id_prefix, "body"),
-            points=chain,
-            material_id=material_id,
-            closed=closed,
-        )
-
-    # B-spline midpoint: samples are control points,
-    # midpoints between consecutive samples are on-curve.
-    # First and last on-curve points are clamped to first/last samples.
-    chain: list[list[float]] = [pts[0].tolist()]  # first on-curve
-    chain.append(pts[1].tolist())  # first control
-    for i in range(1, n - 2):
-        chain.append(((pts[i] + pts[i + 1]) / 2).tolist())  # on-curve midpoint
-        chain.append(pts[i + 1].tolist())  # control
-    chain.append(pts[n - 1].tolist())  # last on-curve
-
+    if len(points) < (3 if closed else 2):
+        raise ValueError("a curve needs at least 2 points, 3 when closed")
     return Path(
         id=_shape_id(id_prefix, "body"),
-        points=chain,
+        vertices=_vertices(points, 0.0, True, ends=not closed),
         material_id=material_id,
         closed=closed,
     )
@@ -704,13 +704,28 @@ def function_curve(
     samples: int = 64,
     id_prefix: str | None = None,
 ) -> Path:
-    """Arbitrary f(x) as a smooth Bezier chain.
+    """The graph of ``fn`` over *x_range* as a smooth curve.
 
-    *fn* — callable ``float -> float``.
+    The curve passes through the graph at ``samples + 1`` evenly spaced places,
+    in the direction the graph has there: between two of them it curves past
+    the point where their tangents meet.
     """
-    import numpy as np
-
-    xs = np.linspace(x_range[0], x_range[1], samples)
-    ys = np.array([fn(x) for x in xs])
-    pts = np.column_stack([xs, ys]).tolist()
-    return path_from_samples(pts, material_id, id_prefix=id_prefix)
+    if samples < 1:
+        raise ValueError("samples must be >= 1")
+    x0, x1 = x_range
+    h = (x1 - x0) * 1e-6
+    xs = [x0 + (x1 - x0) * i / samples for i in range(samples + 1)]
+    ys = [fn(x) for x in xs]
+    slopes = [(fn(x + h) - fn(x - h)) / (2 * h) for x in xs]
+    vertices: list[Vertex] = [(xs[0], ys[0])]
+    for i in range(samples):
+        if abs(slopes[i + 1] - slopes[i]) > 1e-9:  # else straight from one to the next
+            x = (ys[i + 1] - ys[i] + slopes[i] * xs[i] - slopes[i + 1] * xs[i + 1]) / (
+                slopes[i] - slopes[i + 1]
+            )
+            if xs[i] < x < xs[i + 1]:  # not across an inflection, where the tangents meet elsewhere
+                vertices.append((x, ys[i] + slopes[i] * (x - xs[i]), "smooth"))
+        vertices.append((xs[i + 1], ys[i + 1]))
+    return Path(
+        id=_shape_id(id_prefix, "body"), vertices=vertices, material_id=material_id, closed=False
+    )

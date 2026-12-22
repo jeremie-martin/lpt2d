@@ -204,151 +204,23 @@ struct Arc {
     bool operator==(const Arc&) const = default;
 };
 
-enum class PolygonJoinMode : int {
-    Auto,
-    Sharp,
-    Smooth,
+// A vertex of a path, and how the outline passes it.
+//   Sharp   through the vertex: a corner (the default).
+//   Round   radius > 0: the corner is cut by a circular arc of that radius
+//           touching both edges, or by the largest that reaches no further
+//           than half way along the shorter one.
+//   Smooth  the corner is cut by a curve touching both edges, as far along
+//           each as the corner at its other end leaves free. Smooth vertices
+//           in a row are one curve that touches every edge between them at
+//           its middle; the vertex itself is a control point, off the curve.
+struct PathVertex {
+    Vec2 at;
+    float radius = 0.0f;
+    bool smooth = false;
+
+    bool sharp() const { return !smooth && !(radius > 0.0f); }
+    bool operator==(const PathVertex&) const = default;
 };
-
-inline std::optional<PolygonJoinMode> parse_polygon_join_mode(const std::string& s) {
-    if (s == "auto") return PolygonJoinMode::Auto;
-    if (s == "sharp") return PolygonJoinMode::Sharp;
-    if (s == "smooth") return PolygonJoinMode::Smooth;
-    return std::nullopt;
-}
-
-inline const char* polygon_join_mode_to_string(PolygonJoinMode mode) {
-    switch (mode) {
-        case PolygonJoinMode::Auto: return "auto";
-        case PolygonJoinMode::Sharp: return "sharp";
-        case PolygonJoinMode::Smooth: return "smooth";
-    }
-    return "auto";
-}
-
-inline bool polygon_join_mode_is_valid(PolygonJoinMode mode) {
-    switch (mode) {
-        case PolygonJoinMode::Auto:
-        case PolygonJoinMode::Sharp:
-        case PolygonJoinMode::Smooth:
-            return true;
-    }
-    return false;
-}
-
-struct Polygon {
-    std::string id;
-    std::vector<Vec2> vertices; // closed polyline: edge i = vertices[i] → vertices[(i+1) % n]
-    std::string material_id;
-    float corner_radius = 0.0f; // bevel-fillet radius; 0 = sharp corners
-    std::vector<float> corner_radii; // optional per-vertex bevel-fillet override; empty = use corner_radius
-    std::vector<PolygonJoinMode> join_modes; // optional per-vertex shading join override; empty = auto
-    float smooth_angle = 0.0f; // radians; threshold for auto-smoothed polygon joins
-
-    bool operator==(const Polygon&) const = default;
-};
-
-inline float polygon_signed_area2(const Polygon& p) {
-    float area2 = 0.0f;
-    int n = (int)p.vertices.size();
-    for (int i = 0; i < n; ++i) {
-        const Vec2& a = p.vertices[i];
-        const Vec2& b = p.vertices[(i + 1) % n];
-        area2 += a.x * b.y - b.x * a.y;
-    }
-    return area2;
-}
-
-inline bool polygon_is_clockwise(const Polygon& p) {
-    return polygon_signed_area2(p) <= 0.0f;
-}
-
-inline bool polygon_uses_per_vertex_corner_radii(const Polygon& p) {
-    return !p.corner_radii.empty() && p.corner_radii.size() == p.vertices.size();
-}
-
-inline bool polygon_uses_per_vertex_join_modes(const Polygon& p) {
-    return !p.join_modes.empty() && p.join_modes.size() == p.vertices.size();
-}
-
-inline float polygon_effective_corner_radius(const Polygon& p, int index) {
-    if (polygon_uses_per_vertex_corner_radii(p) && index >= 0 && index < (int)p.corner_radii.size())
-        return p.corner_radii[(size_t)index];
-    return p.corner_radius;
-}
-
-inline PolygonJoinMode polygon_effective_join_mode(const Polygon& p, int index) {
-    if (polygon_uses_per_vertex_join_modes(p) && index >= 0 && index < (int)p.join_modes.size())
-        return p.join_modes[(size_t)index];
-    return PolygonJoinMode::Auto;
-}
-
-enum class PolygonFieldValidationError {
-    None,
-    NegativeCornerRadius,
-    NegativeSmoothAngle,
-    CornerRadiiSizeMismatch,
-    NegativeCornerRadiiEntry,
-    JoinModesSizeMismatch,
-    InvalidJoinModeEntry,
-};
-
-struct PolygonFieldValidationResult {
-    PolygonFieldValidationError error = PolygonFieldValidationError::None;
-    size_t index = 0;
-};
-
-inline PolygonFieldValidationResult validate_polygon_fields(const Polygon& p) {
-    if (p.corner_radius < 0.0f)
-        return {PolygonFieldValidationError::NegativeCornerRadius, 0};
-    if (p.smooth_angle < 0.0f)
-        return {PolygonFieldValidationError::NegativeSmoothAngle, 0};
-    if (!p.corner_radii.empty() && p.corner_radii.size() != p.vertices.size())
-        return {PolygonFieldValidationError::CornerRadiiSizeMismatch, 0};
-    for (size_t i = 0; i < p.corner_radii.size(); ++i)
-        if (p.corner_radii[i] < 0.0f)
-            return {PolygonFieldValidationError::NegativeCornerRadiiEntry, i};
-    if (!p.join_modes.empty() && p.join_modes.size() != p.vertices.size())
-        return {PolygonFieldValidationError::JoinModesSizeMismatch, 0};
-    for (size_t i = 0; i < p.join_modes.size(); ++i)
-        if (!polygon_join_mode_is_valid(p.join_modes[i]))
-            return {PolygonFieldValidationError::InvalidJoinModeEntry, i};
-    return {};
-}
-
-inline std::string format_polygon_field_validation_error(const PolygonFieldValidationResult& result,
-                                                         std::string_view context,
-                                                         bool member_path_context) {
-    auto field_context = [&](std::string_view field) {
-        if (context.empty()) return std::string(field);
-        return member_path_context ? std::string(context) + "." + std::string(field)
-                                   : std::string(context) + " " + std::string(field);
-    };
-
-    switch (result.error) {
-        case PolygonFieldValidationError::None:
-            return {};
-        case PolygonFieldValidationError::NegativeCornerRadius:
-            return field_context("corner_radius") + " must be >= 0";
-        case PolygonFieldValidationError::NegativeSmoothAngle:
-            return field_context("smooth_angle") + " must be >= 0";
-        case PolygonFieldValidationError::CornerRadiiSizeMismatch:
-            return field_context("corner_radii") + " must be empty or match vertices.size()";
-        case PolygonFieldValidationError::NegativeCornerRadiiEntry:
-            if (member_path_context)
-                return std::string(context) + ".corner_radii[" + std::to_string(result.index) +
-                       "] must be >= 0";
-            return field_context("corner_radii entries") + " must be >= 0";
-        case PolygonFieldValidationError::JoinModesSizeMismatch:
-            return field_context("join_modes") + " must be empty or match vertices.size()";
-        case PolygonFieldValidationError::InvalidJoinModeEntry:
-            if (member_path_context)
-                return std::string(context) + ".join_modes[" + std::to_string(result.index) +
-                       "] must be one of auto, sharp, smooth";
-            return field_context("join_modes entries") + " must be one of auto, sharp, smooth";
-    }
-    return {};
-}
 
 struct Ellipse {
     std::string id;
@@ -360,17 +232,46 @@ struct Ellipse {
     bool operator==(const Ellipse&) const = default;
 };
 
+// An outline through vertices, open or closed: a segment's worth of polyline, a polygon,
+// a lens, a freehand curve. A closed path with three vertices or more has an inside.
+// The first and last vertices of an open path are its ends and have no corner to cut.
 struct Path {
     std::string id;
-    // 2N+1 points for N curves, each a quadratic Bezier curve: the even ones are on the path,
-    // each odd one the control point of the curve between its neighbours. Three points are one curve.
-    std::vector<Vec2> points;
+    std::vector<PathVertex> vertices;
     std::string material_id;
-    bool closed = false; // back to its first point; an extra curve is added if it does not end there
+    bool closed = false;
     bool operator==(const Path&) const = default;
 };
 
-using Shape = std::variant<Circle, Segment, Arc, Polygon, Ellipse, Path>;
+// Twice the area inside a closed outline through `vertices`, positive when it runs counter-clockwise.
+inline float path_signed_area2(const std::vector<PathVertex>& vertices) {
+    float area2 = 0.0f;
+    const int n = (int)vertices.size();
+    for (int i = 0; i < n; ++i) {
+        const Vec2 a = vertices[i].at, b = vertices[(i + 1) % n].at;
+        area2 += a.x * b.y - b.x * a.y;
+    }
+    return area2;
+}
+
+// What is wrong with a path, or nothing.
+inline std::string path_fault(const Path& p) {
+    const size_t n = p.vertices.size();
+    if (n < 2) return "path needs at least 2 vertices";
+    if (p.closed && n < 3) return "a closed path needs at least 3 vertices";
+    for (size_t i = 0; i < n; ++i) {
+        const PathVertex& v = p.vertices[i];
+        const std::string where = "vertices[" + std::to_string(i) + "]";
+        if (!std::isfinite(v.at.x) || !std::isfinite(v.at.y)) return where + " must be finite";
+        if (!(v.radius >= 0.0f) || !std::isfinite(v.radius)) return where + " radius must be >= 0";
+        if (v.smooth && v.radius > 0.0f) return where + " is either smooth or rounded, not both";
+        if (!p.closed && (i == 0 || i + 1 == n) && !v.sharp())
+            return where + " is an end of an open path and has no corner to round or smooth";
+    }
+    return {};
+}
+
+using Shape = std::variant<Circle, Segment, Arc, Ellipse, Path>;
 
 // --- Lights ---
 
@@ -511,6 +412,8 @@ struct Scene {
 };
 
 std::string shape_type_name(const Shape& shape);
+// What is wrong with a shape's own fields, or nothing.
+std::string shape_fault(const Shape& shape);
 std::string light_type_name(const Light& light);
 // What is wrong with a material's or a light's numbers (an index below 1, a
 // share outside 0 to 1, a colour outside the gamut, ...), or nothing.

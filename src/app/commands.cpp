@@ -38,7 +38,7 @@ const ToolInfo kTools[kToolCount] = {
     {"Segment", "", "Drag from one end to the other"},
     {"Arc", "", "Drag from its centre; it bulges towards the pointer"},
     {"Curve", "", "Drag from one end to the other, then shape it with its control point"},
-    {"Path", "", "Click its control points; Enter or a double click finishes, Backspace takes one back"},
+    {"Path", "", "Click the points a smooth curve is drawn past; Enter or a double click finishes, Backspace takes one back"},
     {"Point light", "", "Click where it goes"},
     {"Segment light", "", "Drag from one end to the other"},
     {"Projector", "", "Drag from where it stands towards where it points"},
@@ -227,15 +227,14 @@ void next_material(App& app, int step) {
         }
 }
 
-// Auto, Sharp, Smooth and round again, for every corner of the selected polygons.
-void next_join_mode(App& app) {
+// Sharp, then smooth, then sharp again, for every corner of the selected paths.
+void next_corner_kind(App& app) {
     for (const ObjectRef& ref : app.selection.items)
         if (Shape* shape = shape_at(app.scene(), ref))
-            if (auto* polygon = std::get_if<Polygon>(shape)) {
-                const PolygonJoinMode now = polygon->vertices.empty() ? PolygonJoinMode::Auto : polygon_effective_join_mode(*polygon, 0);
-                const PolygonJoinMode next = now == PolygonJoinMode::Auto ? PolygonJoinMode::Sharp
-                                             : now == PolygonJoinMode::Sharp ? PolygonJoinMode::Smooth : PolygonJoinMode::Auto;
-                for (int i = 0; i < (int)polygon->vertices.size(); ++i) set_join_mode(*polygon, i, next);
+            if (auto* path = std::get_if<Path>(shape)) {
+                const bool smooth = std::none_of(path->vertices.begin(), path->vertices.end(),
+                                                 [](const PathVertex& v) { return v.smooth; });
+                for (int i = 0; i < (int)path->vertices.size(); ++i) set_corner(*path, i, 0.0f, smooth);
             }
 }
 
@@ -373,7 +372,7 @@ const Command kCommands[] = {
     {"Edit", "Scale", "S", ImGuiKey_S, [](App& app) { start_transform(app, Gesture::Scale); }, has_selection},
     {"Edit", "Next Material", "N", ImGuiKey_N, [](App& app) { next_material(app, 1); }, has_selection, nullptr, true},
     {"Edit", "Previous Material", "Shift+N", Shift | ImGuiKey_N, [](App& app) { next_material(app, -1); }, has_selection},
-    {"Edit", "Next Join Mode of Polygons", "J", ImGuiKey_J, next_join_mode, has_selection},
+    {"Edit", "Sharp or Smooth Corners", "J", ImGuiKey_J, next_corner_kind, has_selection},
 
     {"View", "Frame View", "0", ImGuiKey_0, toggle_frame_view, nullptr, [](const App& app) { return !app.free_view; }},
     {nullptr, "Frame View", "Keypad 0", ImGuiKey_Keypad0, toggle_frame_view},

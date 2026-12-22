@@ -23,8 +23,6 @@ from anim import (
     Look,
     Material,
     PointLight,
-    Polygon,
-    PolygonJoinMode,
     ProjectorLight,
     Scene,
     Segment,
@@ -42,7 +40,6 @@ SCENES = sorted((REPO_ROOT / "scenes").glob("*.json"))
 
 def full_shot() -> Shot:
     """One of each shape and light, a group, and no block left at its defaults."""
-    joins = [PolygonJoinMode.auto, PolygonJoinMode.sharp, PolygonJoinMode.smooth]
     m = {"material_id": "glass"}
     return Shot(
         name="full",
@@ -52,17 +49,9 @@ def full_shot() -> Shot:
                 Circle(id="circle", center=[-0.5, 0.0], radius=0.25, **m),
                 Segment(id="segment", a=[-0.5, -0.25], b=[0.5, -0.25], **m),
                 Arc(id="arc", center=[0.0, 0.5], radius=0.25, angle_start=0.5, sweep=2.0, **m),
-                Polygon(
-                    id="polygon",
-                    vertices=[[0.0, 0.0], [0.0, 1.0], [1.0, 0.0]],
-                    corner_radius=0.25,
-                    corner_radii=[0.0, 0.125, 0.25],
-                    join_modes=joins,
-                    smooth_angle=1.25,
-                    **m,
-                ),
                 Ellipse(id="ellipse", center=[0.5, 0.0], semi_a=0.5, semi_b=0.25, rotation=0.5, **m),
-                PathShape(id="path", points=[[0.0, 0.0], [0.5, 1.0], [1.0, 0.0]], closed=True, **m),
+                PathShape(id="path", vertices=[(0.0, 0.0), (0.0, 1.0, 0.125), (1.0, 0.0, "smooth")], closed=True, **m),
+                PathShape(id="line", vertices=[(0.0, 0.0), (0.5, 1.0, "smooth"), (1.0, 0.0, 0.25), (2.0, 0.0)], **m),
             ],
             lights=[
                 PointLight(id="lamp", position=[0.0, 0.5], spectrum=LightSpectrum.range(550, 700)),
@@ -98,10 +87,23 @@ def test_everything_survives_a_round_trip(tmp_path):
     shapes = {s["id"]: s for s in data["shapes"]}
     lights = {light["id"]: light for light in data["lights"]}
     # What was authored is in the file ...
-    assert [s["type"] for s in data["shapes"]] == list(shapes)
-    assert shapes["polygon"]["join_modes"] == ["auto", "sharp", "smooth"]
-    assert shapes["polygon"]["corner_radii"] == [0.0, 0.125, 0.25]
+    assert [s["type"] for s in data["shapes"]] == [
+        "circle",
+        "segment",
+        "arc",
+        "ellipse",
+        "path",
+        "path",
+    ]
+    assert shapes["path"]["vertices"] == [[0.0, 0.0], [0.0, 1.0, 0.125], [1.0, 0.0, "smooth"]]
     assert shapes["path"]["closed"] is True
+    assert shapes["line"]["vertices"] == [
+        [0.0, 0.0],
+        [0.5, 1.0, "smooth"],
+        [1.0, 0.0, 0.25],
+        [2.0, 0.0],
+    ]
+    assert shapes["line"]["closed"] is False
     assert lights["lamp"]["spectrum"] == {
         "type": "range", "wavelength_min": 550.0, "wavelength_max": 700.0,
     }  # fmt: skip
@@ -135,7 +137,7 @@ def test_edits_after_loading_are_saved(tmp_path):
 def test_defaults_are_written_out(tmp_path):
     """A file states every value it relies on, so changing a default cannot change a saved shot."""
     data = saved(Shot(name="empty"), tmp_path / "a.json")
-    assert data["version"] == 13
+    assert data["version"] == 14
     fields = {n for n in dir(_lpt2d.Look()) if not n.startswith("_")}
     assert set(data["look"]) == {n for n in fields if not callable(getattr(_lpt2d.Look(), n))}
     assert set(data["trace"]) == {"rays", "batch", "depth", "intensity", "seed_mode"}
@@ -197,9 +199,27 @@ def test_saving_names_what_has_no_id_and_writes_nothing_the_loader_would_refuse(
         (lambda d: d["shapes"][0].pop("material_id"), "requires key: material_id"),
         (lambda d: d["shapes"][0].update(material_id="gone"), "unknown material_id: gone"),
         (lambda d: d["shapes"][0].update(id="arc"), "duplicate entity id: arc"),
-        (lambda d: d["shapes"][4].update(corner_radii=[0.1]), "corner_radii"),
-        (lambda d: d["shapes"][4].update(join_modes=["auto"]), "join_modes"),
-        (lambda d: d["shapes"][4].update(join_modes=["auto", "bogus", "auto"]), "join_modes"),
+        (
+            lambda d: d["shapes"][4]["vertices"].__setitem__(1, [0.0, 1.0, "round"]),
+            'must be a radius or "smooth"',
+        ),
+        (lambda d: d["shapes"][4]["vertices"].__setitem__(1, [0.0]), r"vertices\[1\] must be"),
+        (
+            lambda d: d["shapes"][4]["vertices"].__setitem__(1, [0.0, 1.0, -0.5]),
+            r"vertices\[1\] radius must be >= 0",
+        ),
+        (
+            lambda d: d["shapes"][4].update(vertices=[[0.0, 0.0], [1.0, 0.0]]),
+            "a closed path needs at least 3 vertices",
+        ),
+        (lambda d: d["shapes"][4].update(corner_radius=0.1), "corner_radius"),
+        (
+            lambda d: d["shapes"][5]["vertices"].__setitem__(3, [2.0, 0.0, "smooth"]),
+            "end of an open path",
+        ),
+        (lambda d: d["shapes"][5].update(vertices=[[0.0, 0.0]]), "path needs at least 2 vertices"),
+        (lambda d: d["shapes"][0].update(radius=0.0), "radius must be > 0"),
+        (lambda d: d["shapes"][3].update(semi_b=-1.0), "semi_a and semi_b must be > 0"),
         (lambda d: d["shapes"][0].update(typo=1), "typo"),
         (
             lambda d: d["materials"]["glass"].update(type="metal"),
@@ -340,7 +360,7 @@ def test_cli_refuses_bad_input_and_writes_nothing(tmp_path):
     bad, output = tmp_path / "bad.json", tmp_path / "out.png"
     good = json.dumps(saved(full_shot(), tmp_path / "a.json"))
     for text, message in [
-        (good.replace('"version": 13', '"version": 4'), "Unsupported shot version"),
+        (good.replace('"version": 14', '"version": 4'), "Unsupported shot version"),
         (good + " trailing", "Invalid JSON"),
     ]:
         bad.write_text(text)

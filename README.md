@@ -6,12 +6,12 @@ surface, strict JSON shot interchange, and a GUI for exploration.
 
 ## Current Baseline
 
-- authored shot JSON is strict `version: 13`: materials are glass, mirror, splitter, diffuse or absorber,
+- authored shot JSON is strict `version: 14`: materials are glass, mirror, splitter, diffuse or absorber,
   with a colour; lights emit a wavelength range, a colour or a black body ([docs/AUTHORED.md](docs/AUTHORED.md))
 - Python and CLI rendering both go through the C++ `RenderSession`
 - committed scenes use named material libraries plus `material_id` bindings
 - every shape but a circle and an ellipse is traced as one kind of outline: straight pieces and conic
-  arcs that share their end points exactly, with sharp, rounded or smooth polygon corners
+  arcs that share their end points exactly; a path, open or closed, has sharp, rounded or smooth corners
   ([docs/OUTLINES.md](docs/OUTLINES.md))
 - the canonical example pack lives in [`examples/python/`](examples/python)
 
@@ -135,7 +135,7 @@ cmake --build build --target static-analysis-iwyu
 - [docs/GLOSSARY.md](docs/GLOSSARY.md)
   Canonical terminology across C++, Python, JSON, GUI, and shaders.
 - [docs/OUTLINES.md](docs/OUTLINES.md)
-  Sharp, smooth and rounded polygon joins.
+  What shapes are traced as; paths and their sharp, rounded and smooth corners.
 - [docs/LINE_SPACE.md](docs/LINE_SPACE.md)
   How traced rays become pixels, how exact it is, and what it costs.
 - [docs/SEED_MODE.md](docs/SEED_MODE.md)

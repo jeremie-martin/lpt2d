@@ -85,12 +85,40 @@ void ensure_entity_id(T& entity, std::string_view prefix, std::set<std::string>&
 
 } // namespace
 
+std::string shape_fault(const Shape& shape) {
+    const auto finite = [](Vec2 p) { return std::isfinite(p.x) && std::isfinite(p.y); };
+    return std::visit(overloaded{
+        [&](const Circle& c) -> std::string {
+            if (!finite(c.center)) return "center must be finite";
+            if (!(c.radius > 0.0f) || !std::isfinite(c.radius)) return "radius must be > 0";
+            return {};
+        },
+        [&](const Segment& s) -> std::string {
+            if (!finite(s.a) || !finite(s.b)) return "a and b must be finite";
+            return {};
+        },
+        [&](const Arc& a) -> std::string {
+            if (!finite(a.center)) return "center must be finite";
+            if (!(a.radius > 0.0f) || !std::isfinite(a.radius)) return "radius must be > 0";
+            if (!std::isfinite(a.angle_start) || !(a.sweep >= 0.0f) || !(a.sweep <= TWO_PI + 1e-4f))
+                return "sweep must be between 0 and a full turn";
+            return {};
+        },
+        [&](const Ellipse& e) -> std::string {
+            if (!finite(e.center) || !std::isfinite(e.rotation)) return "center and rotation must be finite";
+            if (!(e.semi_a > 0.0f) || !(e.semi_b > 0.0f) || !std::isfinite(e.semi_a) || !std::isfinite(e.semi_b))
+                return "semi_a and semi_b must be > 0";
+            return {};
+        },
+        [](const Path& p) { return path_fault(p); },
+    }, shape);
+}
+
 std::string shape_type_name(const Shape& shape) {
     return std::visit(overloaded{
         [](const Circle&) { return std::string{"circle"}; },
         [](const Segment&) { return std::string{"segment"}; },
         [](const Arc&) { return std::string{"arc"}; },
-        [](const Polygon&) { return std::string{"polygon"}; },
         [](const Ellipse&) { return std::string{"ellipse"}; },
         [](const Path&) { return std::string{"path"}; },
     }, shape);
@@ -202,18 +230,13 @@ bool validate_scene(const Scene& scene, std::string* error) {
     for_each_shape(scene, [&](const Shape& shape) {
         std::visit([&](const auto& value) {
             if (!why.empty()) return;
-            using ShapeT = std::decay_t<decltype(value)>;
             if (value.id.empty()) why = "shape ids must be non-empty";
             else taken(value.id);
             if (!why.empty()) return;
             if (value.material_id.empty()) why = "shape material_id must be non-empty";
             else if (!scene.materials.contains(value.material_id)) why = "unknown material_id: " + value.material_id;
             if (!why.empty()) return;
-            if constexpr (std::is_same_v<ShapeT, Polygon>) {
-                PolygonFieldValidationResult polygon_validation = validate_polygon_fields(value);
-                if (polygon_validation.error != PolygonFieldValidationError::None)
-                    why = format_polygon_field_validation_error(polygon_validation, "polygon", false);
-            }
+            if (const std::string fault = shape_fault(shape); !fault.empty()) why = "shape " + value.id + ": " + fault;
         }, shape);
     });
 

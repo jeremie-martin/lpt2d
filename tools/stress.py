@@ -85,43 +85,45 @@ def ring(rng, centre, radius, count, spread=(0.55, 1.0)) -> list:
 
 
 def closed_shape(rng, centre, radius, material_id) -> dict:
-    kind = rng.choice(["circle", "ellipse", "polygon", "polygon", "polygon", "path"])
+    kind = rng.choice(["circle", "ellipse", "path", "path", "path", "curves"])
     if kind == "circle":
         return {"type": "circle", "center": list(centre), "radius": radius, "material_id": material_id}
     if kind == "ellipse":
         return {"type": "ellipse", "center": list(centre), "semi_a": radius,
                 "semi_b": radius * float(rng.uniform(0.3, 1.0)), "rotation": float(rng.uniform(0.0, math.pi)),
                 "material_id": material_id}  # fmt: skip
-    if kind == "path":
+    path = {"type": "path", "closed": True, "material_id": material_id}
+    if kind == "curves":  # through every other point, curving past those between
         count = int(rng.integers(3, 7))
-        if rng.random() < 0.5:  # closed by the author; otherwise by a straight piece
-            points = ring(rng, centre, radius, 2 * count, spread=(0.6, 1.0))
-            points.append(points[0])
-        else:
-            points = ring(rng, centre, radius, 2 * count + 1, spread=(0.6, 1.0))
-        return {"type": "path", "points": points, "closed": True, "material_id": material_id}
+        points = ring(rng, centre, radius, 2 * count, spread=(0.6, 1.0))
+        path["vertices"] = [p + ["smooth"] if i % 2 else p for i, p in enumerate(points)]
+        return path
     count = int(rng.integers(3, 10))
-    shape = {"type": "polygon", "vertices": ring(rng, centre, radius, count), "material_id": material_id}
-    corners = rng.choice(["sharp", "round", "round each", "smooth", "auto", "mixed"])
+    vertices = ring(rng, centre, radius, count)
+    corners = rng.choice(["sharp", "round", "round each", "smooth", "mixed"])
     if corners == "round":
-        shape["corner_radius"] = float(rng.uniform(0.01, 0.4) * radius)
+        vertices = [v + [float(rng.uniform(0.01, 0.4) * radius)] for v in vertices]
     elif corners == "round each":
-        shape["corner_radii"] = [float(r) for r in rng.uniform(0.0, 0.4, count) * radius * (rng.random(count) < 0.7)]
+        vertices = [v + [float(r)] if r > 0.0 else v
+                    for v, r in zip(vertices, rng.uniform(0.0, 0.4, count) * radius * (rng.random(count) < 0.7), strict=True)]  # fmt: skip
     elif corners == "smooth":
-        shape["join_modes"] = ["smooth"] * count
-    elif corners == "auto":
-        shape["smooth_angle"] = float(rng.uniform(0.3, 2.5))
+        vertices = [v + ["smooth"] for v in vertices]
     elif corners == "mixed":
-        shape["join_modes"] = [str(m) for m in rng.choice(["sharp", "smooth", "auto"], count)]
-        shape["corner_radii"] = [float(r) for r in rng.uniform(0.0, 0.3, count) * radius * (rng.random(count) < 0.4)]
-        shape["smooth_angle"] = float(rng.uniform(0.0, 2.0))
+        vertices = [v + random_corner(rng, 0.3 * radius) for v in vertices]
     if rng.random() < 0.3:
-        shape["vertices"].reverse()  # winding must not matter
-    return shape
+        vertices.reverse()  # winding must not matter
+    path["vertices"] = vertices
+    path["polygon"] = True  # read by random_scene and removed
+    return path
+
+
+def random_corner(rng, most: float) -> list:
+    kind = rng.choice(["sharp", "round", "smooth"])
+    return [] if kind == "sharp" else ["smooth"] if kind == "smooth" else [float(rng.uniform(0.05, 1.0) * most)]
 
 
 def open_shape(rng, material_id) -> dict:
-    kind = rng.choice(["segment", "arc", "curve", "path"])
+    kind = rng.choice(["segment", "arc", "curve", "line"])
     p = rng.uniform(-1.0, 1.0, (5, 2))
     if kind == "segment":
         return {"type": "segment", "a": p[0].tolist(), "b": (p[0] + rng.uniform(-0.5, 0.5, 2)).tolist(),
@@ -132,10 +134,12 @@ def open_shape(rng, material_id) -> dict:
                 "material_id": material_id}  # fmt: skip
     if kind == "curve":
         q = p[0] + rng.uniform(-0.4, 0.4, (2, 2))
-        return {"type": "path", "points": [p[0].tolist(), q[0].tolist(), q[1].tolist()], "closed": False,
-                "material_id": material_id}  # fmt: skip
-    points = np.cumsum(np.concatenate([p[:1], rng.uniform(-0.25, 0.25, (4, 2))]), axis=0)
-    return {"type": "path", "points": points.tolist(), "closed": False, "material_id": material_id}
+        return {"type": "path", "vertices": [p[0].tolist(), q[0].tolist() + ["smooth"], q[1].tolist()],
+                "closed": False, "material_id": material_id}  # fmt: skip
+    # Lines joined end to end, with every kind of corner between them.
+    points = np.cumsum(np.concatenate([p[:1], rng.uniform(-0.25, 0.25, (4, 2))]), axis=0).tolist()
+    vertices = [points[0]] + [v + random_corner(rng, 0.15) for v in points[1:-1]] + [points[-1]]
+    return {"type": "path", "vertices": vertices, "closed": False, "material_id": material_id}
 
 
 def random_scene(seed: int) -> dict:
@@ -162,8 +166,8 @@ def random_scene(seed: int) -> dict:
         if material_id.startswith("glass"):
             hosts.append((centre, radius, shape, material_id))
             extra = rng.random()
-            if extra < 0.2 and shape["type"] in ("circle", "polygon"):
-                # Something inside it. A polygon's vertices are at least 0.55 of its radius out.
+            if extra < 0.2 and (shape["type"] == "circle" or shape.get("polygon")):
+                # Something inside it. The vertices of such a path are at least 0.55 of its radius out.
                 inner = radius * (0.5 if shape["type"] == "circle" else 0.25)
                 shapes.append(closed_shape(rng, centre, inner, str(rng.choice(solids))))
             elif extra < 0.35:
@@ -176,6 +180,7 @@ def random_scene(seed: int) -> dict:
         shapes.append(open_shape(rng, str(rng.choice(["mirror", "mirror", "matte", "black", "rough", "half"]))))
     for i, s in enumerate(shapes):
         s["id"] = f"shape_{i}"
+        s.pop("polygon", None)
 
     white = {"type": "range", "wavelength_min": 380.0, "wavelength_max": 780.0}
     lights = []

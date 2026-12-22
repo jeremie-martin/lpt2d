@@ -20,12 +20,6 @@ Vec2 about(Vec2 p, Vec2 pivot, float angle, Vec2 factor) {
     return pivot + rotated({d.x * factor.x, d.y * factor.y}, angle);
 }
 
-bool corner_is_cut(const Polygon& p, int i) {
-    if (polygon_effective_corner_radius(p, i) > 0.0f) return true;
-    const PolygonJoinMode mode = polygon_effective_join_mode(p, i);
-    return mode == PolygonJoinMode::Smooth || (mode == PolygonJoinMode::Auto && p.smooth_angle > 0.0f);
-}
-
 Vec2 unit_or_x(Vec2 v) { return v.length_sq() > 1e-12f ? v.normalized() : Vec2{1, 0}; }
 
 // Rotate by `angle` and scale by `factor` about `pivot`, then shift by `delta`.
@@ -40,18 +34,18 @@ void transform(Shape& shape, Vec2 pivot, Vec2 delta, float angle, Vec2 factor) {
             a.radius = std::max(a.radius * size, kMinRadius);
             a.angle_start = normalize_angle(a.angle_start + angle);
         },
-        [&](Polygon& p) {
-            for (Vec2& v : p.vertices) v = at(v);
-            p.corner_radius *= size;
-            for (float& r : p.corner_radii) r *= size;
-        },
         [&](Ellipse& e) {
             e.center = at(e.center);
             e.semi_a = std::max(e.semi_a * size, kMinRadius);
             e.semi_b = std::max(e.semi_b * size, kMinRadius);
             e.rotation += angle;
         },
-        [&](Path& p) { for (Vec2& v : p.points) v = at(v); },
+        [&](Path& p) {
+            for (PathVertex& v : p.vertices) {
+                v.at = at(v.at);
+                v.radius *= size;
+            }
+        },
     }, shape);
 }
 
@@ -82,18 +76,15 @@ void add_shape_handles(std::vector<Handle>& out, const ObjectRef& ref, const Sha
             put(Handle::Angle, 0, arc_start_point(a));
             put(Handle::Angle, 1, arc_end_point(a));
         },
-        [&](const Polygon& p) {
-            for (int i = 0; i < (int)p.vertices.size(); ++i)
-                put(corner_is_cut(p, i) ? Handle::Control : Handle::Point, i, p.vertices[i]);
-        },
         [&](const Ellipse& e) {
             put(Handle::Point, 0, e.center);
             put(Handle::Radius, 0, e.center + rotated({e.semi_a, 0}, e.rotation));
             put(Handle::Radius, 1, e.center + rotated({0, e.semi_b}, e.rotation));
         },
         [&](const Path& p) {
-            for (int i = 0; i < (int)p.points.size(); ++i)
-                put(i % 2 ? Handle::Control : Handle::Point, i, p.points[i]);
+            // A vertex whose corner is cut is off the outline: a control point.
+            for (int i = 0; i < (int)p.vertices.size(); ++i)
+                put(p.vertices[i].sharp() ? Handle::Point : Handle::Control, i, p.vertices[i].at);
         },
     }, shape);
 }
@@ -138,16 +129,13 @@ void drag_shape_handle(Shape& shape, const Handle& h, Vec2 p) {
                 }
             }
         },
-        [&](Polygon& poly) {
-            if (h.index >= 0 && h.index < (int)poly.vertices.size()) poly.vertices[h.index] = p;
-        },
         [&](Ellipse& e) {
             if (h.kind == Handle::Point) { e.center = p; return; }
             const Vec2 local = rotated(p - e.center, -e.rotation);
             (h.index == 0 ? e.semi_a : e.semi_b) = std::max(h.index == 0 ? local.x : local.y, kMinRadius);
         },
         [&](Path& path) {
-            if (h.index >= 0 && h.index < (int)path.points.size()) path.points[h.index] = p;
+            if (h.index >= 0 && h.index < (int)path.vertices.size()) path.vertices[h.index].at = p;
         },
     }, shape);
 }

@@ -95,7 +95,7 @@ def test_brightness_scales_with_light_intensity(line_space):
 def test_absorption_fades_along_the_path(line_space):
     """Inside an absorbing medium light follows exp(-absorption * distance), pixel by pixel."""
     absorption = 2.0
-    slab = {"id": "slab", "type": "polygon", "material_id": "slab",
+    slab = {"id": "slab", "type": "path", "closed": True, "material_id": "slab",
             "vertices": [[-0.8, -0.3], [1.0, -0.3], [1.0, 0.3], [-0.8, 0.3]]}  # fmt: skip
     image = light(
         shot({"slab": material("glass", ior=1.0, absorption=absorption)}, [slab], [beam()]),
@@ -115,13 +115,10 @@ def test_refraction_does_not_depend_on_the_primitive():
     """A glass disc outlined by curves focuses a beam as a circle does."""
     glass = {"glass": material("glass", ior=1.5)}
     n, radius = 16, 0.3
-    points = []
-    for i in range(n):
-        a0, am = 2 * math.pi * i / n, 2 * math.pi * (i + 0.5) / n
-        points.append([radius * math.cos(a0), radius * math.sin(a0)])
-        control = radius / math.cos(math.pi / n)
-        points.append([control * math.cos(am), control * math.sin(am)])
-    points.append(points[0])
+    # A regular polygon around the circle, every corner smooth: the circle itself.
+    around = radius / math.cos(math.pi / n)
+    vertices = [[around * math.cos(2 * math.pi * i / n), around * math.sin(2 * math.pi * i / n), "smooth"]
+                for i in range(n)]  # fmt: skip
     circle = {
         "id": "disc",
         "type": "circle",
@@ -129,7 +126,13 @@ def test_refraction_does_not_depend_on_the_primitive():
         "radius": radius,
         "material_id": "glass",
     }
-    path = {"id": "disc", "type": "path", "points": points, "closed": False, "material_id": "glass"}
+    path = {
+        "id": "disc",
+        "type": "path",
+        "vertices": vertices,
+        "closed": True,
+        "material_id": "glass",
+    }
     lights = [beam(radius=0.2)]
     reference = light(shot(glass, [circle], lights))
     assert psnr(light(shot(glass, [path], lights)), reference) >= 40.0
@@ -333,7 +336,7 @@ def test_coloured_glass_filters_white_light_exactly(line_space):
         return _lpt2d.color_response(amber, float(nm)) / math.e
 
     amber_glass = material("glass", ior=1.0, absorption=absorption, color=amber)
-    block = {"id": "block", "type": "polygon", "material_id": "amber",
+    block = {"id": "block", "type": "path", "closed": True, "material_id": "amber",
              "vertices": [[-0.6, -0.3], [0.6, -0.3], [0.6, 0.3], [-0.6, 0.3]]}  # fmt: skip
     sh = shot(
         {"amber": amber_glass},

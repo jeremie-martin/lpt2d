@@ -7,42 +7,55 @@ What a shape is traced as, and what happens where its pieces meet. The code is
 ## One Kind Of Piece
 
 A circle and an ellipse are traced as themselves. Every other shape (segment,
-arc, curve, polygon, path) is an **outline**: a chain of pieces, each either
-straight or an arc of a conic, in which each piece starts at the very point
-where the one before it ends.
+arc, path) is an **outline**: a chain of pieces, each either straight or an
+arc of a conic, in which each piece starts at the very point where the one
+before it ends.
 
 A conic arc is a rational quadratic Bezier curve: it runs from `p0` to `p2`,
 leaves `p0` towards `p1`, arrives at `p2` from `p1`, and the weight `w` on `p1`
-says which conic. Weight 1 is the ordinary quadratic Bezier curve of a path (a
-parabola); the sine of half the angle at `p1`, with `p1` equally far from both
-ends, is an exact circular arc. So a rounded corner, an `Arc` and a curve of a
-`Path` are the same piece, and so is the cut of a smooth corner.
+says which conic. The sine of half the angle at `p1` is the one used: with
+`p1` equally far from both ends it is an exact circular arc, otherwise the arc
+of an ellipse. So a rounded corner, an `Arc` and the curve past a smooth vertex
+are the same piece.
 
 `_lpt2d.trace_outline(shape)` returns the pieces of any shape.
 
-## Polygon Corners
+## Paths And Their Corners
 
-| Field | Effect |
+A `Path` is the one shape made of joined lines: an outline through `vertices`,
+open or `closed`. A segment's worth of polyline, a polygon, a prism, a lens, a
+freehand curve and a waveguide are all paths. A closed path with three
+vertices or more has an inside, which glass fills.
+
+Each vertex says how the outline passes it:
+
+| Vertex | Corner |
 |---|---|
-| `corner_radius` | Every corner is cut by a circular arc of this radius that touches both edges |
-| `corner_radii` | The same per vertex, in place of `corner_radius` |
-| `join_modes` | `auto`, `sharp` or `smooth` per vertex; all `auto` when empty |
-| `smooth_angle` | An `auto` corner is smooth when its edges turn by no more than this (radians); 0 = never |
+| `[x, y]` | **sharp**: the outline turns at the vertex |
+| `[x, y, radius]` | **rounded**: cut by a circular arc of that radius that touches both edges |
+| `[x, y, "smooth"]` | **smooth**: the outline curves past the vertex, touching both edges |
 
-- A **sharp** corner is the vertex itself.
-- A **rounded** corner (radius > 0) is cut where a circle of that radius
-  touches both edges, or by the largest circle that reaches no further than
-  half way along the shorter edge. Corners that point inwards are rounded like
-  those that point outwards.
-- A **smooth** corner is cut from the middle of one edge to the middle of the
-  next by the conic that touches both there. A polygon whose corners are all
-  smooth has no straight part left: it is one curve, and a regular one is
-  exactly its inscribed circle. Between two sharp corners, smooth corners
-  placed where the tangents of a circle's equal parts meet give that circle
-  exactly: `builders.thick_arc` and the lens builders make their curved sides
-  this way, so a ring sector or a lens is one closed polygon.
+- A **rounded** corner is cut where a circle of its radius touches both edges,
+  or by the largest circle that reaches no further than half way along the
+  shorter edge. Corners that point inwards are rounded like those that point
+  outwards.
+- A **smooth** corner is cut by the conic that touches both edges, as far
+  along each as the corner at its other end leaves free: all the way to a
+  sharp corner or to the end of an open path, up to the arc of a rounded
+  corner, and half way to another smooth one. The vertex is then a control
+  point, off the outline.
+- So smooth vertices in a row are one curve with no straight part, which
+  touches the middle of every edge between them: a freehand curve is its
+  points, the first and last sharp and the rest smooth. A closed path whose
+  vertices are all smooth is one closed curve, and a regular polygon of them
+  is exactly its inscribed circle.
+- Between two sharp vertices, smooth ones placed where the tangents of a
+  circle's equal parts meet give that circle exactly. `builders.thick_arc`
+  and the lens builders make their curved sides this way, so a ring sector or
+  a lens is one closed path.
+- The two ends of an open path are not corners and are always sharp.
 
-All three are geometry. What rays hit, the fill, the perimeter and the light
+All of this is geometry. What rays hit, the fill, the perimeter and the light
 of an emissive shape all follow the same outline; there are no shading normals
 that differ from the surface.
 
@@ -67,7 +80,7 @@ uploaded, and are then treated as a joint like any other.
 
 `tests/test_optics.py` holds the checks: a lamp inside closed mirrors of every
 kind loses no ray in six million bounces; smooth regular polygons and rounded
-corners are circles to float precision.
+corners, of closed paths and of open ones, are circles to float precision.
 
 ## Shining Surfaces
 

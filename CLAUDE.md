@@ -81,7 +81,7 @@ the creation of the session.
 
 ## Current Repo Truth
 
-- Authored shot JSON is strict `version: 13`. A material is one of five kinds
+- Authored shot JSON is strict `version: 14`. A material is one of five kinds
   (`MaterialKind`) with a colour in linear sRGB; `gpu_material()` in
   `renderer.cpp` is the only place a kind becomes numbers for the tracer.
 - Committed scene JSON uses named materials plus `material_id` bindings.

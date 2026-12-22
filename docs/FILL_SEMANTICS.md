@@ -34,8 +34,8 @@ no longer share a tone curve.
 
 ## Shape support
 
-Every closed shape is filled: a circle, an ellipse, a polygon with whatever
-corners, a closed path. What is filled is the outline that is traced
+Every closed shape is filled: a circle, an ellipse, a closed path with
+whatever corners. What is filled is the outline that is traced
 ([OUTLINES.md](OUTLINES.md)), with 4x multisampling at its edge; an outline
 that crosses itself is not supported. Open shapes have no inside.
 

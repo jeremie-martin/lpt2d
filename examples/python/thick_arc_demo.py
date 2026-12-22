@@ -1,6 +1,6 @@
-"""Collimated beam reflecting off a thick-arc mirror polygon.
+"""Collimated beam reflecting off a thick-arc mirror.
 
-A thick arc is one polygon whose curved sides are exact circular arcs (smooth
+A thick arc is one closed path whose curved sides are exact circular arcs (smooth
 corners, see docs/OUTLINES.md) and whose flat caps have sharp corners; here
 one cap is rounded.
 """

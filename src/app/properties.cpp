@@ -90,61 +90,55 @@ void edit_material_binding(App& app, std::string& material_id) {
     }
 }
 
-void edit_polygon(Polygon& p) {
-    if (ImGui::DragFloat("Corner radius", &p.corner_radius, 0.002f, 0.0f, 1e6f, "%.4f", ImGuiSliderFlags_AlwaysClamp) && !p.corner_radii.empty())
-        p.corner_radii.assign(p.vertices.size(), p.corner_radius); // one radius for all again
-    hint("Rounds every corner, inward and outward ones alike, as far as its edges allow. A vertex can have its own below.");
-    drag_angle("Smooth below", p.smooth_angle, 0.0f, 180.0f);
-    hint("Corners left on Auto that turn by less than this are smoothed: the outline curves through the edges' "
-         "midpoints instead of turning at the vertex. Sharp and Smooth decide it for one vertex.");
+void edit_path(Path& p) {
+    if (ImGui::Checkbox("Closed", &p.closed)) settle(p);
+    hint("A closed path with three vertices or more has an inside: glass fills it.");
+    // One radius for every corner at once.
+    float all = 0.0f;
+    for (const PathVertex& v : p.vertices) all = std::max(all, v.radius);
+    if (ImGui::DragFloat("Round every corner", &all, 0.002f, 0.0f, 1e6f, "%.4f", ImGuiSliderFlags_AlwaysClamp))
+        for (int i = 0; i < (int)p.vertices.size(); ++i)
+            if (!p.vertices[i].smooth) set_corner(p, i, all, false);
+    hint("Cuts every corner that is not smooth by a circle of this radius, as far as its edges allow. A vertex can have its own below.");
 
     if (!ImGui::TreeNode("vertices", "Vertices (%d)", (int)p.vertices.size())) return;
-    const char* const joins[] = {"Auto", "Sharp", "Smooth"};
+    const char* const corners[] = {"Sharp", "Round", "Smooth"};
+    const int n = (int)p.vertices.size();
     int insert_after = -1, remove = -1;
-    for (int i = 0; i < (int)p.vertices.size(); ++i) {
+    for (int i = 0; i < n; ++i) {
+        PathVertex& v = p.vertices[i];
+        const bool end = !p.closed && (i == 0 || i == n - 1);
         ImGui::PushID(i);
         ImGui::SetNextItemWidth(150 * ImGui::GetFontSize() / 15.0f);
-        ImGui::DragFloat2("##at", &p.vertices[i].x, 0.005f, 0.0f, 0.0f, "%.4f");
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(60 * ImGui::GetFontSize() / 15.0f);
-        float radius = polygon_effective_corner_radius(p, i);
-        if (ImGui::DragFloat("##radius", &radius, 0.002f, 0.0f, 1e6f, "r %.3f", ImGuiSliderFlags_AlwaysClamp)) set_corner_radius(p, i, radius);
+        ImGui::DragFloat2("##at", &v.at.x, 0.005f, 0.0f, 0.0f, "%.4f");
+        ImGui::BeginDisabled(end); // an end has no corner
         ImGui::SameLine();
         ImGui::SetNextItemWidth(72 * ImGui::GetFontSize() / 15.0f);
-        PolygonJoinMode mode = polygon_effective_join_mode(p, i);
-        if (combo_enum("##join", mode, joins, 3)) set_join_mode(p, i, mode);
+        int kind = v.smooth ? 2 : v.radius > 0.0f ? 1 : 0;
+        if (ImGui::Combo("##corner", &kind, corners, 3))
+            set_corner(p, i, kind == 1 ? std::max(v.radius, 0.02f) : 0.0f, kind == 2);
         ImGui::SameLine();
+        ImGui::SetNextItemWidth(60 * ImGui::GetFontSize() / 15.0f);
+        ImGui::BeginDisabled(v.smooth);
+        float radius = v.radius;
+        if (ImGui::DragFloat("##radius", &radius, 0.002f, 0.0f, 1e6f, "r %.3f", ImGuiSliderFlags_AlwaysClamp)) set_corner(p, i, radius, false);
+        ImGui::EndDisabled();
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!p.closed && i == n - 1);
         if (ImGui::SmallButton("+")) insert_after = i;
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Add a vertex half way to the next");
+        ImGui::EndDisabled();
         ImGui::SameLine();
-        ImGui::BeginDisabled(p.vertices.size() <= 3);
+        ImGui::BeginDisabled(n <= (p.closed ? 3 : 2));
         if (ImGui::SmallButton("x")) remove = i;
         ImGui::EndDisabled();
         ImGui::PopID();
     }
+    hint("Sharp: the outline turns at the vertex. Round: the corner is cut by a circle. Smooth: the outline curves past "
+         "the vertex, touching the edges on either side; smooth vertices in a row make one curve.");
     if (insert_after >= 0) insert_vertex(p, insert_after);
     if (remove >= 0) remove_vertex(p, remove);
-    ImGui::TreePop();
-}
-
-void edit_path(Path& path) {
-    ImGui::Checkbox("Closed", &path.closed);
-    if (!ImGui::TreeNode("points", "Points (%d)", (int)path.points.size())) return;
-    for (int i = 0; i < (int)path.points.size(); ++i) {
-        ImGui::PushID(i);
-        ImGui::DragFloat2(i % 2 ? "control" : "on the curve", &path.points[i].x, 0.005f, 0.0f, 0.0f, "%.4f");
-        ImGui::PopID();
-    }
-    // A path is a chain of curves, each adding a control point and an end.
-    if (ImGui::SmallButton("Add a curve") && path.points.size() >= 2) {
-        const Vec2 end = path.points.back(), step = end - path.points[path.points.size() - 2];
-        path.points.push_back(end + step);
-        path.points.push_back(end + step * 2.0f);
-    }
-    ImGui::SameLine();
-    ImGui::BeginDisabled(path.points.size() <= 3);
-    if (ImGui::SmallButton("Remove the last")) path.points.resize(path.points.size() - 2);
-    ImGui::EndDisabled();
     ImGui::TreePop();
 }
 
@@ -164,7 +158,6 @@ void edit_shape(App& app, Shape& shape) {
             if (drag_angle("Start", a.angle_start, -360.0f, 720.0f)) a.angle_start = normalize_angle(a.angle_start);
             drag_angle("Sweep", a.sweep, 0.0f, 360.0f);
         },
-        [&](Polygon& p) { edit_polygon(p); },
         [&](Ellipse& e) {
             drag_vec2("Centre", e.center);
             ImGui::DragFloat("Semi-axis a", &e.semi_a, 0.002f, 0.01f, 1e6f, "%.4f", ImGuiSliderFlags_AlwaysClamp);

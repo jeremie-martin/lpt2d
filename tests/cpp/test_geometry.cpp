@@ -14,12 +14,6 @@ Arc make_arc(Vec2 center, float radius, float angle_start, float sweep) {
             .angle_start = angle_start, .sweep = sweep, .material_id = {}};
 }
 
-Polygon triangle() {
-    Polygon p;
-    p.vertices = {{0, 0}, {1, 0}, {0, 1}};
-    return p;
-}
-
 } // namespace
 
 // ─── Angles and arcs ────────────────────────────────────────────────────
@@ -86,37 +80,25 @@ TEST(the_box_of_an_arc_holds_its_ends_and_the_extremes_it_passes) {
     expect(make_arc({0, 0}, 2.0f, 0.5f, 0.5f), 2.0f * std::cos(1.0f), 2.0f * s, 2.0f * c, 2.0f * std::sin(1.0f));
 }
 
-// ─── Polygons ───────────────────────────────────────────────────────────
+// ─── Paths ──────────────────────────────────────────────────────────────
 
 TEST(winding_is_the_sign_of_the_area) {
-    Polygon p = triangle();
-    ASSERT_NEAR(polygon_signed_area2(p), 1.0f, 1e-6f);
-    ASSERT_FALSE(polygon_is_clockwise(p));
-    p.vertices = {{0, 0}, {0, 1}, {1, 0}};
-    ASSERT_NEAR(polygon_signed_area2(p), -1.0f, 1e-6f);
-    ASSERT_TRUE(polygon_is_clockwise(p));
-    p.vertices = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
-    ASSERT_NEAR(polygon_signed_area2(p), 2.0f, 1e-6f);
-    p.vertices = {{0, 0}, {1, 0}, {2, 0}};
-    ASSERT_NEAR(polygon_signed_area2(p), 0.0f, 1e-6f);
+    ASSERT_NEAR(path_signed_area2({{{0, 0}}, {{1, 0}}, {{0, 1}}}), 1.0f, 1e-6f);
+    ASSERT_NEAR(path_signed_area2({{{0, 0}}, {{0, 1}}, {{1, 0}}}), -1.0f, 1e-6f);
+    ASSERT_NEAR(path_signed_area2({{{0, 0}}, {{1, 0}}, {{1, 1}}, {{0, 1}}}), 2.0f, 1e-6f);
+    ASSERT_NEAR(path_signed_area2({{{0, 0}}, {{1, 0}}, {{2, 0}}}), 0.0f, 1e-6f);
 }
 
-TEST(a_corner_takes_its_own_radius_and_join_or_the_polygons) {
-    Polygon p = triangle();
-    p.corner_radius = 0.5f;
-    for (int i = 0; i < 3; ++i) {
-        ASSERT_NEAR(polygon_effective_corner_radius(p, i), 0.5f, 0.0f);
-        ASSERT_EQ(polygon_effective_join_mode(p, i), PolygonJoinMode::Auto);
-    }
-    p.corner_radii = {0.1f, 0.2f, 0.3f};
-    p.join_modes = {PolygonJoinMode::Sharp, PolygonJoinMode::Smooth, PolygonJoinMode::Auto};
-    ASSERT_NEAR(polygon_effective_corner_radius(p, 1), 0.2f, 0.0f);
-    ASSERT_NEAR(polygon_effective_corner_radius(p, 2), 0.3f, 0.0f);
-    ASSERT_EQ(polygon_effective_join_mode(p, 0), PolygonJoinMode::Sharp);
-    ASSERT_EQ(polygon_effective_join_mode(p, 1), PolygonJoinMode::Smooth);
-    // Lists of the wrong length are not valid (test_scene.cpp) and are not read.
-    p.corner_radii = {0.1f, 0.2f};
-    p.join_modes = {PolygonJoinMode::Sharp};
-    ASSERT_NEAR(polygon_effective_corner_radius(p, 0), 0.5f, 0.0f);
-    ASSERT_EQ(polygon_effective_join_mode(p, 0), PolygonJoinMode::Auto);
+TEST(a_group_moves_a_path_and_scales_its_corner_radii) {
+    const Path path{{}, {{{0, 0}}, {{1, 0}, 0.1f}, {{1, 1}, 0.0f, true}, {{0, 1}}}, "glass", true};
+    Transform2D t;
+    t.translate = {2.0f, 0.0f};
+    t.scale = {3.0f, 3.0f};
+    const Path moved = std::get<Path>(transform_shape(path, t));
+    ASSERT_NEAR(moved.vertices[1].at.x, 5.0f, 1e-6f);
+    ASSERT_NEAR(moved.vertices[1].radius, 0.3f, 1e-6f);
+    ASSERT_TRUE(moved.vertices[2].smooth && moved.closed);
+    const Bounds box = shape_bounds(moved);
+    ASSERT_NEAR(box.min.x, 2.0f, 1e-6f);
+    ASSERT_NEAR(box.max.y, 3.0f, 1e-6f);
 }

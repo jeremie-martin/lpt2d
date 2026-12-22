@@ -157,16 +157,6 @@ Bounds shape_bounds(const Shape& s) {
                               };
                           },
                           [](const Arc& arc) { return arc_bounds(arc); },
-                          [](const Polygon& p) {
-                              if (p.vertices.empty()) return Bounds{{0, 0}, {0, 0}};
-                              float inf = std::numeric_limits<float>::max();
-                              Vec2 lo{inf, inf}, hi{-inf, -inf};
-                              for (auto& v : p.vertices) {
-                                  lo.x = std::min(lo.x, v.x); lo.y = std::min(lo.y, v.y);
-                                  hi.x = std::max(hi.x, v.x); hi.y = std::max(hi.y, v.y);
-                              }
-                              return Bounds{lo, hi};
-                          },
                           [](const Ellipse& e) {
                               float cr = std::cos(e.rotation), sr = std::sin(e.rotation);
                               float hx = std::sqrt(e.semi_a * e.semi_a * cr * cr + e.semi_b * e.semi_b * sr * sr);
@@ -174,12 +164,13 @@ Bounds shape_bounds(const Shape& s) {
                               return Bounds{e.center - Vec2{hx, hy}, e.center + Vec2{hx, hy}};
                           },
                           [](const Path& path) {
-                              if (path.points.empty()) return Bounds{{0, 0}, {0, 0}};
+                              // A cut corner lies inside the triangle of its vertex and the two cuts.
+                              if (path.vertices.empty()) return Bounds{{0, 0}, {0, 0}};
                               float inf = std::numeric_limits<float>::max();
                               Vec2 lo{inf, inf}, hi{-inf, -inf};
-                              for (auto& p : path.points) {
-                                  lo.x = std::min(lo.x, p.x); lo.y = std::min(lo.y, p.y);
-                                  hi.x = std::max(hi.x, p.x); hi.y = std::max(hi.y, p.y);
+                              for (const PathVertex& v : path.vertices) {
+                                  lo.x = std::min(lo.x, v.at.x); lo.y = std::min(lo.y, v.at.y);
+                                  hi.x = std::max(hi.x, v.at.x); hi.y = std::max(hi.y, v.at.y);
                               }
                               return Bounds{lo, hi};
                           },
@@ -266,13 +257,7 @@ Bounds compute_bounds(const Scene& scene, float padding) {
     return {lo - Vec2{pad, pad}, hi + Vec2{pad, pad}};
 }
 
-// ─── Polygon fill ───────────────────────────────────────────────
-
-std::vector<Vec2> polygon_fill_boundary(const Polygon& poly, int arc_segments) {
-    if (poly.vertices.size() < 3)
-        return {};
-    return trace_outline(poly).flatten(arc_segments);
-}
+// ─── Fill ───────────────────────────────────────────────────────
 
 std::vector<uint32_t> triangulate_simple_polygon(const std::vector<Vec2>& vertices) {
     constexpr float TRI_EPS = 1e-8f;
@@ -365,37 +350,6 @@ std::vector<uint32_t> triangulate_simple_polygon(const std::vector<Vec2>& vertic
     return indices;
 }
 
-// ─── Path fitting ──────────────────────────────────────────────
-
-Path fit_path_from_samples(const std::vector<Vec2>& samples, std::string material_id, bool closed) {
-    Path path;
-    path.material_id = std::move(material_id);
-    path.closed = closed;
-    int n = (int)samples.size();
-
-    if (n < 2) {
-        if (n == 1) path.points = {samples[0], samples[0], samples[0]};
-        return path;
-    }
-    if (n == 2) {
-        path.points = {samples[0], (samples[0] + samples[1]) * 0.5f, samples[1]};
-        return path;
-    }
-
-    // B-spline midpoint method: samples become control points,
-    // midpoints between consecutive samples become on-curve points.
-    // First/last on-curve are clamped to first/last samples.
-    path.points.push_back(samples[0]);
-    path.points.push_back(samples[1]);
-    for (int i = 1; i < n - 2; ++i) {
-        path.points.push_back((samples[i] + samples[i + 1]) * 0.5f);
-        path.points.push_back(samples[i + 1]);
-    }
-    path.points.push_back(samples[n - 1]);
-
-    return path;
-}
-
 // ─── Transform helpers ───────────────────────────────────────────
 
 Shape transform_shape(const Shape& s, const Transform2D& t) {
@@ -422,21 +376,15 @@ Shape transform_shape(const Shape& s, const Transform2D& t) {
             r.sweep = clamp_arc_sweep(a.sweep);
             return r;
         },
-        [&](const Polygon& p) -> Shape {
-            Polygon r = p;
-            for (auto& v : r.vertices) v = t.apply(v);
-            if (r.corner_radius > 0.0f)
-                r.corner_radius = std::max(r.corner_radius * uniform_scale, 0.0f);
-            for (auto& radius : r.corner_radii)
-                radius = std::max(radius * uniform_scale, 0.0f);
-            return r;
-        },
         [&](const Ellipse& e) -> Shape {
             return transform_ellipse_affine(e, t);
         },
         [&](const Path& p) -> Shape {
             Path r = p;
-            for (auto& v : r.points) v = t.apply(v);
+            for (PathVertex& v : r.vertices) {
+                v.at = t.apply(v.at);
+                v.radius *= uniform_scale;
+            }
             return r;
         },
     }, s);

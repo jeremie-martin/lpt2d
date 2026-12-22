@@ -24,7 +24,6 @@ from _render import paths as trace
 
 import _lpt2d
 from anim import (
-    PolygonJoinMode,
     ProjectorLight,
     biconvex_lens,
     hemispherical_lens,
@@ -51,9 +50,13 @@ def beam(position, direction, radius: float = 0.0, nm=WHITE, spread: float = 0.0
     }  # fmt: skip
 
 
-def polygon(vertices, material_id: str = "glass", **fields) -> dict:
-    return {"id": "polygon", "type": "polygon", "vertices": [list(v) for v in vertices],
-            "material_id": material_id, **fields}  # fmt: skip
+def polygon(vertices, material_id: str = "glass", corner_radius: float = 0.0, smooth: bool = False,
+            closed: bool = True) -> dict:  # fmt: skip
+    """A path through `vertices`. One given as (x, y) takes the corner asked for all; one given
+    with its own, (x, y, radius) or (x, y, "smooth"), keeps it."""
+    corner = ["smooth"] if smooth else [corner_radius] if corner_radius > 0.0 else []
+    return {"id": "polygon", "type": "path", "closed": closed, "material_id": material_id,
+            "vertices": [list(v) + corner if len(v) == 2 else list(v) for v in vertices]}  # fmt: skip
 
 
 def box(x0, y0, x1, y1, material_id: str = "glass") -> dict:
@@ -396,10 +399,7 @@ def test_lenses_from_the_builders_focus_where_the_lensmaker_says(lens, last_surf
     a beam along the axis meets it at the thick lens's back focus, measured from the last face."""
     n = 1.5
     (body,) = lens()
-    shape = polygon(
-        body.vertices,
-        join_modes=["sharp" if mode == PolygonJoinMode.sharp else "smooth" for mode in body.join_modes],
-    )  # fmt: skip
+    shape = polygon(body.vertices)
     s = paths({"glass": glass(n)}, [shape], [beam((-1.5, 0.0), (1, 0), radius=0.04)], depth=3)
     out = s[(s[:, 0] > 0.0) & (length(s) > 1.0) & (np.abs(s[:, 1]) > 2e-3)]
     assert len(out) > 10_000
@@ -662,19 +662,10 @@ def shapes_of(kind: str) -> list:
             (0.4 * math.cos(a), 0.4 * math.sin(a))
             for a in np.linspace(0.0, 2.0 * math.pi, 24, endpoint=False)
         ]
-        return [polygon(ring, smooth_angle=1.0)]
-    assert kind == "path"
-    # A closed curve through four points, bulging between them.
-    points = [(0.4, 0.0), (0.4, 0.4), (0.0, 0.4), (-0.4, 0.4), (-0.4, 0.0), (-0.4, -0.4), (0.0, -0.4), (0.4, -0.4),
-              (0.4, 0.0)]  # fmt: skip
-    return [
-        {
-            "type": "path",
-            "points": [list(p) for p in points],
-            "closed": False,
-            "material_id": "glass",
-        }
-    ]
+        return [polygon(ring, smooth=True)]
+    assert kind == "curve"
+    # A closed curve that touches the middle of each side of a quadrilateral.
+    return [polygon([(0.5, 0.35), (-0.4, 0.45), (-0.45, -0.4), (0.4, -0.3)], smooth=True)]
 
 
 KINDS = [
@@ -685,7 +676,7 @@ KINDS = [
     "polygon",
     "rounded polygon",
     "smooth polygon",
-    "path",
+    "curve",
 ]
 
 
@@ -741,29 +732,24 @@ def closed_shapes(kind: str, material_id: str) -> list:
     if kind == "rounded star":  # inward corners are rounded like outward ones
         return [polygon(star(), material_id, corner_radius=0.06)]
     if kind == "smooth star":
-        return [polygon(star(), material_id, smooth_angle=4.0)]
+        return [polygon(star(), material_id, smooth=True)]
     if kind == "mixed":
         return [
             polygon(
-                star(5), material_id, corner_radii=[0.0, 0.1] * 5, join_modes=["sharp", "auto"] * 5
+                [
+                    (*v, c) if c else v
+                    for v, c in zip(star(5), [0, 0.1, "smooth", 0.1, 0] * 2, strict=True)
+                ],
+                material_id,
             )
         ]
     if kind == "arcs":  # a circle in three arcs that share their end points
         return [{"type": "arc", "center": [0.0, 0.0], "radius": 0.7, "angle_start": a, "sweep": 2.0 * math.pi / 3.0,
                  "material_id": material_id} for a in (0.2, 0.2 + 2.0 * math.pi / 3.0, 0.2 + 4.0 * math.pi / 3.0)]  # fmt: skip
-    assert kind == "path"
-    points = [
-        (0.7, 0.0),
-        (0.9, 0.8),
-        (0.0, 0.5),
-        (-0.9, 0.9),
-        (-0.6, 0.0),
-        (-0.8, -0.9),
-        (0.0, -0.6),
-        (0.6, -0.9),
-    ]
-    return [{"type": "path", "points": [list(p) for p in points] + [[0.7, 0.0]], "closed": True,
-             "material_id": material_id}]  # fmt: skip
+    assert kind == "path"  # through four points, curving past four more between them
+    points = [(0.7, 0.0), (0.9, 0.8, "smooth"), (0.0, 0.5), (-0.9, 0.9, "smooth"), (-0.6, 0.0),
+              (-0.8, -0.9, "smooth"), (0.0, -0.6), (0.6, -0.9, "smooth")]  # fmt: skip
+    return [polygon(points, material_id)]
 
 
 @pytest.mark.parametrize("kind", ["star", "rounded star", "smooth star", "mixed", "arcs", "path"])
@@ -787,7 +773,7 @@ def test_smooth_regular_polygon_is_its_inscribed_circle(sides):
     """Every corner smooth, a regular polygon has no straight part left and is a circle."""
     circumradius = 0.6
     inradius = circumradius * math.cos(math.pi / sides)
-    shape = polygon(ring(circumradius, sides, 0.3), "wall", join_modes=["smooth"] * sides)
+    shape = polygon(ring(circumradius, sides, 0.3), "wall", smooth=True)
     lamp = beam((0.1, -0.05), (1.0, 0.0), spread=2.0 * math.pi)
     s = paths({"wall": material("absorber")}, [shape], [lamp], rays=50_000, depth=2)
     assert np.hypot(*end(s).T) == pytest.approx(inradius, abs=2e-6)
@@ -808,6 +794,31 @@ def test_rounded_corner_is_a_circle_of_its_radius():
     assert np.linalg.norm(end(s) - centre, axis=1) == pytest.approx(radius, abs=2e-6)
 
 
+def test_an_open_line_has_the_corners_of_a_closed_one():
+    """Lines joined end to end are one open path, and its corners are cut as a polygon's are:
+    rounded, a circle of the corner's radius; smooth between its two ends, with the vertex as
+    far from one as from the other, the circle that touches both lines there."""
+    radius = 0.2
+    bent = polygon([(-0.5, 0.5), (0.5, 0.5, radius), (0.5, -0.5)], "wall", closed=False)
+    toward = np.array([1.0, 1.0]) / math.sqrt(2.0)
+    s = paths(
+        {"wall": material("absorber")}, [bent], [beam((0.0, 0.0), toward, radius=0.12)], depth=2
+    )
+    assert len(s) == 20_000
+    assert np.linalg.norm(end(s) - (0.5 - radius), axis=1) == pytest.approx(radius, abs=2e-6)
+
+    bow = polygon([(-0.5, 0.0), (0.0, 0.5, "smooth"), (0.5, 0.0)], "wall", closed=False)
+    lamp = beam((0.0, -0.2), (0.0, 1.0), spread=2.0 * math.pi)
+    s = paths({"wall": material("absorber")}, [bow], [lamp], depth=2)
+    stopped = s[length(s) < 5.0]
+    # A quarter of the circle about (0, -0.5) through both ends, seen from inside it.
+    seen = 2.0 * math.atan2(0.5, 0.2) / (2.0 * math.pi)
+    assert len(stopped) == pytest.approx(seen * len(s), rel=0.01)
+    assert np.linalg.norm(end(stopped) - (0.0, -0.5), axis=1) == pytest.approx(
+        math.sqrt(0.5), abs=2e-6
+    )
+
+
 RING, THICKNESS = 0.5, 0.15
 
 
@@ -817,7 +828,7 @@ def reflected_by_thick_arc(side: str, sharp: bool = False) -> tuple[np.ndarray, 
     corners; with `sharp` the same vertices are joined by straight edges."""
     (arc,) = thick_arc((0.0, 0.0), RING, THICKNESS, math.pi / 2, math.pi, "mirror")
     if sharp:
-        arc.join_modes = [PolygonJoinMode.sharp] * len(arc.vertices)
+        arc.vertices = [v[:2] for v in arc.vertices]
     x, dx, r = {
         "concave": (0.9, -1.0, RING - THICKNESS / 2),
         "convex": (-0.9, 1.0, RING + THICKNESS / 2),

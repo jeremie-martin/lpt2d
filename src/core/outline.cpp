@@ -17,56 +17,50 @@ void append_line(Outline& out, Vec2 a, Vec2 b) {
         out.pieces.push_back(line(a, b));
 }
 
-Outline polyline(const std::vector<Vec2>& points) {
-    Outline out;
-    for (size_t i = 0; i + 1 < points.size(); ++i)
-        append_line(out, points[i], points[i + 1]);
-    return out;
-}
-
-Outline polygon_outline(const Polygon& authored) {
+Outline path_outline(const Path& authored) {
     const int n = (int)authored.vertices.size();
-    if (n < 3)
-        return polyline(authored.vertices);
+    Outline out;
+    if (n < 2)
+        return out;
+    out.closed = authored.closed && n >= 3;
+    const bool closed = out.closed;
 
-    // Counter-clockwise copies of what is given per vertex.
-    std::vector<Vec2> v(n);
-    std::vector<float> radius(n);
-    std::vector<PolygonJoinMode> join(n);
-    const bool reverse = polygon_is_clockwise(authored);
-    for (int i = 0; i < n; ++i) {
-        const int from = reverse ? n - 1 - i : i;
-        v[i] = authored.vertices[from];
-        radius[i] = polygon_effective_corner_radius(authored, from);
-        join[i] = polygon_effective_join_mode(authored, from);
-    }
+    // A closed outline runs counter-clockwise.
+    std::vector<PathVertex> v = authored.vertices;
+    if (closed && path_signed_area2(v) <= 0.0f)
+        std::reverse(v.begin(), v.end());
+    const auto prev_of = [&](int i) { return (i + n - 1) % n; };
+    const auto next_of = [&](int i) { return (i + 1) % n; };
+    const int edges = closed ? n : n - 1; // edge i runs from v[i] to v[i + 1]
 
     // Each corner is cut by an arc from a point on the edge before it to a
     // point on the edge after it; `before` and `after` are how far from the
-    // vertex those points are. A sharp corner is not cut.
+    // vertex those points are. A sharp corner is not cut, and the two ends of
+    // an open path are not corners.
     enum class Corner { Sharp, Round, Smooth };
     std::vector<Corner> kind(n, Corner::Sharp);
-    std::vector<float> length(n), before(n, 0.0f), after(n, 0.0f), weight(n, 0.0f); // length[i]: of the edge after v[i]
-    for (int i = 0; i < n; ++i)
-        length[i] = (v[(i + 1) % n] - v[i]).length();
+    std::vector<float> length(n, 0.0f), before(n, 0.0f), after(n, 0.0f), weight(n, 0.0f);
+    for (int i = 0; i < edges; ++i)
+        length[i] = (v[next_of(i)].at - v[i].at).length();
+    const auto is_corner = [&](int i) { return closed || (i > 0 && i < n - 1); };
     for (int i = 0; i < n; ++i) {
-        const int prev = (i + n - 1) % n;
+        if (!is_corner(i) || v[i].sharp())
+            continue;
+        const int prev = prev_of(i);
         if (!(length[prev] > 0.0f) || !(length[i] > 0.0f))
             continue;
-        const Vec2 dp = (v[prev] - v[i]) / length[prev], dn = (v[(i + 1) % n] - v[i]) / length[i];
+        const Vec2 dp = (v[prev].at - v[i].at) / length[prev], dn = (v[next_of(i)].at - v[i].at) / length[i];
         const float angle = std::acos(std::clamp(dp.dot(dn), -1.0f, 1.0f)); // between the two edges
         const float turn = PI - angle;                                      // between their directions
         if (!(angle > 1e-3f) || !(turn > 1e-3f))
             continue; // a hairpin, or no corner at all
         weight[i] = std::sin(0.5f * angle);
-        if (radius[i] > 0.0f) {
-            // Where a circle of that radius touches both edges, or the largest circle that
-            // reaches no further than half way along the shorter one.
-            kind[i] = Corner::Round;
-            before[i] = after[i] = std::min({radius[i] / std::tan(0.5f * angle), 0.5f * length[prev], 0.5f * length[i]});
-        } else if (join[i] == PolygonJoinMode::Smooth ||
-                   (join[i] == PolygonJoinMode::Auto && authored.smooth_angle > 0.0f && turn <= authored.smooth_angle)) {
+        if (v[i].smooth) {
             kind[i] = Corner::Smooth;
+        } else {
+            kind[i] = Corner::Round;
+            before[i] = after[i] =
+                std::min({v[i].radius / std::tan(0.5f * angle), 0.5f * length[prev], 0.5f * length[i]});
         }
     }
     // A smooth corner takes all of each edge that the corner at its other end
@@ -74,14 +68,14 @@ Outline polygon_outline(const Polygon& authored) {
     for (int i = 0; i < n; ++i) {
         if (kind[i] != Corner::Smooth)
             continue;
-        const int prev = (i + n - 1) % n, next = (i + 1) % n;
+        const int prev = prev_of(i), next = next_of(i);
         before[i] = kind[prev] == Corner::Smooth ? 0.5f * length[prev] : length[prev] - after[prev];
         after[i] = kind[next] == Corner::Smooth ? 0.5f * length[i] : length[i] - before[next];
     }
     // The two ends of an edge are computed from the same vertex pair in the
     // same way by the corners on either side, so that they meet exactly.
     const auto along = [&](int edge, float from_start) {
-        const Vec2 a = v[edge], b = v[(edge + 1) % n];
+        const Vec2 a = v[edge].at, b = v[next_of(edge)].at;
         if (from_start <= 0.0f)
             return a;
         if (from_start >= length[edge])
@@ -92,19 +86,15 @@ Outline polygon_outline(const Polygon& authored) {
     };
     std::vector<Vec2> start(n), end(n);
     for (int i = 0; i < n; ++i) {
-        const int prev = (i + n - 1) % n;
-        start[i] = along(prev, length[prev] - before[i]);
-        end[i] = along(i, after[i]);
-        if (kind[i] == Corner::Sharp)
-            weight[i] = 0.0f;
+        const bool cut = kind[i] != Corner::Sharp;
+        start[i] = cut ? along(prev_of(i), length[prev_of(i)] - before[i]) : v[i].at;
+        end[i] = cut ? along(i, after[i]) : v[i].at;
     }
-
-    Outline out;
-    out.closed = true;
     for (int i = 0; i < n; ++i) {
-        if (weight[i] > 0.0f)
-            out.pieces.push_back({start[i], v[i], end[i], weight[i]});
-        append_line(out, end[i], start[(i + 1) % n]);
+        if (kind[i] != Corner::Sharp)
+            out.pieces.push_back({start[i], v[i].at, end[i], weight[i]});
+        if (i < edges)
+            append_line(out, end[i], start[next_of(i)]);
     }
     return out;
 }
@@ -129,29 +119,6 @@ Outline arc_outline(const Arc& arc) {
     for (int i = 0; i < count; ++i)
         out.pieces.push_back({ends[i], on_circle(arc.angle_start + step * ((float)i + 0.5f), arc.radius / w),
                               ends[i + 1], w});
-    return out;
-}
-
-Outline path_outline(const Path& path) {
-    Outline out;
-    const int curves = ((int)path.points.size() - 1) / 2;
-    if (curves < 1)
-        return out;
-    for (int i = 0; i < curves; ++i)
-        out.pieces.push_back({path.points[2 * i], path.points[2 * i + 1], path.points[2 * i + 2], 1.0f});
-    if (!path.closed)
-        return out;
-    append_line(out, path.points[2 * curves], path.points[0]);
-    out.closed = true;
-    // Counter-clockwise, judged on the points the curves pass through.
-    float twice_area = 0.0f;
-    for (const OutlinePiece& p : out.pieces)
-        twice_area += p.p0.x * p.p2.y - p.p2.x * p.p0.y;
-    if (twice_area < 0.0f) {
-        std::reverse(out.pieces.begin(), out.pieces.end());
-        for (OutlinePiece& p : out.pieces)
-            std::swap(p.p0, p.p2);
-    }
     return out;
 }
 
@@ -202,9 +169,12 @@ Outline trace_outline(const Shape& shape) {
     return std::visit(overloaded{
         [](const Circle&) { return Outline{}; },
         [](const Ellipse&) { return Outline{}; },
-        [](const Segment& s) { return polyline({s.a, s.b}); },
+        [](const Segment& s) {
+            Outline out;
+            append_line(out, s.a, s.b);
+            return out;
+        },
         [](const Arc& a) { return arc_outline(a); },
-        [](const Polygon& p) { return polygon_outline(p); },
         [](const Path& p) { return path_outline(p); },
     }, shape);
 }

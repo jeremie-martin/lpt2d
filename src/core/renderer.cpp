@@ -618,8 +618,7 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
         const bool closed = std::visit(overloaded{
             [](const Circle&) { return true; },
             [](const Ellipse&) { return true; },
-            [](const Polygon& p) { return p.vertices.size() >= 3; },
-            [](const Path& p) { return p.closed; },
+            [](const Path& p) { return p.closed && p.vertices.size() >= 3; },
             [](const auto&) { return false; },
         }, shape);
         const bool bounds = gpu_materials[material_index_of_shape].medium > 0.5f;
