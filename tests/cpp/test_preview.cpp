@@ -309,6 +309,18 @@ TEST(a_free_view_keeps_its_light_while_the_frame_is_moved) {
     ctx.preview->update(shot, shot.scene, 0, paused); // and so does returning to the frame
     ASSERT_FALSE(ctx.preview->free());
     ASSERT_EQ(ctx.preview->width(), 480);
+
+    // A window has any size: line space takes a raster that is no canvas's.
+    const FreeView odd = view_around(shot, 1157, 853, 300, 200);
+    ctx.preview->update(shot, shot.scene, 0, {.coarse_while_changing = false}, odd);
+    ASSERT_EQ(ctx.preview->width(), 1157);
+    ASSERT_EQ(ctx.preview->height(), 853);
+    ASSERT_TRUE(ctx.preview->uses_line_space());
+    ASSERT_TRUE(ctx.preview->rays() > 0);
+    ASSERT_FALSE(ctx.preview->reduced());
+    ctx.preview->update(shot, shot.scene, 0, {.divisor = 2, .coarse_while_changing = false}, odd);
+    ASSERT_EQ(ctx.preview->width(), 578);
+    ASSERT_TRUE(ctx.preview->reduced());
 }
 
 // Light adds up: two lights that differ only in intensity share the frame in proportion.

@@ -192,6 +192,26 @@ void edit_light(Light& light) {
             edit_spectrum(l.spectrum);
         },
         [&](ProjectorLight& l) {
+            if (ImGui::BeginCombo("Start from", "Choose...")) {
+                // radius, spread, source, profile, softness
+                struct { const char* name; float radius, spread; ProjectorSource source; ProjectorProfile profile; float softness; } const kinds[] = {
+                    {"Beam", 0.03f, 0.10f, ProjectorSource::Line, ProjectorProfile::Uniform, 0.0f},
+                    {"Spot", 0.03f, 0.50f, ProjectorSource::Line, ProjectorProfile::Soft, 0.5f},
+                    {"Laser", 0.015f, 0.02f, ProjectorSource::Line, ProjectorProfile::Gaussian, 0.8f},
+                    {"Parallel", 0.15f, 0.0f, ProjectorSource::Line, ProjectorProfile::Uniform, 0.0f},
+                    {"Bulb", 0.05f, 0.50f, ProjectorSource::Ball, ProjectorProfile::Soft, 0.3f},
+                };
+                for (const auto& k : kinds)
+                    if (ImGui::Selectable(k.name)) {
+                        l.source_radius = k.radius;
+                        l.spread = k.spread;
+                        l.source = k.source;
+                        l.profile = k.profile;
+                        l.softness = k.softness;
+                    }
+                ImGui::EndCombo();
+            }
+            hint("Sets the shape of the beam; position, direction, intensity and spectrum stay.");
             drag_vec2("Position", l.position);
             float heading = std::atan2(l.direction.y, l.direction.x);
             if (drag_angle("Direction", heading, -360.0f, 360.0f)) l.direction = {std::cos(heading), std::sin(heading)};

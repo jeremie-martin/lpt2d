@@ -10,29 +10,45 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <iterator>
+#include <string_view>
+#include <utility>
 #include <variant>
 
 namespace fs = std::filesystem;
 
-const char* tool_name(Tool tool) {
-    switch (tool) {
-    case Tool::Select: return "Select";
-    case Tool::Measure: return "Measure";
-    case Tool::Circle: return "Circle";
-    case Tool::Segment: return "Segment";
-    case Tool::Arc: return "Arc";
-    case Tool::Bezier: return "Bezier";
-    case Tool::Polygon: return "Polygon";
-    case Tool::Ellipse: return "Ellipse";
-    case Tool::Path: return "Path";
-    case Tool::PointLight: return "Point light";
-    case Tool::SegmentLight: return "Segment light";
-    case Tool::ProjectorLight: return "Projector";
-    }
-    return "";
-}
+namespace {
+
+struct ToolInfo {
+    const char* name;
+    const char* keys;
+    const char* hint;
+};
+
+// In the order of Tool.
+const ToolInfo kTools[kToolCount] = {
+    {"Select", "Q", "Click to select, drag to move or reshape; drag empty space to select what it touches"},
+    {"Erase", "X", "Click an object, or drag across several, to delete them"},
+    {"Measure", "M", "Drag to measure a distance and an angle"},
+    {"Circle", "", "Drag from its centre"},
+    {"Ellipse", "", "Drag from its centre to a corner of its box"},
+    {"Polygon", "", "Click its corners; Enter or a double click finishes, Backspace takes one back"},
+    {"Segment", "", "Drag from one end to the other"},
+    {"Arc", "", "Drag from its centre; it bulges towards the pointer"},
+    {"Bezier", "", "Drag from one end to the other, then shape it with its control point"},
+    {"Path", "", "Click its control points; Enter or a double click finishes, Backspace takes one back"},
+    {"Point light", "", "Click where it goes"},
+    {"Segment light", "", "Drag from one end to the other"},
+    {"Projector", "", "Drag from where it stands towards where it points"},
+};
+
+} // namespace
+
+const char* tool_name(Tool tool) { return kTools[(int)tool].name; }
+const char* tool_keys(Tool tool) { return kTools[(int)tool].keys; }
+const char* tool_hint(Tool tool) { return kTools[(int)tool].hint; }
 
 // ─── Documents ──────────────────────────────────────────────────────────
 
@@ -50,7 +66,10 @@ void show_document(App& app, Shot shot, std::string path) {
     app.frame = 0;
     app.preview.release_held();
     app.options.show_held = false;
-    app.fit_pending = true;
+    app.free_view = false;
+    app.free_camera.reset();
+    app.shares.clear();
+    app.look_before.reset();
 }
 
 } // namespace
@@ -82,7 +101,7 @@ bool save_shot_as(App& app, const std::string& path, std::string* error) {
     std::string why;
     if (!app.doc.save(path, &why)) {
         if (error) *error = why;
-        say(app, why);
+        say(app, why, true);
         return false;
     }
     say(app, "Saved " + path);
@@ -90,10 +109,8 @@ bool save_shot_as(App& app, const std::string& path, std::string* error) {
 }
 
 void save_shot(App& app) {
-    if (app.doc.path.empty())
-        app.prompt = {Prompt::SaveAs, app.doc.shot.name.empty() ? "shot.json" : app.doc.shot.name + ".json", {}, {}, false};
-    else
-        save_shot_as(app, app.doc.path);
+    if (app.doc.path.empty()) ask(app, Prompt::SaveAs, (app.doc.shot.name.empty() ? std::string("shot") : app.doc.shot.name) + ".json");
+    else save_shot_as(app, app.doc.path);
 }
 
 std::string default_export_path(const App& app) {
@@ -107,10 +124,19 @@ void export_frame(App& app, const std::string& path) {
 }
 
 void unless_modified(App& app, std::function<void()> action) {
-    if (!app.doc.modified())
+    if (!app.doc.modified()) {
         action();
-    else
-        app.prompt = {Prompt::Discard, {}, {}, std::move(action), false};
+    } else {
+        app.prompt = {};
+        app.prompt.kind = Prompt::Discard;
+        app.prompt.then = std::move(action);
+    }
+}
+
+void ask(App& app, Prompt::Kind kind, std::string text) {
+    app.prompt = {};
+    app.prompt.kind = kind;
+    app.prompt.text = std::move(text);
 }
 
 // ─── Editing ────────────────────────────────────────────────────────────
@@ -128,10 +154,13 @@ void delete_selection(App& app) {
     app.selection.clear();
 }
 
+// The copies follow the pointer until they are put down; abandoning the move abandons them.
 void duplicate_selection(App& app) {
-    if (app.selection.empty()) return;
-    const float step = 20.0f / app.view.camera.zoom;
-    app.selection = duplicate_objects(app.scene(), app.selection, {step, -step});
+    if (app.selection.empty() || app.pointer.action != Pointer::Idle) return;
+    Shot before = app.doc.shot;
+    app.selection = duplicate_objects(app.scene(), app.selection, {0.0f, 0.0f});
+    start_transform(app, Gesture::Move);
+    if (app.pointer.action == Pointer::Transform) app.pointer.before = std::move(before);
 }
 
 void copy_selection(App& app) {
@@ -198,6 +227,18 @@ void next_material(App& app, int step) {
         }
 }
 
+// Auto, Sharp, Smooth and round again, for every corner of the selected polygons.
+void next_join_mode(App& app) {
+    for (const ObjectRef& ref : app.selection.items)
+        if (Shape* shape = shape_at(app.scene(), ref))
+            if (auto* polygon = std::get_if<Polygon>(shape)) {
+                const PolygonJoinMode now = polygon->vertices.empty() ? PolygonJoinMode::Auto : polygon_effective_join_mode(*polygon, 0);
+                const PolygonJoinMode next = now == PolygonJoinMode::Auto ? PolygonJoinMode::Sharp
+                                             : now == PolygonJoinMode::Sharp ? PolygonJoinMode::Smooth : PolygonJoinMode::Auto;
+                for (int i = 0; i < (int)polygon->vertices.size(); ++i) set_join_mode(*polygon, i, next);
+            }
+}
+
 std::string current_material(App& app) {
     if (!find_material(app.scene(), app.material))
         app.material = app.scene().materials.empty()
@@ -212,9 +253,13 @@ void set_tool(App& app, Tool tool) {
     app.pointer.points.clear();
 }
 
-void fit_scene(App& app) { app.view.fit(scene_bounds(app.scene())); }
+void fit_scene(App& app) {
+    app.free_view = true;
+    app.view.fit(scene_bounds(app.scene()));
+}
 
 void fit_selection(App& app) {
+    app.free_view = true;
     if (const auto box = selection_bounds(app.scene(), app.selection)) {
         // A lone point has no size to fit: keep the zoom and centre on it.
         if (box->min == box->max) app.view.camera.center = box->min;
@@ -224,7 +269,40 @@ void fit_selection(App& app) {
     }
 }
 
-void fit_frame(App& app) { app.view.fit(frame_bounds(app.doc.shot)); }
+void show_frame(App& app) {
+    if (app.free_view) app.free_camera = app.view.camera;
+    app.free_view = false; // the frame view keeps itself fitted (app.cpp)
+}
+
+void show_free_view(App& app) {
+    if (app.free_view) return;
+    app.free_view = true;
+    if (app.free_camera) app.view.camera = *app.free_camera;
+    else app.view.fit(frame_bounds(app.doc.shot), 0.6f); // a step back from the frame
+}
+
+void toggle_frame_view(App& app) {
+    if (app.free_view) show_frame(app);
+    else show_free_view(app);
+}
+
+FreeView free_view_of(const App& app) {
+    // The viewport's pixels; its size in window coordinates is whole (app.cpp), so the rectangle has the raster's shape.
+    const ImVec2 scale = ImGui::GetIO().DisplayFramebufferScale;
+    return {app.view.visible(), std::max(1, (int)std::lround(app.view.size.x * scale.x)), std::max(1, (int)std::lround(app.view.size.y * scale.y))};
+}
+
+void measure_light_shares(App& app) {
+    app.shares = app.preview.light_shares(app.doc.shot, app.frame);
+    app.shares_of = app.doc.shot;
+    if (app.shares.empty()) say(app, "No light reaches the frame");
+    else if (app.shares[0].light) say(app, app.shares[0].light.id + " gives the frame most of its light");
+}
+
+void apply_look(App& app, const Look& look, const std::string& name) {
+    app.doc.shot.look = look;
+    say(app, "Look: " + name);
+}
 
 // ─── The table ──────────────────────────────────────────────────────────
 
@@ -260,15 +338,22 @@ void show_tab(App& app) {
 
 constexpr ImGuiKeyChord Ctrl = ImGuiMod_Ctrl, Shift = ImGuiMod_Shift, Alt = ImGuiMod_Alt;
 
+const char* default_open_path(const App& app) {
+    static std::string scenes; // where the built-in shots are
+    if (!app.doc.path.empty()) return app.doc.path.c_str();
+    if (scenes.empty() && !get_builtin_scenes().empty()) scenes = fs::path(get_builtin_scenes().front().path).parent_path().string() + "/";
+    return scenes.c_str();
+}
+
 const Command kCommands[] = {
     {"File", "New", "Ctrl+N", Ctrl | ImGuiKey_N, [](App& app) { unless_modified(app, [&app] { new_shot(app); }); }},
     {"File", "Open...", "Ctrl+O", Ctrl | ImGuiKey_O,
-     [](App& app) { unless_modified(app, [&app] { app.prompt = {Prompt::Open, app.doc.path, {}, {}, false}; }); }},
+     [](App& app) { unless_modified(app, [&app] { ask(app, Prompt::Open, default_open_path(app)); }); }},
     {"File", "Save", "Ctrl+S", Ctrl | ImGuiKey_S, save_shot, nullptr, nullptr, true},
     {"File", "Save As...", "Ctrl+Shift+S", Ctrl | Shift | ImGuiKey_S,
-     [](App& app) { app.prompt = {Prompt::SaveAs, app.doc.path.empty() ? app.doc.shot.name + ".json" : app.doc.path, {}, {}, false}; }},
-    {"File", "Export PNG...", "Ctrl+E", Ctrl | ImGuiKey_E,
-     [](App& app) { app.prompt = {Prompt::Export, default_export_path(app), {}, {}, false}; }, nullptr, nullptr, true},
+     [](App& app) { ask(app, Prompt::SaveAs, app.doc.path.empty() ? app.doc.shot.name + ".json" : app.doc.path); }},
+    {"File", "Export PNG...", "Ctrl+E", Ctrl | ImGuiKey_E, [](App& app) { ask(app, Prompt::Export, default_export_path(app)); }, nullptr,
+     nullptr, true},
     {"File", "Quit", "Ctrl+Q", Ctrl | ImGuiKey_Q, [](App& app) { unless_modified(app, [&app] { app.quit = true; }); }, nullptr, nullptr, true},
 
     {"Edit", "Undo", "Ctrl+Z", Ctrl | ImGuiKey_Z, undo, [](const App& app) { return app.doc.can_undo(); }},
@@ -288,13 +373,15 @@ const Command kCommands[] = {
     {"Edit", "Scale", "S", ImGuiKey_S, [](App& app) { start_transform(app, Gesture::Scale); }, has_selection},
     {"Edit", "Next Material", "N", ImGuiKey_N, [](App& app) { next_material(app, 1); }, has_selection, nullptr, true},
     {"Edit", "Previous Material", "Shift+N", Shift | ImGuiKey_N, [](App& app) { next_material(app, -1); }, has_selection},
+    {"Edit", "Next Join Mode of Polygons", "J", ImGuiKey_J, next_join_mode, has_selection},
 
+    {"View", "Frame View", "0", ImGuiKey_0, toggle_frame_view, nullptr, [](const App& app) { return !app.free_view; }},
+    {nullptr, "Frame View", "Keypad 0", ImGuiKey_Keypad0, toggle_frame_view},
     {"View", "Fit Scene", "Home", ImGuiKey_Home, fit_scene},
     {"View", "Fit Selection", "F", ImGuiKey_F, fit_selection},
-    {"View", "Fit Frame", "0", ImGuiKey_0, fit_frame},
-    {nullptr, "Fit Frame", "Keypad 0", ImGuiKey_Keypad0, fit_frame},
-    {"View", "Outlines", "V", ImGuiKey_V, toggle<&ViewOptions::outlines>, nullptr, is_on<&ViewOptions::outlines>, true},
-    {"View", "Frame", "C", ImGuiKey_C, toggle<&ViewOptions::frame>, nullptr, is_on<&ViewOptions::frame>},
+    {"View", "Dim Outside the Frame", "", 0, toggle<&ViewOptions::dim_outside>, nullptr, is_on<&ViewOptions::dim_outside>, true},
+    {"View", "Frame Outline", "C", ImGuiKey_C, toggle<&ViewOptions::frame>, nullptr, is_on<&ViewOptions::frame>},
+    {"View", "Object Outlines", "V", ImGuiKey_V, toggle<&ViewOptions::outlines>, nullptr, is_on<&ViewOptions::outlines>},
     {"View", "Grid", "Ctrl+'", Ctrl | ImGuiKey_Apostrophe, toggle<&ViewOptions::grid>, nullptr, is_on<&ViewOptions::grid>},
     {"View", "Snap to Grid", "Ctrl+Shift+'", Ctrl | Shift | ImGuiKey_Apostrophe, toggle<&ViewOptions::snap_to_grid>, nullptr,
      is_on<&ViewOptions::snap_to_grid>},
@@ -302,6 +389,7 @@ const Command kCommands[] = {
     {"View", "Hide / Show Selected", "H", ImGuiKey_H, toggle_hidden, has_selection, nullptr, true},
     {"View", "Show All", "Alt+H", Alt | ImGuiKey_H, [](App& app) { app.visibility = {}; },
      [](const App& app) { return app.visibility.filters(); }},
+    {"View", "Measure Light Shares", "", 0, measure_light_shares},
     {"View", "Pause Preview", "Space", ImGuiKey_Space, [](App& app) { app.options.preview.paused = !app.options.preview.paused; }, nullptr,
      [](const App& app) { return app.options.preview.paused; }, true},
     {"View", "Hold Image for Comparison", "Ctrl+H", Ctrl | ImGuiKey_H,
@@ -320,27 +408,38 @@ const Command kCommands[] = {
     {nullptr, "Exposure down", "[", ImGuiKey_LeftBracket, [](App& app) { app.doc.shot.look.exposure -= 0.5f; }},
     {nullptr, "Exposure up", "]", ImGuiKey_RightBracket, [](App& app) { app.doc.shot.look.exposure += 0.5f; }},
 
-    {"Tool", "Select", "Q", ImGuiKey_Q, use_tool<Tool::Select>, nullptr, tool_is<Tool::Select>},
-    {"Tool", "Measure", "M", ImGuiKey_M, use_tool<Tool::Measure>, nullptr, tool_is<Tool::Measure>},
-    {"Tool", "Circle", "", 0, use_tool<Tool::Circle>, nullptr, tool_is<Tool::Circle>, true},
-    {"Tool", "Ellipse", "", 0, use_tool<Tool::Ellipse>, nullptr, tool_is<Tool::Ellipse>},
-    {"Tool", "Polygon", "", 0, use_tool<Tool::Polygon>, nullptr, tool_is<Tool::Polygon>},
-    {"Tool", "Segment", "", 0, use_tool<Tool::Segment>, nullptr, tool_is<Tool::Segment>},
-    {"Tool", "Arc", "", 0, use_tool<Tool::Arc>, nullptr, tool_is<Tool::Arc>},
-    {"Tool", "Bezier", "", 0, use_tool<Tool::Bezier>, nullptr, tool_is<Tool::Bezier>},
-    {"Tool", "Path", "", 0, use_tool<Tool::Path>, nullptr, tool_is<Tool::Path>},
-    {"Tool", "Point Light", "", 0, use_tool<Tool::PointLight>, nullptr, tool_is<Tool::PointLight>, true},
-    {"Tool", "Segment Light", "", 0, use_tool<Tool::SegmentLight>, nullptr, tool_is<Tool::SegmentLight>},
-    {"Tool", "Projector", "", 0, use_tool<Tool::ProjectorLight>, nullptr, tool_is<Tool::ProjectorLight>},
+    {"Tools", "Select", "Q", ImGuiKey_Q, use_tool<Tool::Select>, nullptr, tool_is<Tool::Select>},
+    {"Tools", "Erase", "X", ImGuiKey_X, use_tool<Tool::Erase>, nullptr, tool_is<Tool::Erase>},
+    {"Tools", "Measure", "M", ImGuiKey_M, use_tool<Tool::Measure>, nullptr, tool_is<Tool::Measure>},
+    {"Tools", "Add at the Pointer...", "A", ImGuiKey_A, [](App& app) { app.add_menu = true; }, nullptr, nullptr, true},
 };
+
+// The tools that add an object, as menu items.
+void add_tools_menu(App& app) {
+    for (int i = (int)Tool::Circle; i < kToolCount; ++i) {
+        if ((Tool)i == Tool::PointLight) ImGui::Separator();
+        if (ImGui::MenuItem(tool_name((Tool)i), nullptr, app.tool == (Tool)i)) set_tool(app, (Tool)i);
+    }
+}
+
+void menu_item(App& app, const Command& c) {
+    const bool enabled = !c.enabled || c.enabled(app);
+    if (ImGui::MenuItem(c.name, c.keys, c.checked && c.checked(app), enabled)) c.run(app);
+}
 
 void draw_menu(App& app, const char* menu) {
     for (const Command& c : kCommands) {
         if (!c.menu || std::string_view(c.menu) != menu) continue;
         if (c.separator) ImGui::Separator();
-        const bool enabled = !c.enabled || c.enabled(app);
-        if (ImGui::MenuItem(c.name, c.keys, c.checked && c.checked(app), enabled)) c.run(app);
+        menu_item(app, c);
     }
+}
+
+// Commands of a menu by name, for the menu a right click opens.
+void menu_items(App& app, const char* menu, std::initializer_list<std::string_view> names) {
+    for (std::string_view name : names)
+        for (const Command& c : kCommands)
+            if (c.menu && std::string_view(c.menu) == menu && name == c.name) menu_item(app, c);
 }
 
 } // namespace
@@ -354,7 +453,7 @@ void draw_menu_bar(App& app) {
                     const std::string path = entry.path;
                     unless_modified(app, [&app, path] {
                         std::string error;
-                        if (!open_shot(app, path, &error)) say(app, error);
+                        if (!open_shot(app, path, &error)) say(app, error, true);
                     });
                 }
             ImGui::EndMenu();
@@ -362,12 +461,45 @@ void draw_menu_bar(App& app) {
         draw_menu(app, "File");
         ImGui::EndMenu();
     }
-    for (const char* menu : {"Edit", "View", "Tool"})
+    for (const char* menu : {"Edit", "View", "Tools"})
         if (ImGui::BeginMenu(menu)) {
             draw_menu(app, menu);
+            if (std::string_view(menu) == "Tools") {
+                ImGui::Separator();
+                add_tools_menu(app);
+            }
             ImGui::EndMenu();
         }
     ImGui::EndMainMenuBar();
+}
+
+void draw_context_menus(App& app) {
+    if (std::exchange(app.context_menu, false)) ImGui::OpenPopup("context");
+    if (std::exchange(app.add_menu, false)) ImGui::OpenPopup("add");
+    if (ImGui::BeginPopup("context")) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();
+        if (!app.selection.empty()) {
+            menu_items(app, "Edit", {"Cut", "Copy", "Duplicate", "Delete"});
+            ImGui::Separator();
+            menu_items(app, "Edit", {"Move", "Rotate", "Scale", "Group", "Ungroup"});
+            menu_items(app, "View", {"Hide / Show Selected", "Fit Selection"});
+            ImGui::Separator();
+        }
+        menu_items(app, "Edit", {"Paste", "Select All"});
+        if (ImGui::BeginMenu("Add")) {
+            add_tools_menu(app);
+            ImGui::EndMenu();
+        }
+        ImGui::Separator();
+        menu_items(app, "View", {"Frame View", "Fit Scene", "Show All"});
+        ImGui::EndPopup();
+    }
+    if (ImGui::BeginPopup("add")) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();
+        ImGui::TextDisabled("Add");
+        add_tools_menu(app);
+        ImGui::EndPopup();
+    }
 }
 
 void handle_shortcuts(App& app) {
@@ -396,7 +528,8 @@ void handle_shortcuts(App& app) {
 
 void draw_shortcuts_window(App& app) {
     if (!app.options.shortcuts) return;
-    ImGui::SetNextWindowSize({520 * app.dpi, 600 * app.dpi}, ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize({560 * app.dpi, 640 * app.dpi}, ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowPos({app.view.origin.x + 0.5f * app.view.size.x, app.view.origin.y + 0.5f * app.view.size.y}, ImGuiCond_FirstUseEver, {0.5f, 0.5f});
     if (ImGui::Begin("Shortcuts", &app.options.shortcuts)) {
         const auto row = [](const char* keys, const char* what) {
             ImGui::TableNextRow();
@@ -405,16 +538,27 @@ void draw_shortcuts_window(App& app) {
             ImGui::TableNextColumn();
             ImGui::TextUnformatted(what);
         };
-        if (ImGui::BeginTable("keys", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
-            for (const Command& c : kCommands)
-                if (c.chord) row(c.keys, c.name);
+        const char* menu = nullptr; // commands without a menu are listed with the one before them
+        bool table = false;
+        for (const Command& c : kCommands) {
+            if (c.menu && (!menu || std::string_view(c.menu) != menu)) {
+                if (table) ImGui::EndTable();
+                menu = c.menu;
+                section(menu);
+                table = ImGui::BeginTable(menu, 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit);
+            }
+            if (table && c.chord) row(c.keys, c.name);
+        }
+        if (table) {
             row("Esc", "Abandon the gesture; then leave the tool, the selection, the group");
             ImGui::EndTable();
         }
         section("Pointer");
         if (ImGui::BeginTable("pointer", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
-            row("Wheel", "Zoom about the pointer");
+            row("Wheel", "Zoom about the pointer: a free view, which 0 leaves for the frame");
             row("Middle or right drag", "Pan");
+            row("Right click", "Menu of what can be done there");
+            row("Shift + wheel", "Brighten or dim the selected lights");
             row("Click", "Select; with Shift or Ctrl, add to or remove from the selection");
             row("Drag an object", "Move the selection");
             row("Drag empty space", "Select what the rectangle touches");
@@ -424,6 +568,7 @@ void draw_shortcuts_window(App& app) {
             row("", "Click or Enter: accept.  Esc or right click: abandon.");
             row("Placing a polygon or path", "Click: add a point.  Enter or double click: finish.  Backspace: remove the last.");
             row("Placing anything else", "Drag from its centre or first end. Hold Shift to keep the tool.");
+            row("Erasing", "Click an object or drag across several. Esc or right click: put them back.");
             ImGui::EndTable();
         }
     }

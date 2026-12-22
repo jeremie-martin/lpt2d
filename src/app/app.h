@@ -4,11 +4,17 @@
 // file that implements them.
 //
 // State has three owners. The Document owns the shot and its history. The
-// Preview owns the rendered frame. Everything else here is the view: what is
+// Preview owns the rendered image. Everything else here is the view: what is
 // selected and hidden, where the viewport looks, what the pointer is doing.
 // Nothing of the view is saved, undone, or changes what a render produces.
+//
+// The viewport shows one of two things. The frame view shows the shot's frame,
+// whole, in the pixels an export has. Looking anywhere else (panning, zooming,
+// fitting something) makes it a free view: a camera of its own, for which the
+// preview renders what it sees, with the frame drawn over it.
 
 #include "document.h"
+#include "looks.h"
 #include "manipulate.h"
 #include "objects.h"
 #include "preview.h"
@@ -23,9 +29,13 @@
 
 struct GLFWwindow;
 
-enum class Tool { Select, Measure, Circle, Segment, Arc, Bezier, Polygon, Ellipse, Path, PointLight, SegmentLight, ProjectorLight };
+enum class Tool { Select, Erase, Measure, Circle, Ellipse, Polygon, Segment, Arc, Bezier, Path, PointLight, SegmentLight, ProjectorLight };
+inline constexpr int kToolCount = (int)Tool::ProjectorLight + 1;
 
 const char* tool_name(Tool tool);
+const char* tool_keys(Tool tool); // its shortcut, or ""
+const char* tool_hint(Tool tool); // how it is used, in a line
+inline bool adds_object(Tool tool) { return tool >= Tool::Circle; }
 // Tools whose object is placed with several clicks and finished with Enter.
 inline bool placed_by_clicks(Tool tool) { return tool == Tool::Polygon || tool == Tool::Path; }
 
@@ -44,6 +54,7 @@ struct Pointer {
         Transform,   // a move, rotation or scaling started from the keyboard, ended by a click or Enter
         Place,       // an object of the current tool is being drawn
         Measure,
+        Erase,       // a stroke of the eraser: what it passes over goes
     };
     Action action = Idle;
     bool panning = false;       // alongside any action
@@ -57,6 +68,9 @@ struct Pointer {
     std::optional<Bounds> moving;   // Move: bounds of the selection before it, and
     std::vector<Bounds> anchors;    // of what it can be lined up with
     std::vector<Vec2> points;   // of the object being placed, in world space
+    Vec2 stroke_from;           // Erase: where the stroke had got to, in world space
+    int erased = 0;             // Erase: objects the stroke has taken
+    bool context_press = false; // the right button went down and has not travelled: a menu if it comes up so
 
     // Under the pointer while it is idle.
     ObjectRef hovered;
@@ -70,6 +84,7 @@ struct ViewOptions {
     bool snap_to_grid = false;
     bool snap_to_objects = true;
     bool frame = true;      // the shot's frame and its handles
+    bool dim_outside = true; // in a free view, darken what the frame leaves out
     bool panel = true;
     bool stats = false;
     bool shortcuts = false;
@@ -79,11 +94,14 @@ struct ViewOptions {
 
 // A question that needs an answer before anything else: a path to type, or changes to give up.
 struct Prompt {
-    enum Kind { None, Open, SaveAs, Export, Discard } kind = None;
-    std::string text;               // the path being typed
+    enum Kind { None, Open, SaveAs, Export, SavePreset, Discard } kind = None;
+    std::string text;               // the path being typed, or the preset's name
     std::string error;
     std::function<void()> then;     // Discard: what to do once the changes are given up
     bool opened = false;
+    // The directory being browsed, as last listed.
+    std::string listed;
+    std::vector<std::string> directories, files;
 };
 
 enum class PanelTab { Scene, Shot, Look };
@@ -103,12 +121,27 @@ struct App {
     std::string material;      // the library material new shapes get and the Materials section edits
 
     ViewTransform view;
-    bool fit_pending = false;  // show the whole frame once the window is laid out
+    bool free_view = false;                // the viewport looks elsewhere than at the frame
+    std::optional<ViewCamera> free_camera; // where the free view last looked, to go back to
     ViewOptions options;
     Tool tool = Tool::Select;
     Pointer pointer;
     std::vector<Handle> handles;     // of the selection, this frame
     std::vector<AlignGuide> guides;  // of the move in progress
+
+    // Look presets, read when their list opens. While one is tried on, the shot's own look waits in `look_before`.
+    struct Preset {
+        std::string name;
+        std::optional<Look> look;
+        std::string error;
+    };
+    std::vector<Preset> presets;
+    std::optional<Look> look_before;
+    // Each light's share of the light in the frame, as last measured, and the shot it was measured on (its look aside).
+    std::vector<LightShare> shares;
+    Shot shares_of;
+    bool add_menu = false;           // open the menu of things to add, at the pointer
+    bool context_menu = false;       // open the menu of what can be done here
 
     PanelTab tab = PanelTab::Scene;
     bool switch_tab = false;         // the tab was changed from the keyboard
@@ -116,6 +149,7 @@ struct App {
     std::string export_path;         // where the frame being rendered will be written
     std::string title;               // the window's, as last set
     std::string message;             // shown in the status bar
+    bool message_is_error = false;
     double message_at = 0.0;
     bool quit = false;
 
@@ -133,7 +167,7 @@ struct AppConfig {
 };
 int run_app(const AppConfig& config);
 
-void say(App& app, std::string message);
+void say(App& app, std::string message, bool error = false);
 
 // ─── commands.cpp ───────────────────────────────────────────────────────
 
@@ -145,6 +179,8 @@ void export_frame(App& app, const std::string& path);
 std::string default_export_path(const App& app);
 // Run `action` now, or once the user agrees to lose unsaved changes.
 void unless_modified(App& app, std::function<void()> action);
+// Ask for a path or a name, starting from `text`.
+void ask(App& app, Prompt::Kind kind, std::string text);
 
 void undo(App& app);
 void redo(App& app);
@@ -158,16 +194,26 @@ void group_selection(App& app);
 void ungroup_selection(App& app);
 void toggle_hidden(App& app);
 void next_material(App& app, int step);
+void next_join_mode(App& app);
 void set_tool(App& app, Tool tool);
+// Looking at something makes the view a free one; the frame view is the way back.
 void fit_scene(App& app);
 void fit_selection(App& app);
-void fit_frame(App& app);
+void show_frame(App& app);
+void show_free_view(App& app);     // where the free view last looked, or a little way back from the frame
+void toggle_frame_view(App& app);
+// The world rectangle and raster the preview renders for the free view.
+FreeView free_view_of(const App& app);
+void measure_light_shares(App& app);
+void apply_look(App& app, const Look& look, const std::string& name);
 // The material new shapes are given; the library gets a glass if it is empty.
 std::string current_material(App& app);
 
 void draw_menu_bar(App& app);
 void handle_shortcuts(App& app);
 void draw_shortcuts_window(App& app);
+// The menu a right click opens in the viewport, and the one of things to add.
+void draw_context_menus(App& app);
 
 // ─── viewport.cpp ───────────────────────────────────────────────────────
 
@@ -198,6 +244,7 @@ void draw_viewport(App& app, const Scene& outlined);
 
 // ─── panels.cpp ─────────────────────────────────────────────────────────
 
+void draw_tool_bar(App& app, float top, float bottom, float width);
 void draw_side_panel(App& app, float top, float bottom, float width);
 void draw_status_bar(App& app, float height);
 void draw_stats_window(App& app);
