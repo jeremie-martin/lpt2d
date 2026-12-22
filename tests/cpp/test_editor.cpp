@@ -1,0 +1,520 @@
+// The editor's logic without a window: the document and its history, picking
+// and bounds against traced outlines, handles and gestures through group
+// transforms, and edits that have to keep a scene valid.
+
+#include "test_harness.h"
+
+#include "document.h"
+#include "manipulate.h"
+#include "objects.h"
+#include "outline.h"
+#include "scene_ops.h"
+#include "scenes.h"
+#include "serialize.h"
+
+#include <cmath>
+#include <filesystem>
+#include <variant>
+
+namespace {
+
+Polygon regular_polygon(int sides, float radius) {
+    Polygon p;
+    p.material_id = "glass";
+    for (int i = 0; i < sides; ++i) {
+        const float a = TWO_PI * (float)i / (float)sides;
+        p.vertices.push_back({radius * std::cos(a), radius * std::sin(a)});
+    }
+    return p;
+}
+
+Scene scene_with(Shape shape, ObjectRef* ref = nullptr) {
+    Scene scene;
+    scene.materials["glass"] = mat_glass(1.5f);
+    const ObjectRef added = add_shape(scene, std::move(shape));
+    if (ref) *ref = added;
+    return scene;
+}
+
+std::string temp_json(const char* name) {
+    return (std::filesystem::temp_directory_path() / name).string();
+}
+
+Circle circle_at(Vec2 center, float radius) { return Circle{{}, center, radius, "glass"}; }
+
+} // namespace
+
+// ─── Document ───────────────────────────────────────────────────────────
+
+TEST(document_a_drag_is_one_undo_step_and_covers_the_look) {
+    Document doc;
+    const float exposure = doc.shot.look.exposure;
+
+    // A slider held down for a second: the shot changes every frame.
+    double t = 0.0;
+    for (int i = 1; i <= 10; ++i) {
+        doc.shot.look.exposure = exposure + 0.1f * (float)i;
+        doc.settle(t += 0.1, true);
+    }
+    doc.settle(t += 0.1, false); // released, but only just
+    doc.settle(t += 1.0, false);
+
+    doc.shot.trace.rays = 123;   // a second change, settled
+    doc.settle(t += 0.1, false);
+    doc.settle(t += 1.0, false);
+
+    REQUIRE_TRUE(doc.undo());
+    ASSERT_EQ(doc.shot.trace.rays, TraceDefaults{}.rays);
+    ASSERT_NEAR(doc.shot.look.exposure, exposure + 1.0f, 1e-6f);
+    REQUIRE_TRUE(doc.undo());
+    ASSERT_NEAR(doc.shot.look.exposure, exposure, 1e-6f);
+    ASSERT_FALSE(doc.undo());
+    REQUIRE_TRUE(doc.redo());
+    REQUIRE_TRUE(doc.redo());
+    ASSERT_EQ(doc.shot.trace.rays, (int64_t)123);
+    ASSERT_FALSE(doc.redo());
+}
+
+TEST(document_undo_takes_back_a_change_that_has_not_settled_yet) {
+    Document doc;
+    doc.shot.canvas.width = 640;
+    doc.settle(0.0, false); // seen, but too recent to be a step
+    REQUIRE_TRUE(doc.undo());
+    ASSERT_EQ(doc.shot.canvas.width, Canvas{}.width);
+    REQUIRE_TRUE(doc.redo());
+    ASSERT_EQ(doc.shot.canvas.width, 640);
+}
+
+TEST(document_a_new_change_drops_what_could_be_redone) {
+    Document doc;
+    doc.shot.trace.depth = 5;
+    doc.commit();
+    doc.undo();
+    doc.shot.trace.depth = 7;
+    doc.commit();
+    ASSERT_FALSE(doc.can_redo());
+    doc.undo();
+    ASSERT_EQ(doc.shot.trace.depth, TraceDefaults{}.depth);
+}
+
+TEST(document_modified_means_different_from_the_file) {
+    Document doc;
+    ASSERT_FALSE(doc.modified());
+    doc.shot.look.gamma = 1.5f;
+    doc.commit();
+    ASSERT_TRUE(doc.modified());
+    doc.undo();
+    ASSERT_FALSE(doc.modified());
+
+    doc.shot.name = "saved";
+    const std::string path = temp_json("lpt2d_test_document_modified.json");
+    REQUIRE_TRUE(doc.save(path));
+    ASSERT_FALSE(doc.modified());
+    ASSERT_EQ(doc.path, path);
+    std::filesystem::remove(path);
+}
+
+TEST(document_refuses_to_save_an_invalid_scene) {
+    Document doc;
+    Polygon p = regular_polygon(4, 1.0f);
+    p.material_id = "no_such_material";
+    add_shape(doc.shot.scene, p);
+    const std::string path = temp_json("lpt2d_test_document_invalid.json");
+    std::filesystem::remove(path);
+    std::string error;
+    ASSERT_FALSE(doc.save(path, &error));
+    ASSERT_FALSE(error.empty());
+    ASSERT_FALSE(std::filesystem::exists(path));
+    ASSERT_TRUE(doc.modified());
+}
+
+// Every authored field of every committed scene comes back from a save as it went in,
+// and saving changes nothing in the document.
+TEST(document_saves_built_in_shots_unchanged) {
+    const std::string path = temp_json("lpt2d_test_document_roundtrip.json");
+    for (const BuiltinScene& entry : get_builtin_scenes()) {
+        Document doc(load_builtin_scene(entry));
+        const Shot before = doc.shot;
+        REQUIRE_TRUE(doc.save(path));
+        ASSERT_TRUE(doc.shot == before);
+        std::string error;
+        const auto reloaded = try_load_shot_json(path, &error);
+        REQUIRE_TRUE(reloaded.has_value());
+        ASSERT_TRUE(*reloaded == before);
+    }
+    std::filesystem::remove(path);
+}
+
+TEST(document_saves_every_kind_of_field) {
+    Shot shot;
+    shot.name = "everything";
+    shot.canvas = {640, 360};
+    shot.camera.center = Vec2{0.25f, -0.5f};
+    shot.camera.width = 3.0f;
+    shot.look.normalize = NormalizeMode::Fixed;
+    shot.look.normalize_ref = 1234.5f;
+    shot.look.grain_seed = 7;
+    shot.look.background[1] = 0.25f;
+    shot.trace = {5'000'000, 123'456, 9, 0.5f, SeedMode::Decorrelated};
+    Scene& scene = shot.scene;
+    scene.materials["glass"] = mat_glass(1.6f, 12000.0f, 0.2f);
+    scene.materials["lamp"] = mat_emissive(2.0f);
+    Polygon poly = regular_polygon(5, 0.4f);
+    poly.corner_radii = {0.0f, 0.05f, 0.0f, 0.02f, 0.0f};
+    poly.join_modes.assign(5, PolygonJoinMode::Auto);
+    poly.join_modes[2] = PolygonJoinMode::Smooth;
+    poly.smooth_angle = 0.3f;
+    add_shape(scene, poly);
+    add_shape(scene, Arc{{}, {1, 0}, 0.3f, 0.5f, 2.0f, "lamp"});
+    add_shape(scene, Path{{}, {{0, 0}, {1, 1}, {2, 0}, {3, -1}, {4, 0}}, "glass", true});
+    ProjectorLight projector;
+    projector.direction = Vec2{0.6f, 0.8f};
+    projector.profile = ProjectorProfile::Gaussian;
+    projector.source = ProjectorSource::Ball;
+    projector.softness = 0.4f;
+    projector.spectrum = light_spectrum_range(450.0f, 650.0f);
+    add_light(scene, projector);
+    const Selection all{{{ObjectRef::Shape, "polygon_0", {}}, {ObjectRef::Light, "projector_light_0", {}}}};
+    REQUIRE_TRUE(exists(scene, all.items[0]) && exists(scene, all.items[1]));
+    const auto group = group_objects(scene, all);
+    REQUIRE_TRUE(group.has_value());
+    group_at(scene, *group)->transform.rotate = 0.7f;
+    group_at(scene, *group)->transform.scale = {1.5f, 1.5f};
+
+    Document doc(shot);
+    const std::string path = temp_json("lpt2d_test_document_fields.json");
+    REQUIRE_TRUE(doc.save(path));
+    const auto reloaded = try_load_shot_json(path);
+    std::filesystem::remove(path);
+    REQUIRE_TRUE(reloaded.has_value());
+    ASSERT_TRUE(*reloaded == doc.shot);
+}
+
+// ─── Picking and bounds follow the traced outline ───────────────────────
+
+TEST(pick_follows_a_rounded_corner_not_the_authored_vertex) {
+    Polygon square;
+    square.material_id = "glass";
+    square.vertices = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+    square.corner_radius = 0.5f;
+    ObjectRef ref;
+    const Scene scene = scene_with(square, &ref);
+
+    // The arc of the corner at (1, 1) is centred on (0.5, 0.5) and passes through this point.
+    const Vec2 on_arc = Vec2{0.5f, 0.5f} + Vec2{1, 1}.normalized() * 0.5f;
+    ASSERT_TRUE(pick(scene, on_arc + Vec2{0.01f, 0.01f}, 0.02f) == ref);
+    // The authored vertex is 0.2 beyond the arc and outside the shape: nothing is there.
+    ASSERT_FALSE((bool)pick(scene, {1.0f, 1.0f}, 0.02f));
+    ASSERT_NEAR(distance(shape_curve(scene.shapes[0]), {1.0f, 1.0f}), std::sqrt(0.5f) - 0.5f, 1e-3f);
+}
+
+TEST(a_smooth_regular_polygon_is_picked_and_bounded_as_its_inscribed_circle) {
+    Polygon hexagon = regular_polygon(6, 1.0f);
+    hexagon.join_modes.assign(6, PolygonJoinMode::Smooth);
+    ObjectRef ref;
+    const Scene scene = scene_with(hexagon, &ref);
+    const float inscribed = std::cos(PI / 6.0f);
+
+    const auto box = object_bounds(scene, ref);
+    REQUIRE_TRUE(box.has_value());
+    ASSERT_NEAR(box->max.x, inscribed, 2e-3f);
+    ASSERT_NEAR(box->min.y, -inscribed, 2e-3f);
+    // Just outside the circle, at a vertex's angle: inside the authored hexagon, outside the traced shape.
+    ASSERT_FALSE((bool)pick(scene, {inscribed + 0.05f, 0.0f}, 0.02f));
+    ASSERT_TRUE(pick(scene, {0.0f, inscribed}, 0.02f) == ref);
+}
+
+TEST(curves_of_arcs_and_paths_lie_on_the_shape) {
+    const Arc arc{{}, {0.5f, -0.25f}, 2.0f, 0.3f, 4.0f, "glass"};
+    for (Vec2 p : shape_curve(arc).points) ASSERT_NEAR((p - arc.center).length(), arc.radius, 1e-4f);
+    const Bezier curve{{}, {0, 0}, {1, 2}, {2, 0}, "glass"};
+    // A parabola's top is half way to its control point; the control point itself is off the curve.
+    const auto box = bounds(shape_curve(curve));
+    REQUIRE_TRUE(box.has_value());
+    ASSERT_NEAR(box->max.y, 1.0f, 1e-3f);
+    ASSERT_TRUE(distance(shape_curve(curve), curve.p1) > 0.9f);
+}
+
+TEST(pick_prefers_the_nearest_outline_then_the_smallest_enclosing_shape) {
+    Scene scene;
+    scene.materials["glass"] = mat_glass(1.5f);
+    const ObjectRef outer = add_shape(scene, circle_at({0, 0}, 2.0f));
+    const ObjectRef inner = add_shape(scene, circle_at({0.5f, 0}, 0.5f));
+    PointLight lamp;
+    lamp.position = {-1.0f, 0.0f};
+    const ObjectRef light = add_light(scene, lamp);
+
+    ASSERT_TRUE(pick(scene, {-1.01f, 0.0f}, 0.05f) == light);  // a light inside glass can be picked
+    ASSERT_TRUE(pick(scene, {0.5f, 0.1f}, 0.05f) == inner);    // inside both: the smaller
+    ASSERT_TRUE(pick(scene, {-0.5f, 1.0f}, 0.05f) == outer);   // inside the big one only
+    ASSERT_TRUE(pick(scene, {1.02f, 0.0f}, 0.05f) == inner);   // on the small one's outline
+    ASSERT_FALSE((bool)pick(scene, {3.0f, 3.0f}, 0.05f));
+}
+
+TEST(pick_respects_groups) {
+    Scene scene;
+    scene.materials["glass"] = mat_glass(1.5f);
+    add_shape(scene, circle_at({0, 0}, 0.5f));
+    add_shape(scene, circle_at({2, 0}, 0.5f));
+    const Selection both{{{ObjectRef::Shape, "circle_0", {}}, {ObjectRef::Shape, "circle_1", {}}}};
+    const ObjectRef group = *group_objects(scene, both);
+    const ObjectRef loose = add_shape(scene, circle_at({5, 0}, 0.5f));
+
+    ASSERT_TRUE(pick(scene, {0.5f, 0.0f}, 0.05f) == group);
+    const ObjectRef member = pick(scene, {0.5f, 0.0f}, 0.05f, group.id);
+    ASSERT_EQ(member.id, std::string("circle_0"));
+    ASSERT_EQ(member.group, group.id);
+    ASSERT_FALSE((bool)pick(scene, {5.5f, 0.0f}, 0.05f, group.id)); // not a member
+    ASSERT_TRUE(pick(scene, {5.5f, 0.0f}, 0.05f) == loose);
+
+    // A rectangle across the gap between the circles touches neither outline; one over an edge does.
+    ASSERT_TRUE(pick_in(scene, {{0.8f, -0.1f}, {1.2f, 0.1f}}).empty());
+    const auto found = pick_in(scene, {{0.4f, -0.1f}, {0.6f, 0.1f}});
+    REQUIRE_TRUE(found.size() == 1);
+    ASSERT_TRUE(found[0] == group);
+}
+
+// ─── Handles and gestures through a group's transform ───────────────────
+
+namespace {
+
+struct Grouped {
+    Scene scene;
+    ObjectRef group, member;
+};
+
+// A square and a lamp in a group that is moved, turned and enlarged.
+Grouped grouped_square() {
+    Grouped g;
+    g.scene.materials["glass"] = mat_glass(1.5f);
+    Polygon square;
+    square.material_id = "glass";
+    square.vertices = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+    add_shape(g.scene, square);
+    add_light(g.scene, PointLight{});
+    g.group = *group_objects(g.scene, {{{ObjectRef::Shape, "polygon_0", {}}, {ObjectRef::Light, "point_light_0", {}}}});
+    Group* group = group_at(g.scene, g.group);
+    group->transform = {{3.0f, -2.0f}, 0.6f, {2.0f, 2.0f}};
+    g.member = {ObjectRef::Shape, "polygon_0", g.group.id};
+    return g;
+}
+
+Vec2 world_vertex(const Grouped& g, int i) {
+    const Group* group = group_at(g.scene, g.group);
+    return group->transform.apply(std::get<Polygon>(group->shapes[0]).vertices[i]);
+}
+
+} // namespace
+
+TEST(handles_of_a_group_member_are_where_it_is_drawn) {
+    Grouped g = grouped_square();
+    const std::vector<Handle> handles = handles_of(g.scene, {{g.member}}, 0.1f);
+    REQUIRE_TRUE(handles.size() == 4);
+    for (int i = 0; i < 4; ++i) {
+        ASSERT_NEAR(handles[i].position.x, world_vertex(g, i).x, 1e-5f);
+        ASSERT_NEAR(handles[i].position.y, world_vertex(g, i).y, 1e-5f);
+    }
+    ASSERT_EQ(pick_handle(handles, world_vertex(g, 2) + Vec2{0.01f, 0.0f}, 0.05f), 2);
+
+    const Vec2 target{7.0f, 1.5f};
+    drag_handle(g.scene, handles[2], target);
+    ASSERT_NEAR(world_vertex(g, 2).x, target.x, 1e-4f);
+    ASSERT_NEAR(world_vertex(g, 2).y, target.y, 1e-4f);
+}
+
+TEST(moving_a_group_member_moves_it_by_that_much_in_the_world) {
+    Grouped g = grouped_square();
+    const Selection selection{{g.member}};
+    const Bounds before = *object_bounds(g.scene, g.member);
+
+    Gesture gesture;
+    gesture.kind = Gesture::Move;
+    gesture.before = g.scene;
+    gesture.start = {0, 0};
+    const Vec2 pointer{0.75f, -0.5f};
+    apply_gesture(g.scene, gesture, selection, gesture_value(gesture, pointer, false));
+
+    const Bounds after = *object_bounds(g.scene, g.member);
+    ASSERT_NEAR(after.min.x - before.min.x, pointer.x, 1e-4f);
+    ASSERT_NEAR(after.max.y - before.max.y, pointer.y, 1e-4f);
+    // Putting the scene back abandons the gesture.
+    g.scene = gesture.before;
+    ASSERT_NEAR(object_bounds(g.scene, g.member)->min.x, before.min.x, 1e-6f);
+}
+
+TEST(rotating_and_scaling_keep_a_circle_a_circle_about_the_pivot) {
+    ObjectRef ref;
+    Scene scene = scene_with(circle_at({1, 0}, 0.25f), &ref);
+    Gesture gesture;
+    gesture.before = scene;
+    gesture.pivot = {0, 0};
+    gesture.start = {1, 0};
+
+    gesture.kind = Gesture::Rotate;
+    apply_gesture(scene, gesture, {{ref}}, gesture_value(gesture, {0, 2}, false)); // a quarter turn
+    ASSERT_NEAR(std::get<Circle>(scene.shapes[0]).center.x, 0.0f, 1e-5f);
+    ASSERT_NEAR(std::get<Circle>(scene.shapes[0]).center.y, 1.0f, 1e-5f);
+
+    gesture.kind = Gesture::Scale;
+    gesture.typed = "3";
+    apply_gesture(scene, gesture, {{ref}}, gesture_value(gesture, {5, 5}, false)); // the typed factor wins
+    ASSERT_NEAR(std::get<Circle>(scene.shapes[0]).center.x, 3.0f, 1e-5f);
+    ASSERT_NEAR(std::get<Circle>(scene.shapes[0]).radius, 0.75f, 1e-5f);
+}
+
+TEST(arc_end_handles_move_one_end_and_leave_the_other) {
+    ObjectRef ref;
+    Scene scene = scene_with(Arc{{}, {0, 0}, 1.0f, 0.5f, 1.0f, "glass"}, &ref);
+    const std::vector<Handle> handles = handles_of(scene, {{ref}}, 0.1f);
+    const auto arc = [&] { return std::get<Arc>(scene.shapes[0]); };
+    const Vec2 end = arc_end_point(arc());
+
+    // The start is the third handle (after the centre and the radius).
+    REQUIRE_TRUE(handles[2].kind == Handle::Angle && handles[2].index == 0);
+    drag_handle(scene, handles[2], {1.0f, 0.0f});
+    ASSERT_NEAR(arc().angle_start, 0.0f, 1e-5f);
+    ASSERT_NEAR(arc_end_point(arc()).x, end.x, 1e-5f);
+    ASSERT_NEAR(arc_end_point(arc()).y, end.y, 1e-5f);
+}
+
+TEST(align_snaps_to_the_nearest_edge_or_centre_within_reach) {
+    const Bounds moving{{0.0f, 0.0f}, {1.0f, 1.0f}};
+    const Bounds others[] = {{{1.04f, 5.0f}, {2.0f, 6.0f}},    // its left edge is 0.04 right of our right edge
+                             {{-3.0f, 0.47f}, {-2.0f, 0.57f}}}; // its centre is 0.02 above ours
+    std::vector<AlignGuide> guides;
+    const Vec2 shift = align(moving, others, 0.05f, &guides);
+    ASSERT_NEAR(shift.x, 0.04f, 1e-6f);
+    ASSERT_NEAR(shift.y, 0.02f, 1e-6f);
+    REQUIRE_TRUE(guides.size() == 2);
+    ASSERT_TRUE(guides[0].vertical);
+    ASSERT_NEAR(guides[0].at, 1.04f, 1e-6f);
+    ASSERT_NEAR(guides[0].to, 6.0f, 1e-6f);
+
+    const Vec2 none = align(moving, others, 0.01f);
+    ASSERT_NEAR(none.x, 0.0f, 1e-9f);
+    ASSERT_NEAR(none.y, 0.0f, 1e-9f);
+}
+
+// ─── Edits keep the scene valid ─────────────────────────────────────────
+
+TEST(copies_of_groups_get_ids_of_their_own) {
+    Grouped g = grouped_square();
+    const Bounds original = *object_bounds(g.scene, g.group);
+    const Selection copies = duplicate_objects(g.scene, {{g.group}}, {10.0f, 0.0f});
+    REQUIRE_TRUE(copies.items.size() == 1);
+    std::string error;
+    ASSERT_TRUE(validate_scene(g.scene, &error));
+    const Bounds copy = *object_bounds(g.scene, copies.items[0]);
+    ASSERT_NEAR(copy.min.x - original.min.x, 10.0f, 1e-4f);
+    ASSERT_NEAR(copy.max.y, original.max.y, 1e-4f);
+}
+
+TEST(paste_brings_its_materials_without_overwriting_the_scenes) {
+    ObjectRef ref;
+    const Scene source = scene_with(circle_at({1, 1}, 0.5f), &ref);
+    const Clipboard clip = copy_objects(source, {{ref}});
+
+    Scene target;
+    target.materials["glass"] = mat_absorber(); // same name, another material
+    const Selection pasted = paste_objects(target, clip, {4.0f, 4.0f});
+    REQUIRE_TRUE(pasted.items.size() == 1);
+    ASSERT_TRUE(target.materials.at("glass") == mat_absorber());
+    const Circle& circle = std::get<Circle>(*shape_at(target, pasted.items[0]));
+    ASSERT_TRUE(circle.material_id != "glass");
+    ASSERT_TRUE(target.materials.at(circle.material_id) == mat_glass(1.5f));
+    ASSERT_NEAR(circle.center.x, 4.0f, 1e-6f);
+    ASSERT_TRUE(validate_scene(target));
+
+    // Pasting where the material is the same adds none.
+    Scene same = source;
+    paste_objects(same, clip, {0, 0});
+    ASSERT_EQ(same.materials.size(), (size_t)1);
+    ASSERT_TRUE(validate_scene(same));
+}
+
+TEST(grouping_and_ungrouping_leave_shapes_where_they_were) {
+    Scene scene;
+    scene.materials["glass"] = mat_glass(1.5f);
+    const ObjectRef a = add_shape(scene, circle_at({1, 2}, 0.5f));
+    const ObjectRef b = add_shape(scene, Segment{{}, {3, 3}, {4, 5}, "glass"});
+    const Bounds before = *selection_bounds(scene, {{a, b}});
+
+    const auto group = group_objects(scene, {{a, b}});
+    REQUIRE_TRUE(group.has_value());
+    ASSERT_TRUE(scene.shapes.empty());
+    group_at(scene, *group)->transform.rotate = 0.5f;
+    const Selection freed = ungroup_objects(scene, {{*group}});
+    ASSERT_TRUE(scene.groups.empty());
+    REQUIRE_TRUE(freed.items.size() == 2);
+    ASSERT_TRUE(validate_scene(scene));
+    // Turned by the group's rotation about its origin, the middle of the original bounds.
+    const Vec2 origin = (before.min + before.max) * 0.5f;
+    const Vec2 from = Vec2{1, 2} - origin;
+    const Vec2 expected = origin + Vec2{from.x * std::cos(0.5f) - from.y * std::sin(0.5f),
+                                        from.x * std::sin(0.5f) + from.y * std::cos(0.5f)};
+    const Circle& circle = std::get<Circle>(*shape_at(scene, a));
+    ASSERT_NEAR(circle.center.x, expected.x, 1e-5f);
+    ASSERT_NEAR(circle.center.y, expected.y, 1e-5f);
+}
+
+TEST(removing_a_group_member_leaves_a_top_level_namesake_alone) {
+    Grouped g = grouped_square();
+    add_shape(g.scene, circle_at({0, 0}, 1.0f));
+    remove_objects(g.scene, {{g.member}});
+    ASSERT_TRUE(group_at(g.scene, g.group)->shapes.empty());
+    ASSERT_EQ(g.scene.shapes.size(), (size_t)1);
+}
+
+TEST(polygon_vertex_edits_keep_the_per_vertex_lists_in_step) {
+    Polygon p = regular_polygon(4, 1.0f);
+    p.corner_radius = 0.1f;
+    set_corner_radius(p, 1, 0.3f);
+    ASSERT_EQ(p.corner_radii.size(), (size_t)4);
+    ASSERT_NEAR(p.corner_radii[0], 0.1f, 1e-9f); // the others keep the radius they had
+    ASSERT_NEAR(p.corner_radii[1], 0.3f, 1e-9f);
+    set_join_mode(p, 3, PolygonJoinMode::Sharp);
+
+    insert_vertex(p, 1);
+    ASSERT_EQ(p.vertices.size(), (size_t)5);
+    ASSERT_TRUE(validate_polygon_fields(p).error == PolygonFieldValidationError::None);
+    ASSERT_NEAR(p.corner_radii[1], 0.3f, 1e-9f);
+    ASSERT_TRUE(p.join_modes[4] == PolygonJoinMode::Sharp); // moved along with its vertex
+
+    remove_vertex(p, 0);
+    ASSERT_TRUE(validate_polygon_fields(p).error == PolygonFieldValidationError::None);
+    ASSERT_NEAR(p.corner_radii[0], 0.3f, 1e-9f);
+    ASSERT_TRUE(p.join_modes[3] == PolygonJoinMode::Sharp);
+
+    set_join_mode(p, 3, PolygonJoinMode::Auto);
+    ASSERT_TRUE(p.join_modes.empty()); // all auto again
+    remove_vertex(p, 0);
+    remove_vertex(p, 0);
+    ASSERT_EQ(p.vertices.size(), (size_t)3); // a polygon keeps three
+}
+
+TEST(solo_leaves_one_light_and_no_shining_surface) {
+    Scene scene;
+    scene.materials["lamp"] = mat_emissive(3.0f);
+    add_shape(scene, Circle{{}, {0, 0}, 1.0f, "lamp"});
+    add_light(scene, PointLight{});
+    const ObjectRef second = add_light(scene, PointLight{});
+    const ObjectRef hidden = add_shape(scene, Circle{{}, {5, 0}, 1.0f, "lamp"});
+
+    Visibility visibility;
+    visibility.toggle(hidden.id);
+    Scene shown = visible_scene(scene, visibility);
+    ASSERT_EQ(shown.shapes.size(), (size_t)1);
+    ASSERT_EQ(shown.lights.size(), (size_t)2);
+    ASSERT_NEAR(shown.materials.at("lamp").emission, 3.0f, 1e-9f);
+
+    visibility.solo = second;
+    shown = visible_scene(scene, visibility);
+    REQUIRE_TRUE(shown.lights.size() == 1);
+    ASSERT_EQ(light_id(shown.lights[0]), second.id);
+    ASSERT_NEAR(shown.materials.at("lamp").emission, 0.0f, 1e-9f);
+    ASSERT_NEAR(scene.materials.at("lamp").emission, 3.0f, 1e-9f); // the document is untouched
+
+    remove_objects(scene, {{second, hidden}});
+    visibility.prune(scene);
+    ASSERT_FALSE(visibility.filters());
+}
