@@ -114,6 +114,7 @@ struct App {
     bool switch_tab = false;         // the tab was changed from the keyboard
     Prompt prompt;
     std::string export_path;         // where the frame being rendered will be written
+    std::string title;               // the window's, as last set
     std::string message;             // shown in the status bar
     double message_at = 0.0;
     bool quit = false;

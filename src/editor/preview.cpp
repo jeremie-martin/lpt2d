@@ -64,7 +64,9 @@ void Preview::restart(const Shot& shot, const Scene& scene, int frame, int divis
 
 void Preview::update(const Shot& shot, const Scene& scene, int frame, const PreviewOptions& options) {
     if (final_) {
+        const double t0 = now_seconds();
         final_->trace.step();
+        trace_seconds_ += now_seconds() - t0;
         if (final_->trace.done()) {
             renderer_.read_pixels(final_pixels_, look_.to_post_process(), aspect_);
             final_.reset();

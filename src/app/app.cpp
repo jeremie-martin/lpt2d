@@ -23,7 +23,9 @@ void set_title(App& app) {
     if (!app.doc.path.empty()) title += "  (" + app.doc.path + ")";
     if (app.doc.modified()) title += " *";
     title += "  -  lpt2d";
+    if (title == app.title) return;
     glfwSetWindowTitle(app.window, title.c_str());
+    app.title = std::move(title);
 }
 
 // Write the frame that has just been rendered for export.
