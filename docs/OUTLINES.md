@@ -37,8 +37,10 @@ ends, is an exact circular arc. So a rounded corner, an `Arc` and a curve of a
 - A **smooth** corner is cut from the middle of one edge to the middle of the
   next by the conic that touches both there. A polygon whose corners are all
   smooth has no straight part left: it is one curve, and a regular one is
-  exactly its inscribed circle. `builders.thick_arc` uses this: its curved
-  sides are `auto` under a `smooth_angle`, its four cap corners `sharp`.
+  exactly its inscribed circle. Between two sharp corners, smooth corners
+  placed where the tangents of a circle's equal parts meet give that circle
+  exactly: `builders.thick_arc` and the lens builders make their curved sides
+  this way, so a ring sector or a lens is one closed polygon.
 
 All three are geometry. What rays hit, the fill, the perimeter and the light
 of an emissive shape all follow the same outline; there are no shading normals

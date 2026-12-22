@@ -6,7 +6,7 @@ import math
 from collections.abc import Sequence
 from typing import Literal
 
-from .types import Arc, Circle, Ellipse, Path, Polygon, PolygonJoinMode, Segment, Shape
+from .types import Circle, Ellipse, Path, Polygon, PolygonJoinMode, Segment, Shape
 
 
 def _shape_id(id_prefix: str | None, suffix: str) -> str:
@@ -188,24 +188,13 @@ def thick_arc(
     if start_cap_radius < 0.0 or end_cap_radius < 0.0:
         raise ValueError("end_cap_radii must be non-negative")
 
-    # An arc in `steps` equal parts is the smooth curve through its two ends
-    # whose corners are where the tangents at the ends of each part meet.
-    steps = max(1, math.ceil(sweep / (math.pi / 4)))
-    part = sweep / steps
-    reach = 1.0 / math.cos(part / 2)
+    def side(r: float, first: float, turn: float) -> list[list[float]]:
+        ends = [[cx + r * math.cos(a), cy + r * math.sin(a)] for a in (first, first + turn)]
+        return [ends[0], *_arc_corners(center, r, first, turn), ends[1]]
 
-    def side(r: float, first: float, direction: float) -> list[list[float]]:
-        angles = [first] + [first + direction * (i + 0.5) * part for i in range(steps)]
-        radii = [r] + [r * reach] * steps
-        points = [
-            [cx + rr * math.cos(a), cy + rr * math.sin(a)]
-            for rr, a in zip(radii, angles, strict=True)
-        ]
-        last = first + direction * sweep
-        return [*points, [cx + r * math.cos(last), cy + r * math.sin(last)]]
-
-    outer = side(r_outer, angle_start + sweep, -1.0)  # from the end cap back to the start cap
-    inner = side(r_inner, angle_start, 1.0)
+    outer = side(r_outer, angle_start + sweep, -sweep)  # from the end cap back to the start cap
+    inner = side(r_inner, angle_start, sweep)
+    steps = len(inner) - 2
     count = 2 * (steps + 2)
     caps = {
         steps + 1: start_cap_radius,
@@ -226,130 +215,85 @@ def thick_arc(
     ]
 
 
-def _convex_face(
-    center_y: float,
-    vertex_x: float,
-    semi_aperture: float,
-    radius: float,
-    side: Literal["left", "right"],
-    material_id: str,
-) -> tuple[Arc, list[float], list[float]]:
-    if radius < semi_aperture:
-        raise ValueError("convex face radius must be at least the lens semi-aperture")
+def _arc_corners(
+    center: tuple[float, float], radius: float, first: float, sweep: float
+) -> list[list[float]]:
+    """The smooth corners of a polygon between which its outline is a circular arc.
 
-    theta = math.asin(semi_aperture / radius)
-    if side == "left":
-        center_x = vertex_x + radius
-        angle_start = math.pi - theta
-        sweep = 2.0 * theta
-        top = [center_x + radius * math.cos(angle_start), center_y + semi_aperture]
-        bottom = [center_x + radius * math.cos(angle_start + sweep), center_y - semi_aperture]
-    else:
-        center_x = vertex_x - radius
-        angle_start = math.tau - theta
-        sweep = 2.0 * theta
-        bottom = [center_x + radius * math.cos(angle_start), center_y - semi_aperture]
-        top = [center_x + radius * math.cos(angle_start + sweep), center_y + semi_aperture]
-
-    return (
-        Arc(
-            center=[center_x, center_y],
-            radius=radius,
-            angle_start=angle_start,
-            sweep=sweep,
-            material_id=material_id,
-        ),
-        top,
-        bottom,
-    )
-
-
-def _plane_face(
-    center_y: float,
-    vertex_x: float,
-    semi_aperture: float,
-    side: Literal["left", "right"],
-    material_id: str,
-) -> tuple[Segment, list[float], list[float]]:
-    top = [vertex_x, center_y + semi_aperture]
-    bottom = [vertex_x, center_y - semi_aperture]
-    if side == "left":
-        face = Segment(a=bottom, b=top, material_id=material_id)
-    else:
-        face = Segment(a=top, b=bottom, material_id=material_id)
-    return face, top, bottom
+    The arc starts at angle *first* and turns by *sweep* (either way); the two
+    ends themselves are not returned. An arc in equal parts is the smooth curve
+    through its ends whose corners are where the tangents at the ends of each
+    part meet (see ``docs/OUTLINES.md``).
+    """
+    cx, cy = center
+    steps = max(1, math.ceil(abs(sweep) / (math.pi / 4)))
+    part = sweep / steps
+    reach = radius / math.cos(part / 2)
+    return [
+        [cx + reach * math.cos(first + (i + 0.5) * part), cy + reach * math.sin(first + (i + 0.5) * part)]
+        for i in range(steps)
+    ]  # fmt: skip
 
 
 def _build_lens(
     center: tuple[float, float],
     aperture: float,
     center_thickness: float,
-    left_face: tuple[str, float | None],
-    right_face: tuple[str, float | None],
+    left_radius: float | None,
+    right_radius: float | None,
     material_id: str,
     *,
     id_prefix: str | None = None,
 ) -> list[Shape]:
-    """Closed lens outline from left/right faces plus top/bottom edge segments."""
-    eps = 1e-9
+    """A lens as one polygon. A face with a radius is convex, an exact circular arc; without, flat.
+
+    The outline runs up the left face, along the top edge if the faces do not
+    meet there, down the right face and back along the bottom edge.
+    """
     cx, cy = center
-    semi_aperture = aperture * 0.5
-    half_thickness = center_thickness * 0.5
-    left_vertex_x = cx - half_thickness
-    right_vertex_x = cx + half_thickness
+    half = aperture * 0.5
+    if aperture <= 0 or center_thickness <= 0:
+        raise ValueError("aperture and center_thickness must be positive")
 
-    def make_face(
-        face: tuple[str, float | None], side: Literal["left", "right"]
-    ) -> tuple[Shape, list[float], list[float]]:
-        kind, radius = face
-        if kind == "plane":
-            return _plane_face(
-                cy,
-                left_vertex_x if side == "left" else right_vertex_x,
-                semi_aperture,
-                side,
-                material_id,
-            )
-        if kind == "convex" and radius is not None:
-            return _convex_face(
-                cy,
-                left_vertex_x if side == "left" else right_vertex_x,
-                semi_aperture,
-                radius,
-                side,
-                material_id,
-            )
-        raise ValueError(f"unsupported lens face: {face!r}")
+    def face(radius: float | None, side: float) -> tuple[float, list[list[float]]]:
+        """The x at which the face on *side* (-1 left, +1 right) reaches the edge, and its corners going up."""
+        vertex = cx + side * center_thickness * 0.5
+        if radius is None:
+            return vertex, []
+        if radius < half:
+            raise ValueError("convex face radius must be at least the lens semi-aperture")
+        theta = math.asin(half / radius)
+        middle = vertex - side * radius
+        towards = 0.0 if side > 0 else math.pi  # the angle of the vertex about the face's centre
+        corners = _arc_corners((middle, cy), radius, towards - side * theta, side * 2.0 * theta)
+        return middle + side * radius * math.cos(theta), corners
 
-    left_shape, left_top, left_bottom = make_face(left_face, "left")
-    right_shape, right_top, right_bottom = make_face(right_face, "right")
-    left_shape.id = _shape_id(id_prefix, "left_face")
-    right_shape.id = _shape_id(id_prefix, "right_face")
-
-    if left_top[0] - right_top[0] > eps or left_bottom[0] - right_bottom[0] > eps:
+    left_x, left = face(left_radius, -1.0)
+    right_x, right = face(right_radius, 1.0)
+    if left_x - right_x > 1e-9:
         raise ValueError("lens aperture closes before the edge; adjust thickness or curvature")
+    pointed = right_x - left_x <= 1e-9  # the faces meet at the edge: one corner there, not two
 
-    shapes: list[Shape] = [left_shape]
-    if abs(left_top[0] - right_top[0]) > eps or abs(left_top[1] - right_top[1]) > eps:
-        shapes.append(
-            Segment(
-                id=_shape_id(id_prefix, "top_edge"),
-                a=left_top,
-                b=right_top,
-                material_id=material_id,
-            )
+    vertices = [[left_x, cy - half], *left, [left_x, cy + half]]
+    sharp = [0, len(vertices) - 1]
+    if not pointed:
+        vertices.append([right_x, cy + half])
+        sharp.append(len(vertices) - 1)
+    vertices.extend(reversed(right))
+    if not pointed:
+        vertices.append([right_x, cy - half])
+        sharp.append(len(vertices) - 1)
+    return [
+        Polygon(
+            id=_shape_id(id_prefix, "body"),
+            vertices=vertices,
+            material_id=material_id,
+            join_modes=[
+                PolygonJoinMode.sharp if i in sharp else PolygonJoinMode.smooth
+                for i in range(len(vertices))
+            ],
         )
-    shapes.append(right_shape)
-    if abs(right_bottom[0] - left_bottom[0]) > eps or abs(right_bottom[1] - left_bottom[1]) > eps:
-        shapes.append(
-            Segment(
-                id=_shape_id(id_prefix, "bottom_edge"),
-                a=right_bottom,
-                b=left_bottom,
-                material_id=material_id,
-            )
-        )
-    return shapes
+    ]
 
 
 def biconvex_lens(
@@ -362,20 +306,15 @@ def biconvex_lens(
     *,
     id_prefix: str | None = None,
 ) -> list[Shape]:
-    """Biconvex lens from two real convex faces plus edge segments.
+    """Biconvex lens: one closed shape with two convex circular faces.
 
     *aperture* is the full clear aperture (height in this 2D cross-section).
     *center_thickness* is the lens thickness on the optical axis.
     """
     return _build_lens(
-        center=center,
-        aperture=aperture,
-        center_thickness=center_thickness,
-        left_face=("convex", left_radius),
-        right_face=("convex", right_radius),
-        material_id=material_id,
+        center, aperture, center_thickness, left_radius, right_radius, material_id,
         id_prefix=id_prefix,
-    )
+    )  # fmt: skip
 
 
 def plano_convex_lens(
@@ -388,23 +327,16 @@ def plano_convex_lens(
     *,
     id_prefix: str | None = None,
 ) -> list[Shape]:
-    """Plano-convex lens with one plane face and one convex circular face."""
-    left_face: tuple[str, float | None] = ("plane", None)
-    right_face: tuple[str, float | None] = ("plane", None)
-    if curved_side == "left":
-        left_face = ("convex", radius)
-    elif curved_side == "right":
-        right_face = ("convex", radius)
-    else:
+    """Plano-convex lens: one closed shape with a flat face and a convex circular one."""
+    if curved_side not in ("left", "right"):
         raise ValueError("curved_side must be 'left' or 'right'")
-
     return _build_lens(
-        center=center,
-        aperture=aperture,
-        center_thickness=center_thickness,
-        left_face=left_face,
-        right_face=right_face,
-        material_id=material_id,
+        center,
+        aperture,
+        center_thickness,
+        radius if curved_side == "left" else None,
+        radius if curved_side == "right" else None,
+        material_id,
         id_prefix=id_prefix,
     )
 

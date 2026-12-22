@@ -23,7 +23,15 @@ from _render import flux, headings, json_shot, make_shot, material
 from _render import paths as trace
 
 import _lpt2d
-from anim import PolygonJoinMode, ProjectorLight, mirror, thick_arc
+from anim import (
+    PolygonJoinMode,
+    ProjectorLight,
+    biconvex_lens,
+    hemispherical_lens,
+    mirror,
+    plano_convex_lens,
+    thick_arc,
+)
 
 
 def glass(ior: float = 1.5, **fields) -> dict:
@@ -366,6 +374,36 @@ def test_thick_biconvex_lens_focal_length():
     power = (n - 1.0) * (1.0 / r1 + 1.0 / r2 - (n - 1.0) * thickness / (n * r1 * r2))
     back_focus = (1.0 - (n - 1.0) * thickness / (n * r1)) / power
     assert paraxial_focus(out) - thickness / 2 == pytest.approx(back_focus, rel=1e-4)
+
+
+@pytest.mark.parametrize(
+    ("lens", "last_surface", "back_focus"),
+    [
+        (lambda: biconvex_lens((0.0, 0.0), 0.4, 0.2, 0.6, 0.45, "glass"), 0.1,
+         lambda n: (1.0 - (n - 1.0) * 0.2 / (n * 0.6))
+         / ((n - 1.0) * (1.0 / 0.6 + 1.0 / 0.45 - (n - 1.0) * 0.2 / (n * 0.6 * 0.45)))),
+        # Flat face first: the curved one does all the bending, from inside the glass.
+        (lambda: plano_convex_lens((0.0, 0.0), 0.4, 0.1, 0.5, "glass"), 0.05, lambda n: 0.5 / (n - 1.0)),
+        # Curved face first: the focus is nearer by the thickness as seen through the glass.
+        (lambda: plano_convex_lens((0.0, 0.0), 0.4, 0.1, 0.5, "glass", curved_side="left"), 0.05,
+         lambda n: 0.5 / (n - 1.0) - 0.1 / n),
+        (lambda: hemispherical_lens((0.0, 0.0), 0.4, "glass"), 0.2, lambda n: 0.4 / (n - 1.0)),
+    ],
+    ids=["biconvex", "plano_convex", "convex_plano", "hemisphere"],
+)  # fmt: skip
+def test_lenses_from_the_builders_focus_where_the_lensmaker_says(lens, last_surface, back_focus):
+    """The lenses of `anim.builders` are single closed polygons whose faces are smooth corners;
+    a beam along the axis meets it at the thick lens's back focus, measured from the last face."""
+    n = 1.5
+    (body,) = lens()
+    shape = polygon(
+        body.vertices,
+        join_modes=["sharp" if mode == PolygonJoinMode.sharp else "smooth" for mode in body.join_modes],
+    )  # fmt: skip
+    s = paths({"glass": glass(n)}, [shape], [beam((-1.5, 0.0), (1, 0), radius=0.04)], depth=3)
+    out = s[(s[:, 0] > 0.0) & (length(s) > 1.0) & (np.abs(s[:, 1]) > 2e-3)]
+    assert len(out) > 10_000
+    assert paraxial_focus(out) - last_surface == pytest.approx(back_focus(n), rel=1e-4)
 
 
 # ── Where rays meet ─────────────────────────────────────────────────────

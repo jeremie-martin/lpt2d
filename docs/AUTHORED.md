@@ -188,6 +188,9 @@ Authored JSON example:
 `builders.thick_arc(...)` builds such a polygon: its curved sides are smooth
 corners placed so that the curve between them is the circle exactly, and the
 corners of its two flat caps are sharp or rounded.
+`builders.biconvex_lens(...)`, `plano_convex_lens(...)` and
+`hemispherical_lens(...)` build a lens the same way: one closed polygon whose
+convex faces are exact circular arcs.
 
 ## Media
 
