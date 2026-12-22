@@ -26,8 +26,8 @@ Three stages, each with one job:
 2. **Draw**. Those pieces are added up into an image of light. There are two
    ways to do it, and both draw the same pieces: *line space* (the default:
    faster and sharper, `docs/LINE_SPACE.md`) and *quads* (one blended
-   rectangle per piece; `--quads`, and what the GUI preview uses). Neither
-   changes what light does, only how lines become pixels.
+   rectangle per piece; `--quads`). Neither changes what light does, only how
+   lines become pixels.
 3. **Display** (`src/shaders/postprocess.frag`). The look is applied: exposure,
    tone mapping, colour.
 
@@ -78,10 +78,17 @@ This builds:
 python examples/python/beam_chamber_starter.py --frame 0
 ```
 
+The GUI edits a shot and shows its frame: the shot's camera on its canvas,
+traced a step at a time up to the shot's ray count, with the same tracer,
+line-space accumulation and look as the CLI. Shapes are outlined as they are
+traced. Export PNG writes the bytes the CLI writes for the saved shot. F1
+lists the shortcuts.
+
 ## Test
 
 ```bash
 python -m pytest tests -q
+./build/lpt2d-core-tests      # C++: core, and the GUI's logic without a window
 ```
 
 Optional C++ analysis targets:

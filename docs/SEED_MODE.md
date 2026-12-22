@@ -14,4 +14,4 @@ clock time or on what a session rendered before.
 It is saved in the shot, under `trace`, because it changes what the shot looks
 like over time: the GUI, the CLI and Python must agree on it. The frame number
 is not saved. It is render context: Python takes it from the timeline, the CLI
-from `--frame`, the GUI from its Tracer panel.
+from `--frame`, the GUI from the Shot tab's frame number.

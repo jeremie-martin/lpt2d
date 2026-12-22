@@ -1,9 +1,8 @@
 # Line-Space Accumulation
 
 The stage that turns traced ray segments into pixels. It is the default in
-`RenderSession` and the CLI. The alternative, one blended quad per segment, is
-kept as `line_space=False` / `--quads`, and is what the GUI draws: line space
-has not been wired into its progressive preview.
+`RenderSession`, the CLI and the GUI. The alternative, one blended quad per
+segment, is kept as `line_space=False` / `--quads`.
 
 ```python
 session = _lpt2d.RenderSession(width, height)                     # line space

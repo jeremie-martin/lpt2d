@@ -1,7 +1,7 @@
 # Frame Analysis
 
 Frame analysis is the numeric description of the final authored-camera image.
-It is used by scripts, the Python API, and the GUI Stats panel to answer:
+It is used by scripts, the Python API, and the GUI's Statistics window to answer:
 
 - Is the image too dark, too bright, clipped, or washed out?
 - How much robust contrast and color does the final image have?
@@ -21,13 +21,10 @@ Production analysis is GPU-first: the renderer analyzes the final RGB8 display
 texture with compact GPU reductions and reads back summary data. The live and
 scripted renderer contract does not rely on full-frame CPU readback analysis.
 
-The GUI must preserve camera semantics:
-
-- Stats values come from the authored camera, not from the visible viewport.
-- If the viewport is zoomed, panned, resized, or cropped, the numbers must not
-  change just because the viewport changed.
-- The light overlay is only drawn when the visible viewport matches the authored
-  camera closely enough for the camera-space measurements to line up visually.
+The GUI's Statistics window analyses the frame it previews, which is the
+shot's frame whatever the viewport is zoomed or panned to. The numbers are of
+the preview as it stands: of fewer rays while it is still tracing, of fewer
+pixels while it is reduced, and without the objects hidden in it.
 
 ## Units
 

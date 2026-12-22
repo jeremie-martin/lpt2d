@@ -92,8 +92,9 @@ Python wrappers in `anim/types.py` add a `color: ColorSpec` keyword for spectral
 | Term | Definition |
 |------|-----------|
 | **Camera2D** | Authored camera framing (saved in Shot JSON). |
-| **EditorCamera** | GUI viewport camera (`center` + `zoom`). Not serialized. |
-| **CameraView** | Editor helper for world <-> screen coordinate conversion. |
+| **ViewCamera** | Where the GUI's viewport looks (`center` + `zoom`). Not serialized, unrelated to `Camera2D`. |
+| **ViewTransform** | GUI world <-> window coordinate conversion. |
+| **frame** | The world rectangle a shot's image covers: the camera's bounds fitted to the canvas. Also, in `trace`, the frame number. |
 | **Bounds** | Axis-aligned bounding box: `min`, `max` (both Vec2). |
 
 ## Rendering
