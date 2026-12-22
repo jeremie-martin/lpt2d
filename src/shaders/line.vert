@@ -1,8 +1,8 @@
 #version 430 core
 
-// p0.xy, p1.xy, colour at p0, colour at p1 (see trace.comp)
+// p0.xy, p1.xy, colour at p0, colour at p1, and what only line space uses (see trace.comp)
 struct LineSeg {
-    float v[10];
+    float v[12];
 };
 
 layout(std430, binding = 3) readonly buffer OutputBuf { LineSeg segs[]; };
@@ -28,7 +28,7 @@ void main() {
 
     vec2 p0 = world_to_pixel(vec2(s.v[0], s.v[1]));
     vec2 p1 = world_to_pixel(vec2(s.v[2], s.v[3]));
-    vec3 c0 = vec3(abs(s.v[4]), s.v[5], s.v[6]), c1 = vec3(s.v[7], s.v[8], s.v[9]); // sign of c0.x: see trace.comp
+    vec3 c0 = vec3(s.v[4], s.v[5], s.v[6]), c1 = vec3(s.v[7], s.v[8], s.v[9]);
     vec2 dir = p1 - p0;
     float len = length(dir);
     if (!(len >= 0.001)) { gl_Position = vec4(0); return; }

@@ -95,7 +95,9 @@ the creation of the session.
 - Light is accumulated in white-normalised CIE XYZ and converted to sRGB at
   display; `RenderSession.read_light()` and `--hdr` return it before the look
   as linear sRGB floats. Measure renders on that, not on 8-bit output.
-- `RenderSession.trace_paths()` returns the tracer's ray paths undrawn.
+- `RenderSession.trace_paths()` returns the tracer's ray paths undrawn: per
+  piece, both ends, the colour at each, how far behind its start the ray
+  meets its neighbours (the radius of its wavefront), and the ray's number.
   `tests/test_optics.py` checks them against formulas (Snell, Fresnel, lens
   focal lengths, prism deviation, absorption); a change to the tracer is not
   done until that file passes, and new tracer behaviour gets a check there.

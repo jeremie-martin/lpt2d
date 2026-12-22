@@ -38,9 +38,10 @@ void main() {
 
 layout(local_size_x = 64) in; // GROUP
 
-// p0.xy, p1.xy, colour at p0, colour at p1 (see trace.comp)
+// p0.xy, p1.xy, colour at p0, colour at p1, how far behind p0 the ray meets
+// its neighbours, and its number (see trace.comp)
 struct LineSeg {
-    float v[10];
+    float v[12];
 };
 
 layout(std430, binding = 3) readonly buffer OutputBuf { LineSeg segs[]; };
@@ -121,19 +122,25 @@ void put_row(int o, int r, float xs, float xe, vec3 w) {
 int seg_o;
 float seg_x0, seg_y0, seg_slope;
 int seg_kmax;
-// It leaves a point that its light's rays share, at seg_y0; and its number in [0, 1) among them.
-bool seg_fan;
-float seg_keep;
+// Its ray meets its neighbours at row seg_focus of its line (which may be before, on or
+// after the segment), and has a number in [0, 1) among them.
+bool seg_focused;
+float seg_focus;
+float seg_number;
 
 float column_at(float y) { return seg_x0 + seg_slope * (y - seg_y0) - 0.5; }
 
-// How far rows ra to rb are from the point the segment left, in rows.
-float rows_from_origin(float ra, float rb) { return max(seg_y0 <= ra ? ra - seg_y0 : seg_y0 - rb, 0.0); }
+// How far rows ra to rb are from where the rays meet, in rows.
+float rows_from_focus(float ra, float rb) { return max(seg_focus <= ra ? ra - seg_focus : seg_focus - rb, 0.0); }
 
 // Whether the block at row r, 1 << k rows long, is as steep as the hierarchy
-// goes: within a column of the diagonal.
+// goes: within a column of the diagonal. A block of L rows spans L * |slope|
+// columns, and its ends lie in columns at most one more than that apart: so
+// none is steep unless L * seg_short <= 1, seg_short being 1 - |slope|.
+float seg_short;
 bool steep(int k, int r) {
-    return abs(int(floor(column_at(float(r + (1 << k))))) - int(floor(column_at(float(r))))) >= (1 << k);
+    return float(1 << k) * seg_short <= 1.001 &&
+           abs(int(floor(column_at(float(r + (1 << k))))) - int(floor(column_at(float(r))))) >= (1 << k);
 }
 
 // The block of the segment that starts at row r, 1 << k rows long.
@@ -155,45 +162,51 @@ void put(int k, int r, vec3 w) {
         add(seg_o, k, r, int(floor(xs + 1.0 - u)), int(floor(xe + u)), w);
 }
 
-// ── Rays that share a point ─────────────────────────────────────────────
+// ── Rays that meet ──────────────────────────────────────────────────────
 //
 // The spread described above depends on where a block's ends fall between
-// columns. From one ray to the next of those leaving a point, that repeats
-// every (distance / block length) columns; and where the spread changes
-// within its own reach, a pixel or two, what it moves out of a pixel is not
-// made up by the neighbours. Spokes, as deep as (block length / distance)
-// squared; and a dotted line along each diagonal, where one hierarchy's rays
-// end and their spread has nothing to meet. So for these segments:
+// columns. Among rays that pass through one point, that repeats from one ray
+// to the next every (distance from the point / block length) columns; and
+// where the spread changes within its own reach, a pixel or two, what it
+// moves out of a pixel is not made up by the neighbours. Spokes around the
+// point, as deep as (block length / distance) squared; and a dotted line
+// along each diagonal through it, where one hierarchy's rays end and their
+// spread has nothing to meet.
 //
-// - a block is no longer than an eighth of its distance from the point, which
-//   keeps the spokes near one part in a thousand of the light there;
+// The point is a lamp, the image of one in a mirror or through a lens, or a
+// place on a caustic: the tracer says for every segment where its ray meets
+// its neighbours (the focus), if it does. For a segment that has one:
+//
+// - a block is no longer than an eighth of its distance from the focus,
+//   which keeps the spokes near one part in a thousand of the light there;
 // - no block is steep. One that would be gives way to shorter ones, down to
 //   single rows, which are exact: towards the diagonal the spread fades out
 //   over (distance / block length) columns instead of ending at an edge.
 //
-// That is some twenty more deposits for such a segment, most of them next to
-// the point, where they are needed least: a pixel at distance d is crossed by
-// one ray in 2 pi d, hundreds of times the rays that reach a pixel across the
-// image, and all of them write to the same few slots, which is what takes the
-// time. So a ray is not drawn all the way in. Of the rays through a block at
-// distance d, d in FULL are drawn, that much brighter, and all of them beyond
-// FULL: the same image, for fewer deposits than a segment of that length
-// takes anywhere else. Which rays are drawn where is not left to chance, or
-// the light next to a lamp would be as noisy as rays picked at random make
-// it: a ray's number is its slope, taken TURNS times round, so that those
-// drawn at any distance are spread evenly through every pixel there.
+// That is some twenty more deposits for a segment that reaches its focus,
+// most of them next to it, where they are needed least: a pixel at distance d
+// is crossed by one ray in 2 pi d, hundreds of times the rays that reach a
+// pixel across the image, and all of them write to the same few slots, which
+// is what takes the time. So a ray is not drawn all the way to its focus. Of
+// the rays through a block at distance d, d in FULL are drawn, that much
+// brighter, and all of them beyond FULL: the same image, with as many rays
+// to a pixel as there are FULL rows away, for fewer deposits than a segment
+// of that length takes anywhere else. The rays drawn are those whose number
+// is under that share. The tracer numbers them so that these are as evenly
+// spread among their neighbours as all the rays are, which keeps the light
+// next to a lamp as smooth as it is further away, where leaving it to chance
+// would make it as rough as that few rays picked at random.
 const float FULL = 128.0;
-const float TURNS = 8192.0;
 
 int level_near(int k, int r) {
-    while (k > 0 && (float(1 << k) > max(0.125 * rows_from_origin(float(r), float(r + (1 << k))), 1.0) || steep(k, r)))
+    while (k > 0 && (float(1 << k) > max(0.125 * rows_from_focus(float(r), float(r + (1 << k))), 1.0) || steep(k, r)))
         k--;
     return k;
 }
 
 // The share of the rays through rows ra to rb that are drawn there: those whose number is under it.
-float chance(float ra, float rb) {
-    return seg_fan ? clamp(rows_from_origin(ra, rb) / FULL, 0.5 / FULL, 1.0) : 1.0;
+float share(float ra, float rb) {
+    return seg_focused ? clamp(rows_from_focus(ra, rb) / FULL, 0.5 / FULL, 1.0) : 1.0;
 }
 
 // Clip p0 + t * (p1 - p0) to [0, hi]: the range of t that is left, empty if t.x >= t.y.
@@ -223,30 +236,44 @@ void draw(float ya, float yb, vec3 w) {
         return;
     int ra = int(ceil(ya)), rb = int(floor(yb));
     if (ra > rb) { // within one row
-        float x = column_at(0.5 * (ya + yb)), p = chance(ya, yb);
-        if (seg_keep < p)
+        float x = column_at(0.5 * (ya + yb)), p = share(ya, yb);
+        if (seg_number < p)
             put_row(seg_o, int(floor(ya)), x, x, w * ((yb - ya) / p));
         return;
     }
     if (float(ra) - ya > 1e-4) {
-        float x = column_at(0.5 * (ya + float(ra))), p = chance(ya, float(ra));
-        if (seg_keep < p)
+        float x = column_at(0.5 * (ya + float(ra))), p = share(ya, float(ra));
+        if (seg_number < p)
             put_row(seg_o, ra - 1, x, x, w * ((float(ra) - ya) / p));
     }
     if (yb - float(rb) > 1e-4) {
-        float x = column_at(0.5 * (float(rb) + yb)), p = chance(float(rb), yb);
-        if (seg_keep < p)
+        float x = column_at(0.5 * (float(rb) + yb)), p = share(float(rb), yb);
+        if (seg_number < p)
             put_row(seg_o, rb, x, x, w * ((yb - float(rb)) / p));
     }
+    // The rows crossed whole, in aligned blocks. Those within reach of the focus, where this ray
+    // is not drawn, are passed over at once: a block never crosses a multiple of the longest
+    // length, so starting again from one changes no block.
+    int stop = rb, resume = rb;
+    float reach = seg_focused ? seg_number * FULL : 0.0;
+    if (reach > 0.5) {
+        int longest = 1 << seg_kmax;
+        stop = clamp(int(ceil((seg_focus - reach) / float(longest))) * longest, ra, rb);
+        resume = clamp(int(floor((seg_focus + reach) / float(longest))) * longest, stop, rb);
+    }
     for (int r = ra; r < rb;) {
+        if (r >= stop && r < resume) {
+            r = resume;
+            continue;
+        }
         // Largest aligned block that starts at r and fits before rb.
         int k = r == 0 ? seg_kmax : min(seg_kmax, findLSB(r));
         while (r + (1 << k) > rb)
             k--;
-        if (seg_fan)
+        if (seg_focused)
             k = level_near(k, r);
-        float p = chance(float(r), float(r + (1 << k)));
-        if (seg_keep < p)
+        float p = share(float(r), float(r + (1 << k)));
+        if (seg_number < p)
             put(k, r, w / p);
         r += 1 << k;
     }
@@ -258,9 +285,8 @@ void main() {
         return;
     LineSeg s = segs[id];
     vec2 w0 = vec2(s.v[0], s.v[1]), w1 = vec2(s.v[2], s.v[3]);
-    // The sign of c0.x marks a segment that leaves a point its light's rays share.
-    bool fan = (floatBitsToUint(s.v[4]) >> 31) == 1u;
-    vec3 c0 = max(vec3(abs(s.v[4]), s.v[5], s.v[6]), 0.0), c1 = max(vec3(s.v[7], s.v[8], s.v[9]), 0.0);
+    vec3 c0 = max(vec3(s.v[4], s.v[5], s.v[6]), 0.0), c1 = max(vec3(s.v[7], s.v[8], s.v[9]), 0.0);
+    float behind = s.v[10] / distance(w0, w1); // in lengths of the segment
     // Seeded by the segment itself, not by where the tracer happened to store it.
     uvec4 bits = floatBitsToUint(vec4(w0, w1));
     rng = (bits.x * 2654435761u ^ bits.y * 2246822519u ^ bits.z * 3266489917u ^ bits.w * 668265263u) + uSeed;
@@ -295,10 +321,10 @@ void main() {
     seg_x0 = p0.x;
     seg_y0 = p0.y;
     seg_slope = slope;
-    seg_fan = fan;
-    // Single precision leaves the slope's turns in steps of up to 1 / 2048: spread over one step,
-    // so that the share of rays with a number under p is p and not the next step up.
-    seg_keep = fan ? fract(fract(slope * TURNS) + rand() * (1.0 / 2048.0)) : 0.0;
+    seg_short = 1.0 - abs(slope);
+    seg_focused = abs(s.v[10]) < 1e29;
+    seg_focus = p0.y - behind * dy;
+    seg_number = s.v[11];
     seg_kmax = findMSB(uLmax);
     // Light a row the segment crosses whole receives per unit of its colour:
     // its length within the row, times the line's cross-section. A block's

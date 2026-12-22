@@ -49,17 +49,17 @@ static uint32_t trace_seed(const TraceConfig& cfg) {
     return value;
 }
 
-// Direction numbers of Sobol dimensions 2 to 4 (Joe & Kuo), 32 each; the
+// Direction numbers of Sobol dimensions 2 to 5 (Joe & Kuo), 32 each; the
 // first dimension is bit reversal and needs none.
-static std::array<uint32_t, 96> sobol_directions() {
+static std::array<uint32_t, 128> sobol_directions() {
     struct Dim {
         int degree;
         uint32_t coeffs;
         uint32_t m[3];
     };
-    constexpr Dim dims[3] = {{1, 0, {1, 0, 0}}, {2, 1, {1, 3, 0}}, {3, 1, {1, 3, 1}}};
-    std::array<uint32_t, 96> out{};
-    for (int d = 0; d < 3; ++d) {
+    constexpr Dim dims[4] = {{1, 0, {1, 0, 0}}, {2, 1, {1, 3, 0}}, {3, 1, {1, 3, 1}}, {3, 2, {1, 1, 1}}};
+    std::array<uint32_t, 128> out{};
+    for (int d = 0; d < 4; ++d) {
         const int s = dims[d].degree;
         uint32_t m[32];
         for (int k = 0; k < s; ++k)
@@ -188,7 +188,8 @@ static float spectral_response(float nm, const Vec3& c) {
 }
 
 // Traced segment record: p0, p1, colour at p0, colour at p1 (see trace.comp).
-static constexpr size_t kLineSegBytes = 40;
+static constexpr size_t kLineSegFloats = 12; // LineSeg in trace.comp
+static constexpr size_t kLineSegBytes = kLineSegFloats * sizeof(float);
 
 // A material bounds a medium when light passes through it and it bends or
 // absorbs that light. Other transmitting materials are thin surfaces.
@@ -398,7 +399,7 @@ bool Renderer::create_trace_shader() {
 
     const auto sobol = sobol_directions();
     glUseProgram(trace_program_);
-    glUniform1uiv(glGetUniformLocation(trace_program_, "uSobol"), 96, sobol.data());
+    glUniform1uiv(glGetUniformLocation(trace_program_, "uSobol"), 128, sobol.data());
     glUseProgram(0);
     return true;
 }
@@ -1043,7 +1044,7 @@ void Renderer::read_segments(std::vector<float>& out) {
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, draw_cmd_buffer_);
     glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof(cmd), cmd);
     const size_t count = std::min<size_t>(cmd[1], last_trace_capacity_);
-    out.resize(count * 10);
+    out.resize(count * kLineSegFloats);
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, output_ssbo_);
     if (count > 0)
         glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, (GLsizeiptr)(count * kLineSegBytes), out.data());
@@ -1051,8 +1052,7 @@ void Renderer::read_segments(std::vector<float>& out) {
     const float power = last_trace_intensity_ * total_light_intensity_;
     const float scale = power > 0.0f ? 1.0f / power : 0.0f;
     for (size_t i = 0; i < count; ++i) {
-        float* v = &out[i * 10];
-        v[4] = std::fabs(v[4]); // its sign marks the first piece of a ray from a point source
+        float* v = &out[i * kLineSegFloats];
         for (int k = 4; k < 10; ++k)
             v[k] *= scale;
     }

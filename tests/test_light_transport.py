@@ -319,6 +319,46 @@ def test_light_around_a_point_has_no_pattern():
     assert pattern(ring & (near > 0.93 * far)) < 6e-3  # along the diagonals
 
 
+def test_the_image_of_a_light_in_a_mirror_has_no_pattern_either():
+    """A lamp three pixels from a flat mirror: above it, its light and that of its image, a lamp
+    six pixels further down. The reflected rays share that point as the direct ones share the lamp,
+    which the tracer tells line space for every piece of a ray (`test_optics.py`); treated as any
+    other segment they left a pattern of one part in a hundred here.
+    """
+    size, gap = 160, 3.0
+    px, mirror_row = 80.3, 120
+    py = mirror_row - gap
+    expected = light_around_a_point(px, py, size) + light_around_a_point(px, py + 2.0 * gap, size)
+
+    doc = json.loads((ROOT / "scenes" / "prism.json").read_text())
+    level = 1.0 - mirror_row * 2.0 / size
+    mirror = {"id": "mirror", "type": "segment", "a": [-3.0, level], "b": [3.0, level], "material_id": "mirror"}
+    doc.update(materials={"mirror": dict(doc["materials"]["wall_mirror"], roughness=0.0, albedo=1.0)},
+               shapes=[mirror], lights=[point(px * 2.0 / size - 1.0, 1.0 - py * 2.0 / size)], groups=[])  # fmt: skip
+    doc["camera"] = {"bounds": [-1.0, -1.0, 1.0, 1.0]}
+    doc["canvas"] = {"width": size, "height": size}
+    doc["trace"].update(rays=4_000_000, depth=2, seed_mode="decorrelated")
+    sh = _lpt2d.load_shot_json_string(json.dumps(doc))
+    session = _lpt2d.RenderSession(size, size)
+    try:
+        frames = []
+        for frame in (0, 1):
+            session.render_shot(sh, frame)
+            frames.append(np.array(session.read_light(), dtype=np.float64).sum(axis=2))
+    finally:
+        session.close()
+
+    # Above the lamp and within 39 degrees of straight up, where every ray of both is in one hierarchy.
+    rows, columns = np.mgrid[0:size, 0:size]
+    up = py - (rows + 0.5)
+    cone = (up >= 4.0) & (up < 28.0) & (np.abs(columns + 0.5 - px) < 0.8 * up)
+    error = [np.where(cone, frame / np.where(cone, expected, 1.0) * (expected[cone].sum() / frame[cone].sum()) - 1.0, 0.0)
+             for frame in frames]  # fmt: skip
+    noise = float(np.sqrt(((error[0] - error[1])[cone] ** 2).mean() / 2.0))
+    assert 5e-4 < noise < 1e-2
+    assert math.sqrt(max(float((error[0][cone] * error[1][cone]).mean()), 0.0)) < 2e-3
+
+
 @pytest.mark.parametrize("line_space", [False, True])
 def test_coloured_glass_filters_white_light_exactly(line_space):
     """White light in coloured glass is every wavelength fading at its own rate.

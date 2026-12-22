@@ -78,7 +78,8 @@ _session = None
 def paths(
     materials: dict, shapes: list, lights: list, rays: int = 20_000, depth: int = 12
 ) -> np.ndarray:
-    """Segments of the traced paths: columns x0, y0, x1, y1, then colour at the start and at the end."""
+    """Segments of the traced paths: columns x0, y0, x1, y1, colour at the start and at the end, how
+    far behind the start the ray meets its neighbours, and the ray's number."""
     global _session
     doc = json.loads((ROOT / "scenes" / "prism.json").read_text())
     for i, s in enumerate(shapes):
@@ -375,6 +376,97 @@ def test_thick_biconvex_lens_focal_length():
     power = (n - 1.0) * (1.0 / r1 + 1.0 / r2 - (n - 1.0) * thickness / (n * r1 * r2))
     back_focus = (1.0 - (n - 1.0) * thickness / (n * r1)) / power
     assert paraxial_focus(out) - thickness / 2 == pytest.approx(back_focus, rel=1e-4)
+
+
+# ── Where rays meet ─────────────────────────────────────────────────────
+
+
+def behind(s):
+    """How far behind its start a piece's ray meets its neighbours, as the tracer says."""
+    return s[:, 10]
+
+
+def alone(s):
+    """Whether each piece's ray meets its neighbours nowhere, or has none."""
+    return behind(s) > 1e29
+
+
+def meeting_behind(s, apart: int = 100):
+    """The same, measured: where the rays `apart` to either side of each cross.
+
+    For pieces that are one family of rays, in the order of where they start. The lines p + t d
+    of a family touch its envelope where the change of p + t d from ray to ray is along d.
+    """
+    s = s[np.argsort(s[:, 1])]
+    p, d = start(s), heading(s)
+    dp, dd, d = p[2 * apart :] - p[: -2 * apart], d[2 * apart :] - d[: -2 * apart], d[apart:-apart]
+    return s[apart:-apart], (dp[:, 0] * d[:, 1] - dp[:, 1] * d[:, 0]) / (dd[:, 0] * d[:, 1] - dd[:, 1] * d[:, 0])
+
+
+OVAL = {"type": "ellipse", "center": [0.0, 0.0], "semi_a": 0.6, "semi_b": 0.3, "rotation": 0.5,
+        "material_id": "glass"}  # fmt: skip
+
+
+@pytest.mark.parametrize("light", ["beam", "point"])
+@pytest.mark.parametrize("kind", ["circle", "arcs", "oval"])
+def test_a_ray_knows_where_it_meets_its_neighbours(kind, light):
+    """Through a curved surface and out again, far from the axis: the wavefront's radius is the
+    distance to where neighbouring rays actually cross."""
+    shapes = [dict(OVAL)] if kind == "oval" else lens_shapes(kind, 0.4)
+    # Narrow enough on the oval that the rays leave it in the order they entered: `meeting_behind`
+    # takes neighbours by where they start.
+    width = 0.1 if kind == "oval" else 0.2
+    source = beam((-1.5, 0.1), (1, 0), radius=width) if light == "beam" else beam((-1.5, 0.1), (1, 0), spread=width)
+    s = paths({"glass": glass(1.5)}, shapes, [source], depth=3)
+    first = s[s[:, 0] == -1.5]
+    assert len(first) == 20_000
+    # A beam's rays meet nowhere; a point's where they start.
+    assert np.all(alone(first) if light == "beam" else behind(first) == 0.0)
+    inside = continuing(s, first)
+    inside = inside[heading(inside)[:, 0] > 0.3]
+    out = continuing(s, inside)
+    out = out[(heading(out)[:, 0] > 0.3) & (length(out) > 0.5)]
+    for pieces in (inside, out):
+        assert len(pieces) > 10_000
+        pieces, measured = meeting_behind(pieces)
+        near = np.abs(measured) < 20.0  # further than that, two rays hardly turn towards each other
+        error = np.abs(behind(pieces) - measured)[near] / (np.abs(measured[near]) + 0.01)
+        assert np.median(error) < 5e-4
+        assert np.percentile(error, 90) < 5e-3
+
+
+def test_a_flat_mirror_puts_the_meeting_point_as_far_behind_as_the_light_is_in_front():
+    s = paths({"mirror": material(metallic=1.0)}, [box(-1.0, -1.2, 1.0, -1.0, "mirror")],
+              [beam((0.1, 0.3), (0, -1), spread=1.0)], depth=2)  # fmt: skip
+    reflected = s[s[:, 1] == -1.0]
+    assert len(reflected) > 15_000
+    image = start(reflected) - behind(reflected)[:, None] * heading(reflected)
+    assert np.abs(image - (0.1, -2.3)).max() < 1e-4
+
+
+def test_a_curved_mirror_follows_the_mirror_equation():
+    """Light from u in front of a convex mirror of radius R seems to come from v behind it,
+    with 1 / v = 1 / u + 2 / R, for rays close to the axis."""
+    radius, u = 0.5, 0.8
+    s = paths({"mirror": material(metallic=1.0)}, [circle((0.0, 0.0), radius, "mirror")],
+              [beam((-radius - u, 0.0), (1, 0), spread=0.02)], depth=2)  # fmt: skip
+    reflected = s[np.abs(np.hypot(s[:, 0], s[:, 1]) - radius) < 1e-4]
+    assert len(reflected) > 15_000
+    assert np.allclose(behind(reflected), 1.0 / (1.0 / u + 2.0 / radius), rtol=5e-4)
+
+
+def test_a_scattered_ray_has_no_neighbours():
+    """After a rough or a diffuse surface, and from a light that has a size."""
+    for wall in (material(metallic=1.0, roughness=0.2), material(albedo=0.8)):
+        s = paths({"wall": wall}, [box(-1.0, -1.2, 1.0, -1.0, "wall")], [beam((0.1, 0.3), (0, -1), spread=1.0)],
+                  depth=2)  # fmt: skip
+        after = s[s[:, 1] == -1.0]
+        assert len(after) > 10_000
+        assert np.all(alone(after))
+    s = paths({}, [], [{"id": "bar", "type": "segment", "a": [-0.5, 0.0], "b": [0.5, 0.0], "intensity": 1.0,
+                        "spectrum": {"type": "range", "wavelength_min": 380.0, "wavelength_max": 780.0}}])  # fmt: skip
+    assert len(s) == 20_000
+    assert np.all(alone(s))
 
 
 # ── Media ───────────────────────────────────────────────────────────────

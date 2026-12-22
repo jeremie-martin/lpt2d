@@ -41,6 +41,18 @@
 //   no gaps and no overlaps, and there is no tolerance at a join (see
 //   "Outlines" below for a ray that leaves a piece next to one).
 //
+//   The rays it travels with. The rays of a point light, or of a beam, are
+//   one family: next to each is another that left in nearly the same way.
+//   Followed back, a ray and its neighbours meet at a point, the lamp at
+//   first and then its image in whatever mirrors and lenses they have met;
+//   a ray carries how far behind it that point is (ahead, when they are
+//   converging), which is the radius of curvature of their wavefront. The
+//   image is drawn with more care close to such a point, where a great many
+//   rays cross the same few pixels in step (linespace_deposit.comp). A ray
+//   that was scattered, that a refraction sent its own way by its wavelength,
+//   or that left an extended light, travels alone: the rays next to it in
+//   the image differ from it in a second way, and are in step with nothing.
+//
 // Where a ray starts
 //   At a light, or on the surface of a shape whose material emits: anywhere
 //   along it, leaving on the outside of a closed shape and on either side of
@@ -52,7 +64,9 @@
 // Sampling: the first four decisions of a ray (direction, wavelengths, which
 // light and where on it, first surface event) come from an
 // Owen-scrambled Sobol sequence indexed by the ray's number in the frame;
-// later decisions from a hash-seeded PCG stream. Nothing is cut off at a
+// later decisions from a hash-seeded PCG stream. A fifth coordinate of the
+// same point goes with the ray as its number: rays whose number is under any
+// given value are as evenly spread as all of them are. Nothing is cut off at a
 // brightness threshold: faint rays end by Russian roulette.
 
 layout(local_size_x = 64) in;
@@ -137,11 +151,11 @@ layout(std430, binding = 9) readonly buffer MaterialBuf { GPUMaterial materials[
 // ── Output ──────────────────────────────────────────────────────────────
 
 // A piece of a ray: colour c0 at p0 and c1 at p1, fading exponentially in
-// between (they differ only inside absorbing media). The sign bit of c0.x is
-// set when p0 is a point that every ray of its light leaves from; drawing
-// such a fan takes more care close to that point (linespace_deposit.comp).
+// between (they differ only inside absorbing media); how far behind p0 the
+// ray meets its neighbours (negative: ahead; ALONE: nowhere, or it has none);
+// and the ray's number in [0, 1).
 struct LineSeg {
-    float v[10]; // p0.xy, p1.xy, c0.xyz, c1.xyz
+    float v[12]; // p0.xy, p1.xy, c0.xyz, c1.xyz, behind, number
 };
 
 layout(std430, binding = 3) writeonly buffer OutputBuf { LineSeg output_segs[]; };
@@ -167,12 +181,13 @@ uniform uint uMaxDepth;
 uniform float uIntensity;
 uniform uint uMaxSegments;
 uniform vec4 uClip;       // world rectangle outside which nothing is recorded: min.xy, max.xy
-uniform uint uSobol[96];  // direction numbers of Sobol dimensions 1 to 3
+uniform uint uSobol[128]; // direction numbers of Sobol dimensions 1 to 4
 
 const float PI = 3.14159265358979;
 const float TWO_PI = 2.0 * PI;
 const float ROULETTE_BELOW = 0.25; // a ray carrying less than this share of what it set out with may end
 const int MEDIA = 8; // how deeply media can nest
+const float ALONE = 1e30; // how far behind a ray its neighbours meet, when they do not
 const int NO_PRIM = -1;
 // Primitive numbers: the kind in the top bits, the index within its buffer below.
 const int CIRCLE = 0, SEGMENT = 1 << 28, CONIC = 2 << 28, ELLIPSE = 3 << 28;
@@ -213,16 +228,19 @@ uint laine_karras(uint x, uint seed) {
 
 uint owen(uint x, uint seed) { return bitfieldReverse(laine_karras(bitfieldReverse(x), seed)); }
 
-// Four scrambled Sobol coordinates of point `index`.
-vec4 sobol4(uint index, uint seed) {
+// Five scrambled Sobol coordinates of point `index`: four, and the fifth.
+vec4 sobol(uint index, uint seed, out float fifth) {
     index = owen(index, seed); // shuffles the order, so that seeds give different sets
     uvec4 x = uvec4(bitfieldReverse(index), 0u, 0u, 0u);
+    uint x5 = 0u;
     for (uint i = index; i != 0u; i &= i - 1u) {
         int b = findLSB(i);
         x.y ^= uSobol[b];
         x.z ^= uSobol[32 + b];
         x.w ^= uSobol[64 + b];
+        x5 ^= uSobol[96 + b];
     }
+    fifth = to_unit(owen(x5, hash_u32(seed + 5u)));
     return vec4(to_unit(owen(x.x, hash_u32(seed + 1u))), to_unit(owen(x.y, hash_u32(seed + 2u))),
                 to_unit(owen(x.z, hash_u32(seed + 3u))), to_unit(owen(x.w, hash_u32(seed + 4u))));
 }
@@ -579,10 +597,60 @@ Hit hit_scene(vec2 ro, vec2 rd, int from, float from_u) {
     return best;
 }
 
+// ── Curvature ───────────────────────────────────────────────────────────
+
+// How fast the normal n of the surface turns along it at a hit: positive
+// where the surface bulges towards the side n points to, 1 / radius on a
+// circle.
+float bend_of(Hit h, vec2 n) {
+    int index = h.prim & 0x0fffffff;
+    int kind = h.prim - index;
+    float outward = dot(n, h.normal) < 0.0 ? -1.0 : 1.0;
+    if (kind == CIRCLE)
+        return outward / circles[index].radius;
+    if (kind == CONIC) {
+        // Of the curve C = A / W, whose velocity is 2 T / W^2 with T the tangent above:
+        // cross(C', C'') / |C'|^3, which turns left; h.normal is on the left.
+        GPUConic k = conics[index];
+        float u = h.u, v = 1.0 - u;
+        vec2 tangent = conic_tangent(k, u);
+        vec2 turning = -2.0 * k.w * v * (k.p1 - k.p0) + (v - u) * (k.p2 - k.p0) + 2.0 * k.w * u * (k.p2 - k.p1);
+        float sum = v * v + 2.0 * k.w * u * v + u * u;
+        float speed = length(tangent);
+        return -outward * (tangent.x * turning.y - tangent.y * turning.x) * sum * sum / (2.0 * speed * speed * speed);
+    }
+    if (kind == ELLIPSE) {
+        // Of x^2 / a^2 + y^2 / b^2 = 1 at (x, y), with g its gradient halved.
+        GPUEllipse e = ellipses[index];
+        vec2 d = h.point - e.center;
+        vec2 g = vec2(d.x * e.rot_cos + d.y * e.rot_sin, -d.x * e.rot_sin + d.y * e.rot_cos) * vec2(e.inv_a2, e.inv_b2);
+        float steep = length(g);
+        return outward * (g.y * g.y * e.inv_a2 + g.x * g.x * e.inv_b2) / (steep * steep * steep);
+    }
+    return 0.0;
+}
+
+// The wavefront of a ray and its neighbours has curvature 1 / (the distance
+// behind it at which they meet). These are what a surface of curvature `bend`
+// makes of it, for a ray arriving at cosine cos_i to the normal: by the
+// mirror law, and by Snell's law into an index 1 / eta times the one it
+// leaves, where it goes on at cosine cos_t.
+float reflected_curvature(float curvature, float bend, float cos_i) {
+    return curvature + 2.0 * bend / cos_i;
+}
+
+float refracted_curvature(float curvature, float bend, float cos_i, float cos_t, float eta) {
+    return (eta * cos_i * cos_i * curvature + (eta * cos_i - cos_t) * bend) / (cos_t * cos_t);
+}
+
 // ── Recording ───────────────────────────────────────────────────────────
 
+// What every piece of the ray being traced is recorded with.
+float ray_number;
+float behind; // how far behind the start of the piece the ray meets its neighbours, or ALONE
+
 // Record the part of p0..p1 inside the clip rectangle.
-void record(vec2 p0, vec2 p1, vec3 c0, vec3 c1, bool fan) {
+void record(vec2 p0, vec2 p1, vec3 c0, vec3 c1) {
     vec2 d = p1 - p0;
     float t0 = 0.0, t1 = 1.0;
     for (int axis = 0; axis < 2; axis++) {
@@ -611,21 +679,22 @@ void record(vec2 p0, vec2 p1, vec3 c0, vec3 c1, bool fan) {
     if (idx >= uMaxSegments)
         return;
     vec2 a = t0 > 0.0 ? p0 + d * t0 : p0, b = t1 < 1.0 ? p0 + d * t1 : p1; // an end that is not clipped is itself
-    output_segs[idx].v = float[10](a.x, a.y, b.x, b.y, fan && t0 == 0.0 ? -ca.x : ca.x, ca.y, ca.z, cb.x, cb.y, cb.z);
+    float back = abs(behind) < ALONE && t0 > 0.0 ? behind + t0 * length(d) : behind;
+    output_segs[idx].v = float[12](a.x, a.y, b.x, b.y, ca.x, ca.y, ca.z, cb.x, cb.y, cb.z, back, ray_number);
 }
 
 // A piece of a ray's path, a to b being what each slot carries at its ends.
 // One record holds an exponential fade per colour channel, which is exact
 // for one wavelength or for slots that fade alike; slots that the medium
 // absorbs differently are recorded one by one.
-void record_piece(vec2 p0, vec2 p1, mat4x3 colour, vec4 a, vec4 b, float scale, bool apart, bool fan) {
+void record_piece(vec2 p0, vec2 p1, mat4x3 colour, vec4 a, vec4 b, float scale, bool apart) {
     if (!apart) {
-        record(p0, p1, (colour * a) * scale, (colour * b) * scale, fan);
+        record(p0, p1, (colour * a) * scale, (colour * b) * scale);
         return;
     }
     for (int i = 0; i < 4; i++)
         if (a[i] > 0.0)
-            record(p0, p1, colour[i] * (a[i] * scale), colour[i] * (b[i] * scale), fan);
+            record(p0, p1, colour[i] * (a[i] * scale), colour[i] * (b[i] * scale));
 }
 
 // Distance along the ray to where it leaves the clip rectangle, from inside
@@ -730,7 +799,7 @@ void main() {
         return;
     uint index = uRayBase + gid;
     rng_state = hash_u32(index ^ hash_u32(uSeed + 0x9e3779b9u));
-    vec4 qmc = sobol4(index, hash_u32(uSeed));
+    vec4 qmc = sobol(index, hash_u32(uSeed), ray_number);
 
     // Choose a light in proportion to its intensity. What is left of the
     // number that chose it is uniform again and places the ray on an extended
@@ -858,8 +927,11 @@ void main() {
     float power = uIntensity * total_w;
 
     float emitted = dot(carried, visibility) * share;
-    // The first piece of every ray from a point source starts at the same point.
-    bool fan = lt.type == 0u || (lt.type == 2u && lt.source_radius <= 0.0);
+    // A point is where its rays meet; those of a beam meet nowhere, but are
+    // neighbours all the same; those of any other light are not.
+    bool point_source = lt.type == 0u || (lt.type == 2u && lt.source_radius <= 0.0);
+    bool together = point_source || (lt.type == 2u && lt.spread <= 1e-6);
+    behind = point_source ? 0.0 : ALONE;
     bool first_event = true;
     for (uint depth = 0u; depth < uMaxDepth; depth++) {
         Hit h = depth == 0u ? first : hit_scene(ro, rd, from_prim, from_u);
@@ -879,15 +951,14 @@ void main() {
 
         if (h.t >= 1e29) {
             float far = exit_distance(ro, rd);
-            record_piece(ro, ro + rd * far, colour, carried, carried * exp(-sigma * far), share * power, apart, fan);
+            record_piece(ro, ro + rd * far, colour, carried, carried * exp(-sigma * far), share * power, apart);
             return;
         }
 
         precise vec2 point = h.point; // one value, for the end of this piece and the start of the next
         vec4 arriving = carried * exp(-sigma * h.t);
-        record_piece(ro, point, colour, carried, arriving, share * power, apart, fan);
+        record_piece(ro, point, colour, carried, arriving, share * power, apart);
         carried = arriving;
-        fan = false;
 
         // Russian roulette on what the ray still carries.
         vec4 weight = carried * visibility;
@@ -932,6 +1003,10 @@ void main() {
         vec3 mat_coeffs = vec3(mat.spectral_c0, mat.spectral_c1, mat.spectral_c2);
         vec2 n = dot(rd, h.normal) > 0.0 ? -h.normal : h.normal; // towards the side the ray is on
         float cos_i = min(-dot(rd, n), 1.0);
+        // Of the wavefront as it arrives; nothing, for a ray that is alone or exactly where its neighbours meet.
+        float curvature = together && behind + h.t != 0.0 ? 1.0 / (behind + h.t) : 0.0;
+        bool scattered = true; // unless it goes on by the mirror law or Snell's
+        bool dispersed = false; // sent its own way by its wavelength, which its neighbours do not share
 
         bool boundary = mat.medium > 0.5;
         int from = current_medium();
@@ -975,6 +1050,8 @@ void main() {
                 rd = cosine_scatter_2d(n);
             } else {
                 rd = reflect(rd, n);
+                scattered = mat.roughness > 0.0;
+                curvature = reflected_curvature(curvature, bend_of(h, n), max(cos_i, 1e-6));
                 if (mat.roughness > 0.0) {
                     rd = rotate_2d(rd, (rand01() + rand01() - 1.0) * PI * mat.roughness);
                     if (dot(rd, n) <= 0.0)
@@ -999,11 +1076,14 @@ void main() {
                 eta = vec4(eta[j]);
                 cos_t = vec4(cos_t[j]);
                 share = 1.0;
+                dispersed = true;
             }
             if (mat.roughness >= 1.0) {
                 rd = cosine_scatter_2d(-n);
             } else {
                 rd = normalize(rd * eta.x + n * (eta.x * cos_i - cos_t.x));
+                scattered = mat.roughness > 0.0;
+                curvature = refracted_curvature(curvature, bend_of(h, n), cos_i, max(cos_t.x, 1e-6), eta.x);
                 if (mat.roughness > 0.0) {
                     rd = rotate_2d(rd, (rand01() + rand01() - 1.0) * PI * mat.roughness * 0.5);
                     if (dot(rd, n) >= 0.0)
@@ -1018,6 +1098,8 @@ void main() {
         } else {
             return;
         }
+        together = together && !scattered && !dispersed;
+        behind = together && abs(curvature) > 1.0 / ALONE ? 1.0 / curvature : ALONE;
         // Kept to unit length here, or rounding would add up from one event to the next.
         rd = normalize(rd);
         ro = point;

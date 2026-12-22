@@ -75,38 +75,52 @@ segment is the segment, row by row, shared between columns in that way.
   dotted line along each diagonal, where one hierarchy's rays end and their
   spread has nothing to meet.
 
-The tracer marks the first segment of a ray that leaves a point its light's
-rays share, and for those:
+The rays that pass through one point are those of a lamp, of its image in a
+mirror or through a lens, and those that touch a caustic at one place. The
+tracer knows which: every ray carries the curvature of the wavefront of the
+rays it travels with, which is one over the distance behind it at which it
+meets them. That distance starts at zero at a point light, grows with the
+path, and changes at each surface by the mirror law or Snell's law and the
+curvature of the surface there, exactly (ray differentials, reduced in two
+dimensions to one number). `tests/test_optics.py` checks it against where
+traced neighbours cross. A ray that was scattered, that left a light with a
+size, or that a refraction sent its own way by its wavelength has no such
+point: the rays next to it in the image differ from it in a second way, and
+whatever the accumulator does to each is in step with nothing.
 
-- a block is no longer than an eighth of its distance from the point;
+Every segment is recorded with that distance, and for one whose ray has a
+meeting point (its focus), wherever on its line that is:
+
+- a block is no longer than an eighth of its distance from the focus;
 - no block is steep: one that would be gives way to shorter ones, down to
   single rows, so that towards the diagonal the spread fades out instead of
   ending at an edge;
-- a ray is not drawn all the way in. The pixels next to a light are crossed
-  by hundreds of times the rays that reach a pixel across the image, and
-  writing them is what the two rules above cost. Of the rays through a block
-  at distance d, d in 128 are drawn, that much brighter, and all of them
-  beyond 128 rows: the same image, with the noise next to a light that there
-  is 128 rows away from it. Which rays are drawn where follows from their
-  direction, not from chance, so that they stay evenly spread.
+- a ray is not drawn all the way to its focus. The pixels next to one are
+  crossed by hundreds of times the rays that reach a pixel across the image,
+  and writing them is what the two rules above cost. Of the rays through a
+  block at distance d, d in 128 are drawn, that much brighter, and all of
+  them beyond 128 rows: the same image, with as many rays to a pixel next to
+  a lamp as there are 128 rows away from it. The rays drawn are those whose
+  number is under that share, and the number is a coordinate of the same
+  low-discrepancy point that gave the ray its direction, so they are spread
+  as evenly among their neighbours as all the rays are. Next to a lamp the
+  noise is then what it is across the image, not what picking rays at random
+  would make it.
 
-Measured against the reference for a point light in an empty image (512
-pixels square, 40 million rays, two frames with different noise; what the two
-errors share is pattern, the rest noise):
+Measured against the reference (512 pixels square, 40 million rays, two
+frames with different noise; what the two errors share is pattern, the rest
+noise), around a point light in an empty image:
 
 | | Pattern, rms | Along the diagonals, largest |
 | --- | --- | --- |
 | Ends rounded independently, blocks to a quarter of the distance | 0.3 to 1.0 % | 2 to 8.5 % |
-| Ends rounded opposite ways, with the three rules above | 0.09 to 0.15 % | 0.4 to 1.3 % out to 128 pixels, 2 % beyond |
-| Every row drawn singly | under 0.05 % | under 0.6 % (noise) |
+| Ends rounded opposite ways, with the three rules above | 0.01 to 0.14 % | 0.3 to 0.8 % out to 128 pixels, 2 % beyond |
 
-The pattern that remains is at the level of the noise of such a frame.
-`tests/test_light_transport.py` holds it there.
-
-Rays that come to share a point later (the image of a light in a mirror, the
-focus of a lens) are not marked. Their blocks are as long as any, but the
-point they share is as far behind them as the light is from the mirror, or
-blurred by the lens, and the depth goes with the square of that distance.
+and above a lamp 3 to 100 pixels from a flat mirror, where half the light is
+that of its image: 0.2 to 0.9 % with the rules applied to the lamp's own rays
+only, 0.03 to 0.15 % applied by focus. The pattern that remains is under the
+noise of such a frame; `tests/test_light_transport.py` holds it there for
+both.
 
 ## Accuracy And Speed
 
@@ -184,10 +198,15 @@ Measured on the Iris Xe; see `OPTIMIZATION_LOG.md` for the numbers.
   made it deeper. What changes with the rows alone (the block length with
   distance) leaves none, and neither does what changes by chance from ray to
   ray (whether a block is steep).
-- The deposits next to a point light are the expensive ones: every ray of the
-  light writes the same few slots. Without thinning them, the two rules for
-  such rays cost a third more deposit time on scenes lit by a point; with it,
-  about a tenth.
+- The deposits next to a focus are the expensive ones: every ray through it
+  writes the same few slots, and short blocks are many writes. Thinned as
+  above, treating every focus costs the scenes whose light is dispersed
+  nothing measurable (1 to 3 %: their refracted rays have none), and a scene
+  of plain mirrors and point lights, where every reflection is the sharp
+  image of a lamp, about 60 % more deposit time (mirrors: 7.0 s to 11.2 s).
+  Nearly all of that is the second rule far from the focus.
+- Picking the rays to draw by a random number instead of the ray's own
+  low-discrepancy number tripled the noise next to a lamp.
 - The buffer is cleared in a compute pass. `glClearBufferData` runs on the CPU
   in Mesa and took 240 ms for 600 MB, three times the rest of the gather.
 - Finer hierarchies buy little: in a NumPy model, columns at half a pixel halve
