@@ -86,6 +86,22 @@ set_property(TARGET lpt2d-core PROPERTY POSITION_INDEPENDENT_CODE ON)
 add_dependencies(lpt2d-core generate_shaders)
 lpt2d_register_analysis_sources(lpt2d-core IWYU)
 
+# ── Editor library: the GUI's logic, without a window ─────────────
+add_library(lpt2d-editor STATIC
+    src/editor/document.cpp
+    src/editor/objects.cpp
+    src/editor/manipulate.cpp
+    src/editor/scene_ops.cpp
+    src/editor/preview.cpp
+)
+target_include_directories(lpt2d-editor PUBLIC
+    ${PROJECT_SOURCE_DIR}/src/editor
+)
+target_link_libraries(lpt2d-editor PUBLIC lpt2d-core)
+lpt2d_enable_build_options(lpt2d-editor)
+lpt2d_enable_warnings(lpt2d-editor)
+lpt2d_register_analysis_sources(lpt2d-editor IWYU)
+
 # ── Interactive GUI executable ────────────────────────────────────
 find_package(glfw3 REQUIRED)
 
@@ -97,6 +113,7 @@ set(IMGUI_SOURCES
     ${IMGUI_DIR}/imgui_widgets.cpp
     ${IMGUI_DIR}/backends/imgui_impl_glfw.cpp
     ${IMGUI_DIR}/backends/imgui_impl_opengl3.cpp
+    ${IMGUI_DIR}/misc/cpp/imgui_stdlib.cpp
 )
 
 add_library(lpt2d-imgui STATIC
@@ -106,6 +123,7 @@ add_library(lpt2d-imgui STATIC
 target_include_directories(lpt2d-imgui SYSTEM PUBLIC
     ${IMGUI_DIR}
     ${IMGUI_DIR}/backends
+    ${IMGUI_DIR}/misc/cpp
 )
 target_link_libraries(lpt2d-imgui PUBLIC
     glfw
@@ -115,17 +133,19 @@ lpt2d_enable_build_options(lpt2d-imgui)
 add_executable(lpt2d
     src/app/main.cpp
     src/app/app.cpp
-    src/app/app_actions.cpp
-    src/app/app_panels.cpp
-    src/app/editor.cpp
-    src/app/ui.cpp
+    src/app/commands.cpp
+    src/app/viewport.cpp
+    src/app/overlay.cpp
+    src/app/panels.cpp
+    src/app/properties.cpp
+    src/app/widgets.cpp
 )
 
 target_include_directories(lpt2d PRIVATE
     ${PROJECT_SOURCE_DIR}/src/app
 )
 target_link_libraries(lpt2d PRIVATE
-    lpt2d-core
+    lpt2d-editor
     lpt2d-imgui
     glfw
 )
@@ -183,11 +203,13 @@ if(LPT2D_BUILD_TESTS)
         tests/cpp/test_scene.cpp
         tests/cpp/test_color.cpp
         tests/cpp/test_gpu_image_analysis.cpp
+        tests/cpp/test_editor.cpp
+        tests/cpp/test_preview.cpp
     )
     target_include_directories(lpt2d-core-tests PRIVATE
         ${PROJECT_SOURCE_DIR}/tests/cpp
     )
-    target_link_libraries(lpt2d-core-tests PRIVATE lpt2d-core)
+    target_link_libraries(lpt2d-core-tests PRIVATE lpt2d-core lpt2d-editor)
     lpt2d_enable_build_options(lpt2d-core-tests)
     lpt2d_enable_warnings(lpt2d-core-tests)
     add_test(NAME core-tests COMMAND lpt2d-core-tests)

@@ -24,6 +24,7 @@ Python examples and tests import `_lpt2d` from the editable install, not from
 
 ```bash
 python -m pytest tests -q
+./build/lpt2d-core-tests
 cmake --build build --target static-analysis-cppcheck
 cmake --build build --target static-analysis-iwyu
 ```
@@ -84,7 +85,9 @@ the creation of the session.
 - Committed scene JSON uses named materials plus `material_id` bindings.
 - The C++ authored model uses `MaterialBinding` (`Material` or material-id
   reference).
-- Python and CLI rendering both use the in-process C++ `RenderSession`.
+- Python and CLI rendering both use the in-process C++ `RenderSession`. The
+  GUI renders the same frame in its own context (`Preview`), and its PNG
+  export goes through the same submissions (`FrameTrace`): same bytes.
 - `seed_mode` lives in `Shot.trace`; `frame` is runtime-only render
   context.
 - The GUI, CLI, Python API, and JSON format are all expected to preserve the
@@ -121,11 +124,15 @@ Main runtime layers:
 - `src/core/outline.*` - what every shape but a circle and an ellipse is traced
   as: straight pieces and conic arcs sharing end points (`docs/OUTLINES.md`)
 - `src/core/linespace.*` - line-space accumulation of traced segments, the
-  default in `RenderSession` and the CLI; blended quads remain as
-  `line_space=False` / `--quads` and are what the GUI draws. Neither is the
-  reference for the other: accuracy is judged against the same rays drawn at
-  four times the resolution (`tests/test_light_transport.py`)
-- `src/app/` - GUI/editor
+  default in `RenderSession`, the CLI and the GUI; blended quads remain as
+  `line_space=False` / `--quads`. Neither is the reference for the other:
+  accuracy is judged against the same rays drawn at four times the resolution
+  (`tests/test_light_transport.py`)
+- `src/editor/` - the GUI's logic without a window: the
+  document and its undo history, picking and handles against traced outlines,
+  scene edits, and `Preview`, the shot's frame rendered a step at a time.
+  Tested in `tests/cpp/test_editor.cpp` and `tests/cpp/test_preview.cpp`
+- `src/app/` - the GUI's window: ImGui panels, viewport, commands
 - `src/bindings/lpt2d_bindings.cpp` - nanobind bridge for the Python package
 - `anim/` - Python authoring: scene types, builders, tracks, rendering to video
 

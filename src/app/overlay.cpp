@@ -1,0 +1,289 @@
+// What the viewport shows: the rendered frame where the shot's camera puts
+// it, and over it the scene as the tracer meets it, the handles of the
+// selection and whatever the pointer is doing.
+
+#include "app.h"
+
+#include "widgets.h"
+
+#include <imgui.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <variant>
+
+namespace {
+
+struct Painter {
+    ImDrawList* dl;
+    const ViewTransform& view;
+    float dpi;
+
+    ImVec2 at(Vec2 world) const { return im(view.to_screen(world)); }
+
+    void line(Vec2 a, Vec2 b, ImU32 col, float thickness = 1.0f) const { dl->AddLine(at(a), at(b), col, thickness * dpi); }
+
+    void curve(const Curve& curve, ImU32 col, float thickness) const {
+        if (curve.points.size() < 2) return;
+        std::vector<ImVec2> screen;
+        screen.reserve(curve.points.size());
+        for (Vec2 p : curve.points) screen.push_back(at(p));
+        dl->AddPolyline(screen.data(), (int)screen.size(), col, curve.closed ? ImDrawFlags_Closed : ImDrawFlags_None, thickness * dpi);
+    }
+
+    void light(const Light& light, ImU32 col, float thickness) const {
+        const Curve emitter = light_curve(light);
+        curve(emitter, col, thickness + 1.0f);
+        std::visit(overloaded{
+            [&](const PointLight& l) {
+                const ImVec2 c = at(l.position);
+                dl->AddCircle(c, 4.0f * dpi, col, 0, thickness * dpi);
+                for (int i = 0; i < 8; ++i) {
+                    const float a = TWO_PI * (float)i / 8.0f;
+                    const ImVec2 d{std::cos(a), std::sin(a)};
+                    dl->AddLine({c.x + d.x * 7 * dpi, c.y + d.y * 7 * dpi}, {c.x + d.x * 11 * dpi, c.y + d.y * 11 * dpi}, col, thickness * dpi);
+                }
+            },
+            [&](const SegmentLight&) {},
+            [&](const ProjectorLight& l) {
+                // The edges of its beam, from the ends of its aperture.
+                const Vec2 dir = l.direction.length_sq() > 0.0f ? l.direction.normalized() : Vec2{1, 0};
+                const float reach = 40.0f * dpi / view.camera.zoom;
+                for (float side : {-1.0f, 1.0f}) {
+                    const float a = std::atan2(dir.y, dir.x) + side * 0.5f * l.spread;
+                    const Vec2 from = l.position + dir.perp() * (side * l.source_radius);
+                    line(from, from + Vec2{std::cos(a), std::sin(a)} * reach, col, thickness);
+                }
+                dl->AddCircleFilled(at(l.position), 2.5f * dpi, col);
+            },
+        }, light);
+    }
+
+    void handle(const Handle& h, bool hot) const {
+        const ImVec2 c = at(h.position);
+        const float r = (hot ? 6.0f : 4.5f) * dpi;
+        const ImU32 fill = hot ? color::active : color::handle;
+        switch (h.kind) {
+        case Handle::Point:
+            dl->AddRectFilled({c.x - r, c.y - r}, {c.x + r, c.y + r}, fill);
+            dl->AddRect({c.x - r, c.y - r}, {c.x + r, c.y + r}, color::handle_edge, 0, 0, dpi);
+            break;
+        case Handle::Control: // off the outline: hollow
+            dl->AddQuad({c.x, c.y - r * 1.3f}, {c.x + r * 1.3f, c.y}, {c.x, c.y + r * 1.3f}, {c.x - r * 1.3f, c.y}, fill, 1.5f * dpi);
+            break;
+        case Handle::Radius:
+        case Handle::Angle:
+        case Handle::Direction:
+            dl->AddCircleFilled(c, r, fill);
+            dl->AddCircle(c, r, color::handle_edge, 0, dpi);
+            break;
+        case Handle::Origin:
+            dl->AddLine({c.x - r * 2, c.y}, {c.x + r * 2, c.y}, fill, 2.0f * dpi);
+            dl->AddLine({c.x, c.y - r * 2}, {c.x, c.y + r * 2}, fill, 2.0f * dpi);
+            break;
+        }
+    }
+
+    void label(ImVec2 pos, const char* text, ImU32 col = IM_COL32(235, 235, 240, 255)) const {
+        const ImVec2 size = ImGui::CalcTextSize(text);
+        dl->AddRectFilled({pos.x - 4 * dpi, pos.y - 2 * dpi}, {pos.x + size.x + 4 * dpi, pos.y + size.y + 2 * dpi}, IM_COL32(10, 12, 16, 200), 3 * dpi);
+        dl->AddText(pos, col, text);
+    }
+};
+
+void draw_grid(const Painter& paint, const App& app) {
+    const float step = grid_spacing(app);
+    const Bounds seen = app.view.visible();
+    const auto shade = [](int i) { return i == 0 ? IM_COL32(255, 255, 255, 70) : i % 5 == 0 ? IM_COL32(255, 255, 255, 36) : IM_COL32(255, 255, 255, 16); };
+    for (int i = (int)std::floor(seen.min.x / step); i <= (int)std::ceil(seen.max.x / step); ++i)
+        paint.line({i * step, seen.min.y}, {i * step, seen.max.y}, shade(i));
+    for (int i = (int)std::floor(seen.min.y / step); i <= (int)std::ceil(seen.max.y / step); ++i)
+        paint.line({seen.min.x, i * step}, {seen.max.x, i * step}, shade(i));
+}
+
+void draw_frame(const Painter& paint, const App& app) {
+    const Bounds frame = frame_bounds(app.doc.shot);
+    const Pointer& p = app.pointer;
+    paint.dl->AddRect(paint.at({frame.min.x, frame.max.y}), paint.at({frame.max.x, frame.min.y}), color::frame, 0, 0, paint.dpi);
+    if (app.tool != Tool::Select) return;
+    const FrameHandle hot = p.action == Pointer::DragFrame ? p.frame_handle : p.hovered_frame_handle;
+    const Vec2 corners[4] = {frame.min, {frame.max.x, frame.min.y}, frame.max, {frame.min.x, frame.max.y}};
+    for (int i = 0; i < 4; ++i) {
+        const ImVec2 c = paint.at(corners[i]);
+        const float r = ((int)hot == i + 1 ? 6.0f : 4.0f) * paint.dpi;
+        paint.dl->AddRectFilled({c.x - r, c.y - r}, {c.x + r, c.y + r}, color::frame);
+    }
+    Vec2 min, max;
+    frame_label_rect(app, min, max);
+    paint.dl->AddRectFilled(im(min), im(max), hot == FrameHandle::Label ? color::frame : IM_COL32(255, 180, 40, 60));
+    paint.dl->AddText({min.x + 6 * paint.dpi, min.y + 3 * paint.dpi}, hot == FrameHandle::Label ? IM_COL32(20, 20, 20, 255) : color::frame,
+                      frame_label(app).c_str());
+}
+
+void draw_objects(const Painter& paint, const App& app, const Scene& outlined) {
+    const auto style = [&](const ObjectRef& object, ImU32 normal, ImU32& col, float& thickness) {
+        const ObjectRef ref = selectable(object, app.editing_group);
+        const bool is_selected = ref && app.selection.contains(ref);
+        const bool is_active = ref && app.selection.active() && *app.selection.active() == ref;
+        const bool is_hovered = ref && app.pointer.hovered == ref;
+        col = !ref ? color::faded : is_active ? color::active : is_selected ? color::selected : is_hovered ? color::hovered : normal;
+        thickness = is_selected ? 2.0f : is_hovered ? 1.75f : 1.0f;
+        return app.options.outlines || is_selected || is_hovered;
+    };
+    for_each_placed(outlined,
+        [&](const ObjectRef& object, const Shape& shape) {
+            ImU32 col;
+            float thickness;
+            if (style(object, color::shape, col, thickness)) paint.curve(shape_curve(shape), col, thickness);
+        },
+        [&](const ObjectRef& object, const Light& light) {
+            ImU32 col;
+            float thickness;
+            if (style(object, color::light, col, thickness)) paint.light(light, col, thickness);
+        });
+}
+
+// What a selected shape is authored as, where that is not its outline: the
+// control points of a curve, the corners of a polygon that are rounded off.
+void draw_scaffold(const Painter& paint, const App& app) {
+    const ImU32 col = IM_COL32(255, 255, 255, 70);
+    for (const ObjectRef& ref : app.selection.items) {
+        const Shape* local = shape_at(app.doc.shot.scene, ref);
+        if (!local) continue;
+        const Shape shape = transform_shape(*local, placement(app.doc.shot.scene, ref));
+        std::visit(overloaded{
+            [&](const Bezier& b) { paint.curve({{b.p0, b.p1, b.p2}, false}, col, 1.0f); },
+            [&](const Path& p) { paint.curve({p.points, false}, col, 1.0f); },
+            [&](const Polygon& p) {
+                if (std::any_of(app.handles.begin(), app.handles.end(),
+                                [&](const Handle& h) { return h.object == ref && h.kind == Handle::Control; }))
+                    paint.curve({p.vertices, true}, col, 1.0f);
+            },
+            [&](const Arc& a) { paint.line(a.center, arc_mid_point(a), col); },
+            [&](const auto&) {},
+        }, shape);
+    }
+    for (const Handle& h : app.handles)
+        if (h.kind == Handle::Direction)
+            if (const Light* light = light_at(app.doc.shot.scene, h.object))
+                if (const auto* projector = std::get_if<ProjectorLight>(light))
+                    paint.line(placement(app.doc.shot.scene, h.object).apply(projector->position), h.position, col);
+}
+
+void draw_pointer(const Painter& paint, const App& app) {
+    const Pointer& p = app.pointer;
+    const Vec2 world = pointer_world(app);
+    char text[160];
+
+    for (const AlignGuide& g : app.guides) {
+        if (g.vertical) paint.line({g.at, g.from}, {g.at, g.to}, color::guide);
+        else paint.line({g.from, g.at}, {g.to, g.at}, color::guide);
+    }
+
+    if (p.action == Pointer::BoxSelect) {
+        const ImVec2 a = im(p.pressed_at), b = ImGui::GetMousePos();
+        paint.dl->AddRectFilled(a, b, color::box_fill);
+        paint.dl->AddRect(a, b, color::box_edge);
+    }
+
+    if (p.action == Pointer::Measure) {
+        const Vec2 d = world - p.pressed_world;
+        paint.line(p.pressed_world, world, color::placing, 1.5f);
+        std::snprintf(text, sizeof text, "%.4f   dx %.4f  dy %.4f   %.1f deg", d.length(), d.x, d.y, std::atan2(d.y, d.x) * 180.0f / PI);
+        const ImVec2 at = ImGui::GetMousePos();
+        paint.label({at.x + 14 * paint.dpi, at.y + 14 * paint.dpi}, text);
+    }
+
+    if (p.action == Pointer::Place) {
+        std::vector<Vec2> points = p.points;
+        points.push_back(snapped(app, world));
+        const Candidate c = candidate(app, points);
+        if (c.shape) paint.curve(shape_curve(transform_shape(*c.shape, c.placement)), color::placing, 1.5f);
+        if (c.light) paint.light(transform_light(*c.light, c.placement), color::placing, 1.5f);
+        for (Vec2 point : p.points) paint.dl->AddCircleFilled(paint.at(point), 3.0f * paint.dpi, color::placing);
+    }
+
+    if (p.action == Pointer::Transform || p.action == Pointer::Move) {
+        const Gesture& g = p.gesture;
+        const GestureValue v = gesture_value(g, world, ImGui::GetIO().KeyShift);
+        const char* axis = g.only_x ? "  along X" : g.only_y ? "  along Y" : "";
+        if (g.kind != Gesture::Move) {
+            const ImVec2 c = paint.at(g.pivot);
+            paint.dl->AddCircle(c, 5.0f * paint.dpi, color::pivot, 0, 1.5f * paint.dpi);
+            paint.line(g.pivot, world, color::pivot);
+        }
+        if (g.kind == Gesture::Move) {
+            // What was applied, snapping included: where the selection is now against where it was.
+            const auto now = selection_bounds(app.doc.shot.scene, app.selection);
+            const Vec2 moved = now && p.moving ? now->min - p.moving->min : v.delta;
+            std::snprintf(text, sizeof text, "Move  dx %.4f  dy %.4f%s", moved.x, moved.y, axis);
+        } else if (g.kind == Gesture::Rotate) {
+            std::snprintf(text, sizeof text, "Rotate  %.2f deg", v.angle * 180.0f / PI);
+        } else {
+            std::snprintf(text, sizeof text, "Scale  %.3f%s", std::max(v.factor.x, v.factor.y), axis);
+        }
+        std::string line = text;
+        if (!g.typed.empty()) line += "   [" + g.typed + "]";
+        if (p.action == Pointer::Transform) line += "    X / Y: axis   digits: value   click or Enter: accept   Esc: abandon";
+        paint.label({app.view.origin.x + 12 * paint.dpi, app.view.origin.y + 12 * paint.dpi}, line.c_str());
+    }
+}
+
+// Lines of text in the viewport's corner: what mode the editor is in, when it is not the plain one.
+void draw_notes(const Painter& paint, const App& app) {
+    float y = app.view.origin.y + 12 * paint.dpi;
+    const float x = app.view.origin.x + 12 * paint.dpi;
+    const auto note = [&](const std::string& text, ImU32 col = IM_COL32(235, 235, 240, 255)) {
+        paint.label({x, y}, text.c_str(), col);
+        y += ImGui::GetTextLineHeight() + 8 * paint.dpi;
+    };
+    const Pointer& p = app.pointer;
+    if (p.action == Pointer::Transform || p.action == Pointer::Move) y += ImGui::GetTextLineHeight() + 8 * paint.dpi;
+    if (app.tool != Tool::Select) {
+        std::string text = std::string(tool_name(app.tool)) + ":  ";
+        if (app.tool == Tool::Measure) text += "drag to measure";
+        else if (app.tool == Tool::PointLight) text += "click to place";
+        else if (app.tool == Tool::Polygon) text += "click its corners, Enter to finish, Backspace to take one back";
+        else if (app.tool == Tool::Path) text += "click its control points, Enter to finish, Backspace to take one back";
+        else text += "drag to place";
+        note(text + "     Esc: back to Select");
+    }
+    if (!app.editing_group.empty()) note("Editing the members of " + app.editing_group + "     double click empty space to leave");
+    const ImU32 warn = ImGui::ColorConvertFloat4ToU32(color::warning);
+    if (app.options.show_held && app.preview.held_texture()) note("Showing the held image", warn);
+    if (app.visibility.solo) note("Preview shows only the light " + app.visibility.solo->id + "; the shot is saved and exported whole", warn);
+    else if (app.visibility.filters())
+        note("Preview hides " + std::to_string(app.visibility.hidden.size()) + " object(s); the shot is saved and exported whole", warn);
+    if (app.options.preview.paused && !app.preview.complete()) note("Preview paused");
+}
+
+} // namespace
+
+void draw_viewport(App& app, const Scene& outlined) {
+    const ViewTransform& view = app.view;
+    const Painter paint{ImGui::GetBackgroundDrawList(), view, app.dpi};
+    paint.dl->PushClipRect(im(view.origin), im(view.origin + view.size));
+    paint.dl->AddRectFilled(im(view.origin), im(view.origin + view.size), color::backdrop);
+
+    const bool held = app.options.show_held && app.preview.held_texture();
+    if (const unsigned texture = held ? app.preview.held_texture() : app.preview.texture()) {
+        const Bounds image = held ? app.preview.held_bounds() : app.preview.image_bounds();
+        // The texture's first row is the bottom of the image.
+        paint.dl->AddImage(ImTextureRef((ImTextureID)texture), paint.at({image.min.x, image.max.y}), paint.at({image.max.x, image.min.y}),
+                           {0, 1}, {1, 0});
+    }
+    if (app.options.grid) draw_grid(paint, app);
+    if (app.options.frame) draw_frame(paint, app);
+    draw_objects(paint, app, outlined);
+    draw_scaffold(paint, app);
+    const int hot = app.pointer.action == Pointer::DragHandle ? -2 : app.pointer.hovered_handle;
+    for (int i = 0; i < (int)app.handles.size(); ++i) {
+        const Handle& h = app.handles[i];
+        const bool dragged = hot == -2 && h.object == app.pointer.handle.object && h.kind == app.pointer.handle.kind && h.index == app.pointer.handle.index;
+        paint.handle(h, dragged || i == hot);
+    }
+    draw_pointer(paint, app);
+    draw_notes(paint, app);
+    paint.dl->PopClipRect();
+}

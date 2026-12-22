@@ -24,6 +24,30 @@ struct RenderResult {
     double time_ms = 0.0; // wall-clock milliseconds for render_frame
 };
 
+// The GPU submissions a frame's rays are traced and accumulated in.
+// RenderSession runs them all; a caller that has to stay responsive meanwhile
+// (the GUI's export) takes them one at a time and arrives at the same frame.
+// The scene must be uploaded to `renderer` and its accumulation cleared first.
+class FrameTrace {
+public:
+    FrameTrace(Renderer& renderer, const TraceConfig& cfg, int64_t total_rays);
+
+    bool done() const { return remaining_ <= 0; }
+    int64_t remaining() const { return remaining_; }
+    // Trace and accumulate the next submission and wait for it. Throws if the GPU reset the context.
+    void step();
+
+private:
+    Renderer* renderer_;
+    TraceConfig cfg_;
+    int per_submission_ = 1;
+    int64_t remaining_ = 0;
+};
+
+// The most rays one trace dispatch may carry at `cfg.depth` so that the
+// segments they can produce fit the trace output budget.
+int trace_dispatch_limit(const TraceConfig& cfg, const Renderer& renderer);
+
 class RenderSession {
 public:
     // `half_float` accumulates in RGBA16F. `line_space` accumulates traced
