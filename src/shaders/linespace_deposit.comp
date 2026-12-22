@@ -99,12 +99,42 @@ void add(int o, int k, int r, int a, int b, vec3 w) {
 }
 
 // A block from column xs to column xe. Each end is rounded to one of its two
-// neighbouring columns at random, in proportion to how close it is. Rounding
-// to the nearest column puts single lines closer to where they belong, but
-// rays that leave one point in nearly the same direction then fall on the
-// same line of the hierarchy, and every light is surrounded by spokes.
+// neighbouring columns at random, in proportion to how close it is, so that
+// the block's light falls in the right place on average and the pattern of
+// which rays share a line of the hierarchy is broken up. Should the two
+// roundings ask for an offset longer than the block they are drawn again, and
+// after a few tries both ends take the same random shift, which never does.
+// Cutting the offset short instead gathers light along the diagonals.
 void put(int o, int k, int r, float xs, float xe, vec3 w) {
-    add(o, k, r, int(floor(xs + rand())), int(floor(xe + rand())), w);
+    int a, b;
+    for (int tries = 0; tries < 4; tries++) {
+        a = int(floor(xs + rand()));
+        b = int(floor(xe + rand()));
+        if (abs(b - a) <= (1 << k)) {
+            add(o, k, r, a, b, w);
+            return;
+        }
+    }
+    float u = rand();
+    add(o, k, r, int(floor(xs + u)), int(floor(xe + u)), w);
+}
+
+// The longest block, as a level, that may start at row r when the segment
+// set out from row `origin`. How a block's light is spread across its line
+// depends on the fraction of a column its slope leaves over, a pattern that
+// repeats every (distance / block length) columns among rays leaving one
+// point. Close to a point light that is a few pixels, and shows as spokes.
+// Keeping blocks under a quarter of their distance from the origin keeps the
+// pattern too wide and too faint to see. Only segments that do leave a shared
+// point are drawn this way: it costs about ten more deposits each.
+int level_near(int k, int r, float origin) {
+    while (k > 0) {
+        float near = origin <= float(r) ? float(r) - origin : origin - float(r + (1 << k));
+        if (float(1 << k) <= max(0.25 * near, 1.0))
+            break;
+        k--;
+    }
+    return k;
 }
 
 // Clip p0 + t * (p1 - p0) to [0, hi]: the range of t that is left, empty if t.x >= t.y.
@@ -139,7 +169,9 @@ void main() {
         return;
     LineSeg s = segs[id];
     vec2 w0 = vec2(s.v[0], s.v[1]), w1 = vec2(s.v[2], s.v[3]);
-    vec3 c0 = max(vec3(s.v[4], s.v[5], s.v[6]), 0.0), c1 = max(vec3(s.v[7], s.v[8], s.v[9]), 0.0);
+    // The sign of c0.x marks a segment that leaves a point its light's rays share.
+    bool fan = (floatBitsToUint(s.v[4]) >> 31) == 1u;
+    vec3 c0 = max(vec3(abs(s.v[4]), s.v[5], s.v[6]), 0.0), c1 = max(vec3(s.v[7], s.v[8], s.v[9]), 0.0);
     // Seeded by the segment itself, not by where the tracer happened to store it.
     uvec4 bits = floatBitsToUint(vec4(w0, w1));
     rng = (bits.x * 2654435761u ^ bits.y * 2246822519u ^ bits.z * 3266489917u ^ bits.w * 668265263u) + uSeed;
@@ -213,6 +245,8 @@ void main() {
             int k = r == 0 ? kmax : min(kmax, findLSB(r));
             while (r + (1 << k) > rb)
                 k--;
+            if (fan)
+                k = level_near(k, r, p0.y);
             put(o, k, r, COL(float(r)), COL(float(r + (1 << k))), w);
             r += 1 << k;
         }
@@ -243,6 +277,8 @@ void main() {
         int k = r == 0 ? kmax : min(kmax, findLSB(r));
         while (r + (1 << k) > rb)
             k--;
+        if (fan)
+            k = level_near(k, r, p0.y);
         int rows = 1 << k;
         put(o, k, r, COL(float(r)), COL(float(r + rows)), w * FADE(float(r), float(r + rows)));
         r += rows;

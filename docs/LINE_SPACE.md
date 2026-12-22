@@ -53,16 +53,16 @@ light itself (`read_light`) after a fixed display curve.
 
 | Scene | Quads | Line space | Quads time | Line-space time |
 | --- | --- | --- | --- | --- |
-| crystal_field | 42.5 dB | 49.1 dB | 51 s | 10.2 s |
-| diamond | 47.8 dB | 55.6 dB | 129 s | 10.9 s |
-| double_slit | 45.9 dB | 52.5 dB | 30 s | 2.8 s |
+| crystal_field | 42.5 dB | 49.2 dB | 51 s | 10.2 s |
+| diamond | 47.8 dB | 55.9 dB | 129 s | 10.9 s |
+| double_slit | 45.9 dB | 52.7 dB | 30 s | 2.8 s |
 | fiber | 40.5 dB | 48.8 dB | 11 s | 2.5 s |
-| lens | 34.7 dB | 43.4 dB | 124 s | 7.5 s |
-| mirror_box | 48.4 dB | 56.2 dB | 129 s | 11.2 s |
-| mirrors | 45.3 dB | 50.7 dB | 58 s | 7.6 s |
-| prism | 41.8 dB | 47.2 dB | 16 s | 2.2 s |
-| ring | 45.4 dB | 51.4 dB | 92 s | 9.7 s |
-| three_spheres | 47.0 dB | 53.8 dB | 116 s | 12.6 s |
+| lens | 34.7 dB | 43.6 dB | 124 s | 7.5 s |
+| mirror_box | 48.4 dB | 56.7 dB | 129 s | 11.2 s |
+| mirrors | 45.3 dB | 50.9 dB | 58 s | 7.6 s |
+| prism | 41.8 dB | 47.4 dB | 16 s | 2.2 s |
+| ring | 45.4 dB | 51.6 dB | 92 s | 9.7 s |
+| three_spheres | 47.0 dB | 54.1 dB | 116 s | 12.6 s |
 | twin_prisms | 34.3 dB | 38.3 dB | 81 s | 6.2 s |
 
 The quads lose to their own width: a line is drawn three pixels wide, which
@@ -107,11 +107,21 @@ Measured on the Iris Xe; see `OPTIMIZATION_LOG.md` for the numbers.
   against the quads; against the exact image both lose several dB.
 - Block ends are rounded at random, not to the nearest column. Nearest
   puts a single line closer to where it belongs (mirrors: 55.9 dB against
-  50.7), but rays leaving one point in nearly the same direction then share a
-  line of the hierarchy, and every point light is surrounded by visible
-  spokes. Random rounding removes them and scores higher on 8 of the 11
-  scenes. One random shift per segment, or an exact start with a randomly
-  rounded slope, scored lower than both.
+  50.9), but rays leaving one point in nearly the same direction then share a
+  line of the hierarchy, and every point light is surrounded by spokes.
+- Random rounding alone does not remove the spokes. How a block's light is
+  spread across its line depends on the fraction of a column its slope leaves
+  over, which among rays from one point repeats every (distance / block
+  length) columns: a few pixels, close to a light. Depositing row by row
+  shows none. So the first segment of a ray from a point source, which the
+  tracer marks in the record, uses blocks no longer than a quarter of their
+  distance from that point: about ten more deposits for those segments only.
+  Doing it for every segment nearly tripled the deposit time on mirrors.
+- The two ends are rounded independently. One shift shared by both ends, or
+  an exact start with a randomly rounded slope, left stronger spokes or block
+  edges. An offset longer than the block is drawn again rather than cut
+  short, which gathered light along the diagonals; a very faint dotted
+  diagonal through point lights is what is left of that.
 - The buffer is cleared in a compute pass. `glClearBufferData` runs on the CPU
   in Mesa and took 240 ms for 600 MB, three times the rest of the gather.
 - Finer hierarchies buy little: in a NumPy model, columns at half a pixel halve
