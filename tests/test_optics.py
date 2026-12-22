@@ -16,11 +16,10 @@ not sent back out by the surface it has just crossed.
 from __future__ import annotations
 
 import math
-import re
 
 import numpy as np
 import pytest
-from _render import ROOT, flux, headings, json_shot, light, make_shot, material
+from _render import flux, headings, json_shot, make_shot, material
 from _render import paths as trace
 
 import _lpt2d
@@ -552,21 +551,16 @@ def test_a_light_that_straddles_a_surface_starts_each_ray_in_its_own_medium():
     assert (length(born[born[:, 1] > 0.0]) > 100.0).all()
 
 
-def test_media_nest_as_deep_as_the_tracer_follows_and_a_deeper_scene_is_refused():
-    """As many discs of one glass inside one another as a ray can be inside at once are one ball of
-    that glass: a ray leaves turned by twice the difference of its two angles at the surface. With
-    one more the tracer would forget the outermost (it took the ray out into air one disc early,
-    and into glass for good where it left), so the scene is not traced at all."""
-    shader = (ROOT / "src" / "shaders" / "trace.comp").read_text()
-    nesting = int(re.search(r"const int MEDIA = (\d+);", shader).group(1))
+@pytest.mark.parametrize("nesting", [1, 9, 40])
+def test_media_nest_as_deep_as_shapes_do(nesting):
+    """Any number of discs of one glass inside one another are one ball of that glass: a ray
+    leaves turned by twice the difference of its two angles at the surface. (A ray used to follow
+    eight media at once, and with a ninth left the ball one disc early.)"""
     n, radius, rays = 1.5, 0.9, 2_000
     lamp = beam((-1.5, 0.2), (1, 0), radius=0.3)
-
-    def discs(count):
-        return [circle((0.0, 0.0), radius - 0.05 * i) for i in range(count)]
-
+    discs = [circle((0.0, 0.0), radius - 0.4 * i / nesting) for i in range(nesting)]
     # To the ball, in through every disc, across the smallest, out through every disc, away.
-    s = paths({"glass": glass(n)}, discs(nesting), [lamp], rays=rays, depth=2 * nesting + 1)
+    s = paths({"glass": glass(n)}, discs, [lamp], rays=rays, depth=2 * nesting + 1)
     height = dict(zip(s[s[:, 0] == -1.5][:, 11], s[s[:, 0] == -1.5][:, 1]))
     out = s[(length(s) > 50.0) & (s[:, 0] > 0.0)]
     assert len(out) > 0.8 * rays
@@ -574,13 +568,34 @@ def test_media_nest_as_deep_as_the_tracer_follows_and_a_deeper_scene_is_refused(
     turned = -2.0 * (np.arcsin(h / radius) - np.arcsin(h / (n * radius)))
     assert np.abs(np.arctan2(headings(out)[:, 1], headings(out)[:, 0]) - turned).max() < 1e-5
 
-    deeper = json_shot({"glass": glass(n)}, discs(nesting + 1), [lamp], rays=rays)
-    for refused in (lambda: trace(deeper, rays), lambda: light(deeper)):
-        with pytest.raises(RuntimeError, match=f"more than {nesting} media overlap"):
-            refused()
-    # Nine discs that only touch their neighbours are no deeper than two.
-    chain = [circle((0.3 * i - 1.2, 0.0), 0.2) for i in range(nesting + 1)]
-    assert len(paths({"glass": glass(n)}, chain, [lamp], rays=rays, depth=2)) >= rays
+
+def test_the_medium_is_that_of_the_smallest_shape_around_whatever_the_order_in_the_scene():
+    """Water in glass in water in glass: at each surface the index is the one of the disc just
+    inside it, whether the discs are listed from the outside in, from the inside out or mixed."""
+    water, crown = 1.33, 1.52
+    radii = [0.9, 0.7, 0.5, 0.3]
+    listed = [
+        circle((0.0, 0.0), r, "water" if i % 2 == 0 else "glass") for i, r in enumerate(radii)
+    ]
+    lamp = beam((-1.5, 0.25), (1, 0), radius=0.0)
+    expected = None
+    for order in ([0, 1, 2, 3], [3, 2, 1, 0], [2, 0, 3, 1]):
+        s = paths({"water": glass(water), "glass": glass(crown)}, [listed[i] for i in order], [lamp],
+                  rays=200, depth=3)  # fmt: skip
+        # Into the water, then into the glass: Snell twice, from the heights at which it meets the discs.
+        first = s[np.isclose(np.hypot(s[:, 0], s[:, 1]), 0.9, atol=1e-5) & (s[:, 0] < 0.0)]
+        inward = first[np.isclose(np.hypot(first[:, 2], first[:, 3]), 0.7, atol=1e-5)]
+        assert len(inward) > 0
+        at = inward[0, 0:2] / 0.9
+        d = refract(np.array([1.0, 0.0]), -at if at[0] > 0 else at * np.sign(-at[0]), 1.0 / water)
+        assert np.allclose(headings(inward), d, atol=2e-6)
+        second = s[np.isclose(np.hypot(s[:, 0], s[:, 1]), 0.7, atol=1e-5) & (s[:, 0] < 0.0)]
+        second = second[np.isclose(np.hypot(second[:, 2], second[:, 3]), 0.5, atol=1e-5)]
+        at2 = second[0, 0:2] / 0.7
+        assert np.allclose(headings(second), refract(d, at2, water / crown), atol=2e-6)
+        chosen = np.sort(s.view(np.float64).reshape(len(s), -1)[:, :4], axis=0)
+        expected = chosen if expected is None else expected
+        assert chosen.shape == expected.shape and np.allclose(chosen, expected, atol=1e-6)
 
 
 # ── Every kind of shape lets a ray through ──────────────────────────────

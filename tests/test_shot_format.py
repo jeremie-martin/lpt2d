@@ -14,7 +14,6 @@ from PIL import Image
 import _lpt2d
 from anim import (
     Arc,
-    Bezier,
     Camera2D,
     Canvas,
     Circle,
@@ -53,7 +52,6 @@ def full_shot() -> Shot:
                 Circle(id="circle", center=[-0.5, 0.0], radius=0.25, **m),
                 Segment(id="segment", a=[-0.5, -0.25], b=[0.5, -0.25], **m),
                 Arc(id="arc", center=[0.0, 0.5], radius=0.25, angle_start=0.5, sweep=2.0, **m),
-                Bezier(id="bezier", p0=[0.0, 0.0], p1=[0.5, 1.0], p2=[1.0, 0.0], **m),
                 Polygon(
                     id="polygon",
                     vertices=[[0.0, 0.0], [0.0, 1.0], [1.0, 0.0]],

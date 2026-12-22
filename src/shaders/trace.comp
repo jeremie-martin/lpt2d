@@ -15,9 +15,9 @@
 //   At a refraction that sends them different ways it keeps one, chosen in
 //   proportion to what it carries.
 //
-//   The media it is inside, as a short stack of regions. A region is one
-//   closed shape, or the open primitives of one material in one group, and
-//   has a material. A ray starts inside the regions whose boundary its line
+//   The media it is inside, as a set of regions, one bit each. A region is
+//   one closed shape, or the open primitives of one material in one group,
+//   and has a material. A ray starts inside the regions whose boundary its line
 //   ahead crosses an odd number of times, wherever on a light it starts.
 //   From then on, crossing the boundary of a region the ray is inside leaves
 //   it; crossing any other enters it. The medium at a point is that of the
@@ -186,7 +186,6 @@ uniform uint uSobol[128]; // direction numbers of Sobol dimensions 1 to 4
 const float PI = 3.14159265358979;
 const float TWO_PI = 2.0 * PI;
 const float ROULETTE_BELOW = 0.25; // a ray carrying less than this share of what it set out with may end
-const int MEDIA = 8; // how deeply media can nest
 const float ALONE = 1e30; // how far behind a ray its neighbours meet, when they do not
 const int NO_PRIM = -1;
 // Primitive numbers: the kind in the top bits, the index within its buffer below.
@@ -713,9 +712,14 @@ float exit_distance(vec2 ro, vec2 rd) {
 
 // ── Media ───────────────────────────────────────────────────────────────
 
-// Regions the ray is inside, as the `medium` words of their primitives; -1 stands for empty space.
-int media[MEDIA];
-int media_count;
+// The regions the ray is inside, one bit each. The host numbers regions from
+// the innermost out (the smaller inside the larger; of two of one size, the
+// later in the scene), so the medium the ray is in, the smallest region
+// around it, is the lowest bit set, whatever order it entered them in and
+// however many there are.
+uint around[REGION_WORDS];
+// The `medium` word of that region's primitives; -1 stands for empty space.
+int medium_now;
 
 // A primitive's word: the material in the low 15 bits, then whether crossing
 // it changes the medium a ray is in, then the region it bounds.
@@ -727,72 +731,50 @@ float ior_at(int m, float nm) {
     GPUMaterial mat = materials[material_of(uint(m))];
     return mat.ior + mat.cauchy_b / (nm * nm);
 }
-// The stack is kept in order of size, largest first: the medium a ray is in
-// is the smallest region around it, whatever order it entered them in.
-int current_medium() { return media_count > 0 ? media[media_count - 1] : -1; }
 
-// Whether region a lies inside region b where both are: the smaller does; of
-// two of one size, the later in the scene.
-bool within(int a, int b) {
-    float size_a = regions[uint(a) >> 16].area, size_b = regions[uint(b) >> 16].area;
-    return size_a < size_b || (size_a == size_b && a > b);
+int innermost() {
+    for (uint word = 0u; word * 32u < uNumRegions; word++)
+        if (around[word] != 0u)
+            return int(regions[word * 32u + uint(findLSB(around[word]))].medium);
+    return -1;
 }
 
-int find_medium(int m) {
-    for (int i = media_count - 1; i >= 0; i--)
-        if (media[i] == m)
-            return i;
-    return -1;
+// Crossing a boundary of region m leaves the region if the ray is inside it and enters it if not.
+void cross_boundary(int m) {
+    uint region = uint(m) >> 16;
+    around[region >> 5] ^= 1u << (region & 31u);
+    medium_now = innermost();
 }
 
 // The medium on the far side of a boundary of region m.
 int medium_beyond(int m) {
-    int at = find_medium(m);
-    if (at < 0)
-        return media_count == 0 || within(m, media[media_count - 1]) ? m : media[media_count - 1];
-    if (at == media_count - 1)
-        return media_count > 1 ? media[media_count - 2] : -1;
-    return media[media_count - 1]; // leaving an outer medium while inside an inner one
+    int here = medium_now;
+    cross_boundary(m);
+    int beyond = medium_now;
+    cross_boundary(m);
+    medium_now = here;
+    return beyond;
 }
 
-void enter(int m) {
-    if (media_count == MEDIA) {
-        // Deeper than the stack: the outermost gives way.
-        if (!within(m, media[0]))
-            return;
-        for (int i = 0; i < MEDIA - 1; i++)
-            media[i] = media[i + 1];
-        media_count--;
-    }
-    int at = media_count++;
-    for (; at > 0 && within(media[at - 1], m); at--)
-        media[at] = media[at - 1];
-    media[at] = m;
-}
-
-void cross_boundary(int m) {
-    int at = find_medium(m);
-    if (at < 0) {
-        enter(m);
-        return;
-    }
-    for (int i = at; i < media_count - 1; i++)
-        media[i] = media[i + 1];
-    media_count--;
-}
-
-// The regions a ray starts inside, from the crossings its first search noted.
-void start_inside() {
-    media_count = 0;
+// The regions a ray starts inside, from the crossings its first search noted,
+// and whether none of them depends on wavelength.
+bool start_inside() {
+    bool plain = true;
     for (uint word = 0u; word * 32u < uNumRegions; word++) {
+        around[word] = crossed_odd[word];
         uint bits = crossed_odd[word];
         while (bits != 0u) {
+            uint bit = bits & -bits;
             GPURegion region = regions[word * 32u + uint(findLSB(bits))];
-            bits &= bits - 1u;
-            if (region.area >= 0.0) // open primitives that do not close have no inside
-                enter(int(region.medium));
+            bits ^= bit;
+            if (region.area < 0.0) // open primitives that do not close have no inside
+                around[word] ^= bit;
+            else
+                plain = plain && materials[material_of(region.medium)].spectral <= 0.5;
         }
     }
+    medium_now = innermost();
+    return plain;
 }
 
 // ── Main ────────────────────────────────────────────────────────────────
@@ -913,10 +895,7 @@ void main() {
     counting = true;
     Hit first = hit_scene(ro, rd, from_prim, from_u);
     counting = false;
-    start_inside();
-    bool whole = true; // unless it starts in a medium that depends on wavelength
-    for (int i = 0; i < media_count; i++)
-        whole = whole && materials[material_of(uint(media[i]))].spectral <= 0.5;
+    bool whole = start_inside(); // unless it starts in a medium that depends on wavelength
 
     // The ray's four slots. While it is whole they are four equal shares of
     // the light's spectrum, whose colour is known exactly; once it is split
@@ -946,7 +925,7 @@ void main() {
         // of 1 / absorption light falls to 1/e and white light takes on the
         // medium's colour, so the coefficient at each wavelength is
         // absorption * (1 - ln(colour)): the same for all in a white medium.
-        int inside = current_medium();
+        int inside = medium_now;
         vec4 sigma = vec4(0.0);
         if (inside >= 0) {
             GPUMaterial m = materials[material_of(uint(inside))];
@@ -1015,7 +994,7 @@ void main() {
         bool dispersed = false; // sent its own way by its wavelength, which its neighbours do not share
 
         bool boundary = mat.medium > 0.5;
-        int from = current_medium();
+        int from = medium_now;
         int to = boundary ? medium_beyond(int(h.medium)) : from;
 
         // Per-wavelength Fresnel reflectance of the interface.

@@ -171,7 +171,6 @@ void draw_scaffold(const Painter& paint, const App& app) {
         if (!local) continue;
         const Shape shape = transform_shape(*local, placement(app.doc.shot.scene, ref));
         std::visit(overloaded{
-            [&](const Bezier& b) { paint.curve({{b.p0, b.p1, b.p2}, false}, col, 1.0f); },
             [&](const Path& p) { paint.curve({p.points, false}, col, 1.0f); },
             [&](const Polygon& p) {
                 if (std::any_of(app.handles.begin(), app.handles.end(),

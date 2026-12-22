@@ -40,7 +40,6 @@ void transform(Shape& shape, Vec2 pivot, Vec2 delta, float angle, Vec2 factor) {
             a.radius = std::max(a.radius * size, kMinRadius);
             a.angle_start = normalize_angle(a.angle_start + angle);
         },
-        [&](Bezier& b) { b.p0 = at(b.p0); b.p1 = at(b.p1); b.p2 = at(b.p2); },
         [&](Polygon& p) {
             for (Vec2& v : p.vertices) v = at(v);
             p.corner_radius *= size;
@@ -82,11 +81,6 @@ void add_shape_handles(std::vector<Handle>& out, const ObjectRef& ref, const Sha
             put(Handle::Radius, 0, arc_mid_point(a));
             put(Handle::Angle, 0, arc_start_point(a));
             put(Handle::Angle, 1, arc_end_point(a));
-        },
-        [&](const Bezier& b) {
-            put(Handle::Point, 0, b.p0);
-            put(Handle::Control, 1, b.p1);
-            put(Handle::Point, 2, b.p2);
         },
         [&](const Polygon& p) {
             for (int i = 0; i < (int)p.vertices.size(); ++i)
@@ -144,7 +138,6 @@ void drag_shape_handle(Shape& shape, const Handle& h, Vec2 p) {
                 }
             }
         },
-        [&](Bezier& b) { (h.index == 0 ? b.p0 : h.index == 1 ? b.p1 : b.p2) = p; },
         [&](Polygon& poly) {
             if (h.index >= 0 && h.index < (int)poly.vertices.size()) poly.vertices[h.index] = p;
         },

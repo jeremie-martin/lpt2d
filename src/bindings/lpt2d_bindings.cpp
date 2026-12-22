@@ -286,16 +286,6 @@ NB_MODULE(_lpt2d, m) {
         .def_rw("sweep", &Arc::sweep)
         .def_prop_rw("material_id", &shape_material_id<Arc>, &set_shape_material_id<Arc>);
 
-    nb::class_<Bezier>(m, "Bezier")
-        .def("__init__", [](Bezier* b, std::string material_id, std::string id, Vec2 p0, Vec2 p1, Vec2 p2) {
-            new (b) Bezier{std::move(id), p0, p1, p2, require_non_empty_material_id(std::move(material_id))};
-        }, "material_id"_a, "id"_a = "", "p0"_a = Vec2{}, "p1"_a = Vec2{0.5f, 0.5f}, "p2"_a = Vec2{1.0f, 0.0f})
-        .def_rw("id", &Bezier::id)
-        .def_rw("p0", &Bezier::p0)
-        .def_rw("p1", &Bezier::p1)
-        .def_rw("p2", &Bezier::p2)
-        .def_prop_rw("material_id", &shape_material_id<Bezier>, &set_shape_material_id<Bezier>);
-
     nb::class_<Polygon>(m, "Polygon")
         .def("__init__", [](Polygon* p, std::string material_id, std::string id, std::vector<Vec2> vertices,
                             float corner_radius,

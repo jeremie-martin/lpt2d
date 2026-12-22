@@ -29,7 +29,7 @@
 
 struct GLFWwindow;
 
-enum class Tool { Select, Erase, Measure, Circle, Ellipse, Polygon, Segment, Arc, Bezier, Path, PointLight, SegmentLight, ProjectorLight };
+enum class Tool { Select, Erase, Measure, Circle, Ellipse, Polygon, Segment, Arc, Curve, Path, PointLight, SegmentLight, ProjectorLight };
 inline constexpr int kToolCount = (int)Tool::ProjectorLight + 1;
 
 const char* tool_name(Tool tool);

@@ -230,12 +230,12 @@ TEST(a_smooth_regular_polygon_is_picked_and_bounded_as_its_inscribed_circle) {
 TEST(curves_of_arcs_and_paths_lie_on_the_shape) {
     const Arc arc{{}, {0.5f, -0.25f}, 2.0f, 0.3f, 4.0f, "glass"};
     for (Vec2 p : shape_curve(arc).points) ASSERT_NEAR((p - arc.center).length(), arc.radius, 1e-4f);
-    const Bezier curve{{}, {0, 0}, {1, 2}, {2, 0}, "glass"};
+    const Path curve{{}, {{0, 0}, {1, 2}, {2, 0}}, "glass", false};
     // A parabola's top is half way to its control point; the control point itself is off the curve.
     const auto box = bounds(shape_curve(curve));
     REQUIRE_TRUE(box.has_value());
     ASSERT_NEAR(box->max.y, 1.0f, 1e-3f);
-    ASSERT_TRUE(distance(shape_curve(curve), curve.p1) > 0.9f);
+    ASSERT_TRUE(distance(shape_curve(curve), curve.points[1]) > 0.9f);
 }
 
 TEST(pick_prefers_the_nearest_outline_then_the_smallest_enclosing_shape) {

@@ -133,17 +133,17 @@ light itself (`read_light`) after a fixed display curve.
 
 | Scene | Quads | Line space | Quads time | Line-space time |
 | --- | --- | --- | --- | --- |
-| crystal_field | 42.4 dB | 49.6 dB | 52 s | 16.0 s |
-| diamond | 47.8 dB | 55.9 dB | 130 s | 15.8 s |
-| double_slit | 45.9 dB | 53.9 dB | 34 s | 3.5 s |
-| fiber | 40.5 dB | 49.6 dB | 11 s | 2.9 s |
-| lens | 35.3 dB | 45.0 dB | 128 s | 8.7 s |
-| mirror_box | 48.4 dB | 57.5 dB | 129 s | 15.4 s |
-| mirrors | 45.3 dB | 52.4 dB | 58 s | 8.6 s |
-| prism | 41.8 dB | 48.6 dB | 17 s | 3.3 s |
-| ring | 45.4 dB | 52.4 dB | 92 s | 14.5 s |
-| three_spheres | 47.0 dB | 54.5 dB | 116 s | 16.8 s |
-| twin_prisms | 34.3 dB | 38.5 dB | 80 s | 7.1 s |
+| crystal_field | 42.4 dB | 50.0 dB | 53 s | 16.1 s |
+| diamond | 47.8 dB | 56.8 dB | 130 s | 15.5 s |
+| double_slit | 45.9 dB | 54.0 dB | 31 s | 3.4 s |
+| fiber | 40.5 dB | 49.6 dB | 11 s | 3.0 s |
+| lens | 35.3 dB | 45.1 dB | 128 s | 9.1 s |
+| mirror_box | 48.4 dB | 57.7 dB | 130 s | 15.2 s |
+| mirrors | 45.3 dB | 52.4 dB | 59 s | 9.5 s |
+| prism | 41.8 dB | 48.6 dB | 17 s | 3.4 s |
+| ring | 45.4 dB | 52.4 dB | 93 s | 14.5 s |
+| three_spheres | 47.0 dB | 54.8 dB | 117 s | 16.6 s |
+| twin_prisms | 34.3 dB | 38.5 dB | 81 s | 7.3 s |
 
 The quads lose to their own width: a line is drawn three pixels wide, which
 blurs every edge. Line space draws it one pixel wide. What separates line
@@ -162,13 +162,16 @@ to within 1 dB of the quads or better.
 - GPU memory: about 600 MB at 1920x1080 and 2.4 GB at 3840x2160, in one buffer
   per orientation. If a buffer cannot be allocated the session prints a
   warning, draws quads, and reports `uses_line_space == False`.
-- Time is in the deposits: on prism at 1080p, tracing takes 0.5 s,
-  depositing 2.0 s and the gather 0.08 s. A white ray writes three channels
-  per deposit.
+- Time is in the deposits: at 1080p, tracing, depositing and the gather take
+  0.6 s, 1.9 s and 0.08 s on prism, and 1.1 s, 7.6 s and 0.09 s on mirrors,
+  where 97 million pieces of ray make 2.5 billion deposits. A white ray writes
+  three channels per deposit.
 - At 3840x2160 on the Iris Xe each deposit is several times slower than at
   1080p and timings vary between runs; the cause is not established.
-- `LPT2D_LINESPACE_PROFILE=1` prints segment and deposit counts and the time
-  spent tracing, depositing and gathering when the session closes.
+- `LPT2D_LINESPACE_PROFILE=1` prints the time spent tracing, depositing and
+  gathering when the session closes. `LPT2D_LINESPACE_PROFILE=count` also
+  counts the pieces and the deposits, with a deposit shader that is slower
+  for it: its times are not those of a render.
 - A GPU submission that runs for many seconds can be cancelled by the driver,
   which used to leave a near-empty frame with no error. The session bounds
   each submission, waits for it, and raises if the GPU reports a reset.

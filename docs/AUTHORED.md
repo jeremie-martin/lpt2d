@@ -56,8 +56,11 @@ Every kind also has `emission` and `fill`.
   smooth reflectance spectrum that looks that colour (Jakob and Hanika); a
   grey is exactly flat and white is exactly 1. On a mirror, a splitter and a
   diffuse surface it tints what is reflected or scattered.
-- `roughness`, from 0 to 1, spreads light about its exact direction: 0 not at
-  all, 1 as widely as a diffuse surface.
+- `roughness`, from 0 to 1, spreads light about its exact direction. The
+  direction is turned by a random angle, most likely none and at most
+  `pi * roughness` after a reflection and half that after a refraction (a
+  triangular distribution), and kept on its side of the surface. At 1 the
+  light is scattered every way, as by a diffuse surface.
 - `emission` is light the surface of the shape sends out, per unit of length,
   in the material's colour (`GLOSSARY.md`).
 - `fill` paints the inside of closed shapes (`FILL_SEMANTICS.md`).
@@ -201,7 +204,8 @@ lens). What follows from that is the same for every ray:
   medium of the point it starts at.
 - Open shapes that do not close have no inside to start in; a ray is in their
   medium only between crossing them once and crossing them again.
-- A ray keeps track of eight regions around it, the innermost ones.
+- Media nest as deep as shapes do; a scene can hold 1024 separate bodies of
+  them.
 
 ## Surface Alignment
 

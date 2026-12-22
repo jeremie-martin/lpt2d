@@ -100,10 +100,9 @@ the creation of the session.
 - A saved shot is one the loader accepts: `save_shot_json` refuses a scene
   `validate_scene` refuses. The GUI, the CLI and `Shot.save` name what has no
   id first and never rename an id that is there.
-- The tracer follows a ray through at most 8 nested media (`MEDIA` in
-  `trace.comp`, `kMaxMediaNesting` in `geometry.h`). `RenderSession` refuses a
-  scene where more closed shapes of glass overlap at a point; the GUI's
-  preview does not check, and media bounded by open primitives are not counted.
+- A ray holds the media it is inside as a set of regions and is in the
+  smallest (`trace.comp`, "Media"): media nest as deep as shapes do. A scene
+  holds at most 1024 separate bodies of them.
 - `RenderSession.trace_paths()` returns the tracer's ray paths undrawn: per
   piece, both ends, the colour at each, how far behind its start the ray
   meets its neighbours (the radius of its wavefront), and the ray's number.

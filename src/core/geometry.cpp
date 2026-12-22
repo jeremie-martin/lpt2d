@@ -157,17 +157,6 @@ Bounds shape_bounds(const Shape& s) {
                               };
                           },
                           [](const Arc& arc) { return arc_bounds(arc); },
-                          [](const Bezier& bez) {
-                              Vec2 lo{
-                                  std::min({bez.p0.x, bez.p1.x, bez.p2.x}),
-                                  std::min({bez.p0.y, bez.p1.y, bez.p2.y}),
-                              };
-                              Vec2 hi{
-                                  std::max({bez.p0.x, bez.p1.x, bez.p2.x}),
-                                  std::max({bez.p0.y, bez.p1.y, bez.p2.y}),
-                              };
-                              return Bounds{lo, hi};
-                          },
                           [](const Polygon& p) {
                               if (p.vertices.empty()) return Bounds{{0, 0}, {0, 0}};
                               float inf = std::numeric_limits<float>::max();
@@ -433,13 +422,6 @@ Shape transform_shape(const Shape& s, const Transform2D& t) {
             r.sweep = clamp_arc_sweep(a.sweep);
             return r;
         },
-        [&](const Bezier& b) -> Shape {
-            Bezier r = b;
-            r.p0 = t.apply(b.p0);
-            r.p1 = t.apply(b.p1);
-            r.p2 = t.apply(b.p2);
-            return r;
-        },
         [&](const Polygon& p) -> Shape {
             Polygon r = p;
             for (auto& v : r.vertices) v = t.apply(v);
@@ -549,125 +531,6 @@ float outline_area(const std::vector<Vec2>& outline) {
     for (size_t i = 0, j = outline.size() - 1; i < outline.size(); j = i++)
         twice += outline[j].x * outline[i].y - outline[i].x * outline[j].y;
     return std::abs(twice) * 0.5f;
-}
-
-// ─── Media ───────────────────────────────────────────────────────
-
-std::optional<Vec2> media_nested_deeper_than(const Scene& scene, int limit) {
-    struct Region {
-        std::vector<Vec2> outline;
-        Bounds box;
-        bool crowded = false; // its box is one of more than `limit` that share a point
-    };
-    std::vector<Region> regions;
-    const auto add = [&](const Shape& shape) {
-        const auto material = scene.materials.find(shape_material_id(shape));
-        if (material == scene.materials.end() || !bounds_medium(material->second)) return;
-        std::vector<Vec2> outline = shape_outline(shape);
-        if (outline.size() < 3) return;
-        Bounds box{outline[0], outline[0]};
-        for (const Vec2 p : outline)
-            box = {{std::min(box.min.x, p.x), std::min(box.min.y, p.y)}, {std::max(box.max.x, p.x), std::max(box.max.y, p.y)}};
-        regions.push_back({std::move(outline), box});
-    };
-    for (const Shape& shape : scene.shapes) add(shape);
-    for (const Group& group : scene.groups)
-        for (const Shape& shape : group.shapes) add(transform_shape(shape, group.transform));
-    if (static_cast<int>(regions.size()) <= limit) return std::nullopt;
-
-    // Shapes that overlap somewhere have boxes that do, and boxes that share a point share the
-    // corner where the last of them starts in x and in y. So: at the left side of each box, the
-    // boxes that span it, swept in y. Nearly every scene is cleared here.
-    bool any = false;
-    for (const Region& at : regions) {
-        std::vector<std::pair<float, int>> ends; // y, +1 where a box starts and -1 where it ends
-        for (const Region& r : regions)
-            if (r.box.min.x <= at.box.min.x && at.box.min.x <= r.box.max.x) {
-                ends.push_back({r.box.min.y, +1});
-                ends.push_back({r.box.max.y, -1});
-            }
-        std::sort(ends.begin(), ends.end(), [](const auto& a, const auto& b) {
-            return a.first < b.first || (a.first == b.first && a.second > b.second);
-        });
-        int depth = 0;
-        for (const auto& [y, step] : ends) {
-            depth += step;
-            if (depth <= limit) continue;
-            any = true;
-            for (Region& r : regions)
-                if (r.box.min.x <= at.box.min.x && at.box.min.x <= r.box.max.x && r.box.min.y <= y && y <= r.box.max.y)
-                    r.crowded = true;
-        }
-    }
-    if (!any) return std::nullopt;
-
-    // The shapes themselves, among those. Where the most of them overlap is a patch bounded by
-    // pieces of their outlines, each with the patch on its shape's inside. Every stretch of an
-    // outline between two crossings with other outlines is tried: the point half way to the next
-    // outline on either side of its middle is strictly inside a patch next to it.
-    std::vector<const Region*> crowded;
-    float extent = 0.0f;
-    for (const Region& r : regions)
-        if (r.crowded) {
-            crowded.push_back(&r);
-            extent = std::max({extent, r.box.max.x - r.box.min.x, r.box.max.y - r.box.min.y});
-        }
-    const float touching = 1e-6f * extent; // outlines closer than this to each other are one line
-    const auto overlap = [](const Bounds& a, const Bounds& b) {
-        return a.min.x <= b.max.x && b.min.x <= a.max.x && a.min.y <= b.max.y && b.min.y <= a.max.y;
-    };
-    const auto depth_at = [&](Vec2 p) {
-        int depth = 0;
-        for (const Region* r : crowded)
-            if (r->box.min.x <= p.x && p.x <= r->box.max.x && r->box.min.y <= p.y && p.y <= r->box.max.y &&
-                outline_contains(r->outline, p))
-                ++depth;
-        return depth;
-    };
-    std::vector<float> cuts;
-    for (const Region* region : crowded) {
-        std::vector<const Region*> near;
-        for (const Region* other : crowded)
-            if (overlap(region->box, other->box)) near.push_back(other);
-        const std::vector<Vec2>& points = region->outline;
-        for (size_t i = 0; i < points.size(); ++i) {
-            const Vec2 a = points[i], along = points[(i + 1) % points.size()] - a;
-            if (along.length_sq() == 0.0f) continue;
-            cuts.assign({0.0f, 1.0f});
-            for (const Region* other : near) {
-                if (other == region) continue;
-                for (size_t j = 0; j < other->outline.size(); ++j) {
-                    const Vec2 c = other->outline[j], edge = other->outline[(j + 1) % other->outline.size()] - c;
-                    const float across = cross(along, edge);
-                    if (across == 0.0f) continue;
-                    const float t = cross(c - a, edge) / across, u = cross(c - a, along) / across;
-                    if (t > 0.0f && t < 1.0f && u >= 0.0f && u <= 1.0f) cuts.push_back(t);
-                }
-            }
-            std::sort(cuts.begin(), cuts.end());
-            const Vec2 normal = along.perp().normalized();
-            for (size_t k = 0; k + 1 < cuts.size(); ++k) {
-                if (cuts[k + 1] <= cuts[k]) continue;
-                const Vec2 middle = a + along * (0.5f * (cuts[k] + cuts[k + 1]));
-                for (const float side : {1.0f, -1.0f}) {
-                    const Vec2 toward = normal * side;
-                    float nearest = std::numeric_limits<float>::infinity();
-                    for (const Region* other : near)
-                        for (size_t j = 0; j < other->outline.size(); ++j) {
-                            const Vec2 c = other->outline[j], edge = other->outline[(j + 1) % other->outline.size()] - c;
-                            const float across = cross(toward, edge);
-                            if (across == 0.0f) continue;
-                            const float t = cross(c - middle, edge) / across, u = cross(c - middle, toward) / across;
-                            if (t > touching && t < nearest && u >= 0.0f && u <= 1.0f) nearest = t;
-                        }
-                    if (!std::isfinite(nearest)) continue;
-                    const Vec2 probe = middle + toward * (0.5f * nearest);
-                    if (depth_at(probe) > limit) return probe;
-                }
-            }
-        }
-    }
-    return std::nullopt;
 }
 
 // ─── Perimeter ───────────────────────────────────────────────────

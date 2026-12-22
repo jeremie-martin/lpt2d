@@ -55,7 +55,7 @@ void tool_icon(ImDrawList* dl, Tool tool, ImVec2 c, float s, ImU32 col) {
         dl->PathArcTo(at(0, 4), 8.0f * s, PI, TWO_PI);
         dl->PathStroke(col, ImDrawFlags_None, t);
         break;
-    case Tool::Bezier:
+    case Tool::Curve:
         dl->AddBezierQuadratic(at(-8, 6), at(0, -12), at(8, 6), col, t);
         dot(-8, 6);
         dot(8, 6);

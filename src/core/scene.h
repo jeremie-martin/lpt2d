@@ -204,13 +204,6 @@ struct Arc {
     bool operator==(const Arc&) const = default;
 };
 
-struct Bezier {
-    std::string id;
-    Vec2 p0, p1, p2; // p1 is control point
-    std::string material_id;
-    bool operator==(const Bezier&) const = default;
-};
-
 enum class PolygonJoinMode : int {
     Auto,
     Sharp,
@@ -369,14 +362,15 @@ struct Ellipse {
 
 struct Path {
     std::string id;
-    std::vector<Vec2> points; // 2N+1 points for N quadratic Bezier segments;
-                              // even-indexed are on-curve, odd-indexed are control points
+    // 2N+1 points for N curves, each a quadratic Bezier curve: the even ones are on the path,
+    // each odd one the control point of the curve between its neighbours. Three points are one curve.
+    std::vector<Vec2> points;
     std::string material_id;
-    bool closed = false;      // if true, auto-close with extra Bezier back to start
+    bool closed = false; // back to its first point; an extra curve is added if it does not end there
     bool operator==(const Path&) const = default;
 };
 
-using Shape = std::variant<Circle, Segment, Arc, Bezier, Polygon, Ellipse, Path>;
+using Shape = std::variant<Circle, Segment, Arc, Polygon, Ellipse, Path>;
 
 // --- Lights ---
 

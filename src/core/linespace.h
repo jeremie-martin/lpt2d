@@ -80,8 +80,10 @@ private:
     uint32_t seed_ = 1;
     double headroom_ = 1.0; // grows when a slot overflows
     uint32_t overflows_seen_ = 0;
-    // LPT2D_LINESPACE_PROFILE=1: wait for the GPU around each step and print totals on shutdown.
+    // LPT2D_LINESPACE_PROFILE=1: wait for the GPU around each step and print the time of each on
+    // shutdown. =count: count segments and deposits instead, which changes the times.
     bool profile_ = false;
+    bool counting_ = false;
     double trace_ms_ = 0.0, deposit_ms_ = 0.0, resolve_ms_ = 0.0;
     int resolves_ = 0;
 

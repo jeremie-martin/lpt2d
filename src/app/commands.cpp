@@ -37,7 +37,7 @@ const ToolInfo kTools[kToolCount] = {
     {"Polygon", "", "Click its corners; Enter or a double click finishes, Backspace takes one back"},
     {"Segment", "", "Drag from one end to the other"},
     {"Arc", "", "Drag from its centre; it bulges towards the pointer"},
-    {"Bezier", "", "Drag from one end to the other, then shape it with its control point"},
+    {"Curve", "", "Drag from one end to the other, then shape it with its control point"},
     {"Path", "", "Click its control points; Enter or a double click finishes, Backspace takes one back"},
     {"Point light", "", "Click where it goes"},
     {"Segment light", "", "Drag from one end to the other"},

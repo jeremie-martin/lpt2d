@@ -25,10 +25,9 @@ consistently across C++, Python, JSON, shaders, GUI, and documentation.
 | **Circle** | Center + radius. Fields: `center`, `radius`. |
 | **Segment** | Line segment between two points. Fields: `a`, `b`. |
 | **Arc** | Circular arc. Fields: `center`, `radius`, `angle_start`, `sweep`. |
-| **Bezier** | Quadratic Bezier curve. Fields: `p0` (start), `p1` (control), `p2` (end). |
 | **Polygon** | Closed polyline from `vertices`. Supports `corner_radius`, `corner_radii`, `join_modes`, and `smooth_angle`. |
 | **Ellipse** | Axis-aligned then rotated ellipse. Fields: `center`, `semi_a`, `semi_b`, `rotation`. |
-| **Path** | Chain of quadratic Bezier segments. Fields: `points` (2N+1 for N segments), `closed`. |
+| **Path** | Chain of quadratic Bezier curves. Fields: `points` (2N+1 for N curves: the even ones on the path, the odd ones control points; three points are one curve), `closed`. |
 | **Shape** | Union type of all shape variants. |
 
 ## Polygon Geometry

@@ -16,6 +16,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -857,6 +858,32 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
             if (region_open[r] && !std::all_of(ends[r].begin(), ends[r].end(),
                                                [](const auto& end) { return end.second % 2 == 0; }))
                 regions[r].area = -1.0f;
+    }
+
+    // A ray holds the regions it is inside as bits and is in the lowest one
+    // set (trace.comp), so regions are numbered from the innermost out: the
+    // smaller inside the larger, and of two of one size, the later in the scene.
+    {
+        std::vector<uint32_t> order(regions.size());
+        std::iota(order.begin(), order.end(), 0u);
+        std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
+            return regions[a].area != regions[b].area ? regions[a].area < regions[b].area : a > b;
+        });
+        std::vector<uint32_t> number(regions.size());
+        std::vector<GPURegion> sorted(regions.size());
+        for (uint32_t i = 0; i < order.size(); ++i) {
+            number[order[i]] = i;
+            sorted[i] = regions[order[i]];
+        }
+        const auto renumber = [&](uint32_t& word) {
+            if (word & kBoundsMedium) word = (word & 0xffffu) | (number[word >> 16] << 16);
+        };
+        for (GPURegion& r : sorted) renumber(r.medium);
+        for (GPUCircle& g : circles) renumber(g.material);
+        for (GPUSegment& g : segs) renumber(g.material);
+        for (GPUConic& g : conics) renumber(g.material);
+        for (GPUEllipse& g : gpu_ellipses) renumber(g.material);
+        regions = std::move(sorted);
     }
 
     num_circles_ = (int)circles.size();

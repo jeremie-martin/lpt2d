@@ -32,16 +32,6 @@ int batches_per_submission(const TraceConfig& cfg, int records, bool line_space)
     return static_cast<int>(std::min<int64_t>(kMaxBatches, fit));
 }
 
-// The tracer follows a ray through a limited number of nested media and gives no sign when a
-// scene has more, so such a scene is refused here.
-void require_traceable(const Scene& scene) {
-    if (const auto where = media_nested_deeper_than(scene))
-        throw std::runtime_error("RenderSession: more than " + std::to_string(kMaxMediaNesting) +
-                                 " media overlap at (" + std::to_string(where->x) + ", " + std::to_string(where->y) +
-                                 "); the tracer follows a ray through at most " + std::to_string(kMaxMediaNesting) +
-                                 " at once");
-}
-
 }  // namespace
 
 int trace_dispatch_limit(const TraceConfig& cfg, const Renderer& renderer) {
@@ -124,7 +114,6 @@ RenderResult RenderSession::render_frame(const Scene& scene, const Bounds& bound
                                           const TraceConfig& trace_cfg, const PostProcess& pp,
                                           int64_t total_rays, bool analyze) {
     use();
-    require_traceable(scene);
 
     auto t0 = std::chrono::steady_clock::now();
     auto& r = impl_->renderer;
@@ -193,7 +182,6 @@ std::vector<float> RenderSession::trace_paths(const Shot& shot, int rays, int fr
     use();
     if (rays <= 0 || rays > 4'000'000)
         throw std::invalid_argument("RenderSession::trace_paths: rays must be between 1 and 4,000,000");
-    require_traceable(shot.scene);
     auto& r = impl_->renderer;
     impl_->has_current_frame = false;
     const Bounds bounds = shot.camera.resolve(shot.canvas.aspect(), compute_bounds(shot.scene));

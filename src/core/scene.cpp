@@ -90,7 +90,6 @@ std::string shape_type_name(const Shape& shape) {
         [](const Circle&) { return std::string{"circle"}; },
         [](const Segment&) { return std::string{"segment"}; },
         [](const Arc&) { return std::string{"arc"}; },
-        [](const Bezier&) { return std::string{"bezier"}; },
         [](const Polygon&) { return std::string{"polygon"}; },
         [](const Ellipse&) { return std::string{"ellipse"}; },
         [](const Path&) { return std::string{"path"}; },

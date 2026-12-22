@@ -34,7 +34,6 @@ from .renderer import (
 from .track import Key, Track, Wrap
 from .types import (
     Arc,
-    Bezier,
     Camera2D,
     Canvas,
     Circle,
@@ -71,7 +70,6 @@ from .types import (
 
 __all__ = [
     "Arc",
-    "Bezier",
     "Camera2D",
     "Canvas",
     "Circle",

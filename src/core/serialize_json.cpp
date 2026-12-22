@@ -309,14 +309,6 @@ Shape read_shape(const Json& json, const std::map<std::string, Material>& materi
                 arc.sweep = clamp_arc_sweep(read_required_float(json, "sweep", context));
         return arc;
     }
-    if (type == "bezier") {
-        reject_unknown_keys(json, {"id", "type", "p0", "p1", "p2", "material_id"}, context);
-        Bezier bezier{id, {}, {0.5f, 0.5f}, {1.0f, 0.0f}, material_id};
-                bezier.p0 = read_vec2(require_key(json, "p0", context), std::string(context) + ".p0");
-                bezier.p1 = read_vec2(require_key(json, "p1", context), std::string(context) + ".p1");
-                bezier.p2 = read_vec2(require_key(json, "p2", context), std::string(context) + ".p2");
-        return bezier;
-    }
     if (type == "polygon") {
         reject_unknown_keys(json, {"id", "type", "vertices", "corner_radius", "corner_radii",
                                    "join_modes", "smooth_angle", "material_id"}, context);
@@ -389,12 +381,6 @@ Json write_shape(const Shape& shape) {
             Json json = {{"id", value.id}, {"type", "arc"}, {"center", vec2_json(value.center)},
                          {"radius", value.radius}, {"angle_start", value.angle_start},
                          {"sweep", value.sweep}, {"material_id", value.material_id}};
-            return json;
-        },
-        [&](const Bezier& value) {
-            Json json = {{"id", value.id}, {"type", "bezier"}, {"p0", vec2_json(value.p0)},
-                         {"p1", vec2_json(value.p1)}, {"p2", vec2_json(value.p2)},
-                         {"material_id", value.material_id}};
             return json;
         },
         [&](const Polygon& value) {

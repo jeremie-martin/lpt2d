@@ -164,11 +164,6 @@ void edit_shape(App& app, Shape& shape) {
             if (drag_angle("Start", a.angle_start, -360.0f, 720.0f)) a.angle_start = normalize_angle(a.angle_start);
             drag_angle("Sweep", a.sweep, 0.0f, 360.0f);
         },
-        [&](Bezier& b) {
-            drag_vec2("Start", b.p0);
-            drag_vec2("Control", b.p1);
-            drag_vec2("End", b.p2);
-        },
         [&](Polygon& p) { edit_polygon(p); },
         [&](Ellipse& e) {
             drag_vec2("Centre", e.center);

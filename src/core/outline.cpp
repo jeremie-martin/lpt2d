@@ -204,7 +204,6 @@ Outline trace_outline(const Shape& shape) {
         [](const Ellipse&) { return Outline{}; },
         [](const Segment& s) { return polyline({s.a, s.b}); },
         [](const Arc& a) { return arc_outline(a); },
-        [](const Bezier& b) { return Outline{{{b.p0, b.p1, b.p2, 1.0f}}, false}; },
         [](const Polygon& p) { return polygon_outline(p); },
         [](const Path& p) { return path_outline(p); },
     }, shape);

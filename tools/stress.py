@@ -118,7 +118,7 @@ def closed_shape(rng, centre, radius, material_id) -> dict:
 
 
 def open_shape(rng, material_id) -> dict:
-    kind = rng.choice(["segment", "arc", "bezier", "path"])
+    kind = rng.choice(["segment", "arc", "curve", "path"])
     p = rng.uniform(-1.0, 1.0, (5, 2))
     if kind == "segment":
         return {"type": "segment", "a": p[0].tolist(), "b": (p[0] + rng.uniform(-0.5, 0.5, 2)).tolist(),
@@ -127,9 +127,9 @@ def open_shape(rng, material_id) -> dict:
         return {"type": "arc", "center": p[0].tolist(), "radius": float(rng.uniform(0.1, 0.5)),
                 "angle_start": float(rng.uniform(0.0, 2.0 * math.pi)), "sweep": float(rng.uniform(0.3, 2.0 * math.pi)),
                 "material_id": material_id}  # fmt: skip
-    if kind == "bezier":
+    if kind == "curve":
         q = p[0] + rng.uniform(-0.4, 0.4, (2, 2))
-        return {"type": "bezier", "p0": p[0].tolist(), "p1": q[0].tolist(), "p2": q[1].tolist(),
+        return {"type": "path", "points": [p[0].tolist(), q[0].tolist(), q[1].tolist()], "closed": False,
                 "material_id": material_id}  # fmt: skip
     points = np.cumsum(np.concatenate([p[:1], rng.uniform(-0.25, 0.25, (4, 2))]), axis=0)
     return {"type": "path", "points": points.tolist(), "closed": False, "material_id": material_id}

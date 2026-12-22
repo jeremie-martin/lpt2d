@@ -226,7 +226,8 @@ Candidate candidate(const App& app, std::span<const Vec2> world_points) {
     case Tool::Segment: c.shape = Segment{{}, p, q, {}}; break;
     // A half turn, bulging towards the pointer.
     case Tool::Arc: c.shape = Arc{{}, p, std::max(length, 1e-3f), normalize_angle(std::atan2(d.y, d.x) - 0.5f * PI), PI, {}}; break;
-    case Tool::Bezier: c.shape = Bezier{{}, p, (p + q) * 0.5f + d.perp() * 0.25f, q, {}}; break;
+    // One curve: a path of three points.
+    case Tool::Curve: c.shape = Path{{}, {p, (p + q) * 0.5f + d.perp() * 0.25f, q}, {}, false}; break;
     case Tool::Ellipse: c.shape = Ellipse{{}, p, std::max(std::abs(d.x), 1e-3f), std::max(std::abs(d.y), 1e-3f), 0.0f, {}}; break;
     case Tool::Polygon:
         if (pts.size() >= 3) {

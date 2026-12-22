@@ -21,7 +21,6 @@ Material: TypeAlias = _lpt2d.Material
 Circle: TypeAlias = _lpt2d.Circle
 Segment: TypeAlias = _lpt2d.Segment
 Arc: TypeAlias = _lpt2d.Arc
-Bezier: TypeAlias = _lpt2d.Bezier
 Polygon: TypeAlias = _lpt2d.Polygon
 PolygonJoinMode: TypeAlias = _lpt2d.PolygonJoinMode
 Ellipse: TypeAlias = _lpt2d.Ellipse
@@ -125,7 +124,7 @@ def emissive(emission: float, base: Material | None = None, *, color: ColorSpec 
 
 # ─── Type aliases ────────────────────────────────────────────────
 
-Shape: TypeAlias = Circle | Segment | Arc | Bezier | Polygon | Ellipse | Path
+Shape: TypeAlias = Circle | Segment | Arc | Polygon | Ellipse | Path
 Light: TypeAlias = PointLight | SegmentLight | ProjectorLight
 
 

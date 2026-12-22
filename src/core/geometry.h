@@ -52,20 +52,6 @@ std::vector<Vec2> shape_outline(const Shape& s);
 bool outline_contains(const std::vector<Vec2>& outline, Vec2 p);
 float outline_area(const std::vector<Vec2>& outline);
 
-// ─── Media ───────────────────────────────────────────────────────
-
-// How many media a ray can be inside at once (MEDIA in trace.comp). Deeper than
-// that the tracer forgets the outermost one, and from where the ray leaves the
-// others it is traced as if it were in empty space, then as if it were in that
-// medium for the rest of its path.
-inline constexpr int kMaxMediaNesting = 8;
-
-// A point where more than `limit` closed shapes of a material that bounds a
-// medium overlap, if there is one. Shapes are taken as shape_outline gives
-// them. Media bounded by open primitives (a lens of two arcs, a prism of
-// three segments) are not counted.
-std::optional<Vec2> media_nested_deeper_than(const Scene& scene, int limit = kMaxMediaNesting);
-
 // ─── Perimeter ───────────────────────────────────────────────────
 
 float shape_perimeter(const Shape& s);
