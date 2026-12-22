@@ -18,6 +18,7 @@
 
 #include "scene.h"
 
+#include <variant>
 #include <vector>
 
 struct OutlinePiece {
@@ -37,6 +38,8 @@ struct Outline {
     float length() const;
     // Points along the outline, `per_curve` to a conic arc; a closed outline's first point is not repeated.
     std::vector<Vec2> flatten(int per_curve) const;
+    // The box that just holds it.
+    Bounds bounds() const;
 };
 
 // The outline of a shape. Empty for a circle and an ellipse, which are traced as themselves.
@@ -50,3 +53,14 @@ struct Outline {
 // smooth one. So smooth corners in a row are one curve with no straight
 // part, and a regular polygon of them is a circle.
 Outline trace_outline(const Shape& shape);
+
+// What a shape is traced as: a circle and an ellipse as themselves, any other as its outline.
+using Traced = std::variant<Circle, Ellipse, Outline>;
+
+// A shape as it is traced where a group's transform puts it. The transform is applied to what
+// is traced and not to the shape's fields, so that an uneven scale gives the stretched shape
+// exactly: a circle becomes an ellipse, and the arcs of an outline, the corners of a path among
+// them, arcs of ellipses. A mirrored outline still runs counter-clockwise.
+Traced trace_shape(const Shape& shape, const Transform2D& placed = {});
+
+Bounds traced_bounds(const Traced& traced);

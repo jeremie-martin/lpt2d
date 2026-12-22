@@ -2,6 +2,7 @@
 
 #include "test_harness.h"
 #include "geometry.h"
+#include "outline.h"
 #include "scene.h"
 
 #include <cmath>
@@ -130,4 +131,40 @@ TEST(a_group_moves_a_beam_as_the_directions_it_holds) {
         }
         ASSERT_TRUE(inside > 30 && outside > 10);
     }
+}
+
+// The box of an outline is exact: of a conic arc, the furthest it bulges and no more.
+TEST(the_box_of_an_outline_holds_its_arcs_and_not_their_control_points) {
+    const Arc arc = make_arc({1.0f, 2.0f}, 0.5f, 0.3f, 4.0f);
+    const Bounds exact = shape_bounds(arc), traced = trace_outline(arc).bounds();
+    ASSERT_NEAR(traced.min.x, exact.min.x, 1e-6f);
+    ASSERT_NEAR(traced.min.y, exact.min.y, 1e-6f);
+    ASSERT_NEAR(traced.max.x, exact.max.x, 1e-6f);
+    ASSERT_NEAR(traced.max.y, exact.max.y, 1e-6f);
+}
+
+// A group that scales unevenly makes an ellipse of a circle, and one that mirrors turns an arc over.
+TEST(a_shape_is_traced_where_its_group_puts_it) {
+    Transform2D uneven;
+    uneven.scale = {3.0f, 0.5f};
+    uneven.rotate = 0.5f * PI;
+    const Traced oval = trace_shape(Circle{{}, {1.0f, 0.0f}, 1.0f, {}}, uneven);
+    REQUIRE_TRUE(std::holds_alternative<Ellipse>(oval));
+    const Bounds box = traced_bounds(oval);
+    ASSERT_NEAR(box.max.x - box.min.x, 1.0f, 1e-5f);
+    ASSERT_NEAR(box.max.y - box.min.y, 6.0f, 1e-5f);
+    ASSERT_NEAR(0.5f * (box.min.y + box.max.y), 3.0f, 1e-5f);
+
+    Transform2D mirror;
+    mirror.scale = {-2.0f, 2.0f};
+    const Arc arc = make_arc({1.0f, 0.0f}, 1.0f, 0.0f, 0.5f * PI); // from (2, 0) up to (1, 1)
+    const Arc turned = std::get<Arc>(transform_shape(arc, mirror));   // from (-2, 2) down to (-4, 0)
+    ASSERT_NEAR(turned.center.x, -2.0f, 1e-6f);
+    ASSERT_NEAR(turned.radius, 2.0f, 1e-6f);
+    ASSERT_NEAR(turned.angle_start, 0.5f * PI, 1e-6f);
+    const Outline traced = std::get<Outline>(trace_shape(arc, mirror));
+    ASSERT_NEAR(traced.pieces.front().p0.x, -2.0f, 1e-6f);
+    ASSERT_NEAR(traced.pieces.front().p0.y, 2.0f, 1e-6f);
+    ASSERT_NEAR(traced.pieces.back().p2.x, -4.0f, 1e-6f);
+    ASSERT_NEAR(traced.pieces.back().p2.y, 0.0f, 1e-6f);
 }

@@ -258,6 +258,9 @@ def test_a_scene_that_means_nothing_is_refused_not_rendered(damage, message):
         ),
         (lambda d: d["shapes"][5].update(vertices=[[0.0, 0.0]]), "path needs at least 2 vertices"),
         (lambda d: d["shapes"][0].update(radius=0.0), "radius must be > 0"),
+        (lambda d: d["shapes"][4].pop("closed"), "requires key: closed"),
+        (lambda d: d["groups"][0]["shapes"][0].update(radius=-1.0), "radius must be > 0"),
+        (lambda d: d["groups"][0]["transform"].update(scale=[0.0, 1.0]), "scale must not be 0"),
         (
             lambda d: d["shapes"][1].update(material_id="glass"),
             "shape segment: glass fills a closed shape",

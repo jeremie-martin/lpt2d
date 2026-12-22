@@ -205,7 +205,7 @@ TEST(pick_follows_a_rounded_corner_not_the_authored_vertex) {
     ASSERT_TRUE(pick(scene, on_arc + Vec2{0.01f, 0.01f}, 0.02f) == ref);
     // The authored vertex is 0.2 beyond the arc and outside the shape: nothing is there.
     ASSERT_FALSE((bool)pick(scene, {1.0f, 1.0f}, 0.02f));
-    ASSERT_NEAR(distance(shape_curve(scene.shapes[0]), {1.0f, 1.0f}), std::sqrt(0.5f) - 0.5f, 1e-3f);
+    ASSERT_NEAR(distance(shape_curve(trace_shape(scene.shapes[0])), {1.0f, 1.0f}), std::sqrt(0.5f) - 0.5f, 1e-3f);
 }
 
 TEST(a_smooth_regular_polygon_is_picked_and_bounded_as_its_inscribed_circle) {
@@ -226,15 +226,15 @@ TEST(a_smooth_regular_polygon_is_picked_and_bounded_as_its_inscribed_circle) {
 
 TEST(curves_of_arcs_and_paths_lie_on_the_shape) {
     const Arc arc{{}, {0.5f, -0.25f}, 2.0f, 0.3f, 4.0f, "glass"};
-    for (Vec2 p : shape_curve(arc).points) ASSERT_NEAR((p - arc.center).length(), arc.radius, 1e-4f);
+    for (Vec2 p : shape_curve(trace_shape(arc)).points) ASSERT_NEAR((p - arc.center).length(), arc.radius, 1e-4f);
     const Path curve{{}, {{{0, 0}}, {{1, 2}, 0.0f, true}, {{2, 0}}}, "glass", false};
     // The curve past a smooth vertex is the conic of weight w, the sine of half the angle there:
     // its top is w / (1 + w) of the way to the vertex, which is itself off the curve.
     const float w = std::sin(0.5f * std::acos(0.6f));
-    const auto box = bounds(shape_curve(curve));
+    const auto box = bounds(shape_curve(trace_shape(curve)));
     REQUIRE_TRUE(box.has_value());
     ASSERT_NEAR(box->max.y, 2.0f * w / (1.0f + w), 1e-3f);
-    ASSERT_TRUE(distance(shape_curve(curve), curve.vertices[1].at) > 0.7f);
+    ASSERT_TRUE(distance(shape_curve(trace_shape(curve)), curve.vertices[1].at) > 0.7f);
 }
 
 TEST(pick_prefers_the_nearest_outline_then_the_smallest_enclosing_shape) {

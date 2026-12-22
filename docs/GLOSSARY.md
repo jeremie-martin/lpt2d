@@ -33,7 +33,7 @@ consistently across C++, Python, JSON, shaders, GUI, and documentation.
 
 | Term | Definition |
 |------|-----------|
-| **vertex / vertices** | The points a path is given by. Always `vertices`, never "points" or "corners". |
+| **vertex / vertices** | What a path is given by: a place and how the outline passes it. The field is always `vertices`. |
 | **edge** | The line from one vertex to the next; a closed path has one more, back to the first. |
 | **outline** | What a shape other than a circle or an ellipse is traced as: a chain of straight pieces and conic arcs that share their end points. See `OUTLINES.md`. |
 | **corner** | How the outline passes a vertex: sharp (through it), rounded (a circular arc of the vertex's radius) or smooth (a curve touching both edges, the vertex a control point). All are geometry. |

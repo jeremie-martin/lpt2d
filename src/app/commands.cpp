@@ -184,7 +184,7 @@ void paste(App& app) {
 void select_all(App& app) {
     app.selection.clear();
     for_each_placed(app.scene(),
-        [&](const ObjectRef& object, const Shape&) {
+        [&](const ObjectRef& object, const Traced&) {
             if (const ObjectRef ref = selectable(object, app.editing_group); ref && app.visibility.shows(ref.id)) app.selection.add(ref);
         },
         [&](const ObjectRef& object, const Light&) {
@@ -227,14 +227,19 @@ void next_material(App& app, int step) {
         }
 }
 
-// Sharp, then smooth, then sharp again, for every corner of the selected paths.
+// Every sharp corner of the selected paths becomes smooth; when none is sharp, every smooth
+// one becomes sharp. A rounded corner keeps its radius.
 void next_corner_kind(App& app) {
     for (const ObjectRef& ref : app.selection.items)
         if (Shape* shape = shape_at(app.scene(), ref))
             if (auto* path = std::get_if<Path>(shape)) {
-                const bool smooth = std::none_of(path->vertices.begin(), path->vertices.end(),
-                                                 [](const PathVertex& v) { return v.smooth; });
-                for (int i = 0; i < (int)path->vertices.size(); ++i) set_corner(*path, i, 0.0f, smooth);
+                const int n = (int)path->vertices.size();
+                const auto corner = [&](int i) { return path->closed || (i > 0 && i < n - 1); };
+                bool any_sharp = false;
+                for (int i = 0; i < n; ++i) any_sharp = any_sharp || (corner(i) && path->vertices[i].sharp());
+                for (int i = 0; i < n; ++i)
+                    if (corner(i) && (any_sharp ? path->vertices[i].sharp() : path->vertices[i].smooth))
+                        set_corner(*path, i, 0.0f, any_sharp);
             }
 }
 

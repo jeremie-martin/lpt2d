@@ -248,6 +248,14 @@ std::string scene_fault(const Scene& scene) {
             if (const std::string fault = light_fault(light); !fault.empty()) why = named("light", value.id) + fault;
         }, light);
     });
+    for (const Group& group : scene.groups) {
+        if (!why.empty()) break;
+        const Transform2D& t = group.transform;
+        const bool finite = std::isfinite(t.translate.x) && std::isfinite(t.translate.y) && std::isfinite(t.rotate) &&
+                            std::isfinite(t.scale.x) && std::isfinite(t.scale.y);
+        if (!finite) why = named("group", group.id) + "transform must be finite";
+        else if (t.scale.x == 0.0f || t.scale.y == 0.0f) why = named("group", group.id) + "scale must not be 0";
+    }
     return why;
 }
 
@@ -255,15 +263,16 @@ bool validate_scene(const Scene& scene, std::string* error) {
     // The first thing wrong with the scene; found whether or not the caller wants to read it.
     std::string why;
     std::set<std::string> used_ids;
-    const auto name = [&](const char* kind, const std::string& id) {
+    // Shapes, lights and groups share one set of names; materials have their own.
+    const auto name = [&](const char* kind, const std::string& id, bool entity) {
         if (!why.empty()) return;
         if (id.empty()) why = std::string(kind) + " ids must be non-empty";
-        else if (std::string_view(kind) != "material" && !used_ids.insert(id).second) why = "duplicate entity id: " + id;
+        else if (entity && !used_ids.insert(id).second) why = "duplicate entity id: " + id;
     };
-    for (const auto& [material_id, material] : scene.materials) name("material", material_id);
-    for_each_shape(scene, [&](const Shape& shape) { name("shape", shape_id(shape)); });
-    for_each_light(scene, [&](const Light& light) { name("light", light_id(light)); });
-    for (const auto& group : scene.groups) name("group", group.id);
+    for (const auto& [material_id, material] : scene.materials) name("material", material_id, false);
+    for_each_shape(scene, [&](const Shape& shape) { name("shape", shape_id(shape), true); });
+    for_each_light(scene, [&](const Light& light) { name("light", light_id(light), true); });
+    for (const auto& group : scene.groups) name("group", group.id, true);
     if (why.empty()) why = scene_fault(scene);
     if (error) *error = why;
     return why.empty();

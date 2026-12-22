@@ -276,3 +276,34 @@ def test_barriers_cover_their_width_but_for_their_openings(barrier, openings, th
     assert [x for gap in gaps for x in gap] == pytest.approx(
         [x for gap in openings for x in gap], abs=1e-6
     )
+
+
+def test_a_rounded_waveguide_keeps_its_width_through_a_bend():
+    """The two sides turn about one centre: the inner on a circle half a width smaller than the
+    line's, the outer on one half a width larger."""
+    (band,) = waveguide([(0, 0), (2, 0), (2, 2)], 0.2, "glass", corner_radius=0.5)
+    corners = sorted(v[2] for v in band.vertices if len(v) == 3)
+    assert corners == pytest.approx([0.4, 0.6])
+    pieces, closed = _lpt2d.trace_outline(band)
+    arcs = [p for p in pieces if p[6] > 0.0]
+    assert closed and len(arcs) == 2
+    for x0, y0, _, _, x2, y2, _ in arcs:  # both arcs are about (1.5, 0.5)
+        assert math.hypot(x0 - 1.5, y0 - 0.5) == pytest.approx(
+            math.hypot(x2 - 1.5, y2 - 0.5), abs=1e-6
+        )
+    assert sorted(math.hypot(a[0] - 1.5, a[1] - 0.5) for a in arcs) == pytest.approx(
+        [0.4, 0.6], abs=1e-6
+    )
+    # A bend tighter than half the width leaves the inner side its sharp corner.
+    (tight,) = waveguide([(0, 0), (2, 0), (2, 2)], 0.2, "glass", corner_radius=0.05)
+    assert [v[2] for v in tight.vertices if len(v) == 3] == pytest.approx([0.15])
+
+
+def test_function_curve_asks_for_no_value_outside_its_range():
+    graph = function_curve(math.sqrt, (0.0, 1.0), "glass", samples=8)
+    assert graph.vertices[0] == (0.0, 0.0) and graph.vertices[-1] == (1.0, 1.0)
+
+
+def test_a_corner_for_all_is_one_kind():
+    with pytest.raises(ValueError, match="smooth or rounded"):
+        polygon([(0, 0), (1, 0), (0, 1)], "glass", corner_radius=0.1, smooth=True)

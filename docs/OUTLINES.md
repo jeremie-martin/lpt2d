@@ -54,10 +54,28 @@ Each vertex says how the outline passes it:
   and the lens builders make their curved sides this way, so a ring sector or
   a lens is one closed path.
 - The two ends of an open path are not corners and are always sharp.
+- A smooth vertex whose two edges are in one line stays smooth: the curve
+  there is the straight piece it tends to, and the vertices next to it share
+  their edges with it as before. Nothing jumps when the points of a curve
+  come into line.
 
 All of this is geometry. What rays hit, the fill, the perimeter and the light
 of an emissive shape all follow the same outline; there are no shading normals
 that differ from the surface.
+
+## In A Group
+
+A group's transform is applied to what is traced, not to the fields of the
+shape (`trace_shape`). Moved, turned, mirrored or scaled evenly, a shape is
+the same shape elsewhere. Scaled unevenly, it is the stretched shape exactly:
+a circle becomes an ellipse, and the arcs of an outline (an `Arc`, a rounded
+or a smooth corner) become arcs of ellipses, which a conic arc holds without
+change to its weight. What is traced, what is filled, the bounds of the scene
+and what the editor picks are this one thing.
+
+Taking a shape out of a group (`transform_shape`) gives a shape of the same
+kind, which is exact for an even scale and for an ellipse; an arc or a path
+taken out of an unevenly scaled group keeps its kind and its corners.
 
 ## Where Pieces Meet
 

@@ -27,7 +27,6 @@ one place instead of spreading across multiple planning docs.
 
 ## Expressiveness
 
-- Closed outlines mixing lines, arcs and curves, with polygon-style joins.
 - Only add new lights, materials, or higher-level optical systems when they
   unlock reusable scene families rather than one-off novelty.
 

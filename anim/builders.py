@@ -23,6 +23,8 @@ def _vertices(
     the first and last are the ends of an open path and stay sharp."""
     if corner_radius < 0:
         raise ValueError("corner_radius must be >= 0")
+    if smooth and corner_radius > 0:
+        raise ValueError("corners are smooth or rounded by corner_radius, not both")
     out: list[Vertex] = []
     for i, point in enumerate(points):
         own = tuple(point)
@@ -655,7 +657,10 @@ def waveguide(
     """A band of *width* along the line through *points*: one closed path.
 
     Its two sides run parallel to the line, half the width away, and meet at
-    each bend in a mitre; ``corner_radius`` rounds the bends.
+    each bend in a mitre. ``corner_radius`` rounds the bends: the line turns
+    on a circle of that radius and the two sides on circles about the same
+    centre, so the band keeps its width through the bend. Where the radius is
+    no more than half the width, the inner side keeps its sharp corner.
     """
     if len(points) < 2:
         raise ValueError("waveguide needs at least 2 points")
@@ -667,7 +672,10 @@ def waveguide(
         if length < 1e-10:
             raise ValueError("waveguide points must be distinct")
         normals.append((-(by - ay) / length, (bx - ax) / length))
-    left, right = [], []
+    if corner_radius < 0:
+        raise ValueError("corner_radius must be >= 0")
+    left: list[Vertex] = []
+    right: list[Vertex] = []
     for i, (x, y) in enumerate(points):
         n1, n2 = normals[max(i - 1, 0)], normals[min(i, len(normals) - 1)]
         # The point both sides' offsets pass through: along n1 + n2, far enough to be
@@ -676,11 +684,14 @@ def waveguide(
         if facing < 1e-6:
             raise ValueError("waveguide cannot turn straight back on itself")
         ox, oy = (n1[0] + n2[0]) / facing * width / 2, (n1[1] + n2[1]) / facing * width / 2
-        left.append((x + ox, y + oy))
-        right.append((x - ox, y - oy))
-    outline = _vertices(left, corner_radius, False, ends=True) + _vertices(
-        right[::-1], corner_radius, False, ends=True
-    )
+        # The side inside the bend turns on a smaller circle than the line, the other on a larger.
+        turn = n1[0] * n2[1] - n1[1] * n2[0]  # positive: towards the left side
+        bends = corner_radius > 0 and abs(turn) > 1e-9
+        for side, sign in ((left, 1.0), (right, -1.0)):
+            radius = corner_radius - math.copysign(width / 2, turn) * sign if bends else 0.0
+            at = (x + sign * ox, y + sign * oy)
+            side.append((*at, radius) if radius > 0 else at)
+    outline = left + right[::-1]
     return [
         Path(
             id=_shape_id(id_prefix, "body"), vertices=outline, material_id=material_id, closed=True
@@ -734,7 +745,11 @@ def function_curve(
     h = (x1 - x0) * 1e-6
     xs = [x0 + (x1 - x0) * i / samples for i in range(samples + 1)]
     ys = [fn(x) for x in xs]
-    slopes = [(fn(x + h) - fn(x - h)) / (2 * h) for x in xs]
+    # The slope at each place, from two values a little to either side and, at the two ends
+    # of the range, from inside it: the function is never asked for a value outside.
+    slopes = [
+        (fn(min(x + h, x1)) - fn(max(x - h, x0))) / (min(x + h, x1) - max(x - h, x0)) for x in xs
+    ]
     vertices: list[Vertex] = [(xs[0], ys[0])]
     for i in range(samples):
         if abs(slopes[i + 1] - slopes[i]) > 1e-9:  # else straight from one to the next

@@ -354,10 +354,9 @@ Shape read_shape(const Json& json, const std::map<std::string, Material>& materi
             }
             path.vertices.push_back(vertex);
         }
-        if (json.contains("closed")) {
-            if (!json["closed"].is_boolean()) fail(std::string(context) + ".closed must be true or false");
-            path.closed = json["closed"].get<bool>();
-        }
+        const Json& closed = require_key(json, "closed", context);
+        if (!closed.is_boolean()) fail(std::string(context) + ".closed must be true or false");
+        path.closed = closed.get<bool>();
         if (const std::string fault = path_fault(path); !fault.empty())
             fail(std::string(context) + ": " + fault);
         return path;

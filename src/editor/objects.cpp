@@ -120,28 +120,28 @@ void Selection::prune(const Scene& scene) {
 
 // ─── Curves ─────────────────────────────────────────────────────────────
 
-Curve shape_curve(const Shape& shape) {
-    Curve curve;
-    if (const auto* c = std::get_if<Circle>(&shape)) {
-        for (int i = 0; i < kRoundPoints; ++i) {
-            const float a = TWO_PI * (float)i / kRoundPoints;
-            curve.points.push_back(c->center + Vec2{std::cos(a), std::sin(a)} * c->radius);
-        }
-        curve.closed = true;
-    } else if (const auto* e = std::get_if<Ellipse>(&shape)) {
-        const float cr = std::cos(e->rotation), sr = std::sin(e->rotation);
-        for (int i = 0; i < kRoundPoints; ++i) {
-            const float a = TWO_PI * (float)i / kRoundPoints;
-            const float x = e->semi_a * std::cos(a), y = e->semi_b * std::sin(a);
-            curve.points.push_back(e->center + Vec2{x * cr - y * sr, x * sr + y * cr});
-        }
-        curve.closed = true;
-    } else {
-        const Outline outline = trace_outline(shape);
-        curve.points = outline.flatten(kCurvePoints);
-        curve.closed = outline.closed;
-    }
-    return curve;
+Curve shape_curve(const Traced& traced) {
+    return std::visit(overloaded{
+        [](const Circle& c) {
+            Curve curve{{}, true};
+            for (int i = 0; i < kRoundPoints; ++i) {
+                const float a = TWO_PI * (float)i / kRoundPoints;
+                curve.points.push_back(c.center + Vec2{std::cos(a), std::sin(a)} * c.radius);
+            }
+            return curve;
+        },
+        [](const Ellipse& e) {
+            Curve curve{{}, true};
+            const float cr = std::cos(e.rotation), sr = std::sin(e.rotation);
+            for (int i = 0; i < kRoundPoints; ++i) {
+                const float a = TWO_PI * (float)i / kRoundPoints;
+                const float x = e.semi_a * std::cos(a), y = e.semi_b * std::sin(a);
+                curve.points.push_back(e.center + Vec2{x * cr - y * sr, x * sr + y * cr});
+            }
+            return curve;
+        },
+        [](const Outline& outline) { return Curve{outline.flatten(kCurvePoints), outline.closed}; },
+    }, traced);
 }
 
 Curve light_curve(const Light& light) {
@@ -195,7 +195,7 @@ ObjectRef pick(const Scene& scene, Vec2 p, float reach, const std::string& editi
     ObjectRef near, around;
     float near_distance = reach, around_area = std::numeric_limits<float>::max();
     for_each_placed(scene,
-        [&](const ObjectRef& object, const Shape& shape) {
+        [&](const ObjectRef& object, const Traced& shape) {
             const ObjectRef ref = selectable(object, editing_group);
             if (!ref) return;
             const Curve curve = shape_curve(shape);
@@ -239,7 +239,7 @@ std::vector<ObjectRef> pick_along(const Scene& scene, Vec2 a, Vec2 b, float reac
         if (hit) found.push_back(ref);
     };
     for_each_placed(scene,
-        [&](const ObjectRef& object, const Shape& shape) { consider(object, shape_curve(shape)); },
+        [&](const ObjectRef& object, const Traced& shape) { consider(object, shape_curve(shape)); },
         [&](const ObjectRef& object, const Light& light) { consider(object, light_curve(light)); });
     return found;
 }
@@ -252,7 +252,7 @@ std::vector<ObjectRef> pick_in(const Scene& scene, const Bounds& rect, const std
             found.push_back(ref);
     };
     for_each_placed(scene,
-        [&](const ObjectRef& object, const Shape& shape) { consider(object, shape_curve(shape)); },
+        [&](const ObjectRef& object, const Traced& shape) { consider(object, shape_curve(shape)); },
         [&](const ObjectRef& object, const Light& light) { consider(object, light_curve(light)); });
     return found;
 }
@@ -264,7 +264,7 @@ std::optional<Bounds> object_bounds(const Scene& scene, const ObjectRef& ref) {
     const bool whole_group = ref.kind == ObjectRef::Group;
     const auto mine = [&](const ObjectRef& object) { return whole_group ? object.group == ref.id : object == ref; };
     for_each_placed(scene,
-        [&](const ObjectRef& object, const Shape& shape) { if (mine(object)) grow(all, bounds(shape_curve(shape))); },
+        [&](const ObjectRef& object, const Traced& shape) { if (mine(object)) grow(all, bounds(shape_curve(shape))); },
         [&](const ObjectRef& object, const Light& light) { if (mine(object)) grow(all, bounds(light_curve(light))); });
     return all;
 }
@@ -278,7 +278,7 @@ std::optional<Bounds> selection_bounds(const Scene& scene, const Selection& sele
 Bounds scene_bounds(const Scene& scene) {
     std::optional<Bounds> all;
     for_each_placed(scene,
-        [&](const ObjectRef&, const Shape& shape) { grow(all, bounds(shape_curve(shape))); },
+        [&](const ObjectRef&, const Traced& shape) { grow(all, bounds(shape_curve(shape))); },
         [&](const ObjectRef&, const Light& light) { grow(all, bounds(light_curve(light))); });
     return all.value_or(Bounds{{-1, -1}, {1, 1}});
 }

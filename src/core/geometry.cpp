@@ -239,8 +239,7 @@ Bounds compute_bounds(const Scene& scene, float padding) {
 
     for (const auto& group : scene.groups) {
         for (const auto& shape : group.shapes) {
-            Shape ws = transform_shape(shape, group.transform);
-            Bounds b = shape_bounds(ws);
+            Bounds b = traced_bounds(trace_shape(shape, group.transform));
             expand(b.min);
             expand(b.max);
         }
@@ -359,7 +358,7 @@ Shape transform_shape(const Shape& s, const Transform2D& t) {
         [&](const Circle& c) -> Shape {
             Circle r = c;
             r.center = t.apply(c.center);
-            r.radius = std::max(c.radius * uniform_scale, 0.01f);
+            r.radius = c.radius * uniform_scale;
             return r;
         },
         [&](const Segment& seg) -> Shape {
@@ -371,9 +370,13 @@ Shape transform_shape(const Shape& s, const Transform2D& t) {
         [&](const Arc& a) -> Shape {
             Arc r = a;
             r.center = t.apply(a.center);
-            r.radius = std::max(a.radius * uniform_scale, 0.01f);
-            r.angle_start = normalize_angle(a.angle_start + t.rotate);
+            r.radius = a.radius * uniform_scale;
             r.sweep = clamp_arc_sweep(a.sweep);
+            // Where its first end goes; mirrored, it is the other end that the arc now starts from.
+            const bool mirrored = t.scale.x * t.scale.y < 0.0f;
+            const float from = a.angle_start + (mirrored ? r.sweep : 0.0f);
+            const Vec2 d = t.apply_direction({std::cos(from), std::sin(from)});
+            r.angle_start = normalize_angle(std::atan2(d.y, d.x));
             return r;
         },
         [&](const Ellipse& e) -> Shape {

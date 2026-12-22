@@ -114,7 +114,7 @@ void note_surroundings(App& app) {
         seen.push_back(ref);
         if (const auto box = object_bounds(app.scene(), ref)) p.anchors.push_back(*box);
     };
-    for_each_placed(app.scene(), [&](const ObjectRef& o, const Shape&) { consider(o); },
+    for_each_placed(app.scene(), [&](const ObjectRef& o, const Traced&) { consider(o); },
                     [&](const ObjectRef& o, const Light&) { consider(o); });
 }
 

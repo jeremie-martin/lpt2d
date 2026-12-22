@@ -583,14 +583,17 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
         return index;
     };
 
-    // Collect all world-space shapes (ungrouped + transformed group shapes)
-    std::vector<Shape> all_shapes(scene.shapes.begin(), scene.shapes.end());
-    std::vector<int> group_of(all_shapes.size(), -1);
-    for (size_t g = 0; g < scene.groups.size(); ++g)
-        for (const auto& shape : scene.groups[g].shapes) {
-            all_shapes.push_back(transform_shape(shape, scene.groups[g].transform));
-            group_of.push_back((int)g);
-        }
+    // Every shape as it is traced, where its group puts it.
+    struct Placed {
+        const Shape* shape;
+        Traced traced;
+    };
+    std::vector<Placed> placed;
+    for (const Shape& shape : scene.shapes)
+        placed.push_back({&shape, trace_shape(shape)});
+    for (const Group& group : scene.groups)
+        for (const Shape& shape : group.shapes)
+            placed.push_back({&shape, trace_shape(shape, group.transform)});
 
     // The regions that media fill, for a ray to find which it starts inside.
     std::vector<GPURegion> regions;
@@ -605,12 +608,16 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
     };
     std::vector<Emitter> emitters;
 
-    for (size_t shape_index = 0; shape_index < all_shapes.size(); ++shape_index) {
-        const Shape& shape = all_shapes[shape_index];
-        const uint32_t material_index_of_shape = material_of(shape_material_id(shape));
+    for (const Placed& one : placed) {
+        const Shape& shape = *one.shape;
+        const Material& authored = resolve_material_id(shape_material_id(shape), scene.materials);
         const bool closed = shape_is_closed(shape);
-        // A medium is what a closed shape encloses: glass on an open one bounds nothing (and
-        // validate_scene refuses it), so its surface changes no medium and bends no ray.
+        // A medium is what a closed shape encloses. Glass on an open shape bounds nothing: a
+        // session refuses it (scene_fault), and where it is drawn all the same, while it is
+        // being edited, it is not there for a ray.
+        if (authored.kind == MaterialKind::Glass && !closed)
+            continue;
+        const uint32_t material_index_of_shape = material_of(shape_material_id(shape));
         const bool bounds = closed && gpu_materials[material_index_of_shape].medium > 0.5f;
         uint32_t region = 0;
         if (bounds) {
@@ -627,17 +634,16 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
             const float area = std::visit(overloaded{
                 [](const Circle& c) { return PI * c.radius * c.radius; },
                 [](const Ellipse& e) { return PI * e.semi_a * e.semi_b; },
-                [&](const auto&) {
-                    const std::vector<Vec2> points = trace_outline(shape).flatten(64);
+                [](const Outline& outline) {
+                    const std::vector<Vec2> points = outline.flatten(64);
                     float twice = 0.0f;
                     for (size_t i = 0, j = points.size() - 1; i < points.size(); j = i++)
                         twice += points[j].x * points[i].y - points[i].x * points[j].y;
                     return std::abs(twice) * 0.5f;
                 },
-            }, shape);
+            }, one.traced);
             regions[region] = {material, area};
         }
-        const Material& authored = resolve_material_id(shape_material_id(shape), scene.materials);
         const auto shines = [&](PrimitiveKind kind, size_t index, float length, int interior) {
             if (authored.emission > 0.0f && length > 0.0f)
                 emitters.push_back({kind << 28 | (uint32_t)index, length, authored.emission * length, interior,
@@ -656,10 +662,9 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
                 const float cr = std::cos(e.rotation), sr = std::sin(e.rotation);
                 gpu_ellipses.push_back({{e.center.x, e.center.y}, 1.0f / (e.semi_a * e.semi_a),
                                         1.0f / (e.semi_b * e.semi_b), cr, sr, material, 0.0f});
-                shines(kEllipse, gpu_ellipses.size() - 1, shape_perimeter(shape), -1);
+                shines(kEllipse, gpu_ellipses.size() - 1, shape_perimeter(e), -1);
             },
-            [&](const auto&) {
-                const Outline outline = trace_outline(shape);
+            [&](const Outline& outline) {
                 for (const OutlinePiece& piece : outline.pieces) {
                     const int interior = outline.closed ? 1 : 0; // on the left of a counter-clockwise outline
                     if (piece.straight()) {
@@ -672,8 +677,7 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
                     }
                 }
             },
-        }, shape);
-
+        }, one.traced);
     }
 
     // Collect all world-space lights (ungrouped + transformed group lights)
@@ -893,10 +897,6 @@ void Renderer::upload_fills(const Scene& scene, const Bounds& bounds) {
         return FillColor{mat.color.r * mat.fill, mat.color.g * mat.fill, mat.color.b * mat.fill};
     };
 
-    std::vector<Shape> all_shapes(scene.shapes.begin(), scene.shapes.end());
-    for (const auto& group : scene.groups)
-        for (const auto& shape : group.shapes)
-            all_shapes.push_back(transform_shape(shape, group.transform));
 
     // The inside of every closed shape, as triangles: a fan for a circle and an
     // ellipse, and for the others the outline that is traced, cut into
@@ -916,21 +916,29 @@ void Renderer::upload_fills(const Scene& scene, const Bounds& bounds) {
         for (int i = 0; i < kAround; ++i)
             triangle(center, at(i), at(i + 1), fc);
     };
-    for (const auto& shape : all_shapes) {
+    const auto fill = [&](const Shape& shape, const Transform2D& transform) {
         const auto fc = resolve_fill(shape_material_id(shape));
-        if (!fc) continue;
-        if (const auto* c = std::get_if<Circle>(&shape)) {
-            fan(c->center, {c->radius, 0.0f}, {0.0f, c->radius}, *fc);
-        } else if (const auto* e = std::get_if<Ellipse>(&shape)) {
-            const Vec2 along{cosf(e->rotation), sinf(e->rotation)};
-            fan(e->center, along * e->semi_a, Vec2{-along.y, along.x} * e->semi_b, *fc);
-        } else if (const Outline outline = trace_outline(shape); outline.closed) {
-            const std::vector<Vec2> boundary = outline.flatten(kPerCurve);
-            const std::vector<uint32_t> tris = triangulate_simple_polygon(boundary);
-            for (size_t i = 0; i + 2 < tris.size(); i += 3)
-                triangle(boundary[tris[i]], boundary[tris[i + 1]], boundary[tris[i + 2]], *fc);
-        }
-    }
+        if (!fc) return;
+        std::visit(overloaded{
+            [&](const Circle& c) { fan(c.center, {c.radius, 0.0f}, {0.0f, c.radius}, *fc); },
+            [&](const Ellipse& e) {
+                const Vec2 along{cosf(e.rotation), sinf(e.rotation)};
+                fan(e.center, along * e.semi_a, Vec2{-along.y, along.x} * e.semi_b, *fc);
+            },
+            [&](const Outline& outline) {
+                if (!outline.closed) return;
+                const std::vector<Vec2> boundary = outline.flatten(kPerCurve);
+                const std::vector<uint32_t> tris = triangulate_simple_polygon(boundary);
+                for (size_t i = 0; i + 2 < tris.size(); i += 3)
+                    triangle(boundary[tris[i]], boundary[tris[i + 1]], boundary[tris[i + 2]], *fc);
+            },
+        }, trace_shape(shape, transform));
+    };
+    for (const Shape& shape : scene.shapes)
+        fill(shape, {});
+    for (const Group& group : scene.groups)
+        for (const Shape& shape : group.shapes)
+            fill(shape, group.transform);
 
     fill_vertex_count_ = (int)vertices.size();
 

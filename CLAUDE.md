@@ -72,9 +72,10 @@ python examples/python/beam_chamber_starter.py --frame 0
   formula or a symmetry; compare pixels only where the look is the subject.
 - Use the fewest rays that make the bound hold; helpers are in
   `tests/_render.py`.
-- `tests/test_optics.py` has the laws one ray obeys, `test_light_transport.py`
-  and `test_line_space.py` how rays are drawn, `test_light_sources.py` the
-  amount of light, `test_look.py` the display stage.
+- `tests/test_optics.py` has the laws one ray obeys, `test_outlines.py` what a
+  path is traced as (no ray needed), `test_light_transport.py` and
+  `test_line_space.py` how rays are drawn, `test_light_sources.py` the amount
+  of light, `test_look.py` the display stage.
 
 `RenderResult.time_ms` is the frame time measured inside the renderer, without
 the creation of the session.
@@ -135,7 +136,9 @@ Main runtime layers:
   and how media, spectrum and absorption are handled. It uses no distance
   tolerances: a ray knows the primitive it left
 - `src/core/outline.*` - what every shape but a circle and an ellipse is traced
-  as: straight pieces and conic arcs sharing end points (`docs/OUTLINES.md`)
+  as: straight pieces and conic arcs sharing end points (`docs/OUTLINES.md`).
+  `trace_shape` is a shape as traced where its group puts it; the renderer,
+  the fill, scene bounds and the editor's picking all use it
 - `src/core/linespace.*` - line-space accumulation of traced segments, the
   default in `RenderSession`, the CLI and the GUI; blended quads remain as
   `line_space=False` / `--quads`. Neither is the reference for the other:

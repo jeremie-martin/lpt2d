@@ -251,7 +251,7 @@ std::vector<LightShare> Preview::light_shares(const Shot& shot, int frame) {
     std::vector<LightShare> shares;
     Visibility only;
     float lights = 0.0f;
-    for_each_placed(shot.scene, [](const ObjectRef&, const Shape&) {}, [&](const ObjectRef& ref, const Light&) {
+    for_each_placed(shot.scene, [](const ObjectRef&, const Traced&) {}, [&](const ObjectRef& ref, const Light&) {
         only.solo = ref;
         shares.push_back({ref, mean_light(shot, visible_scene(shot.scene, only), frame)});
         lights += shares.back().share;

@@ -150,7 +150,7 @@ void draw_objects(const Painter& paint, const App& app, const Scene& outlined) {
         return app.options.outlines || is_selected || is_hovered;
     };
     for_each_placed(outlined,
-        [&](const ObjectRef& object, const Shape& shape) {
+        [&](const ObjectRef& object, const Traced& shape) {
             ImU32 col;
             float thickness;
             if (style(object, color::shape, col, thickness)) paint.curve(shape_curve(shape), col, thickness);
@@ -232,7 +232,7 @@ void draw_pointer(const Painter& paint, const App& app) {
         std::vector<Vec2> points = p.points;
         points.push_back(snapped(app, world));
         const Candidate c = candidate(app, points);
-        if (c.shape) paint.curve(shape_curve(transform_shape(*c.shape, c.placement)), color::placing, 1.5f);
+        if (c.shape) paint.curve(shape_curve(trace_shape(*c.shape, c.placement)), color::placing, 1.5f);
         if (c.light) paint.light(transform_light(*c.light, c.placement), color::placing, 1.5f);
         for (Vec2 point : p.points) paint.dl->AddCircleFilled(paint.at(point), 3.0f * paint.dpi, color::placing);
     }

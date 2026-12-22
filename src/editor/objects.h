@@ -5,6 +5,7 @@
 // is the outline the tracer meets (outline.h), in world space.
 
 #include "geometry.h"
+#include "outline.h"
 #include "scene.h"
 
 #include <optional>
@@ -58,7 +59,8 @@ struct Curve {
     bool closed = false; // the last point joins the first and the curve encloses an area
 };
 
-Curve shape_curve(const Shape& world_shape);
+// A shape as it is traced (trace_shape), as points.
+Curve shape_curve(const Traced& traced);
 // A light's emitting geometry: a point, a segment, or a projector's aperture.
 Curve light_curve(const Light& world_light);
 
@@ -67,16 +69,16 @@ bool encloses(const Curve& curve, Vec2 p);
 std::optional<Bounds> bounds(const Curve& curve);
 bool touches(const Curve& curve, const Bounds& rect);
 
-// Calls `on_shape(ref, world_shape)` and `on_light(ref, world_light)` for
-// every shape and light of the scene, members of groups included, each placed
-// in world space.
+// Calls `on_shape(ref, traced)` and `on_light(ref, world_light)` for every
+// shape and light of the scene, members of groups included, each where its
+// group puts it: a shape as it is traced there (trace_shape).
 template <class OnShape, class OnLight>
 void for_each_placed(const Scene& scene, OnShape&& on_shape, OnLight&& on_light) {
-    for (const Shape& s : scene.shapes) on_shape(ObjectRef{ObjectRef::Shape, shape_id(s), {}}, s);
+    for (const Shape& s : scene.shapes) on_shape(ObjectRef{ObjectRef::Shape, shape_id(s), {}}, trace_shape(s));
     for (const Light& l : scene.lights) on_light(ObjectRef{ObjectRef::Light, light_id(l), {}}, l);
     for (const Group& g : scene.groups) {
         for (const Shape& s : g.shapes)
-            on_shape(ObjectRef{ObjectRef::Shape, shape_id(s), g.id}, transform_shape(s, g.transform));
+            on_shape(ObjectRef{ObjectRef::Shape, shape_id(s), g.id}, trace_shape(s, g.transform));
         for (const Light& l : g.lights)
             on_light(ObjectRef{ObjectRef::Light, light_id(l), g.id}, transform_light(l, g.transform));
     }

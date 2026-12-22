@@ -122,7 +122,9 @@ cosine over the share `softness` of the way from its axis to its edge: 0 is a
 hard edge, 1 a bell. Its rays are placed by that profile, each carrying the
 same, so a soft beam costs no more rays than a hard one.
 
-In a group, a projector's beam is transformed by its two edges: an even scale
+In a group, a shape is traced as the group's transform makes it, exactly, an
+uneven scale included (see [OUTLINES.md](OUTLINES.md)). A group's scale is
+never 0. A projector's beam is transformed by its two edges: an even scale
 leaves its angle as it is, an uneven one opens or closes it.
 
 ## Paths

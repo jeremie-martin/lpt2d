@@ -293,16 +293,6 @@ NB_MODULE(_lpt2d, m) {
 
     m.def("_triangulate_simple_polygon", &triangulate_simple_polygon,
           "vertices"_a);
-    m.def("trace_outline", [](const Shape& shape) {
-        const Outline outline = trace_outline(shape);
-        nb::list pieces;
-        for (const OutlinePiece& p : outline.pieces)
-            pieces.append(nb::make_tuple(p.p0.x, p.p0.y, p.p1.x, p.p1.y, p.p2.x, p.p2.y, p.w));
-        return nb::make_tuple(pieces, outline.closed);
-    }, "shape"_a,
-    "The pieces a shape is traced as, each (x0, y0, x1, y1, x2, y2, w) with w = 0 for a straight piece "
-    "from (x0, y0) to (x2, y2) and otherwise a conic arc with weight w on (x1, y1), and whether they "
-    "close. Empty for a circle and an ellipse, which are traced as themselves.");
 
     nb::class_<Ellipse>(m, "Ellipse")
         .def("__init__", [](Ellipse* e, std::string material_id, std::string id, Vec2 center,
@@ -638,6 +628,21 @@ NB_MODULE(_lpt2d, m) {
         if (!validate_scene(scene, &error))
             throw std::runtime_error(error);
     }, "scene"_a);
+
+    m.def("trace_outline", [](const Shape& shape, const Transform2D& placed) {
+        const Traced traced = trace_shape(shape, placed);
+        const Outline* found = std::get_if<Outline>(&traced);
+        const Outline outline = found ? *found : Outline{};
+        nb::list pieces;
+        for (const OutlinePiece& p : outline.pieces)
+            pieces.append(nb::make_tuple(p.p0.x, p.p0.y, p.p1.x, p.p1.y, p.p2.x, p.p2.y, p.w));
+        return nb::make_tuple(pieces, outline.closed);
+    }, "shape"_a, "placed"_a = Transform2D{},
+    "The pieces a shape is traced as, each (x0, y0, x1, y1, x2, y2, w) with w = 0 for a straight piece "
+    "from (x0, y0) to (x2, y2) and otherwise a conic arc with weight w on (x1, y1), and whether they "
+    "close; `placed` is the transform of the group the shape is in. Empty for a circle and an ellipse, "
+    "which are traced as themselves.");
+
     m.def("normalize_scene", [](Scene& scene) {
         std::string error;
         if (!normalize_scene(scene, &error))
