@@ -50,8 +50,15 @@ def test_lights_add_up():
     assert below.mean() == pytest.approx(2.0 * above.mean(), rel=1e-3)
 
 
-def test_amount_of_light_does_not_depend_on_the_ray_count():
-    few, many = (light(make_shot([LENS], [ABOVE], GLASS, rays=n)).mean() for n in (50_000, 1_000_000))
+@pytest.mark.parametrize("line_space", [True, False])
+def test_amount_of_light_does_not_depend_on_the_ray_count(line_space):
+    """Twenty times the rays is the same light, however they are drawn. (Sums kept in 16-bit floats
+    lost the smallest additions and grew darker as rays piled up: half of the light at 200 000 rays
+    drawn as quads. That mode is gone.)"""
+    few, many = (
+        light(make_shot([LENS], [ABOVE], GLASS, rays=n), line_space=line_space).mean()
+        for n in (50_000, 1_000_000)
+    )
     assert few == pytest.approx(many, rel=2e-3)
 
 
@@ -114,7 +121,9 @@ def test_extended_sources_shine_on_both_sides(shape):
     assert above == pytest.approx(below, rel=0.02)
 
 
-BEAM = ProjectorLight(id="beam", position=[0.0, 0.8], direction=[0.0, -1.0], source_radius=0.5, spread=0.0)
+BEAM = ProjectorLight(
+    id="beam", position=[0.0, 0.8], direction=[0.0, -1.0], source_radius=0.5, spread=0.0
+)
 
 
 def assert_same_light(a, b):
@@ -129,7 +138,9 @@ def test_group_transform_of_an_ellipse_is_exact():
     turn, (sx, sy), (tx, ty), (cx, cy) = 0.55, (1.8, 0.65), (0.08, -0.03), (0.06, -0.04)
     local = Ellipse(id="e", center=[cx, cy], semi_a=0.18, semi_b=0.09, material_id="glass")
     group = Group(
-        id="g", transform=Transform2D(translate=[tx, ty], rotate=turn, scale=[sx, sy]), shapes=[local]
+        id="g",
+        transform=Transform2D(translate=[tx, ty], rotate=turn, scale=[sx, sy]),
+        shapes=[local],
     )
     x, y = cx * sx, cy * sy
     direct = Ellipse(

@@ -12,31 +12,21 @@ exact one.
 
 from __future__ import annotations
 
-import copy
-import json
 import math
-from pathlib import Path
 
 import numpy as np
 import pytest
+from _render import json_shot, light, load_json, material, scene_json, scene_shot
 
 import _lpt2d
 
-ROOT = Path(__file__).resolve().parents[1]
-W, H = 480, 270
+W, H = 480, 270  # what scene_shot renders at unless told otherwise
 BOUNDS = (-1.2, -0.675, 1.2, 0.675)
 
-MATERIAL = {
-    "ior": 1.0, "roughness": 0.0, "metallic": 0.0, "transmission": 0.0, "absorption": 0.0, "cauchy_b": 0.0,
-    "albedo": 1.0, "emission": 0.0, "spectral_c0": 0.0, "spectral_c1": 0.0, "spectral_c2": 0.0, "fill": 0.0,
-}  # fmt: skip
 
-
-def material(**fields) -> dict:
-    return {**MATERIAL, **fields}
-
-
-def beam(y: float = 0.0, radius: float = 0.1, nm: tuple[float, float] = (550.0, 550.0), intensity=1.0) -> dict:
+def beam(
+    y: float = 0.0, radius: float = 0.1, nm: tuple[float, float] = (550.0, 550.0), intensity=1.0
+) -> dict:
     """A collimated beam travelling in +x from the left edge."""
     return {
         "id": "beam", "type": "projector", "position": [-1.1, y], "direction": [1, 0], "source_radius": radius,
@@ -50,23 +40,18 @@ def point(x: float, y: float, intensity: float = 1.0) -> dict:
             "spectrum": {"type": "range", "wavelength_min": 380.0, "wavelength_max": 780.0}}  # fmt: skip
 
 
-def shot(materials: dict, shapes: list, lights: list, rays: int = 400_000, size=(W, H), depth: int = 12):
-    doc = json.loads((ROOT / "scenes" / "prism.json").read_text())
-    doc.update(materials=materials, shapes=shapes, lights=lights, groups=[])
-    doc["camera"] = {"bounds": list(BOUNDS)}
-    doc["canvas"] = {"width": size[0], "height": size[1]}
-    doc["trace"].update(rays=rays, depth=depth)
-    return _lpt2d.load_shot_json_string(json.dumps(doc))
-
-
-def light(sh, line_space: bool = True) -> np.ndarray:
-    session = _lpt2d.RenderSession(sh.canvas.width, sh.canvas.height, line_space=line_space)
-    try:
-        assert session.uses_line_space == line_space
-        session.render_shot(sh)
-        return np.array(session.read_light(), dtype=np.float64)
-    finally:
-        session.close()
+def shot(
+    materials: dict,
+    shapes: list,
+    lights: list,
+    rays: int = 400_000,
+    size=(W, H),
+    depth: int = 12,
+    **trace,
+):
+    return json_shot(
+        materials, shapes, lights, bounds=BOUNDS, size=size, rays=rays, depth=depth, **trace
+    )
 
 
 def column(x: float, width: int = W) -> int:
@@ -85,27 +70,19 @@ def psnr(image: np.ndarray, reference: np.ndarray) -> float:
     return 99.0 if mse == 0.0 else -10.0 * math.log10(mse)
 
 
-PRISM = json.loads((ROOT / "scenes" / "prism.json").read_text())
-
-
-def prism_shot(mutate=None, rays: int = 400_000, size=(W, H)):
-    doc = copy.deepcopy(PRISM)
-    doc["canvas"] = {"width": size[0], "height": size[1]}
-    doc["trace"]["rays"] = rays
-    if mutate:
-        mutate(doc)
-    return _lpt2d.load_shot_json_string(json.dumps(doc))
+def prism_shot(mutate=None, **options):
+    return scene_shot("prism", mutate, **options)
 
 
 @pytest.mark.parametrize("line_space", [True, False])
 def test_brightness_scales_with_light_intensity(line_space):
     """Ten times less light is the same image ten times dimmer: nothing is cut off at a threshold."""
-    full = light(prism_shot(), line_space)
+    full = light(prism_shot(), line_space=line_space)
 
     def dim(doc):
         doc["lights"][0]["intensity"] = 0.1
 
-    dimmed = light(prism_shot(dim), line_space)
+    dimmed = light(prism_shot(dim), line_space=line_space)
     # Quads trace the same rays and differ only by float rounding in the
     # sums; line space rounds its fixed-point deposits at random, which
     # leaves a little unbiased noise.
@@ -120,7 +97,10 @@ def test_absorption_fades_along_the_path(line_space):
     absorption = 2.0
     slab = {"id": "slab", "type": "polygon", "material_id": "slab",
             "vertices": [[-0.8, -0.3], [1.0, -0.3], [1.0, 0.3], [-0.8, 0.3]]}  # fmt: skip
-    image = light(shot({"slab": material(transmission=1.0, absorption=absorption)}, [slab], [beam()]), line_space)
+    image = light(
+        shot({"slab": material(transmission=1.0, absorption=absorption)}, [slab], [beam()]),
+        line_space=line_space,
+    )
     rows = slice(H // 2 - 8, H // 2 + 8)
     profile = image[rows, :, 1].mean(axis=0)
     before = profile[column(-1.05) : column(-0.85)].mean()
@@ -142,7 +122,13 @@ def test_refraction_does_not_depend_on_the_primitive():
         control = radius / math.cos(math.pi / n)
         points.append([control * math.cos(am), control * math.sin(am)])
     points.append(points[0])
-    circle = {"id": "disc", "type": "circle", "center": [0, 0], "radius": radius, "material_id": "glass"}
+    circle = {
+        "id": "disc",
+        "type": "circle",
+        "center": [0, 0],
+        "radius": radius,
+        "material_id": "glass",
+    }
     path = {"id": "disc", "type": "path", "points": points, "closed": False, "material_id": "glass"}
     lights = [beam(radius=0.2)]
     reference = light(shot(glass, [circle], lights))
@@ -171,7 +157,9 @@ def test_light_inside_glass_starts_inside():
     scale = W / (BOUNDS[2] - BOUNDS[0])
     within = np.hypot(xs + 0.5 - W / 2, ys + 0.5 - H / 2) < 0.29 * scale
     free = light(shot({}, [], lights))[within].sum()
-    glass = light(shot({"glass": material(ior=1.5, transmission=1.0)}, [disc], lights))[within].sum()
+    glass = light(shot({"glass": material(ior=1.5, transmission=1.0)}, [disc], lights))[
+        within
+    ].sum()
     # From 0.9 of the radius, about half the rays meet the surface beyond the
     # critical angle and circle inside for the rest of their twelve bounces,
     # so the disc holds several times the light that crosses it once. Treated
@@ -207,21 +195,14 @@ def test_result_does_not_depend_on_batch_size():
 @pytest.mark.parametrize("scene", ["prism", "lens"])
 def test_line_space_is_closer_to_the_exact_image_than_quads(scene):
     """Against the same rays supersampled four times, line space beats the quad pipeline's blur."""
-    doc = json.loads((ROOT / "scenes" / f"{scene}.json").read_text())
-    rays = 1_000_000
-
-    def at(size):
-        d = copy.deepcopy(doc)
-        d["canvas"] = {"width": size[0], "height": size[1]}
-        d["trace"]["rays"] = rays
-        return _lpt2d.load_shot_json_string(json.dumps(d))
-
-    fine = light(at((W * 4, H * 4)), line_space=False)
-    exact = fine.reshape(H, 4, W, 4, 3).mean(axis=(1, 3))
-    lines = psnr(light(at((W, H))), exact)
-    quads = psnr(light(at((W, H)), line_space=False), exact)
+    size, rays = (W // 2, H // 2), 300_000
+    fine = light(scene_shot(scene, rays=rays, size=(size[0] * 4, size[1] * 4)), line_space=False)
+    exact = fine.reshape(size[1], 4, size[0], 4, 3).mean(axis=(1, 3))
+    lines = psnr(light(scene_shot(scene, rays=rays, size=size)), exact)
+    quads = psnr(light(scene_shot(scene, rays=rays, size=size), line_space=False), exact)
+    # Observed (2026-12, Iris Xe): prism 44.5 dB against 38.5, lens 41.4 against 31.5.
     assert lines >= 40.0
-    assert lines >= quads - 1.0
+    assert lines >= quads + 3.0
 
 
 def test_fan_through_a_lens_stays_whole():
@@ -233,18 +214,17 @@ def test_fan_through_a_lens_stays_whole():
     then lay far enough off the lens for the ray to meet the same surface
     twice, which cut dark lines through every beam that crossed a lens.
     """
-    doc = json.loads((ROOT / "scenes" / "lens.json").read_text())
+    doc = scene_json("lens")
     doc["shapes"] = []
     doc["groups"] = [g for g in doc["groups"] if g["id"] == "biconvex"]
     doc["lights"] = [lamp for lamp in doc["lights"] if lamp["id"] == "beam_top"]
     doc["camera"] = {"bounds": [-0.6, 0.1, 1.0, 1.0]}
     doc["canvas"] = {"width": 1920, "height": 1080}
     doc["trace"].update(rays=1_000_000, depth=2)  # the beam to the lens, and its first piece inside
-    image = light(_lpt2d.load_shot_json_string(json.dumps(doc)), line_space=False).mean(axis=2)
+    image = light(load_json(doc), line_space=False).mean(axis=2)
     # Mid-lens: the lens spans columns 648 to 792, the beam rows 507 to 573.
     inside = image[512:569, 700]
     assert inside.min() >= 0.9 * np.median(inside)
-
 
 
 def light_around_a_point(px: float, py: float, size: int, samples: int = 200_000) -> np.ndarray:
@@ -287,20 +267,10 @@ def test_light_around_a_point_has_no_pattern():
     px, py = (at[0] + 1.0) * size / 2.0, size - (at[1] + 1.0) * size / 2.0
     expected = light_around_a_point(px, py, size)
 
-    doc = json.loads((ROOT / "scenes" / "prism.json").read_text())
-    doc.update(materials={}, shapes=[], lights=[point(*at)], groups=[])
-    doc["camera"] = {"bounds": [-1.0, -1.0, 1.0, 1.0]}
-    doc["canvas"] = {"width": size, "height": size}
-    doc["trace"].update(rays=4_000_000, depth=1, seed_mode="decorrelated")
-    sh = _lpt2d.load_shot_json_string(json.dumps(doc))
-    session = _lpt2d.RenderSession(size, size)
-    try:
-        frames = []
-        for frame in (0, 1):
-            session.render_shot(sh, frame)
-            frames.append(np.array(session.read_light(), dtype=np.float64).sum(axis=2))
-    finally:
-        session.close()
+    sh = json_shot(
+        {}, [], [point(*at)], size=(size, size), rays=4_000_000, depth=1, seed_mode="decorrelated"
+    )
+    frames = light(sh, frames=(0, 1)).sum(axis=3)
 
     rows, columns = np.mgrid[0:size, 0:size]
     dx, dy = np.abs(columns + 0.5 - px), np.abs(rows + 0.5 - py)
@@ -330,23 +300,12 @@ def test_the_image_of_a_light_in_a_mirror_has_no_pattern_either():
     py = mirror_row - gap
     expected = light_around_a_point(px, py, size) + light_around_a_point(px, py + 2.0 * gap, size)
 
-    doc = json.loads((ROOT / "scenes" / "prism.json").read_text())
     level = 1.0 - mirror_row * 2.0 / size
-    mirror = {"id": "mirror", "type": "segment", "a": [-3.0, level], "b": [3.0, level], "material_id": "mirror"}
-    doc.update(materials={"mirror": dict(doc["materials"]["wall_mirror"], roughness=0.0, albedo=1.0)},
-               shapes=[mirror], lights=[point(px * 2.0 / size - 1.0, 1.0 - py * 2.0 / size)], groups=[])  # fmt: skip
-    doc["camera"] = {"bounds": [-1.0, -1.0, 1.0, 1.0]}
-    doc["canvas"] = {"width": size, "height": size}
-    doc["trace"].update(rays=4_000_000, depth=2, seed_mode="decorrelated")
-    sh = _lpt2d.load_shot_json_string(json.dumps(doc))
-    session = _lpt2d.RenderSession(size, size)
-    try:
-        frames = []
-        for frame in (0, 1):
-            session.render_shot(sh, frame)
-            frames.append(np.array(session.read_light(), dtype=np.float64).sum(axis=2))
-    finally:
-        session.close()
+    mirror = {"type": "segment", "a": [-3.0, level], "b": [3.0, level], "material_id": "mirror"}
+    lamp = point(px * 2.0 / size - 1.0, 1.0 - py * 2.0 / size)
+    sh = json_shot({"mirror": material(metallic=1.0)}, [mirror], [lamp], size=(size, size), rays=4_000_000, depth=2,
+                   seed_mode="decorrelated")  # fmt: skip
+    frames = light(sh, frames=(0, 1)).sum(axis=3)
 
     # Above the lamp and within 39 degrees of straight up, where every ray of both is in one hierarchy.
     rows, columns = np.mgrid[0:size, 0:size]
@@ -381,7 +340,9 @@ def test_coloured_glass_filters_white_light_exactly(line_space):
                      spectral_c2=coeffs[2])  # fmt: skip
     block = {"id": "block", "type": "polygon", "material_id": "amber",
              "vertices": [[-0.6, -0.3], [0.6, -0.3], [0.6, 0.3], [-0.6, 0.3]]}  # fmt: skip
-    sh = shot({"amber": amber}, [block], [beam(radius=0.1, nm=(380.0, 780.0))], rays=2_000_000, depth=3)
+    sh = shot(
+        {"amber": amber}, [block], [beam(radius=0.1, nm=(380.0, 780.0))], rays=2_000_000, depth=3
+    )
     row = light(sh, line_space=line_space)[H // 2 - 8 : H // 2 + 8].mean(axis=0)
     wavelengths = np.arange(380.5, 780.0, 1.0)
     rgb = np.array([_lpt2d.wavelength_to_rgb(float(nm)) for nm in wavelengths])
@@ -390,4 +351,6 @@ def test_coloured_glass_filters_white_light_exactly(line_space):
         left = np.array([colour(nm) ** (absorption * (x + 0.6)) for nm in wavelengths])
         expected = (rgb * left[:, None]).mean(axis=0) / rgb.mean(axis=0)
         measured = row[column(x) - 1 : column(x) + 2].mean(axis=0) / white
-        assert measured[:2] == pytest.approx(expected[:2], rel=0.01)  # red and green; blue is all but gone
+        assert measured[:2] == pytest.approx(
+            expected[:2], rel=0.01
+        )  # red and green; blue is all but gone

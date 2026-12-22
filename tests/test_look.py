@@ -1,4 +1,4 @@
-"""From light to pixels: normalisation, replaying the look, precision, statistics, seeds."""
+"""From light to pixels: normalisation, replaying the look, statistics, seeds."""
 
 from __future__ import annotations
 
@@ -93,7 +93,9 @@ def test_the_fixed_reference_holds_at_any_ray_count_and_size():
     """Light is per ray and per world unit: one reference shows the same picture of the same scene."""
     reference = 0.5 * brightest(lens_shot(rays=400_000))
     mean = [
-        pixels(render(lens_shot(normalize="fixed", normalize_ref=reference, rays=rays, **size))).mean()
+        pixels(
+            render(lens_shot(normalize="fixed", normalize_ref=reference, rays=rays, **size))
+        ).mean()
         for rays, size in [(400_000, {}), (1_600_000, {}), (1_600_000, dict(size=(320, 320)))]
     ]
     assert mean[0] > 5.0
@@ -104,7 +106,9 @@ def test_the_fixed_reference_holds_at_any_ray_count_and_size():
 @pytest.mark.parametrize("line_space", [True, False])
 def test_light_and_pixels_are_the_same_way_up_and_round(line_space):
     """A lamp up and to the right is in the upper right of both, rows from the top."""
-    shot = make_shot([], [PointLight(id="lamp", position=[0.5, 0.25])], size=(64, 64), exposure=-6.0)
+    shot = make_shot(
+        [], [PointLight(id="lamp", position=[0.5, 0.25])], size=(64, 64), exposure=-6.0
+    )
     session = _lpt2d.RenderSession(64, 64, line_space=line_space)
     try:
         shown = pixels(session.render_shot(shot.to_cpp())).sum(axis=2)
@@ -188,19 +192,7 @@ def test_postprocess_needs_a_frame_of_the_current_size():
         session.postprocess(look)
 
 
-# ── Precision, statistics, seeds ────────────────────────────────────────
-
-
-def test_half_float_quads_are_close_at_low_ray_counts():
-    """16-bit sums lose the smallest additions, so they darken as rays pile up in a pixel.
-
-    Only few rays per pixel are close to full precision, which is what is checked here.
-    """
-    shot = lens_shot(rays=10_000)
-    full, half = (
-        pixels(render(shot, half_float=h, line_space=False)).astype(float) for h in (False, True)
-    )
-    assert np.sqrt(((full - half) ** 2).mean()) < 2.0
+# ── Statistics, seeds ───────────────────────────────────────────────────
 
 
 def test_statistics_describe_the_pixels():

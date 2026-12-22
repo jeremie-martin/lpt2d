@@ -6,7 +6,10 @@ import json
 import subprocess
 from pathlib import Path
 
+import numpy as np
 import pytest
+from _render import pixels
+from PIL import Image
 
 import _lpt2d
 from anim import (
@@ -133,6 +136,52 @@ def test_defaults_are_written_out(tmp_path):
     assert set(data["trace"]) == {"rays", "batch", "depth", "intensity", "seed_mode"}
 
 
+@pytest.mark.parametrize(
+    ("camera", "written"),
+    [
+        (None, {}),
+        (Camera2D(bounds=[-1.0, -2.0, 3.0, 4.0]), {"bounds": [-1.0, -2.0, 3.0, 4.0]}),
+        (Camera2D(center=[0.5, 0.25], width=3.0), {"center": [0.5, 0.25], "width": 3.0}),
+        # A width alone is about the origin, and a centre alone frames nothing (Camera2D::resolve).
+        (Camera2D(width=3.0), {"center": [0.0, 0.0], "width": 3.0}),
+        (Camera2D(center=[0.5, 0.25]), {}),
+    ],
+    ids=["none", "bounds", "centre and width", "width alone", "centre alone"],
+)
+def test_a_camera_is_written_as_it_frames(tmp_path, camera, written):
+    data = saved(Shot(camera=camera), tmp_path / "a.json")
+    assert data["camera"] == written
+    assert saved(Shot.load(tmp_path / "a.json"), tmp_path / "b.json") == data
+
+
+def test_saving_names_what_has_no_id_and_writes_nothing_the_loader_would_refuse(tmp_path):
+    def unnamed() -> Shot:
+        m = {"material_id": "glass"}
+        return Shot(
+            scene=Scene(
+                materials={"glass": Material()},
+                shapes=[Circle(radius=0.25, **m), Circle(id="circle_0", radius=0.5, **m)],
+                lights=[PointLight()],
+                groups=[Group(shapes=[Circle(radius=0.125, **m)])],
+            )
+        )
+
+    shot = unnamed()
+    data = saved(shot, tmp_path / "a.json")
+    ids = [
+        e["id"]
+        for e in (*data["shapes"], *data["lights"], *data["groups"], *data["groups"][0]["shapes"])
+    ]
+    assert all(ids) and len(set(ids)) == 5
+    assert data["shapes"][1]["id"] == "circle_0"  # an id that was given is kept
+    assert shot.scene.shapes[0].id == data["shapes"][0]["id"]  # and the shot knows its new names
+    assert saved(Shot.load(tmp_path / "a.json"), tmp_path / "b.json") == data
+    # The serializer itself names nothing: what it is given is written as it is, or not at all.
+    with pytest.raises(RuntimeError, match="shape ids must be non-empty"):
+        _lpt2d.save_shot(unnamed().to_cpp(), str(tmp_path / "c.json"))
+    assert not (tmp_path / "c.json").exists()
+
+
 def test_version_11_range_lights_are_upgraded(tmp_path):
     data = saved(full_shot(), tmp_path / "a.json")
     data["version"] = 11
@@ -210,6 +259,61 @@ def test_cli_saves_the_same_shot_with_its_overrides(tmp_path):
     assert json.loads((tmp_path / "b.json").read_text()) == data
 
 
+@pytest.mark.parametrize("flags", [[], ["--quads"]], ids=["line space", "quads"])
+def test_cli_renders_what_a_session_renders(tmp_path, flags):
+    """The picture and the light before the look (`--hdr`), in either pipeline; byte for byte in line space."""
+    shot = full_shot()
+    shot.trace.rays = 50_000
+    shot.save(tmp_path / "a.json")
+    run = cli(
+        "--scene",
+        tmp_path / "a.json",
+        "--output",
+        tmp_path / "a.png",
+        "--hdr",
+        tmp_path / "a.pfm",
+        *flags,
+    )
+    assert run.returncode == 0, run.stderr
+
+    session = _lpt2d.RenderSession(320, 200, line_space=not flags)
+    try:
+        result = session.render_shot(shot.to_cpp())
+        light = np.array(session.read_light())
+    finally:
+        session.close()
+    assert light.max() > 0.0
+    picture = np.asarray(Image.open(tmp_path / "a.png"))
+    # A portable float map: three lines of text, then rows of little-endian floats from the bottom up.
+    kind, size, scale, floats = (tmp_path / "a.pfm").read_bytes().split(b"\n", 3)
+    assert (kind, size, scale) == (b"PF", b"320 200", b"-1.0")
+    written = np.frombuffer(floats, "<f4").reshape(200, 320, 3)[::-1]
+    if (
+        flags
+    ):  # blended quads are summed in the order the GPU happens to draw them: equal to rounding
+        assert np.allclose(written, light, rtol=1e-5, atol=1e-6)
+        assert np.abs(picture.astype(int) - pixels(result)).max() <= 1
+    else:
+        assert np.array_equal(written, light)
+        assert np.array_equal(picture, pixels(result))
+    # The two pipelines do differ, so the flag was not ignored.
+    other = tmp_path / ("quads.pfm" if not flags else "lines.pfm")
+    other_flags = ["--quads"] if not flags else []
+    assert (
+        cli(
+            "--scene",
+            tmp_path / "a.json",
+            "--output",
+            tmp_path / "b.png",
+            "--hdr",
+            other,
+            *other_flags,
+        ).returncode
+        == 0
+    )
+    assert (tmp_path / "a.pfm").read_bytes() != other.read_bytes()
+
+
 def test_cli_refuses_bad_input_and_writes_nothing(tmp_path):
     bad, output = tmp_path / "bad.json", tmp_path / "out.png"
     good = json.dumps(saved(full_shot(), tmp_path / "a.json"))
@@ -224,4 +328,9 @@ def test_cli_refuses_bad_input_and_writes_nothing(tmp_path):
     run = cli("--scene", "diamond", "--output", output, "--tonemap", "reinhard_extended")
     assert run.returncode != 0
     assert "Invalid tonemap: reinhard_extended" in run.stderr
+    run = cli(
+        "--scene", "diamond", "--output", output, "--fast"
+    )  # half-float sums, which lost light
+    assert run.returncode != 0
+    assert "Unknown option: --fast" in run.stderr
     assert not output.exists()

@@ -1,14 +1,72 @@
-"""Shots and measurements shared by the rendering tests."""
+"""Shots and measurements shared by the rendering tests.
+
+Two ways to make a shot. `make_shot` takes the Python scene objects of `anim`.
+`json_shot` takes shapes and lights as the dictionaries of the authored JSON
+(docs/AUTHORED.md) and goes through the loader, for tests that state every
+field of what they trace.
+"""
 
 from __future__ import annotations
 
-import math
-from typing import NamedTuple
+import json
+from pathlib import Path
 
 import numpy as np
 
 import _lpt2d
 from anim import Camera2D, Canvas, Look, Scene, Shot, TraceDefaults
+
+ROOT = Path(__file__).resolve().parents[1]
+
+# Every field of a material: an opaque surface that reflects all light diffusely.
+MATERIAL = {
+    "ior": 1.0, "roughness": 0.0, "metallic": 0.0, "transmission": 0.0, "absorption": 0.0, "cauchy_b": 0.0,
+    "albedo": 1.0, "emission": 0.0, "spectral_c0": 0.0, "spectral_c1": 0.0, "spectral_c2": 0.0, "fill": 0.0,
+}  # fmt: skip
+
+
+def material(**fields) -> dict:
+    return {**MATERIAL, **fields}
+
+
+def scene_json(name: str) -> dict:
+    """A built-in scene as a document that can be changed."""
+    return json.loads((ROOT / "scenes" / f"{name}.json").read_text())
+
+
+def load_json(doc: dict) -> _lpt2d.Shot:
+    return _lpt2d.load_shot_json_string(json.dumps(doc))
+
+
+def scene_shot(name: str, mutate=None, rays: int = 400_000, size=(480, 270)):
+    """A built-in scene at a test's size and ray count, `mutate` applied to its document first."""
+    doc = scene_json(name)
+    doc["canvas"] = {"width": size[0], "height": size[1]}
+    doc["trace"]["rays"] = rays
+    if mutate:
+        mutate(doc)
+    return load_json(doc)
+
+
+def json_shot(
+    materials: dict,
+    shapes: list,
+    lights: list,
+    *,
+    bounds=(-1.0, -1.0, 1.0, 1.0),
+    size=(160, 160),
+    rays: int = 300_000,
+    depth: int = 12,
+    **trace,
+) -> _lpt2d.Shot:
+    """A shot of `bounds` with the default look. Shapes are given ids, so they need none."""
+    doc = scene_json("prism")  # for its look and trace blocks, which are the defaults
+    shapes = [{**shape, "id": f"shape_{i}"} for i, shape in enumerate(shapes)]
+    doc.update(materials=materials, shapes=shapes, lights=lights, groups=[])
+    doc["camera"] = {"bounds": list(bounds)}
+    doc["canvas"] = {"width": size[0], "height": size[1]}
+    doc["trace"].update(rays=rays, depth=depth, **trace)
+    return load_json(doc)
 
 
 def make_shot(
@@ -34,31 +92,47 @@ def make_shot(
     )
 
 
-def render(shot: Shot, *, frame: int = 0, analyze: bool = False, **options) -> _lpt2d.RenderResult:
+def render(shot, *, frame: int = 0, analyze: bool = False, **options) -> _lpt2d.RenderResult:
+    shot = _cpp(shot)
     session = _lpt2d.RenderSession(shot.canvas.width, shot.canvas.height, **options)
     try:
-        return session.render_shot(shot.to_cpp(), frame, analyze)
+        return session.render_shot(shot, frame, analyze)
     finally:
         session.close()
 
 
-def light(shot: Shot, **options) -> np.ndarray:
-    """The light of a render before the look: (H, W, 3), linear, per traced ray."""
-    session = _lpt2d.RenderSession(shot.canvas.width, shot.canvas.height, **options)
+def _cpp(shot) -> _lpt2d.Shot:
+    return shot.to_cpp() if isinstance(shot, Shot) else shot
+
+
+def light(shot, *, line_space: bool = True, frames=(0,)) -> np.ndarray:
+    """The light of a render before the look: (H, W, 3), linear, per traced ray.
+
+    With several `frames`, one array for each, rendered in one session.
+    """
+    shot = _cpp(shot)
+    session = _lpt2d.RenderSession(shot.canvas.width, shot.canvas.height, line_space=line_space)
     try:
-        session.render_shot(shot.to_cpp())
-        return np.array(session.read_light(), dtype=np.float64)
+        assert session.uses_line_space == line_space
+        images = []
+        for frame in frames:
+            session.render_shot(shot, frame)
+            images.append(np.array(session.read_light(), dtype=np.float64))
     finally:
         session.close()
+    return images[0] if len(images) == 1 else np.array(images)
 
 
-def paths(shot: Shot, rays: int) -> np.ndarray:
-    """Straight pieces of traced paths: start x, y, end x, y, colour at the start, at the end."""
-    session = _lpt2d.RenderSession(64, 64, line_space=False)
-    try:
-        return np.array(session.trace_paths(shot.to_cpp(), rays), dtype=np.float64)
-    finally:
-        session.close()
+_paths_session = None
+
+
+def paths(shot, rays: int) -> np.ndarray:
+    """Straight pieces of traced paths, undrawn: start x, y, end x, y, colour at the start (3) and at
+    the end (3), how far behind the start the ray meets its neighbours, and the ray's number."""
+    global _paths_session
+    if _paths_session is None:
+        _paths_session = _lpt2d.RenderSession(64, 64, line_space=False)
+    return np.array(_paths_session.trace_paths(_cpp(shot), rays), dtype=np.float64)
 
 
 def pixels(result: _lpt2d.RenderResult) -> np.ndarray:
@@ -73,35 +147,3 @@ def headings(pieces: np.ndarray) -> np.ndarray:
 def flux(pieces: np.ndarray) -> np.ndarray:
     """What each piece carries where it starts; a ray of white light sets out with 1."""
     return pieces[:, 4:7].mean(axis=1)
-
-
-class Comparison(NamedTuple):
-    psnr: float
-    ssim: float
-    max_diff: int
-
-
-def _box_mean(image: np.ndarray, size: int) -> np.ndarray:
-    """Mean over `size` x `size` windows, for each channel of an (H, W, C) image."""
-    windows = np.lib.stride_tricks.sliding_window_view(image, (size, size), axis=(0, 1))
-    return windows.mean(axis=(-2, -1))
-
-
-def compare_pixels(a, b) -> Comparison:
-    """PSNR and SSIM between the 8-bit pixels of two `RenderResult`s of the same size."""
-    if (a.width, a.height) != (b.width, b.height):
-        raise ValueError(f"sizes differ: {a.width}x{a.height} and {b.width}x{b.height}")
-    x, y = (
-        np.frombuffer(r.pixels, dtype=np.uint8).reshape(r.height, r.width, 3).astype(np.float64)
-        for r in (a, b)
-    )
-    mse = float(np.mean((x - y) ** 2))
-    psnr = math.inf if mse == 0.0 else 10.0 * math.log10(255.0**2 / mse)
-
-    # SSIM (Wang et al. 2004) with an 11-pixel box window.
-    c1, c2, size = (0.01 * 255.0) ** 2, (0.03 * 255.0) ** 2, 11
-    mx, my = _box_mean(x, size), _box_mean(y, size)
-    vx, vy = _box_mean(x * x, size) - mx * mx, _box_mean(y * y, size) - my * my
-    cov = _box_mean(x * y, size) - mx * my
-    ssim = (2 * mx * my + c1) * (2 * cov + c2) / ((mx**2 + my**2 + c1) * (vx + vy + c2))
-    return Comparison(psnr, float(ssim.mean()), int(np.abs(x - y).max()))
