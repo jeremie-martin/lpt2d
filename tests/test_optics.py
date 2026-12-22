@@ -414,6 +414,54 @@ def test_glass_inside_water_refracts_by_the_ratio_of_the_two():
     assert np.abs(heading(inside) - refract(d, (0.0, 1.0), water / crown)).max() < 2e-6
 
 
+
+@pytest.mark.parametrize("towards", [1.0, -1.0])
+def test_where_two_glasses_overlap_the_smaller_is_the_medium(towards):
+    """Whichever of the two a ray entered first: in the overlap there is the smaller shape's glass,
+    so the only surface inside is the smaller shape's own."""
+    water, crown = 1.33, 1.6
+    shapes = [box(-1.0, -0.5, 0.2, 0.5, "water"), box(-0.2, -0.4, 1.0, 0.4, "glass")]
+    d = np.array([towards * math.cos(0.15), math.sin(0.15)])
+    s = paths({"water": glass(water), "glass": glass(crown)}, shapes,
+              [beam(np.array([0.0, 0.0]) - 1.5 * d, d, radius=0.02)], depth=4)  # fmt: skip
+    first, index = (-1.0, water) if towards > 0 else (1.0, crown)
+    inside = starting_on(s, lambda x, y: x - first)
+    inside = inside[heading(inside)[:, 0] * towards > 0.0]
+    assert len(inside) > 15_000
+    within = refract(d, (-towards, 0.0), 1.0 / index)
+    assert np.abs(heading(inside) - within).max() < 2e-6
+    # The edge of the larger shape that lies inside the smaller is no surface ...
+    if towards < 0:
+        assert np.abs(inside[:, 2] - 0.2).max() < 1e-6
+        onward = continuing(s, inside)
+        assert len(onward) == len(inside)  # nothing is reflected there either
+        assert np.abs(heading(onward) - within).max() < 2e-6
+        inside = onward
+    # ... and the edge of the smaller is one between the two glasses.
+    assert np.abs(inside[:, 2] + 0.2).max() < 1e-6
+    onward = continuing(s, inside)
+    onward = onward[heading(onward)[:, 0] * towards > 0.0]
+    assert len(onward) > 0.95 * len(inside)
+    ratio = water / crown if towards > 0 else crown / water
+    assert np.abs(heading(onward) - refract(within, (-towards, 0.0), ratio)).max() < 2e-6
+
+
+def test_a_light_that_straddles_a_surface_starts_each_ray_in_its_own_medium():
+    """Half of a wide beam starts inside a block of glass: that half leaves by Snell's law, glass to air."""
+    block = polygon([(-1.0, -1.0), (1.0, -1.0), (0.5, 0.0), (-1.0, 0.0)])
+    d = np.array([1.0, 0.0])
+    s = paths({"glass": glass(1.5)}, [block], [beam((0.0, 0.0), d, radius=0.3)], depth=2)
+    outward = np.array([1.0, 0.5]) / math.hypot(1.0, 0.5)
+    leaving = starting_on(s, lambda x, y: (x - 0.5) + 0.5 * y)
+    leaving = leaving[heading(leaving) @ outward > 0.0]
+    assert 0.45 * 20_000 < len(leaving) < 0.55 * 20_000
+    assert np.abs(heading(leaving) - refract(d, -outward, 1.5)).max() < 2e-6
+    # The other half starts in air and meets nothing.
+    born = s[np.abs(s[:, 0]) < 1e-6]
+    assert len(born) == 20_000
+    assert (length(born[born[:, 1] > 0.0]) > 100.0).all()
+
+
 # ── Every kind of shape lets a ray through ──────────────────────────────
 
 

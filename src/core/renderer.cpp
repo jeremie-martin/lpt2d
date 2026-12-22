@@ -125,6 +125,18 @@ struct GPUEllipse {
 };
 static_assert(sizeof(GPUEllipse) == 32);
 
+// A region a ray can be inside (trace.comp): what its boundary primitives carry, and its size.
+struct GPURegion {
+    uint32_t medium;
+    float area;
+};
+static_assert(sizeof(GPURegion) == 8);
+
+// A primitive's `material` word: the material's index, whether crossing the
+// primitive changes the medium a ray is in, and the region it bounds.
+constexpr uint32_t kMaterialMask = 0x7fffu, kBoundsMedium = 0x8000u;
+constexpr uint32_t kMaxRegions = 1024; // trace.comp keeps one bit for each
+
 // How trace.comp numbers primitives: the kind in the top four bits, the index below.
 enum PrimitiveKind : uint32_t { kCircle = 0, kSegment = 1, kConic = 2, kEllipse = 3 };
 
@@ -153,15 +165,12 @@ struct GPULight {
     float spectral_c0;
     float spectral_c1;
     float spectral_c2;
-    int32_t media[8]; // regions the light sits in (as primitives name them), outermost first; -1 = none
     float whole[3];   // colour of the light's whole spectrum
-    uint32_t starts_whole; // 0 when the light sits in a medium that depends on wavelength
     int32_t from;          // type 3: the primitive that shines, as trace.comp numbers them; else -1
     int32_t interior;      // type 3: +1 if the shape's inside is on the primitive's normal side, -1 if on the other, 0 if it has none
     float length;          // type 3: length of the primitive
-    int32_t _pad;
 };
-static_assert(sizeof(GPULight) == 136);
+static_assert(sizeof(GPULight) == 96);
 
 // Whether a ray needs wavelengths to interact with the material: dispersion,
 // or a coloured response (all-zero coefficients mean neutral).
@@ -281,6 +290,7 @@ void Renderer::shutdown() {
     del_buf(conic_ssbo_);
     del_buf(ellipse_ssbo_);
     del_buf(material_ssbo_);
+    del_buf(region_ssbo_);
     del_buf(light_ssbo_);
     del_buf(light_weights_ssbo_);
     del_buf(output_ssbo_);
@@ -580,18 +590,14 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
             group_of.push_back((int)g);
         }
 
-    // Closed shapes of media, to find what each light sits inside.
-    struct Enclosure {
-        std::vector<Vec2> outline;
-        float area;
-        uint32_t medium;
-    };
-    std::vector<Enclosure> enclosures;
+    // The regions that media fill, for a ray to find which it starts inside.
+    std::vector<GPURegion> regions;
+    std::vector<Bounds> region_box; // of an open region's primitives, for want of its area
+    std::vector<bool> region_open;
 
     // A ray tracks the regions it is inside (trace.comp). A closed shape is a
     // region of its own; open primitives bound one together when they share
     // a material and a group, which is how a lens is built from two arcs.
-    uint32_t num_regions = 0;
     std::map<std::pair<int, uint32_t>, uint32_t> open_regions;
 
     // Primitives of emissive shapes: each shines from its own surface.
@@ -600,9 +606,7 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
         float length;
         float intensity;
         int32_t interior;
-        int32_t own_medium;
         LightSpectrum spectrum;
-        Vec2 origin;
     };
     std::vector<Emitter> emitters;
 
@@ -616,35 +620,65 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
             [](const Path& p) { return p.closed; },
             [](const auto&) { return false; },
         }, shape);
-        uint32_t region;
-        if (closed) {
-            region = num_regions++;
-        } else {
-            const auto [it, added] =
-                open_regions.try_emplace({group_of[shape_index], material_index_of_shape}, num_regions);
-            if (added)
-                ++num_regions;
-            region = it->second;
-        }
-        if (region > 0xffffu || material_index_of_shape > 0xffffu)
-            throw std::runtime_error("Renderer: a scene can hold at most 65536 materials and 65536 separate media");
-        const uint32_t material = material_index_of_shape | (region << 16);
-        const Material& authored = resolve_material_id(shape_material_id(shape), scene.materials);
         const bool bounds = gpu_materials[material_index_of_shape].medium > 0.5f;
-        const auto shines = [&](PrimitiveKind kind, size_t index, float length, int interior, Vec2 origin) {
+        uint32_t region = 0;
+        if (bounds) {
+            // A closed shape is a region of its own; open primitives bound one together
+            // when they share a material and a group, which is how a lens is built from two arcs.
+            const auto found = closed ? open_regions.end()
+                                      : open_regions.find({group_of[shape_index], material_index_of_shape});
+            if (found != open_regions.end()) {
+                region = found->second;
+            } else {
+                region = static_cast<uint32_t>(regions.size());
+                regions.push_back({0u, 0.0f});
+                region_box.push_back(shape_bounds(shape));
+                region_open.push_back(!closed);
+                if (!closed)
+                    open_regions.emplace(std::pair{group_of[shape_index], material_index_of_shape}, region);
+            }
+            const Bounds box = shape_bounds(shape);
+            Bounds& all = region_box[region];
+            all = {{std::min(all.min.x, box.min.x), std::min(all.min.y, box.min.y)},
+                   {std::max(all.max.x, box.max.x), std::max(all.max.y, box.max.y)}};
+        }
+        if (region >= kMaxRegions)
+            throw std::runtime_error("Renderer: a scene can hold at most 1024 separate bodies of glass or other media");
+        if (material_index_of_shape > kMaterialMask)
+            throw std::runtime_error("Renderer: a scene can hold at most 32768 materials");
+        const uint32_t material = material_index_of_shape | (bounds ? kBoundsMedium : 0u) | (region << 16);
+        if (bounds) {
+            // Which of two regions a ray starts inside is the inner one is decided by their
+            // sizes: the area of a closed shape, the box around an open region's primitives.
+            const float area = std::visit(overloaded{
+                [](const Circle& c) { return PI * c.radius * c.radius; },
+                [](const Ellipse& e) { return PI * e.semi_a * e.semi_b; },
+                [&](const auto&) {
+                    if (!closed)
+                        return (region_box[region].max.x - region_box[region].min.x) *
+                               (region_box[region].max.y - region_box[region].min.y);
+                    const std::vector<Vec2> points = trace_outline(shape).flatten(64);
+                    float twice = 0.0f;
+                    for (size_t i = 0, j = points.size() - 1; i < points.size(); j = i++)
+                        twice += points[j].x * points[i].y - points[i].x * points[j].y;
+                    return std::abs(twice) * 0.5f;
+                },
+            }, shape);
+            regions[region] = {material, area};
+        }
+        const Material& authored = resolve_material_id(shape_material_id(shape), scene.materials);
+        const auto shines = [&](PrimitiveKind kind, size_t index, float length, int interior) {
             if (authored.emission > 0.0f && length > 0.0f)
                 emitters.push_back({kind << 28 | (uint32_t)index, length, authored.emission * length, interior,
-                                    bounds && interior != 0 ? (int32_t)material : -1,
                                     light_spectrum_from_coeffs(authored.spectral_c0, authored.spectral_c1,
-                                                               authored.spectral_c2),
-                                    origin});
+                                                               authored.spectral_c2)});
         };
         std::visit(overloaded{
             [&](const Circle& c) {
                 if (!(c.radius > 0.0f))
                     return;
                 circles.push_back({{c.center.x, c.center.y}, c.radius, material});
-                shines(kCircle, circles.size() - 1, TWO_PI * c.radius, -1, c.center + Vec2{c.radius, 0.0f});
+                shines(kCircle, circles.size() - 1, TWO_PI * c.radius, -1);
             },
             [&](const Ellipse& e) {
                 if (!(e.semi_a > 0.0f) || !(e.semi_b > 0.0f))
@@ -652,8 +686,7 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
                 const float cr = std::cos(e.rotation), sr = std::sin(e.rotation);
                 gpu_ellipses.push_back({{e.center.x, e.center.y}, 1.0f / (e.semi_a * e.semi_a),
                                         1.0f / (e.semi_b * e.semi_b), cr, sr, material, 0.0f});
-                shines(kEllipse, gpu_ellipses.size() - 1, shape_perimeter(shape), -1,
-                       e.center + Vec2{cr, sr} * e.semi_a);
+                shines(kEllipse, gpu_ellipses.size() - 1, shape_perimeter(shape), -1);
             },
             [&](const auto&) {
                 const Outline outline = trace_outline(shape);
@@ -661,27 +694,17 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
                     const int interior = outline.closed ? 1 : 0; // on the left of a counter-clockwise outline
                     if (piece.straight()) {
                         segs.push_back({{piece.p0.x, piece.p0.y}, {piece.p2.x, piece.p2.y}, material, 0.0f});
-                        shines(kSegment, segs.size() - 1, piece.length(), interior, piece.at(0.5f));
+                        shines(kSegment, segs.size() - 1, piece.length(), interior);
                     } else {
                         conics.push_back({{piece.p0.x, piece.p0.y}, {piece.p1.x, piece.p1.y},
                                           {piece.p2.x, piece.p2.y}, piece.w, material});
-                        shines(kConic, conics.size() - 1, piece.length(), interior, piece.at(0.5f));
+                        shines(kConic, conics.size() - 1, piece.length(), interior);
                     }
                 }
             },
         }, shape);
 
-        if (gpu_materials[material_index_of_shape].medium > 0.5f) {
-            auto outline = shape_outline(shape);
-            if (outline.size() >= 3) {
-                const float area = outline_area(outline);
-                enclosures.push_back({std::move(outline), area, material});
-            }
-        }
     }
-    // Largest first, so that a light inside nested media lists the outermost first.
-    std::stable_sort(enclosures.begin(), enclosures.end(),
-                     [](const Enclosure& a, const Enclosure& b) { return a.area > b.area; });
 
     // Collect all world-space lights (ungrouped + transformed group lights)
     std::vector<Light> all_lights(scene.lights.begin(), scene.lights.end());
@@ -699,29 +722,14 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
     light_refs_.clear();
     last_upload_bounds_ = bounds;
 
-    // What every kind of light shares: its spectrum, the media it sits in, its share of the rays.
-    const auto add_light = [&](GPULight gl, const LightSpectrum& spectrum, Vec2 origin, int32_t own) {
+    // What every kind of light shares: its spectrum and its share of the rays.
+    const auto add_light = [&](GPULight gl, const LightSpectrum& spectrum) {
         gl.wavelength_min = spectrum.wavelength_min;
         gl.wavelength_max = spectrum.wavelength_max;
         gl.spectrum_type = static_cast<uint32_t>(spectrum.type);
         gl.spectral_c0 = spectrum.spectral_c0;
         gl.spectral_c1 = spectrum.spectral_c1;
         gl.spectral_c2 = spectrum.spectral_c2;
-
-        // The regions the light starts in: the innermost of those that enclose it.
-        std::vector<int32_t> inside;
-        for (const Enclosure& e : enclosures)
-            if (static_cast<int32_t>(e.medium) != own && outline_contains(e.outline, origin) &&
-                std::find(inside.begin(), inside.end(), static_cast<int32_t>(e.medium)) == inside.end())
-                inside.push_back(static_cast<int32_t>(e.medium));
-        const size_t depth = std::size(gl.media);
-        const size_t first = inside.size() > depth ? inside.size() - depth : 0;
-        gl.starts_whole = 1;
-        for (size_t k = 0; k < depth; ++k) {
-            gl.media[k] = first + k < inside.size() ? inside[first + k] : -1;
-            if (gl.media[k] >= 0 && gpu_materials[(size_t)gl.media[k] & 0xffffu].spectral > 0.5f)
-                gl.starts_whole = 0;
-        }
 
         // The colour of everything the light emits: the mean over its range,
         // which is what the tracer's wavelengths average to.
@@ -749,13 +757,11 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
         GPULight gl{};
         gl.from = -1;
         LightSpectrum spectrum;
-        Vec2 origin{};
         std::visit(overloaded{
             [&](const PointLight& l) {
                 gl.type = 0;
                 gl.intensity = l.intensity;
                 gl.pos_a[0] = l.position.x; gl.pos_a[1] = l.position.y;
-                origin = l.position;
                 spectrum = effective_light_spectrum(l);
                 light_refs_.push_back(LightRef{l.id, l.position.x, l.position.y});
             },
@@ -764,7 +770,6 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
                 gl.intensity = l.intensity;
                 gl.pos_a[0] = l.a.x; gl.pos_a[1] = l.a.y;
                 gl.pos_b[0] = l.b.x; gl.pos_b[1] = l.b.y;
-                origin = (l.a + l.b) * 0.5f;
                 spectrum = effective_light_spectrum(l);
             },
             [&](const ProjectorLight& l) {
@@ -778,11 +783,10 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
                 gl.dir[0] = d.x; gl.dir[1] = d.y;
                 gl.spread = l.spread * 0.5f; // store half-angle
                 gl.source_radius = l.source_radius;
-                origin = l.position;
                 spectrum = effective_light_spectrum(l);
             },
         }, light);
-        add_light(gl, spectrum, origin, -1);
+        add_light(gl, spectrum);
     }
     for (const Emitter& e : emitters) {
         GPULight gl{};
@@ -791,7 +795,7 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
         gl.from = (int32_t)e.prim;
         gl.interior = e.interior;
         gl.length = e.length;
-        add_light(gl, e.spectrum, e.origin, e.own_medium);
+        add_light(gl, e.spectrum);
     }
 
     // Ends of pieces from different shapes that were meant to be one point,
@@ -818,6 +822,28 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
                     ends[j][0] = ends[i][0];
                     ends[j][1] = ends[i][1];
                 }
+    }
+
+    // Open primitives enclose something only if together they close: every end
+    // is then the end of an even number of them. Otherwise the region has no
+    // inside for a ray to start in, which a negative area says.
+    {
+        std::vector<std::map<std::pair<float, float>, int>> ends(regions.size());
+        const auto note = [&](uint32_t word, const float* a, const float* b) {
+            const uint32_t region = word >> 16;
+            if ((word & kBoundsMedium) && region_open[region]) {
+                ++ends[region][{a[0], a[1]}];
+                ++ends[region][{b[0], b[1]}];
+            }
+        };
+        for (const GPUSegment& g : segs)
+            note(g.material, g.a, g.b);
+        for (const GPUConic& g : conics)
+            note(g.material, g.p0, g.p2);
+        for (size_t r = 0; r < regions.size(); ++r)
+            if (region_open[r] && !std::all_of(ends[r].begin(), ends[r].end(),
+                                               [](const auto& end) { return end.second % 2 == 0; }))
+                regions[r].area = -1.0f;
     }
 
     num_circles_ = (int)circles.size();
@@ -847,6 +873,8 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
     upload(light_ssbo_, gpu_lights.data(), gpu_lights.size() * sizeof(GPULight));
     upload(light_weights_ssbo_, cum_weights.data(), cum_weights.size() * sizeof(float));
     upload(material_ssbo_, gpu_materials.data(), gpu_materials.size() * sizeof(GPUMaterial));
+    upload(region_ssbo_, regions.data(), regions.size() * sizeof(GPURegion));
+    num_regions_ = (int)regions.size();
 
     update_viewport(bounds);
 }
@@ -1104,6 +1132,7 @@ void Renderer::trace(const TraceConfig& cfg, int num_dispatches) {
     glUniform1ui(uniform("uNumCircles"), num_circles_);
     glUniform1ui(uniform("uNumSegments"), num_segments_);
     glUniform1ui(uniform("uNumConics"), num_conics_);
+    glUniform1ui(uniform("uNumRegions"), num_regions_);
     glUniform1ui(uniform("uNumEllipses"), num_ellipses_);
     glUniform1ui(uniform("uNumLights"), num_lights_);
     glUniform1ui(uniform("uRayCount"), (GLuint)rays);
@@ -1127,6 +1156,7 @@ void Renderer::trace(const TraceConfig& cfg, int num_dispatches) {
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, conic_ssbo_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 8, ellipse_ssbo_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 9, material_ssbo_);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, region_ssbo_);
 
     glDispatchCompute((GLuint)((rays + 63u) / 64u), 1, 1);
     batch_counter_ += (uint32_t)num_dispatches;

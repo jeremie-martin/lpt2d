@@ -30,6 +30,17 @@ cmake --build build --target static-analysis-iwyu
 
 `cppcheck` and IWYU are optional cleanup passes, not part of every build.
 
+`tools/stress.py` is not part of the test suite. It traces random scenes and
+checks every piece of every ray against a double-precision model of the
+scene: ends on a surface, nothing crossed on the way, each turn by the mirror
+law or Snell's law between the media actually there, no light made. Run it
+after a change to the tracer or to outlines; a scene that fails is saved under
+`.scratch/stress/` and `--explain` prints the offending pieces.
+
+```bash
+python tools/stress.py --scenes 200 --seed 1
+```
+
 ## Run
 
 ```bash

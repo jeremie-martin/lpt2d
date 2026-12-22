@@ -63,8 +63,10 @@ three-coefficient model allows by scaling the light intensity.
   An `auto` corner is smooth when its two edges turn by no more than this many
   radians.
 
-A smooth corner is cut from the middle of one edge to the middle of the next
-by a curve that touches both. All of this is geometry: rays, fill, perimeter
+A smooth corner is replaced by a curve that touches both of its edges and
+takes as much of each as the corner at its other end leaves free: all of it up
+to a sharp corner, up to the arc of a rounded one, half when that corner is
+smooth too. All of this is geometry: rays, fill, perimeter
 and emission follow the same outline. See [OUTLINES.md](OUTLINES.md).
 
 ## Polygon Examples
@@ -109,10 +111,26 @@ Authored JSON example:
 }
 ```
 
-`builders.thick_arc(...)` is a specialized convenience case: when
-`smooth_angle > 0`, it keeps the four flat cap joins explicitly `sharp` and
-leaves the curved-chain joins in `auto`, so later edits to `smooth_angle`
-remain a real threshold rather than a baked smoothing override.
+`builders.thick_arc(...)` builds such a polygon: its curved sides are smooth
+corners placed so that the curve between them is the circle exactly, and the
+corners of its two flat caps are sharp or rounded.
+
+## Media
+
+A material with `transmission > 0` fills a region: one closed shape, or the
+open shapes of that material in one group taken together (two arcs making a
+lens). What follows from that is the same for every ray:
+
+- The medium at a point is that of the smallest region around it. Glass
+  inside water is glass; where two different glasses partly overlap, the
+  smaller shape's glass fills the overlap, and the larger shape's edge inside
+  it is no surface.
+- Where shapes of one material overlap there is no surface at all.
+- A light may sit anywhere, across a surface too: each ray starts in the
+  medium of the point it starts at.
+- Open shapes that do not close have no inside to start in; a ray is in their
+  medium only between crossing them once and crossing them again.
+- A ray keeps track of eight regions around it, the innermost ones.
 
 ## Surface Alignment
 

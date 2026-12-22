@@ -17,10 +17,13 @@
 //
 //   The media it is inside, as a short stack of regions. A region is one
 //   closed shape, or the open primitives of one material in one group, and
-//   has a material. Crossing the boundary of a region the ray is inside
-//   leaves it; crossing any other enters it. Refraction therefore does not
-//   depend on how a shape is wound or on which side a primitive calls "out";
-//   nested media work, and where shapes of one material overlap there is no
+//   has a material. A ray starts inside the regions whose boundary its line
+//   ahead crosses an odd number of times, wherever on a light it starts.
+//   From then on, crossing the boundary of a region the ray is inside leaves
+//   it; crossing any other enters it. The medium at a point is that of the
+//   smallest region around it, so it does not depend on how a ray got there,
+//   on how a shape is wound or on which side a primitive calls "out"; nested
+//   media work, and where shapes of one material overlap there is no
 //   interface, because the index does not change.
 //
 //   The primitive it has just left. A ray starts on that primitive, so the
@@ -60,7 +63,7 @@ layout(local_size_x = 64) in;
 struct GPUCircle {
     vec2 center;
     float radius;
-    uint medium;
+    uint medium; // material, whether it bounds a medium, and the region: see material_of
 };
 
 struct GPUSeg {
@@ -109,13 +112,17 @@ struct GPULight {
     float wavelength_max;
     uint spectrum_type; // 0 = range, 1 = colour
     float spectral_c0, spectral_c1, spectral_c2;
-    int media[8]; // regions the light sits in, outermost first; -1 = none
     float whole_x, whole_y, whole_z; // colour of the light's whole spectrum
-    uint starts_whole;               // 0 when the light sits in a medium that depends on wavelength
     int from;                        // type 3: the primitive that shines
     int interior;                    // type 3: +1 if the shape's inside is on the normal's side, -1 the other, 0 none
     float length;                    // type 3: its length
-    int _pad;
+};
+
+// A region a ray can be inside: the word its boundary primitives carry, and
+// its size (the area of a closed shape; negative if its boundary does not close).
+struct GPURegion {
+    uint medium;
+    float area;
 };
 
 layout(std430, binding = 0) readonly buffer CircleBuf { GPUCircle circles[]; };
@@ -123,6 +130,7 @@ layout(std430, binding = 1) readonly buffer SegmentBuf { GPUSeg segments[]; };
 layout(std430, binding = 2) readonly buffer LightBuf { GPULight lights[]; };
 layout(std430, binding = 5) readonly buffer WeightBuf { float light_cum_weights[]; };
 layout(std430, binding = 6) readonly buffer ConicBuf { GPUConic conics[]; };
+layout(std430, binding = 7) readonly buffer RegionBuf { GPURegion regions[]; };
 layout(std430, binding = 8) readonly buffer EllipseBuf { GPUEllipse ellipses[]; };
 layout(std430, binding = 9) readonly buffer MaterialBuf { GPUMaterial materials[]; };
 
@@ -149,6 +157,7 @@ uniform sampler1D uSpectrumLUT; // colour of each wavelength, 380..780 nm in 1 n
 uniform uint uNumCircles;
 uniform uint uNumSegments;
 uniform uint uNumConics;
+uniform uint uNumRegions;
 uniform uint uNumEllipses;
 uniform uint uNumLights;
 uniform uint uRayCount;   // rays in this dispatch
@@ -288,6 +297,20 @@ struct Hit {
     float u; // where along a piece of an outline
 };
 
+// On a ray's first search every crossing ahead of it is noted, not only the
+// nearest: a region whose boundary is crossed an odd number of times is one
+// the ray starts inside. One bit a region.
+const int REGION_WORDS = 32; // 1024 regions, the most the host uploads
+bool counting = false;
+uint crossed_odd[REGION_WORDS];
+
+void crossed(uint medium) {
+    if (counting && (medium & 0x8000u) != 0u) {
+        uint region = medium >> 16;
+        crossed_odd[region >> 5] ^= 1u << (region & 31u);
+    }
+}
+
 // Where the ray oc + t * rd meets the circle of radius r about the origin:
 // the nearer t in x, the farther in y. False if it misses.
 //
@@ -321,16 +344,20 @@ bool circle_far_root(vec2 oc, vec2 rd, float r, out float t) {
 
 void hit_circle(vec2 ro, vec2 rd, GPUCircle c, int prim, bool leaving, inout Hit best) {
     vec2 oc = ro - c.center, roots;
-    float t;
     if (leaving) {
-        if (!circle_far_root(oc, rd, c.radius, t))
+        if (!circle_far_root(oc, rd, c.radius, roots.y))
             return;
-    } else {
-        if (!circle_roots(oc, rd, c.radius, roots))
-            return;
-        t = roots.x > 0.0 ? roots.x : roots.y;
+        roots.x = -1.0;
+    } else if (!circle_roots(oc, rd, c.radius, roots)) {
+        return;
     }
-    if (t <= 0.0 || t >= best.t)
+    if (roots.y <= 0.0)
+        return;
+    crossed(c.medium);
+    if (roots.x > 0.0)
+        crossed(c.medium);
+    float t = roots.x > 0.0 ? roots.x : roots.y;
+    if (t >= best.t)
         return;
     vec2 n = normalize(oc + rd * t);
     best = Hit(t, c.center + c.radius * n, n, c.medium, prim, 0.0);
@@ -444,7 +471,10 @@ void hit_segment(vec2 ro, vec2 rd, GPUSeg s, int prim, inout Hit best) {
     vec2 point = s.a + d * u;
     float t = dot(point - ro, rd);
     bool near_a = joint_a >= 0 && (joint_b < 0 || u < 0.5);
-    if (!ahead(ro, rd, point, t, near_a ? joint_a : joint_b, near_a ? d : -d) || t >= best.t)
+    if (!ahead(ro, rd, point, t, near_a ? joint_a : joint_b, near_a ? d : -d))
+        return;
+    crossed(s.medium);
+    if (t >= best.t)
         return;
     best = Hit(t, point, normalize(vec2(-d.y, d.x)), s.medium, prim, u);
 }
@@ -459,11 +489,11 @@ void hit_segment(vec2 ro, vec2 rd, GPUSeg s, int prim, inout Hit best) {
 // exist is not left to that computation.
 void hit_conic(vec2 ro, vec2 rd, GPUConic k, int prim, bool leaving, inout Hit best) {
     vec2 u;
-    bvec2 crossed;
+    bvec2 met;
     int joint_0 = -1, joint_2 = -1;
     if (leaving) {
         u = vec2(other_u);
-        crossed = bvec2(other_ahead && other_u > 0.0 && other_u < 1.0, false);
+        met = bvec2(other_ahead && other_u > 0.0 && other_u < 1.0, false);
     } else {
         float a = beside_end(ro, rd, k.p0, joint_0), b = k.w * beside(ro, rd, k.p1),
               c = beside_end(ro, rd, k.p2, joint_2);
@@ -477,11 +507,11 @@ void hit_conic(vec2 ro, vec2 rd, GPUConic k, int prim, bool leaving, inout Hit b
         u = vec2(qa != 0.0 ? q / qa : 2.0, q != 0.0 ? a / q : 2.0);
         // Crossed once, it is at the root deeper inside the arc.
         vec2 depth = min(u, 1.0 - u);
-        crossed = once ? bvec2(depth.x >= depth.y, depth.x < depth.y) : bvec2(true);
+        met = once ? bvec2(depth.x >= depth.y, depth.x < depth.y) : bvec2(true);
         u = clamp(u, 0.0, 1.0);
     }
     for (int i = 0; i < 2; i++) {
-        if (!crossed[i])
+        if (!met[i])
             continue;
         vec3 weights = conic_weights(k.w, u[i]);
         vec2 point = (k.p0 * weights.x + k.p1 * weights.y + k.p2 * weights.z) / (weights.x + weights.y + weights.z);
@@ -493,6 +523,7 @@ void hit_conic(vec2 ro, vec2 rd, GPUConic k, int prim, bool leaving, inout Hit b
             if (!ahead(ro, rd, point, t, near_0 ? joint_0 : joint_2, near_0 ? k.p1 - k.p0 : k.p1 - k.p2))
                 continue;
         }
+        crossed(k.medium);
         if (t >= best.t)
             continue;
         vec2 tangent = conic_tangent(k, u[i]);
@@ -510,16 +541,20 @@ void hit_ellipse(vec2 ro, vec2 rd, GPUEllipse e, int prim, bool leaving, inout H
     float stretch = length(ld);
     ld /= stretch;
     vec2 roots;
-    float t;
     if (leaving) {
-        if (!circle_far_root(lo, ld, 1.0, t))
+        if (!circle_far_root(lo, ld, 1.0, roots.y))
             return;
-    } else {
-        if (!circle_roots(lo, ld, 1.0, roots))
-            return;
-        t = roots.x > 0.0 ? roots.x : roots.y;
+        roots.x = -1.0;
+    } else if (!circle_roots(lo, ld, 1.0, roots)) {
+        return;
     }
-    if (t <= 0.0 || t / stretch >= best.t)
+    if (roots.y <= 0.0)
+        return;
+    crossed(e.medium);
+    if (roots.x > 0.0)
+        crossed(e.medium);
+    float t = roots.x > 0.0 ? roots.x : roots.y;
+    if (t / stretch >= best.t)
         return;
     vec2 on = normalize(lo + ld * t); // on the unit circle
     vec2 lp = on / inv, ln = normalize(on * inv);
@@ -609,7 +644,9 @@ float exit_distance(vec2 ro, vec2 rd) {
 int media[MEDIA];
 int media_count;
 
-uint material_of(uint medium) { return medium & 0xffffu; }
+// A primitive's word: the material in the low 15 bits, then whether crossing
+// it changes the medium a ray is in, then the region it bounds.
+uint material_of(uint medium) { return medium & 0x7fffu; }
 
 float ior_at(int m, float nm) {
     if (m < 0)
@@ -617,7 +654,16 @@ float ior_at(int m, float nm) {
     GPUMaterial mat = materials[material_of(uint(m))];
     return mat.ior + mat.cauchy_b / (nm * nm);
 }
+// The stack is kept in order of size, largest first: the medium a ray is in
+// is the smallest region around it, whatever order it entered them in.
 int current_medium() { return media_count > 0 ? media[media_count - 1] : -1; }
+
+// Whether region a lies inside region b where both are: the smaller does; of
+// two of one size, the later in the scene.
+bool within(int a, int b) {
+    float size_a = regions[uint(a) >> 16].area, size_b = regions[uint(b) >> 16].area;
+    return size_a < size_b || (size_a == size_b && a > b);
+}
 
 int find_medium(int m) {
     for (int i = media_count - 1; i >= 0; i--)
@@ -630,22 +676,50 @@ int find_medium(int m) {
 int medium_beyond(int m) {
     int at = find_medium(m);
     if (at < 0)
-        return m;
+        return media_count == 0 || within(m, media[media_count - 1]) ? m : media[media_count - 1];
     if (at == media_count - 1)
         return media_count > 1 ? media[media_count - 2] : -1;
     return media[media_count - 1]; // leaving an outer medium while inside an inner one
 }
 
+void enter(int m) {
+    if (media_count == MEDIA) {
+        // Deeper than the stack: the outermost gives way.
+        if (!within(m, media[0]))
+            return;
+        for (int i = 0; i < MEDIA - 1; i++)
+            media[i] = media[i + 1];
+        media_count--;
+    }
+    int at = media_count++;
+    for (; at > 0 && within(media[at - 1], m); at--)
+        media[at] = media[at - 1];
+    media[at] = m;
+}
+
 void cross_boundary(int m) {
     int at = find_medium(m);
     if (at < 0) {
-        if (media_count < MEDIA)
-            media[media_count++] = m;
+        enter(m);
         return;
     }
     for (int i = at; i < media_count - 1; i++)
         media[i] = media[i + 1];
     media_count--;
+}
+
+// The regions a ray starts inside, from the crossings its first search noted.
+void start_inside() {
+    media_count = 0;
+    for (uint word = 0u; word * 32u < uNumRegions; word++) {
+        uint bits = crossed_odd[word];
+        while (bits != 0u) {
+            GPURegion region = regions[word * 32u + uint(findLSB(bits))];
+            bits &= bits - 1u;
+            if (region.area >= 0.0) // open primitives that do not close have no inside
+                enter(int(region.medium));
+        }
+    }
 }
 
 // ── Main ────────────────────────────────────────────────────────────────
@@ -756,10 +830,22 @@ void main() {
     vec4 sampled = range.x + fract(qmc.y + vec4(0.0, 0.25, 0.5, 0.75)) * (range.y - range.x);
     vec4 emission = lt.spectrum_type == 1u ? spectral_response(sampled, light_coeffs) : vec4(1.0);
 
+    // The first search, which also tells what the ray starts inside.
+    int from_prim = lt.type == 3u ? lt.from : NO_PRIM;
+    float from_u = u_light;
+    for (uint word = 0u; word * 32u < uNumRegions; word++)
+        crossed_odd[word] = 0u;
+    counting = true;
+    Hit first = hit_scene(ro, rd, from_prim, from_u);
+    counting = false;
+    start_inside();
+    bool whole = true; // unless it starts in a medium that depends on wavelength
+    for (int i = 0; i < media_count; i++)
+        whole = whole && materials[material_of(uint(media[i]))].spectral <= 0.5;
+
     // The ray's four slots. While it is whole they are four equal shares of
     // the light's spectrum, whose colour is known exactly; once it is split
     // each is one of the sampled wavelengths.
-    bool whole = lt.starts_whole == 1u;
     vec3 whole_colour = vec3(lt.whole_x, lt.whole_y, lt.whole_z);
     vec4 lambda = whole ? vec4(550.0) : sampled; // unused by anything a whole ray meets
     vec4 carried = density * (whole ? vec4(1.0) : emission); // relative to the light's emission
@@ -771,19 +857,12 @@ void main() {
     float share = 0.25; // 1 / number of slots still travelling
     float power = uIntensity * total_w;
 
-    media_count = 0;
-    for (int i = 0; i < MEDIA; i++)
-        if (lt.media[i] >= 0)
-            media[media_count++] = lt.media[i];
-
     float emitted = dot(carried, visibility) * share;
-    int from_prim = lt.type == 3u ? lt.from : NO_PRIM;
-    float from_u = u_light;
     // The first piece of every ray from a point source starts at the same point.
     bool fan = lt.type == 0u || (lt.type == 2u && lt.source_radius <= 0.0);
     bool first_event = true;
     for (uint depth = 0u; depth < uMaxDepth; depth++) {
-        Hit h = hit_scene(ro, rd, from_prim, from_u);
+        Hit h = depth == 0u ? first : hit_scene(ro, rd, from_prim, from_u);
 
         // Beer-Lambert absorption in the medium the ray is in. Its colour is
         // what white light has become after a distance of 1 / absorption, so

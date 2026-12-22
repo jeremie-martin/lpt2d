@@ -1,0 +1,627 @@
+"""Stress the tracer on random scenes and check every path it returns.
+
+    python tools/stress.py --scenes 200 --seed 1 --out /tmp/stress
+
+Not part of the test suite. Each scene is a random mix of every kind of shape
+(with every kind of corner), material and light, nested and overlapping. The
+tracer's paths (`RenderSession.trace_paths`) are then checked, piece by piece,
+against a second model of the same scene written here in double precision:
+
+  ends       every piece that stops inside the scene stops on a surface
+  through    no piece passes through a surface on its way
+  events     where one piece follows another, the turn is one the surface's
+             material allows: a mirror reflection, Snell's law between the two
+             media the pieces are actually in, or any direction off a rough or
+             matte surface but never through it; an absorber gives back only
+             what its surface reflects
+  energy     a scene that absorbs nothing gives back all the light it was sent
+  images     line space and quads accumulate the same total light, finite and
+             non-negative
+
+A scene that fails any check is saved under --out with what failed, and can be
+rendered with `lpt2d-cli --scene <file>`. `--images` also saves a picture of
+every scene, for looking at.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+import _lpt2d
+
+ROOT = Path(__file__).resolve().parents[1]
+VIEW = 1.6  # the camera sees [-VIEW, VIEW] squared; shapes stay inside [-1.1, 1.1]
+ON = 3e-5  # how near a surface an end must be, and how near the ends of a piece a crossing does not count
+TURN = 5e-4  # how far a direction may be from the law, as a sine
+ROUNDING = 1e-6  # how well single precision places a point: what the two conditions above must allow for
+
+BASE = {
+    "ior": 1.0, "roughness": 0.0, "metallic": 0.0, "transmission": 0.0, "absorption": 0.0, "cauchy_b": 0.0,
+    "albedo": 1.0, "emission": 0.0, "spectral_c0": 0.0, "spectral_c1": 0.0, "spectral_c2": 0.0, "fill": 0.0,
+}  # fmt: skip
+
+
+# ── Random scenes ────────────────────────────────────────────────────────
+
+
+def random_materials(rng) -> dict:
+    out = {}
+    for i in range(3):
+        m = dict(BASE, ior=float(rng.uniform(1.2, 2.0)), transmission=1.0)
+        if rng.random() < 0.3:
+            m["absorption"] = float(rng.uniform(0.2, 3.0))
+            if rng.random() < 0.5:
+                c = _lpt2d.rgb_to_spectral(*rng.uniform(0.2, 1.0, 3))
+                m.update(spectral_c0=c[0], spectral_c1=c[1], spectral_c2=c[2])
+        if rng.random() < 0.3:
+            m["cauchy_b"] = float(rng.uniform(3000.0, 20000.0))
+        out[f"glass{i}"] = m
+    out["mirror"] = dict(BASE, metallic=1.0, albedo=float(rng.uniform(0.85, 1.0)))
+    out["rough"] = dict(BASE, metallic=1.0, albedo=0.9, roughness=float(rng.uniform(0.05, 0.4)))
+    out["matte"] = dict(BASE, albedo=float(rng.uniform(0.3, 0.9)), roughness=1.0)
+    out["black"] = dict(BASE, albedo=0.0)
+    out["glow"] = dict(BASE, albedo=0.0, emission=1.0)
+    return out
+
+
+def ring(rng, centre, radius, count, spread=(0.55, 1.0)) -> list:
+    # Kept apart, so that the outline cannot fold over itself.
+    angles = np.linspace(0.0, 2.0 * math.pi, count, endpoint=False) + rng.uniform(-0.3, 0.3, count) * (
+        2.0 * math.pi / count
+    )
+    angles += rng.uniform(0.0, 2.0 * math.pi)
+    radii = radius * rng.uniform(*spread, count)
+    return [[centre[0] + r * math.cos(a), centre[1] + r * math.sin(a)] for r, a in zip(radii, angles, strict=True)]
+
+
+def closed_shape(rng, centre, radius, material_id) -> dict:
+    kind = rng.choice(["circle", "ellipse", "polygon", "polygon", "polygon", "path"])
+    if kind == "circle":
+        return {"type": "circle", "center": list(centre), "radius": radius, "material_id": material_id}
+    if kind == "ellipse":
+        return {"type": "ellipse", "center": list(centre), "semi_a": radius,
+                "semi_b": radius * float(rng.uniform(0.3, 1.0)), "rotation": float(rng.uniform(0.0, math.pi)),
+                "material_id": material_id}  # fmt: skip
+    if kind == "path":
+        count = int(rng.integers(3, 7))
+        if rng.random() < 0.5:  # closed by the author; otherwise by a straight piece
+            points = ring(rng, centre, radius, 2 * count, spread=(0.6, 1.0))
+            points.append(points[0])
+        else:
+            points = ring(rng, centre, radius, 2 * count + 1, spread=(0.6, 1.0))
+        return {"type": "path", "points": points, "closed": True, "material_id": material_id}
+    count = int(rng.integers(3, 10))
+    shape = {"type": "polygon", "vertices": ring(rng, centre, radius, count), "material_id": material_id}
+    corners = rng.choice(["sharp", "round", "round each", "smooth", "auto", "mixed"])
+    if corners == "round":
+        shape["corner_radius"] = float(rng.uniform(0.01, 0.4) * radius)
+    elif corners == "round each":
+        shape["corner_radii"] = [float(r) for r in rng.uniform(0.0, 0.4, count) * radius * (rng.random(count) < 0.7)]
+    elif corners == "smooth":
+        shape["join_modes"] = ["smooth"] * count
+    elif corners == "auto":
+        shape["smooth_angle"] = float(rng.uniform(0.3, 2.5))
+    elif corners == "mixed":
+        shape["join_modes"] = [str(m) for m in rng.choice(["sharp", "smooth", "auto"], count)]
+        shape["corner_radii"] = [float(r) for r in rng.uniform(0.0, 0.3, count) * radius * (rng.random(count) < 0.4)]
+        shape["smooth_angle"] = float(rng.uniform(0.0, 2.0))
+    if rng.random() < 0.3:
+        shape["vertices"].reverse()  # winding must not matter
+    return shape
+
+
+def open_shape(rng, material_id) -> dict:
+    kind = rng.choice(["segment", "arc", "bezier", "path"])
+    p = rng.uniform(-1.0, 1.0, (5, 2))
+    if kind == "segment":
+        return {"type": "segment", "a": p[0].tolist(), "b": (p[0] + rng.uniform(-0.5, 0.5, 2)).tolist(),
+                "material_id": material_id}  # fmt: skip
+    if kind == "arc":
+        return {"type": "arc", "center": p[0].tolist(), "radius": float(rng.uniform(0.1, 0.5)),
+                "angle_start": float(rng.uniform(0.0, 2.0 * math.pi)), "sweep": float(rng.uniform(0.3, 2.0 * math.pi)),
+                "material_id": material_id}  # fmt: skip
+    if kind == "bezier":
+        q = p[0] + rng.uniform(-0.4, 0.4, (2, 2))
+        return {"type": "bezier", "p0": p[0].tolist(), "p1": q[0].tolist(), "p2": q[1].tolist(),
+                "material_id": material_id}  # fmt: skip
+    points = np.cumsum(np.concatenate([p[:1], rng.uniform(-0.25, 0.25, (4, 2))]), axis=0)
+    return {"type": "path", "points": points.tolist(), "closed": False, "material_id": material_id}
+
+
+def random_scene(seed: int) -> dict:
+    rng = np.random.default_rng(seed)
+    materials = random_materials(rng)
+    solids = ["glass0", "glass1", "glass2", "glass0", "glass1", "mirror", "matte", "black", "rough"]
+    shapes, placed, hosts = [], [], []
+    glowing = rng.random() < 0.25
+    for _ in range(int(rng.integers(1, 7))):
+        for _attempt in range(30):
+            radius = float(rng.uniform(0.12, 0.38))
+            centre = rng.uniform(-1.0 + radius, 1.0 - radius, 2)
+            reach = 1.6 * radius
+            if all(np.hypot(*(centre - c)) > reach + r + 0.04 for c, r in placed):
+                break
+        else:
+            continue
+        placed.append((centre, reach))
+        material_id = str(rng.choice(solids))
+        if glowing:
+            material_id, glowing = "glow", False
+        shape = closed_shape(rng, centre, radius, material_id)
+        shapes.append(shape)
+        if material_id.startswith("glass"):
+            hosts.append((centre, radius, shape, material_id))
+            extra = rng.random()
+            if extra < 0.2 and shape["type"] in ("circle", "polygon"):
+                # Something inside it. A polygon's vertices are at least 0.55 of its radius out.
+                inner = radius * (0.5 if shape["type"] == "circle" else 0.25)
+                shapes.append(closed_shape(rng, centre, inner, str(rng.choice(solids))))
+            elif extra < 0.35:
+                # More of the same glass, overlapping it: the two are one piece of glass.
+                offset = rng.uniform(-1.0, 1.0, 2)
+                offset *= 0.6 * radius / np.hypot(*offset)
+                shapes.append({"type": "circle", "center": (centre + offset).tolist(), "radius": 0.6 * radius,
+                               "material_id": material_id})  # fmt: skip
+    for _ in range(int(rng.integers(0, 4))):
+        shapes.append(open_shape(rng, str(rng.choice(["mirror", "mirror", "matte", "black", "rough"]))))
+    for i, s in enumerate(shapes):
+        s["id"] = f"shape_{i}"
+
+    white = {"type": "range", "wavelength_min": 380.0, "wavelength_max": 780.0}
+    lights = []
+    for i in range(int(rng.integers(1, 4))):
+        kind = rng.choice(["point", "point inside", "beam", "fan", "line"])
+        if kind == "point inside" and hosts:
+            centre, radius, shape, _ = hosts[int(rng.integers(len(hosts)))]
+            # A polygon's centre is inside it only if the polygon is star-shaped about it, which these are.
+            lights.append({"type": "point", "position": (centre + rng.uniform(-0.1, 0.1, 2) * radius).tolist()})
+        elif kind in ("point", "point inside"):
+            lights.append({"type": "point", "position": rng.uniform(-1.3, 1.3, 2).tolist()})
+        elif kind == "line":
+            a = rng.uniform(-1.3, 1.3, 2)
+            lights.append({"type": "segment", "a": a.tolist(), "b": (a + rng.uniform(-0.4, 0.4, 2)).tolist()})
+        else:
+            angle = rng.uniform(0.0, 2.0 * math.pi)
+            position = 1.4 * np.array([math.cos(angle), math.sin(angle)])
+            aim = rng.uniform(-0.6, 0.6, 2) - position
+            lights.append({"type": "projector", "position": position.tolist(),
+                           "direction": (aim / np.hypot(*aim)).tolist(),
+                           "source_radius": 0.0 if kind == "fan" else float(rng.uniform(0.02, 0.4)),
+                           "spread": float(rng.uniform(0.1, 0.8)) if kind == "fan" else 0.0,
+                           "profile": "uniform", "source": "line", "softness": 0.0})  # fmt: skip
+        lights[-1].update(id=f"light_{i}", intensity=float(rng.uniform(0.5, 2.0)), spectrum=white)
+
+    doc = json.loads((ROOT / "scenes" / "prism.json").read_text())
+    doc.update(materials=materials, shapes=shapes, lights=lights, groups=[])
+    doc["camera"] = {"bounds": [-VIEW, -VIEW, VIEW, VIEW]}
+    doc["canvas"] = {"width": 256, "height": 256}
+    return doc
+
+
+# ── The scene again, in double precision ─────────────────────────────────
+
+
+def cross(a, b):
+    return a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0]
+
+
+def conic_roots(a, b, c):
+    """Where a (1-u)^2 + 2 b u (1-u) + c u^2 is zero for u in [0, 1]: two roots and whether each counts.
+
+    The rule is the tracer's: the ends decide how many there are.
+    """
+    once = (a < 0.0) != (c < 0.0)
+    disc = b * b - a * c
+    twice = ~once & np.where(a < 0.0, b > 0.0, b < 0.0) & (disc > 0.0)
+    qa, h = a - 2.0 * b + c, b - a
+    q = -(h + np.where(h < 0.0, -1.0, 1.0) * np.sqrt(np.maximum(disc, 0.0)))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        u1 = np.where(qa != 0.0, q / qa, 2.0)
+        u2 = np.where(q != 0.0, a / q, 2.0)
+    deeper = np.minimum(u1, 1.0 - u1) >= np.minimum(u2, 1.0 - u2)
+    return np.clip(u1, 0.0, 1.0), np.clip(u2, 0.0, 1.0), twice | (once & deeper), twice | (once & ~deeper)
+
+
+@dataclass
+class Primitive:
+    kind: str  # circle, ellipse, line, conic
+    shape: int
+    data: tuple
+
+    def conic_point(self, u):
+        p0, p1, p2, w = self.data
+        b0, b1, b2 = (1.0 - u) ** 2, 2.0 * w * u * (1.0 - u), u * u
+        return (b0[..., None] * p0 + b1[..., None] * p1 + b2[..., None] * p2) / (b0 + b1 + b2)[..., None]
+
+    def conic_tangent(self, u):
+        p0, p1, p2, w = self.data
+        v = 1.0 - u
+        return (w * v * v)[..., None] * (p1 - p0) + (u * v)[..., None] * (p2 - p0) + (w * u * u)[..., None] * (p2 - p1)
+
+    def nearest(self, x):
+        """Distance from each point to the primitive, and the unit normal there."""
+        if self.kind == "circle":
+            c, r = self.data
+            d = x - c
+            dist = np.hypot(d[:, 0], d[:, 1])
+            return np.abs(dist - r), d / np.maximum(dist, 1e-300)[:, None]
+        if self.kind == "ellipse":
+            c, a, b, rot = self.data
+            cr, sr = math.cos(rot), math.sin(rot)
+            d = x - c
+            local = np.stack([d[:, 0] * cr + d[:, 1] * sr, -d[:, 0] * sr + d[:, 1] * cr], axis=1)
+            f = (local[:, 0] / a) ** 2 + (local[:, 1] / b) ** 2 - 1.0
+            g = np.stack([2.0 * local[:, 0] / a**2, 2.0 * local[:, 1] / b**2], axis=1)
+            norm = np.maximum(np.hypot(g[:, 0], g[:, 1]), 1e-300)
+            n = g / norm[:, None]
+            return np.abs(f) / norm, np.stack([n[:, 0] * cr - n[:, 1] * sr, n[:, 0] * sr + n[:, 1] * cr], axis=1)
+        if self.kind == "line":
+            a, b = self.data
+            d = b - a
+            u = np.clip(((x - a) @ d) / (d @ d), 0.0, 1.0)
+            off = x - (a + u[:, None] * d)
+            n = np.array([-d[1], d[0]]) / np.hypot(*d)
+            return np.hypot(off[:, 0], off[:, 1]), np.broadcast_to(n, x.shape)
+        # The parameter of the nearest point: the best of many samples, then narrowed down
+        # between its neighbours (the distance has one minimum there).
+        grid = np.linspace(0.0, 1.0, 257)
+        samples = self.conic_point(grid)
+        best = ((x[:, None, :] - samples[None, :, :]) ** 2).sum(axis=2).argmin(axis=1)
+        lo, hi = grid[np.maximum(best - 1, 0)], grid[np.minimum(best + 1, len(grid) - 1)]
+        golden = (math.sqrt(5.0) - 1.0) / 2.0
+        for _ in range(50):
+            a, b = hi - golden * (hi - lo), lo + golden * (hi - lo)
+            left = ((x - self.conic_point(a)) ** 2).sum(axis=1) < ((x - self.conic_point(b)) ** 2).sum(axis=1)
+            lo, hi = np.where(left, lo, a), np.where(left, b, hi)
+        u = 0.5 * (lo + hi)
+        off = x - self.conic_point(u)
+        t = self.conic_tangent(u)
+        n = np.stack([-t[:, 1], t[:, 0]], axis=1)
+        return np.hypot(off[:, 0], off[:, 1]), n / np.hypot(n[:, 0], n[:, 1])[:, None]
+
+    def crossings(self, p, d):
+        """Up to two distances along each ray p + t d (d unit) at which it crosses, nan where it does not,
+        with how steeply (the cosine to the normal) it crosses there."""
+        nan = np.full(len(p), np.nan)
+        if self.kind in ("circle", "ellipse"):
+            if self.kind == "circle":
+                c, r = self.data
+                o, e = (p - c) / r, d / r
+            else:
+                c, a, b, rot = self.data
+                cr, sr = math.cos(rot), math.sin(rot)
+                turn = np.array([[cr, sr], [-sr, cr]])
+                o, e = ((p - c) @ turn.T) / (a, b), (d @ turn.T) / (a, b)
+            ee, oe, oo = (e * e).sum(axis=1), (o * e).sum(axis=1), (o * o).sum(axis=1)
+            disc = oe * oe - ee * (oo - 1.0)
+            root = np.sqrt(np.maximum(disc, 0.0))
+            t1, t2 = np.where(disc > 0.0, (-oe - root) / ee, np.nan), np.where(disc > 0.0, (-oe + root) / ee, np.nan)
+            steep = np.sqrt(np.maximum(disc, 0.0) / np.maximum(ee, 1e-300))  # sine of the angle to the tangent, about
+            return (t1, t2), (steep, steep)
+        if self.kind == "line":
+            a, b = self.data
+            sa, sb = cross(d, a - p), cross(d, b - p)
+            hit = (sa < 0.0) != (sb < 0.0)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                x = a + (sa / (sa - sb))[:, None] * (b - a)
+            n = np.array([-(b - a)[1], (b - a)[0]]) / np.hypot(*(b - a))
+            return (np.where(hit, ((x - p) * d).sum(axis=1), np.nan), nan), (np.abs(d @ n), nan)
+        p0, p1, p2, w = self.data
+        u1, u2, ok1, ok2 = conic_roots(cross(d, p0 - p), w * cross(d, p1 - p), cross(d, p2 - p))
+        out_t, out_s = [], []
+        for u, ok in ((u1, ok1), (u2, ok2)):
+            t = self.conic_tangent(u)
+            n = np.stack([-t[:, 1], t[:, 0]], axis=1)
+            n /= np.maximum(np.hypot(n[:, 0], n[:, 1]), 1e-300)[:, None]
+            out_t.append(np.where(ok, ((self.conic_point(u) - p) * d).sum(axis=1), np.nan))
+            out_s.append(np.abs((d * n).sum(axis=1)))
+        return tuple(out_t), tuple(out_s)
+
+
+@dataclass
+class Model:
+    primitives: list = field(default_factory=list)
+    materials: list = field(default_factory=list)  # per shape: its material's fields
+    closed: list = field(default_factory=list)  # per shape: whether it encloses an area
+    area: list = field(default_factory=list)
+
+    def contains(self, shape: int, x):
+        """Whether each point is inside a closed shape: an odd number of crossings to its right."""
+        ray = np.broadcast_to(np.array([1.0, 0.0]), x.shape)
+        count = np.zeros(len(x), dtype=int)
+        for prim in self.primitives:
+            if prim.shape != shape:
+                continue
+            ts, _ = prim.crossings(x, ray)
+            for t in ts:
+                count += np.nan_to_num(t, nan=-1.0) > 0.0
+        return count % 2 == 1
+
+    def index_at(self, x, wavelength_factor: float = 0.0):
+        """The refractive index of the medium each point is in: that of the smallest glass shape around it."""
+        best_area = np.full(len(x), np.inf)
+        ior = np.ones(len(x))
+        for shape, material in enumerate(self.materials):
+            if not self.closed[shape] or material["transmission"] <= 0.0:
+                continue
+            inside = self.contains(shape, x) & (self.area[shape] < best_area)
+            best_area = np.where(inside, self.area[shape], best_area)
+            ior = np.where(inside, material["ior"] + material["cauchy_b"] * wavelength_factor, ior)
+        return ior
+
+
+def build_model(doc: dict, shot) -> Model:
+    model = Model()
+    for index, shape in enumerate(shot.scene.shapes):
+        authored = doc["shapes"][index]
+        model.materials.append(doc["materials"][authored["material_id"]])
+        if authored["type"] == "circle":
+            model.primitives.append(Primitive("circle", index, (np.array(authored["center"]), authored["radius"])))
+            model.closed.append(True)
+            model.area.append(math.pi * authored["radius"] ** 2)
+            continue
+        if authored["type"] == "ellipse":
+            model.primitives.append(Primitive("ellipse", index, (np.array(authored["center"]), authored["semi_a"],
+                                                                 authored["semi_b"], authored["rotation"])))  # fmt: skip
+            model.closed.append(True)
+            model.area.append(math.pi * authored["semi_a"] * authored["semi_b"])
+            continue
+        pieces, closed = _lpt2d.trace_outline(shape)
+        twice_area = 0.0
+        for x0, y0, x1, y1, x2, y2, w in pieces:
+            p0, p1, p2 = np.array([x0, y0]), np.array([x1, y1]), np.array([x2, y2])
+            prim = Primitive("line", index, (p0, p2)) if w == 0.0 else Primitive("conic", index, (p0, p1, p2, w))
+            model.primitives.append(prim)
+            along = np.stack([p0, p2]) if w == 0.0 else prim.conic_point(np.linspace(0.0, 1.0, 513))
+            twice_area += float(np.sum(along[:-1, 0] * along[1:, 1] - along[1:, 0] * along[:-1, 1]))
+        model.closed.append(closed)
+        model.area.append(abs(twice_area) / 2.0)
+    return model
+
+
+# ── Checks ───────────────────────────────────────────────────────────────
+
+
+def kind_of(material: dict) -> str:
+    if material["emission"] > 0.0:
+        return "glow"  # rays start on it as well as end on it; nothing is said about a turn there
+    if material["albedo"] <= 0.0 and material["transmission"] <= 0.0:
+        return "black"
+    if material["transmission"] > 0.0:
+        return "glass"
+    if material["roughness"] > 0.0:
+        return "rough"
+    return "mirror" if material["metallic"] > 0.0 else "matte"
+
+
+def check_paths(doc: dict, shot, pieces: np.ndarray) -> dict:
+    """Counts of what is wrong with the traced pieces, and a few measures of them."""
+    model = build_model(doc, shot)
+    result = {"pieces": len(pieces), "bad": {}, "examples": {}}
+    if not np.isfinite(pieces).all():
+        result["bad"]["not finite"] = int((~np.isfinite(pieces).all(axis=1)).sum())
+        return result
+
+    # Light whose wavelengths fade differently is recorded once per wavelength along the same
+    # piece; here they are one piece again, carrying the sum.
+    _, keep, group = np.unique(np.ascontiguousarray(pieces[:, 0:4]).view("V16").ravel(), return_index=True,
+                               return_inverse=True)  # fmt: skip
+    colours = np.zeros((len(keep), 6))
+    np.add.at(colours, group, np.abs(pieces[:, 4:10]))
+    pieces = np.concatenate([pieces[keep, 0:4], colours.astype(np.float32)], axis=1)
+    result["pieces"] = len(pieces)
+
+    start, end = pieces[:, 0:2].astype(np.float64), pieces[:, 2:4].astype(np.float64)
+    run = end - start
+    length = np.hypot(run[:, 0], run[:, 1])
+    heading = run / np.maximum(length, 1e-300)[:, None]
+    leaving = length > 50.0
+    flux_start, flux_end = np.abs(pieces[:, 4:7]).mean(axis=1), np.abs(pieces[:, 7:10]).mean(axis=1)
+    result["zero length"] = int((length < 1e-6).sum())
+
+    # Which piece follows which: the one that starts on the very point this one ends on.
+    # Two rays can land on the same point of a small shape, to the last bit; such points link nothing.
+    key = lambda xy: np.ascontiguousarray(xy).view(np.uint64).ravel()  # noqa: E731
+    starts, first_index, counts = np.unique(key(pieces[:, 0:2]), return_index=True, return_counts=True)
+    _, end_group, end_counts = np.unique(key(pieces[:, 2:4]), return_inverse=True, return_counts=True)
+    where = np.searchsorted(starts, key(pieces[:, 2:4]))
+    where_ok = np.minimum(where, len(starts) - 1)
+    linked = ((where < len(starts)) & (starts[where_ok] == key(pieces[:, 2:4])) & (counts[where_ok] == 1)
+              & (end_counts[end_group] == 1) & ~leaving)  # fmt: skip
+    before, after = np.nonzero(linked)[0], first_index[where_ok[linked]]
+
+    # ends: on a surface.
+    stops = ~leaving
+    nearest = np.full(len(pieces), np.inf)
+    normal = np.zeros((len(pieces), 2))
+    owner = np.full(len(pieces), -1)
+    idx = np.nonzero(stops)[0]
+    for number, prim in enumerate(model.primitives):
+        dist, n = prim.nearest(end[idx])
+        closer = dist < nearest[idx]
+        nearest[idx[closer]] = dist[closer]
+        normal[idx[closer]] = n[closer]
+        owner[idx[closer]] = number
+    off = stops & (nearest > ON)
+    if off.any():
+        result["bad"]["end off every surface"] = int(off.sum())
+        result["examples"]["end off every surface"] = pieces[off][:5, :4]
+    result["worst end"] = float(nearest[stops].max()) if stops.any() else 0.0
+
+    # through: nothing crossed on the way. A piece that only grazes a surface is let off, and so
+    # is one shorter than the margin at its ends; the shallower a crossing, the farther along
+    # the piece the rounding of an end moves it.
+    body = length > 4.0 * ON
+    through = np.zeros(len(pieces), dtype=bool)
+    for prim in model.primitives:
+        ts, steeps = prim.crossings(start[body], heading[body])
+        for t, steep in zip(ts, steeps, strict=True):
+            margin = ON + ROUNDING / np.maximum(steep, 1e-300)
+            inside = (np.nan_to_num(t, nan=-1.0) > margin) & (t < length[body] - margin) & (steep > 2e-3)
+            through[np.nonzero(body)[0][inside]] = True
+    if through.any():
+        result["bad"]["passes through a surface"] = int(through.sum())
+        result["examples"]["passes through a surface"] = pieces[through][:5, :4]
+
+    # events: the turn from one piece to the next.
+    usable = (length[before] > 1e-3) & (length[after] > 1e-3) & (nearest[before] <= ON)
+    b, a = before[usable], after[usable]
+    # Where a surface turns so sharply that the rounding of the point turns its normal as far
+    # as the law is checked to, the turn says nothing.
+    sharp = np.zeros(len(b), dtype=bool)
+    along = np.stack([-normal[b][:, 1], normal[b][:, 0]], axis=1) * ROUNDING
+    for number in np.unique(owner[b]):
+        at = owner[b] == number
+        prim = model.primitives[number]
+        _, ahead = prim.nearest(end[b][at] + along[at])
+        _, behind = prim.nearest(end[b][at] - along[at])
+        sharp[at] = np.abs(cross(ahead, behind)) > 0.25 * TURN
+    result["sharp"] = int(sharp.sum())
+    b, a = b[~sharp], a[~sharp]
+    n, d_in, d_out = normal[b], heading[b], heading[a]
+    material = [model.materials[model.primitives[o].shape] for o in owner[b]]
+    kinds = np.array([kind_of(m) for m in material])
+    cos_in, cos_out = (d_in * n).sum(axis=1), (d_out * n).sum(axis=1)
+    reflected = cos_in * cos_out < 0.0
+    mirrored = d_in - 2.0 * cos_in[:, None] * n
+    specular = np.abs(cross(mirrored, d_out)) < TURN
+    bad = result["bad"]
+
+    def count(name, mask, among=None):
+        if mask.any():
+            bad[name] = int(mask.sum())
+            which = np.nonzero(mask)[0][:5] if among is None else among[mask][:5]
+            # The piece that arrives, then where the one that follows it goes.
+            result["examples"][name] = np.concatenate([pieces[b[which], :4], pieces[a[which], 2:4]], axis=1)
+
+    # An opaque surface still reflects by its own index, as a mirror does, when that differs
+    # from the index of the medium it is in; an absorber gives back nothing else.
+    count("leaves an absorber other than by reflection", (kinds == "black") & ~(reflected & specular))
+    count("passes through an opaque surface", ~reflected & np.isin(kinds, ["mirror", "rough", "matte"]))
+    count("mirror reflection off the law", reflected & (kinds == "mirror") & ~specular)
+    count("glass reflection off the law", reflected & (kinds == "glass") & ~specular)
+    refracted = ~reflected & (kinds == "glass")
+    if refracted.any():
+        r = np.nonzero(refracted)[0]
+        mid_in, mid_out = 0.5 * (start[b[r]] + end[b[r]]), 0.5 * (start[a[r]] + end[a[r]])
+        sin_in, sin_out = cross(n[r], d_in[r]), cross(n[r], d_out[r])
+        # Between the reddest and the bluest light, the index is ior + cauchy_b / wavelength^2.
+        lo = model.index_at(mid_in, 1.0 / 780.0**2) * sin_in - model.index_at(mid_out, 1.0 / 780.0**2) * sin_out
+        hi = model.index_at(mid_in, 1.0 / 380.0**2) * sin_in - model.index_at(mid_out, 1.0 / 380.0**2) * sin_out
+        count("refraction off Snell's law", (np.minimum(lo, hi) > TURN) | (np.maximum(lo, hi) < -TURN), r)
+        result["refractions"] = int(len(r))
+    result["events"] = int(len(b))
+
+    # energy: of what was sent, how much left the scene.
+    is_first = ~np.isin(key(pieces[:, 0:2]), key(pieces[:, 2:4]))
+    sent = flux_start[is_first].sum()
+    result["left"] = float(flux_end[leaving].sum() / sent) if sent > 0.0 else 0.0
+    result["sent"] = float(sent)
+    return result
+
+
+def lossless(doc: dict) -> bool:
+    used = {s["material_id"] for s in doc["shapes"]}
+    return all(
+        (m["transmission"] >= 1.0 and m["absorption"] == 0.0) or (m["metallic"] >= 1.0 and m["albedo"] >= 1.0)
+        for name, m in doc["materials"].items()
+        if name in used
+    )
+
+
+def check_images(shot) -> dict:
+    out = {"bad": {}}
+    totals = {}
+    for name, line_space in (("line space", True), ("quads", False)):
+        session = _lpt2d.RenderSession(shot.canvas.width, shot.canvas.height, line_space=line_space)
+        try:
+            session.render_shot(shot)
+            light = np.array(session.read_light(), dtype=np.float64)
+        finally:
+            session.close()
+        if not np.isfinite(light).all():
+            out["bad"][f"{name}: light not finite"] = int((~np.isfinite(light)).sum())
+        totals[name] = float(np.nan_to_num(light).sum())
+    if totals["quads"] > 0.0:
+        out["line space / quads"] = totals["line space"] / totals["quads"]
+        if abs(out["line space / quads"] - 1.0) > 0.03:
+            out["bad"]["line space and quads disagree on the total light"] = 1
+    return out
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--scenes", type=int, default=100)
+    parser.add_argument("--seed", type=int, default=1, help="the first scene's seed; the rest follow it")
+    parser.add_argument("--rays", type=int, default=20_000)
+    parser.add_argument("--depth", type=int, default=40)
+    parser.add_argument("--out", type=Path, default=ROOT / ".scratch" / "stress")
+    parser.add_argument("--images", action="store_true", help="save a picture of every scene")
+    parser.add_argument("--explain", action="store_true", help="print a few of the offending pieces")
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+
+    session = _lpt2d.RenderSession(64, 64, line_space=False)
+    failed, totals, began = [], {"pieces": 0, "events": 0, "refractions": 0, "zero length": 0, "sharp": 0}, time.time()
+    worst_end, balance = 0.0, []
+    for seed in range(args.seed, args.seed + args.scenes):
+        doc = random_scene(seed)
+        doc["trace"].update(rays=args.rays, depth=args.depth)
+        shot = _lpt2d.load_shot_json_string(json.dumps(doc))
+        pieces = np.array(session.trace_paths(shot, args.rays))
+        result = check_paths(doc, shot, pieces)
+        # Every ray sets out with the same light: that of white, 1.0025 a channel.
+        if "sent" in result and abs(result["sent"] / (1.0025 * args.rays) - 1.0) > 0.01:
+            result["bad"]["light sent, per ray"] = round(result["sent"] / args.rays, 4)
+        if lossless(doc) and "left" in result:
+            balance.append(result["left"])
+            if not 0.97 < result["left"] < 1.03:
+                result["bad"]["light lost or made in a scene that absorbs nothing"] = round(result["left"], 4)
+        doc["trace"].update(rays=200_000, depth=12)
+        picture = _lpt2d.load_shot_json_string(json.dumps(doc))
+        images = check_images(picture)
+        result["bad"].update(images["bad"])
+        result["line space / quads"] = images.get("line space / quads")
+        for name in totals:
+            totals[name] += result.get(name, 0)
+        worst_end = max(worst_end, result.get("worst end", 0.0))
+        if args.images:
+            big = _lpt2d.RenderSession(512, 512)
+            doc["canvas"] = {"width": 512, "height": 512}
+            doc["trace"].update(rays=1_000_000)
+            rendered = big.render_shot(_lpt2d.load_shot_json_string(json.dumps(doc)))
+            big.close()
+            from PIL import Image
+
+            Image.frombytes("RGB", (512, 512), bytes(rendered.pixels)).save(args.out / f"scene_{seed}.png")
+        if result["bad"]:
+            failed.append(seed)
+            (args.out / f"failed_{seed}.json").write_text(json.dumps(doc, indent=1))
+            print(f"scene {seed}: {result['bad']}", flush=True)
+            if args.explain:
+                with np.printoptions(precision=7, suppress=True, linewidth=200):
+                    for name, rows in result["examples"].items():
+                        print(f"  {name}:\n{rows}")
+    session.close()
+
+    print(f"\n{args.scenes} scenes, {totals['pieces']:,} pieces, {totals['events']:,} turns checked "
+          f"({totals['refractions']:,} refractions), in {time.time() - began:.0f} s")  # fmt: skip
+    print(f"farthest end from its surface: {worst_end:.1e}; pieces of no length: {totals['zero length']}; "
+          f"turns left unjudged, the surface too sharply curved there: {totals['sharp']}")  # fmt: skip
+    if balance:
+        print(f"light given back by the {len(balance)} scenes that absorb nothing: "
+              f"{min(balance):.4f} to {max(balance):.4f}")  # fmt: skip
+    print(f"failed: {len(failed)} {failed if failed else ''}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

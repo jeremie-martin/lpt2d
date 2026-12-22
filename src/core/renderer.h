@@ -149,9 +149,11 @@ private:
     GLuint light_weights_ssbo_ = 0;
     GLuint ellipse_ssbo_ = 0;
     GLuint material_ssbo_ = 0;
+    GLuint region_ssbo_ = 0;
     int num_circles_ = 0;
     int num_segments_ = 0;
     int num_conics_ = 0;
+    int num_regions_ = 0;
     int num_ellipses_ = 0;
     int num_lights_ = 0;
 
