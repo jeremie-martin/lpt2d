@@ -5,6 +5,7 @@
 #include "test_harness.h"
 
 #include "document.h"
+#include "looks.h"
 #include "manipulate.h"
 #include "objects.h"
 #include "outline.h"
@@ -12,8 +13,11 @@
 #include "scenes.h"
 #include "serialize.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <variant>
 
 namespace {
@@ -517,4 +521,109 @@ TEST(solo_leaves_one_light_and_no_shining_surface) {
     remove_objects(scene, {{second, hidden}});
     visibility.prune(scene);
     ASSERT_FALSE(visibility.filters());
+}
+
+// ─── The eraser's stroke ────────────────────────────────────────────────
+
+TEST(a_stroke_picks_what_it_crosses_and_nothing_it_passes_inside_or_beside) {
+    Scene scene;
+    scene.materials["glass"] = mat_glass(1.5f);
+    const ObjectRef room = add_shape(scene, circle_at({0, 0}, 10.0f));
+    const ObjectRef crossed = add_shape(scene, Segment{{}, {1.0f, -1.0f}, {1.0f, 1.0f}, "glass"});
+    const ObjectRef beside = add_shape(scene, Segment{{}, {1.0f, 2.0f}, {3.0f, 2.0f}, "glass"});
+    PointLight lamp;
+    lamp.position = {2.0f, 0.02f};
+    const ObjectRef light = add_light(scene, lamp);
+    add_shape(scene, circle_at({20, 0}, 0.5f));
+    add_shape(scene, circle_at({22, 0}, 0.5f));
+    const ObjectRef group = *group_objects(scene, Selection{{{ObjectRef::Shape, "circle_1", {}}, {ObjectRef::Shape, "circle_2", {}}}});
+
+    // Across the segment and past the light, all of it inside the room.
+    const std::vector<ObjectRef> hit = pick_along(scene, {0.0f, 0.0f}, {3.0f, 0.0f}, 0.05f);
+    ASSERT_EQ(hit.size(), (size_t)2);
+    ASSERT_TRUE(std::find(hit.begin(), hit.end(), crossed) != hit.end());
+    ASSERT_TRUE(std::find(hit.begin(), hit.end(), light) != hit.end());
+    ASSERT_TRUE(std::find(hit.begin(), hit.end(), room) == hit.end());
+    ASSERT_TRUE(std::find(hit.begin(), hit.end(), beside) == hit.end());
+    // Parallel to a segment and within reach of it: no crossing is needed.
+    ASSERT_TRUE(pick_along(scene, {1.5f, 2.03f}, {2.5f, 2.03f}, 0.05f) == std::vector<ObjectRef>{beside});
+    ASSERT_TRUE(pick_along(scene, {1.5f, 2.1f}, {2.5f, 2.1f}, 0.05f).empty());
+    // A stroke that stops short of the outline does not reach it; one that goes through takes the room.
+    ASSERT_TRUE(pick_along(scene, {5.0f, 5.0f}, {6.0f, 6.0f}, 0.05f).empty());
+    ASSERT_TRUE(pick_along(scene, {5.0f, 5.0f}, {9.0f, 9.0f}, 0.05f) == std::vector<ObjectRef>{room});
+    // Through both members of a group: the group, once. While it is edited: its members, and nothing outside.
+    ASSERT_TRUE(pick_along(scene, {19.0f, 0.0f}, {23.0f, 0.0f}, 0.05f) == std::vector<ObjectRef>{group});
+    ASSERT_EQ(pick_along(scene, {19.0f, 0.0f}, {23.0f, 0.0f}, 0.05f, group.id).size(), (size_t)2);
+    ASSERT_TRUE(pick_along(scene, {0.0f, 0.0f}, {3.0f, 0.0f}, 0.05f, group.id).empty());
+    // A click is a stroke that goes nowhere.
+    ASSERT_TRUE(pick_along(scene, {1.0f, 0.5f}, {1.0f, 0.5f}, 0.05f) == std::vector<ObjectRef>{crossed});
+}
+
+// ─── Look presets ───────────────────────────────────────────────────────
+
+TEST(a_look_preset_is_a_whole_look_and_nothing_else) {
+    Look look;
+    look.exposure = -3.25f;
+    look.tonemap = ToneMap::ACES;
+    look.normalize = NormalizeMode::Fixed;
+    look.normalize_ref = 0.125f;
+    look.background[1] = 0.5f;
+    look.grain_seed = 7;
+    look.chromatic_aberration = 0.004f;
+    std::string error;
+    const auto back = try_parse_look_json(look_to_json(look), &error);
+    ASSERT_TRUE(back.has_value());
+    ASSERT_TRUE(*back == look);
+
+    std::string json = look_to_json(look);
+    const size_t gamma = json.find("\"gamma\"");
+    REQUIRE_TRUE(gamma != std::string::npos);
+    std::string without = json;
+    without.replace(gamma, 7, "\"gamut\""); // a field missing and one too many
+    ASSERT_FALSE(try_parse_look_json(without, &error).has_value());
+    ASSERT_TRUE(error.find("gam") != std::string::npos);
+    ASSERT_FALSE(try_parse_look_json("[1, 2]", &error).has_value());
+}
+
+TEST(look_presets_are_files_in_a_directory) {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "lpt2d_test_looks";
+    std::filesystem::remove_all(dir);
+    ASSERT_TRUE(look_presets(dir.string()).empty()); // no directory yet
+
+    Look warm, cold;
+    warm.temperature = 0.4f;
+    cold.temperature = -0.4f;
+    std::string error;
+    ASSERT_TRUE(save_look_preset(warm, "warm", &error, dir.string()));
+    ASSERT_TRUE(save_look_preset(cold, "a cold one", &error, dir.string()));
+    ASSERT_TRUE(save_look_preset(cold, "warm", &error, dir.string())); // replaces it
+    for (const char* bad : {"", "../escape", "a/b", "dot.json", " padded"}) {
+        ASSERT_FALSE(save_look_preset(warm, bad, &error, dir.string()));
+        ASSERT_FALSE(error.empty());
+    }
+    std::ofstream(dir / "notes.txt") << "not a preset";
+    std::ofstream(dir / "broken.json") << "{}";
+
+    const std::vector<LookPreset> presets = look_presets(dir.string());
+    ASSERT_EQ(presets.size(), (size_t)3);
+    ASSERT_TRUE(presets[0].name == "a cold one" && presets[1].name == "broken" && presets[2].name == "warm");
+    ASSERT_TRUE(load_look(presets[2].path) == std::optional<Look>(cold));
+    ASSERT_FALSE(load_look(presets[1].path, &error).has_value());
+    ASSERT_FALSE(error.empty());
+    std::filesystem::remove_all(dir);
+}
+
+// The presets that ship are looks, and one of them is the look a new shot has.
+TEST(shipped_look_presets_load) {
+    const std::vector<LookPreset> presets = look_presets();
+    ASSERT_TRUE(presets.size() >= 3);
+    bool neutral = false;
+    for (const LookPreset& preset : presets) {
+        std::string error;
+        const auto look = load_look(preset.path, &error);
+        if (!look) std::fprintf(stderr, "    %s: %s\n", preset.path.c_str(), error.c_str());
+        ASSERT_TRUE(look.has_value());
+        neutral = neutral || (look && *look == Look{});
+    }
+    ASSERT_TRUE(neutral);
 }

@@ -10,6 +10,7 @@
 #include "scenes.h"
 #include "session.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -189,4 +190,176 @@ TEST(fixed_reference_reproduces_max_normalisation) {
     while (ctx.preview->rays() < shot.trace.rays) ctx.preview->update(longer, longer.scene, 0, {.divisor = 2});
     const float captured = ctx.preview->fixed_reference();
     ASSERT_TRUE(captured > 0.5f * brightest && captured < 2.0f * brightest);
+}
+
+namespace {
+
+// A free view in which `shot`'s frame is the block of the canvas's size whose top left pixel is (left, top).
+FreeView view_around(const Shot& shot, int width, int height, int left, int top) {
+    const Bounds frame = frame_bounds(shot);
+    const float pixel = (frame.max.x - frame.min.x) / (float)shot.canvas.width;
+    const Vec2 corner{frame.min.x - (float)left * pixel, frame.max.y + (float)top * pixel}; // the view's top left
+    return {{{corner.x, corner.y - (float)height * pixel}, {corner.x + (float)width * pixel, corner.y}}, width, height};
+}
+
+std::vector<uint8_t> block(const std::vector<uint8_t>& pixels, int width, int left, int top, int block_width, int block_height) {
+    std::vector<uint8_t> out;
+    for (int y = 0; y < block_height; ++y) {
+        const auto row = pixels.begin() + 3 * ((size_t)(top + y) * width + left);
+        out.insert(out.end(), row, row + 3 * block_width);
+    }
+    return out;
+}
+
+} // namespace
+
+// The free camera: the same light and the same look, on the frame, from wherever it is seen.
+TEST(a_free_view_shows_inside_the_frame_what_the_frame_shows) {
+    for (const bool by_brightest : {false, true}) {
+        Shot shot = small_shot("prism", 1'500'000);
+        shot.look.vignette = 0.8f; // both are placed on the frame, which is off centre in the view
+        shot.look.vignette_radius = 0.4f;
+        shot.look.chromatic_aberration = 0.01f;
+        if (by_brightest) {
+            shot.look.normalize = NormalizeMode::Max;
+            shot.look.normalize_pct = 0.995f;
+            shot.look.exposure = 2.0f;
+        }
+        PreviewContext ctx;
+        REQUIRE_TRUE(ctx.preview.has_value());
+        ctx.use();
+        while (!ctx.preview->complete()) ctx.preview->update(shot, shot.scene, 0);
+        ASSERT_FALSE(ctx.preview->free());
+        const std::vector<uint8_t> frame = ctx.preview->pixels();
+
+        const FreeView view = view_around(shot, 800, 450, 250, 40);
+        ctx.preview->update(shot, shot.scene, 0, {}, view);
+        ASSERT_TRUE(ctx.preview->free());
+        ASSERT_TRUE(ctx.preview->rays() < shot.trace.rays); // another camera: traced again
+        while (!ctx.preview->complete()) ctx.preview->update(shot, shot.scene, 0, {}, view);
+        ASSERT_EQ(ctx.preview->width(), 800);
+        ASSERT_NEAR(ctx.preview->image_bounds().min.x, view.bounds.min.x, 1e-6f);
+        const std::vector<uint8_t> seen = ctx.preview->pixels();
+        ASSERT_EQ(seen.size(), (size_t)800 * 450 * 3);
+        const double inside = psnr(block(seen, 800, 250, 40, 480, 270), frame);
+        // The same block one vignette's width away is another picture.
+        const double beside = psnr(block(seen, 800, 150, 100, 480, 270), frame);
+        std::printf("    free view against the frame (%s): %.1f dB inside it, %.1f dB beside it\n",
+                    by_brightest ? "brightest pixel" : "rays", inside, beside);
+        ASSERT_TRUE(inside > 40.0);
+        ASSERT_TRUE(beside < 30.0);
+        // And the view has light where the frame has none to show: beyond its edge.
+        const std::vector<uint8_t> outside = block(seen, 800, 0, 300, 240, 150);
+        ASSERT_TRUE(*std::max_element(outside.begin(), outside.end()) > 0);
+    }
+}
+
+// Chromatic aberration pulls the colours apart away from a centre, which is the frame's wherever the
+// frame is in the image: nothing moves there, and the middle of the image is like anywhere else.
+TEST(chromatic_aberration_spreads_from_the_centre_of_the_frame_in_a_free_view) {
+    Shot shot = small_shot("three_spheres", 600'000);
+    PreviewContext ctx;
+    REQUIRE_TRUE(ctx.preview.has_value());
+    ctx.use();
+    const FreeView view = view_around(shot, 800, 450, 250, 40); // the frame's centre is pixel (490, 175), the image's (400, 225)
+    while (!ctx.preview->complete()) ctx.preview->update(shot, shot.scene, 0, {}, view);
+    const std::vector<uint8_t> plain = ctx.preview->pixels();
+    shot.look.chromatic_aberration = 0.02f;
+    ctx.preview->update(shot, shot.scene, 0, {}, view); // the look only: nothing is traced again
+    const std::vector<uint8_t> fringed = ctx.preview->pixels();
+
+    const auto change_around = [&](int x, int y) {
+        const std::vector<uint8_t> a = block(plain, 800, x - 4, y - 4, 9, 9), b = block(fringed, 800, x - 4, y - 4, 9, 9);
+        double sum = 0.0;
+        for (size_t i = 0; i < a.size(); ++i) sum += std::abs((double)a[i] - (double)b[i]);
+        return sum / (double)a.size();
+    };
+    const double at_frame_centre = change_around(490, 175), at_image_centre = change_around(400, 225);
+    std::printf("    mean change by chromatic aberration: %.2f at the frame's centre, %.2f at the image's\n", at_frame_centre, at_image_centre);
+    ASSERT_TRUE(at_frame_centre < 0.5);
+    ASSERT_TRUE(at_image_centre > 2.0);
+}
+
+TEST(a_free_view_keeps_its_light_while_the_frame_is_moved) {
+    Shot shot = small_shot("prism", 50'000'000);
+    shot.look.vignette = 0.8f;
+    PreviewContext ctx;
+    REQUIRE_TRUE(ctx.preview.has_value());
+    ctx.use();
+    const FreeView view = view_around(shot, 640, 360, 80, 45);
+    const PreviewOptions paused{.paused = true, .coarse_while_changing = false};
+    for (int i = 0; i < 3; ++i) ctx.preview->update(shot, shot.scene, 0, {}, view);
+    const int64_t traced = ctx.preview->rays();
+    ASSERT_TRUE(traced > 0);
+    const std::vector<uint8_t> before = ctx.preview->pixels();
+
+    // The frame is where the look is placed, not what is traced.
+    const Bounds frame = frame_bounds(shot);
+    shot.camera = {};
+    shot.camera.bounds = Bounds{frame.min + Vec2{0.3f, 0.0f}, frame.max + Vec2{0.3f, 0.0f}};
+    ctx.preview->update(shot, shot.scene, 0, paused, view);
+    ASSERT_EQ(ctx.preview->rays(), traced);
+    ASSERT_TRUE(psnr(ctx.preview->pixels(), before) < 45.0); // the vignette went with it
+
+    FreeView panned = view; // but looking elsewhere starts again
+    panned.bounds.min.x += 0.1f;
+    panned.bounds.max.x += 0.1f;
+    ctx.preview->update(shot, shot.scene, 0, paused, panned);
+    ASSERT_EQ(ctx.preview->rays(), (int64_t)0);
+    ctx.preview->update(shot, shot.scene, 0, paused); // and so does returning to the frame
+    ASSERT_FALSE(ctx.preview->free());
+    ASSERT_EQ(ctx.preview->width(), 480);
+}
+
+// Light adds up: two lights that differ only in intensity share the frame in proportion.
+TEST(light_shares_follow_the_lights_intensities) {
+    Shot shot;
+    shot.canvas = {480, 270};
+    shot.camera.bounds = Bounds{{-1.6f, -0.9f}, {1.6f, 0.9f}};
+    shot.trace.rays = 2'000'000;
+    PointLight weak, strong;
+    weak.id = "weak";
+    weak.position = {-0.5f, 0.0f}; // mirror images of each other in the frame
+    weak.intensity = 1.0f;
+    strong.id = "strong";
+    strong.position = {0.5f, 0.0f};
+    strong.intensity = 3.0f;
+    shot.scene.lights = {weak, strong};
+
+    PreviewContext ctx;
+    REQUIRE_TRUE(ctx.preview.has_value());
+    ctx.use();
+    ctx.preview->update(shot, shot.scene, 0);
+    const std::vector<LightShare> shares = ctx.preview->light_shares(shot, 0);
+    ASSERT_EQ(shares.size(), (size_t)2);
+    ASSERT_TRUE(shares[0].light.id == "strong");
+    ASSERT_NEAR(shares[0].share, 0.75f, 0.01f);
+    ASSERT_NEAR(shares[1].share, 0.25f, 0.01f);
+
+    // The renderer was borrowed: the frame starts again and is the frame.
+    ctx.preview->update(shot, shot.scene, 0);
+    ASSERT_EQ(ctx.preview->width(), 480);
+    ASSERT_TRUE(ctx.preview->rays() > 0 && ctx.preview->rays() < 400'000);
+
+    // A light that points away from the frame gives it nothing; a surface that shines gives the rest.
+    shot.scene.materials["lamp"] = mat_absorber();
+    shot.scene.materials["lamp"].emission = 1.0f;
+    shot.scene.shapes.push_back(Segment{"glow", {-0.5f, 0.5f}, {0.5f, 0.5f}, "lamp"});
+    ProjectorLight away;
+    away.id = "away";
+    away.position = {5.0f, 0.0f};
+    away.direction = {1.0f, 0.0f};
+    away.spread = 0.1f;
+    shot.scene.lights.push_back(away);
+    const std::vector<LightShare> with_surface = ctx.preview->light_shares(shot, 0);
+    ASSERT_EQ(with_surface.size(), (size_t)4);
+    float total = 0.0f, surface = -1.0f, pointing_away = -1.0f;
+    for (const LightShare& s : with_surface) {
+        total += s.share;
+        if (!s.light) surface = s.share;
+        if (s.light.id == "away") pointing_away = s.share;
+    }
+    ASSERT_NEAR(total, 1.0f, 1e-4f);
+    ASSERT_TRUE(surface > 0.02f);
+    ASSERT_NEAR(pointing_away, 0.0f, 1e-6f);
 }

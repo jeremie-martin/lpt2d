@@ -785,7 +785,17 @@ std::optional<Shot> try_load_shot_json_string(std::string_view json_content, std
     return parse_shot(json_content, error, [](const Json& root) { return read_authored_shot(root); });
 }
 
+std::string look_to_json(const Look& look) { return write_look(look).dump(2) + "\n"; }
 
+std::optional<Look> try_parse_look_json(std::string_view json_content, std::string* error) {
+    if (error) error->clear();
+    try {
+        return read_look(parse_root(json_content), "look");
+    } catch (const std::exception& ex) {
+        if (error) *error = ex.what();
+        return std::nullopt;
+    }
+}
 
 Shot load_shot_json_string(std::string_view json_content) {
     if (auto shot = try_load_shot_json_string(json_content)) return *shot;

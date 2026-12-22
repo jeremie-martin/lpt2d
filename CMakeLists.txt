@@ -92,11 +92,15 @@ add_library(lpt2d-editor STATIC
     src/editor/manipulate.cpp
     src/editor/scene_ops.cpp
     src/editor/preview.cpp
+    src/editor/looks.cpp
 )
 target_include_directories(lpt2d-editor PUBLIC
     ${PROJECT_SOURCE_DIR}/src/editor
 )
 target_link_libraries(lpt2d-editor PUBLIC lpt2d-core)
+target_compile_definitions(lpt2d-editor PRIVATE
+    LPT2D_LOOKS_DIR="${PROJECT_SOURCE_DIR}/looks"
+)
 lpt2d_enable_build_options(lpt2d-editor)
 lpt2d_enable_warnings(lpt2d-editor)
 lpt2d_register_analysis_sources(lpt2d-editor IWYU)

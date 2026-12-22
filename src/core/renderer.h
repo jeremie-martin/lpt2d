@@ -118,6 +118,9 @@ public:
     float per_ray() const;
     // The most light in any pixel: the reference at which NormalizeMode::Fixed shows what Max does.
     float max_light();
+    // The light the last update_display showed as 1 before exposure, whatever the normalisation
+    // was: the reference at which NormalizeMode::Fixed shows the same image, from any camera.
+    float display_reference() const { return display_reference_; }
 
     // Analyze the current display FBO. Callers that need authored-camera
     // semantics must render/upload this Renderer with authored-camera bounds
@@ -204,6 +207,7 @@ private:
     // Compute shader max reduction
 
     float accumulated_max_ = -1.0f; // largest accumulated value; negative when not known
+    float display_reference_ = 0.0f;
     float viewport_scale_ = 1.0f;
     float viewport_offset_x_ = 0.0f;
     float viewport_offset_y_ = 0.0f;
