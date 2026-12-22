@@ -170,10 +170,3 @@ struct FrameAnalysisParams {
     float neutral_saturation_threshold = 0.10f;
     float colored_saturation_threshold = 0.05f;
 };
-
-// CPU RGB8 analyzer over a top-left-origin final-frame buffer.
-FrameAnalysis analyze_rgb8_frame(std::span<const std::uint8_t> rgb,
-                                 int width, int height,
-                                 const Bounds& world_bounds,
-                                 std::span<const LightRef> lights,
-                                 const FrameAnalysisParams& params = {});

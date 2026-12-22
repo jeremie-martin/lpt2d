@@ -191,20 +191,13 @@ static float spectral_response(float nm, const Vec3& c) {
 static constexpr size_t kLineSegFloats = 12; // LineSeg in trace.comp
 static constexpr size_t kLineSegBytes = kLineSegFloats * sizeof(float);
 
-// A material bounds a medium when light passes through it and it bends or
-// absorbs that light. Other transmitting materials are thin surfaces.
-static bool bounds_medium(const Material& m) {
-    return m.transmission > 0.0f && (m.ior != 1.0f || m.cauchy_b != 0.0f || m.absorption > 0.0f);
-}
-
 // ─── Renderer implementation ─────────────────────────────────────────
 
 Renderer::~Renderer() { shutdown(); }
 
-bool Renderer::init(int width, int height, bool half_float, bool line_space) {
+bool Renderer::init(int width, int height, bool line_space) {
     width_ = width;
     height_ = height;
-    half_precision_ = half_float;
     line_space_ = line_space;
 
     glewExperimental = GL_TRUE;
@@ -241,7 +234,6 @@ bool Renderer::init(int width, int height, bool half_float, bool line_space) {
     // Post-process VAO (fullscreen triangle via gl_VertexID)
     glGenVertexArrays(1, &pp_vao_);
 
-    rgba_buffer_.resize(width * height * 4);
 
     // GPU frame analyser — compile analysis.comp + allocate its SSBOs
     // now that the GL context is current. Non-fatal if it fails: rendering
@@ -264,7 +256,6 @@ void Renderer::resize(int width, int height) {
     if (!create_framebuffers())
         std::cerr << "Renderer: framebuffer recreation failed on resize\n";
     create_linespace();
-    rgba_buffer_.resize(width * height * 4);
 }
 
 void Renderer::shutdown() {
@@ -312,7 +303,7 @@ bool Renderer::create_framebuffers() {
     // Float accumulation texture
     glGenTextures(1, &float_texture_);
     glBindTexture(GL_TEXTURE_2D, float_texture_);
-    glTexImage2D(GL_TEXTURE_2D, 0, half_precision_ ? GL_RGB16F : GL_RGB32F,
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB32F,
                  width_, height_, 0, GL_RGB, GL_FLOAT, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -541,8 +532,6 @@ void Renderer::clear() {
     total_rays_ = 0;
     accumulated_max_ = -1.0f;
     last_trace_rays_ = 0;
-    last_trace_dispatches_ = 0;
-    ++trace_generation_;
 }
 
 // ─── Scene upload ────────────────────────────────────────────────────
@@ -1147,11 +1136,9 @@ void Renderer::trace(const TraceConfig& cfg, int num_dispatches) {
 
     glDispatchCompute((GLuint)((rays + 63u) / 64u), 1, 1);
     batch_counter_ += (uint32_t)num_dispatches;
-    last_trace_dispatches_ = num_dispatches;
     last_trace_rays_ = (int64_t)rays;
     total_rays_ += last_trace_rays_;
     accumulated_max_ = -1.0f;
-    ++trace_generation_;
 
     // Final barrier before draw (need command barrier for indirect draw)
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_COMMAND_BARRIER_BIT);
@@ -1164,16 +1151,6 @@ void Renderer::finish() {
     glFinish();
     if ((GLEW_VERSION_4_5 || GLEW_KHR_robustness) && glGetGraphicsResetStatus() != GL_NO_ERROR)
         throw std::runtime_error("Renderer: the GPU reset the rendering context; the frame is lost");
-}
-
-void Renderer::draw_trace_output_from(const Renderer& source) {
-    if (source.last_trace_rays_ <= 0 || source.last_trace_dispatches_ <= 0)
-        return;
-    draw_trace_output(source.output_ssbo_, source.draw_cmd_buffer_, source.max_output_segments_,
-                      source.last_trace_rays_, source.last_trace_intensity_);
-    batch_counter_ += static_cast<uint32_t>(source.last_trace_dispatches_);
-    total_rays_ += source.last_trace_rays_;
-    accumulated_max_ = -1.0f;
 }
 
 void Renderer::create_linespace() {
@@ -1402,17 +1379,6 @@ void Renderer::read_light(std::vector<float>& out_rgb) {
             for (int c = 0; c < 3; ++c)
                 dst[c] = (m[3 * c] * src[0] + m[3 * c + 1] * src[1] + m[3 * c + 2] * src[2]) * per_ray;
     }
-}
-
-void Renderer::read_display_rgba(std::vector<uint8_t>& out_rgba) {
-    // Use glReadPixels via the display FBO — glGetTexImage returns stale data
-    // on NVIDIA EGL after many additive-blend draw operations.
-    rgba_buffer_.resize((size_t)width_ * height_ * 4);
-    glFinish();
-    glBindFramebuffer(GL_FRAMEBUFFER, display_fbo_);
-    glReadPixels(0, 0, width_, height_, GL_RGBA, GL_UNSIGNED_BYTE, rgba_buffer_.data());
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    out_rgba = rgba_buffer_;
 }
 
 FrameAnalysis Renderer::run_frame_analysis(const FrameAnalysisParams& params) {

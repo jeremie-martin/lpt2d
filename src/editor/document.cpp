@@ -51,12 +51,9 @@ bool Document::redo() {
 bool Document::save(const std::string& to, std::string* error) {
     Shot checked = shot;
     std::string why;
-    if (!normalize_scene(checked.scene, &why)) {
+    ensure_scene_entity_ids(checked.scene);
+    if (!save_shot_json(checked, to, &why)) {
         if (error) *error = "Cannot save: " + why;
-        return false;
-    }
-    if (!save_shot_json(checked, to)) {
-        if (error) *error = "Cannot write " + to;
         return false;
     }
     shot = std::move(checked); // identical unless an object had no id yet

@@ -49,11 +49,11 @@ int trace_dispatch_limit(const TraceConfig& cfg, const Renderer& renderer);
 
 class RenderSession {
 public:
-    // `half_float` accumulates in RGBA16F. `line_space` accumulates traced
-    // segments in line space (docs/LINE_SPACE.md), which is both faster and
-    // closer to the exact image than drawing them as blended quads; pass
-    // false for the quad pipeline, which needs far less GPU memory.
-    RenderSession(int width, int height, bool half_float = false, bool line_space = true);
+    // `line_space` accumulates traced segments in line space
+    // (docs/LINE_SPACE.md), which is both faster and closer to the exact
+    // image than drawing them as blended quads; pass false for the quad
+    // pipeline, which needs far less GPU memory.
+    explicit RenderSession(int width, int height, bool line_space = true);
     ~RenderSession();
 
     RenderSession(const RenderSession&) = delete;

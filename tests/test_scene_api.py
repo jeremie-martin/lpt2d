@@ -84,7 +84,11 @@ def test_overrides_change_a_copy():
     other = shot.with_look(exposure=5.0).with_trace(rays=2000, seed_mode="decorrelated")
     assert (other.look.exposure, other.look.gamma) == (5.0, 1.5)
     assert (other.trace.rays, other.trace.depth, other.trace.seed_mode) == (2000, 7, "decorrelated")
-    assert (shot.look.exposure, shot.trace.rays, shot.trace.seed_mode) == (-5.0, 1000, "deterministic")
+    assert (shot.look.exposure, shot.trace.rays, shot.trace.seed_mode) == (
+        -5.0,
+        1000,
+        "deterministic",
+    )
     with pytest.raises(AttributeError):
         shot.with_trace(ray=1)
 

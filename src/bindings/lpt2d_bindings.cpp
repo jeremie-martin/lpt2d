@@ -241,20 +241,10 @@ NB_MODULE(_lpt2d, m) {
         if (!result) throw nb::value_error(("unknown color name: " + name).c_str());
         return nb::make_tuple(result->c0, result->c1, result->c2);
     }, "name"_a);
-    m.def("spectral_fill_rgb", [](float c0, float c1, float c2) -> nb::tuple {
-        Vec3 rgb = spectral_fill_rgb(c0, c1, c2);
-        return nb::make_tuple(rgb.r, rgb.g, rgb.b);
-    }, "c0"_a, "c1"_a, "c2"_a);
     m.def("rgb_to_spectral", [](float r, float g, float b) -> nb::tuple {
         SpectralCoeffs sc = rgb_to_spectral(r, g, b);
         return nb::make_tuple(sc.c0, sc.c1, sc.c2);
     }, "r"_a, "g"_a, "b"_a);
-    m.def("named_color_list", []() -> nb::list {
-        nb::list result;
-        for (const auto* e = named_colors(); e->name; ++e)
-            result.append(nb::make_tuple(e->name, e->r, e->g, e->b));
-        return result;
-    });
     m.def("wavelength_to_rgb", [](float nm) -> nb::tuple {
         Vec3 rgb = wavelength_to_rgb(nm);
         return nb::make_tuple(rgb.r, rgb.g, rgb.b);
@@ -687,14 +677,10 @@ NB_MODULE(_lpt2d, m) {
     }, "json_content"_a);
 
     m.def("save_shot", [](const Shot& shot, const std::string& path) {
-        if (!save_shot_json(shot, path))
-            throw std::runtime_error("Failed to save shot to " + path);
+        std::string error;
+        if (!save_shot_json(shot, path, &error))
+            throw std::runtime_error(error);
     }, "shot"_a, "path"_a);
-
-    // ── Material resolution ─────────────────────────────────────
-    m.def("resolve_material", [](const Shape& shape, const Scene& scene) -> Material {
-        return resolve_shape_material(shape, scene.materials);
-    }, "shape"_a, "scene"_a);
 
     // ── Geometry utilities ───────────────────────────────────────
     m.def("compute_bounds", &compute_bounds, "scene"_a, "padding"_a = 0.05f);
@@ -839,7 +825,7 @@ NB_MODULE(_lpt2d, m) {
 
     // ── RenderSession ────────────────────────────────────────────
     nb::class_<RenderSession>(m, "RenderSession")
-        .def(nb::init<int, int, bool, bool>(), "width"_a, "height"_a, "half_float"_a = false, "line_space"_a = true)
+        .def(nb::init<int, int, bool>(), "width"_a, "height"_a, "line_space"_a = true)
         .def("close", &RenderSession::close)
         .def("render_shot", &RenderSession::render_shot,
              "shot"_a, "frame"_a = 0, "analyze"_a = false)

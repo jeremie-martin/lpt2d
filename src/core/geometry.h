@@ -18,7 +18,6 @@ Vec2 arc_end_point(const Arc& arc);
 Vec2 arc_mid_point(const Arc& arc);
 bool angle_in_arc(float angle, const Arc& arc);
 Bounds arc_bounds(const Arc& arc);
-float point_arc_distance(Vec2 p, const Arc& arc);
 
 // ─── Polygon fill ───────────────────────────────────────────────
 
@@ -39,19 +38,10 @@ Bounds light_bounds(const Light& l);
 
 Bounds compute_bounds(const Scene& scene, float padding = 0.05f);
 
-// ─── Scene diagnostics ───────────────────────────────────────────
-
-std::vector<std::string> diagnose_scene(const Scene& scene);
-
 // ─── Transform helpers ───────────────────────────────────────────
 
 Shape transform_shape(const Shape& s, const Transform2D& t);
 Light transform_light(const Light& l, const Transform2D& t);
-
-// ─── Centroid ────────────────────────────────────────────────────
-
-Vec2 shape_centroid(const Shape& s);
-Vec2 light_centroid(const Light& l);
 
 // ─── Interior ────────────────────────────────────────────────────
 
@@ -61,6 +51,20 @@ std::vector<Vec2> shape_outline(const Shape& s);
 // Whether `p` lies inside the area a closed outline encloses (even-odd rule).
 bool outline_contains(const std::vector<Vec2>& outline, Vec2 p);
 float outline_area(const std::vector<Vec2>& outline);
+
+// ─── Media ───────────────────────────────────────────────────────
+
+// How many media a ray can be inside at once (MEDIA in trace.comp). Deeper than
+// that the tracer forgets the outermost one, and from where the ray leaves the
+// others it is traced as if it were in empty space, then as if it were in that
+// medium for the rest of its path.
+inline constexpr int kMaxMediaNesting = 8;
+
+// A point where more than `limit` closed shapes of a material that bounds a
+// medium overlap, if there is one. Shapes are taken as shape_outline gives
+// them. Media bounded by open primitives (a lens of two arcs, a prism of
+// three segments) are not counted.
+std::optional<Vec2> media_nested_deeper_than(const Scene& scene, int limit = kMaxMediaNesting);
 
 // ─── Perimeter ───────────────────────────────────────────────────
 

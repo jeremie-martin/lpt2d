@@ -1,97 +1,44 @@
-"""Line-space accumulation against blended quads.
+"""Line-space accumulation and blended quads draw the same rays.
 
 A session with `line_space=False` traces exactly the same rays as the default
-one and differs only in how segments become pixels: quads draw each line
-three pixels wide, line space one. The two renders should agree up to that
-blur. Which is closer to the exact image is `test_light_transport.py`'s
-business.
+one and differs only in how segments become pixels: quads draw each line three
+pixels wide, line space one. Averaged over a few pixels the two hold the same
+light, everywhere in the image. Which is closer to the exact image is
+`test_light_transport.py`'s business.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import numpy as np
 import pytest
+from _render import light, scene_shot
 
-try:
-    import _lpt2d
-except ImportError:
-    pytest.skip("_lpt2d not available", allow_module_level=True)
-
-from _render import compare_pixels
-
-SCENE = Path(__file__).resolve().parent.parent / "scenes" / "crystal_field.json"
-RAYS = 400_000
+# Neither side a multiple of the block length of the hierarchy, and one image taller than wide.
+SIZES = [(250, 141), (141, 250)]
 
 
-def _shot(width: int = 256, height: int = 144):
-    if not SCENE.exists():
-        pytest.skip("crystal_field.json not found")
-    shot = _lpt2d.load_shot(str(SCENE))
-    shot.canvas.width, shot.canvas.height = width, height
-    shot.trace.rays = RAYS
-    shot.trace.seed_mode = "deterministic"
-    return shot
+def averaged(image: np.ndarray, size: int = 9) -> np.ndarray:
+    """The mean of each `size` x `size` window, which is wider than the blur of the quads."""
+    windows = np.lib.stride_tricks.sliding_window_view(image, (size, size), axis=(0, 1))
+    return windows.mean(axis=(-2, -1))
 
 
-def _render(shot, **options) -> _lpt2d.RenderResult:
-    session = _lpt2d.RenderSession(shot.canvas.width, shot.canvas.height, **options)
-    try:
-        return session.render_shot(shot)
-    finally:
-        session.close()
+@pytest.mark.parametrize("size", SIZES, ids=lambda size: f"{size[0]}x{size[1]}")
+def test_lines_and_quads_put_the_same_light_in_the_same_places(size):
+    shot = scene_shot("crystal_field", rays=100_000, size=size)
+    lines, quads = light(shot), light(shot, line_space=False)
+    assert lines.sum() == pytest.approx(quads.sum(), rel=5e-3)
+    # Observed (2026-12, Iris Xe): 0.3 % and 0.4 %. Light drawn one pixel aside would make this
+    # 1.9 %, half a pixel 0.9 %, and 2 % of it lost 2 %.
+    difference = np.abs(averaged(lines) - averaged(quads)).sum()
+    assert difference < 7e-3 * averaged(quads).sum()
+    # The rows and columns past the last whole block of the hierarchy get theirs too.
+    for edge in (np.s_[:8], np.s_[-8:], np.s_[:, :8], np.s_[:, -8:]):
+        assert lines[edge].sum() == pytest.approx(quads[edge].sum(), rel=0.03)
 
 
-def _pixels(result) -> np.ndarray:
-    return np.frombuffer(result.pixels, dtype=np.uint8).reshape(result.height, result.width, 3)
-
-
-def test_matches_quads():
-    shot = _shot()
-    quads = _render(shot, line_space=False)
-    lines = _render(shot)
-    cmp = compare_pixels(quads, lines)
-    print(f"\n  PSNR={cmp.psnr:.1f} dB  SSIM={cmp.ssim:.4f}  max_diff={cmp.max_diff}")
-    # Observed (2026-12, Iris Xe, 256x144, 400k rays): 36.2 dB, SSIM 0.948.
-    # At this size the quads' three-pixel lines are a visible blur, which is
-    # all of the difference; a real fault (lost or misplaced light) scores far lower.
-    assert cmp.psnr >= 33.0, f"PSNR {cmp.psnr:.1f} dB"
-    assert cmp.ssim >= 0.92, f"SSIM {cmp.ssim:.4f}"
-
-
-def test_conserves_light():
-    """A segment deposits its length; its quad draws the same on average."""
-    shot = _shot()
-    quads = _render(shot, line_space=False)
-    lines = _render(shot)
-    assert lines.metrics.mean_luma == pytest.approx(quads.metrics.mean_luma, rel=0.01)
-
-
-def test_is_reproducible():
-    """The rounding is seeded by the segments, so a frame renders the same twice."""
-    shot = _shot()
-    session = _lpt2d.RenderSession(shot.canvas.width, shot.canvas.height)
-    try:
-        assert session.uses_line_space
-        first = _pixels(session.render_shot(shot)).copy()
-        second = _pixels(session.render_shot(shot))
-        assert np.array_equal(first, second)
-    finally:
-        session.close()
-
-
-def test_non_square_and_odd_sizes():
-    """Sizes that are not multiples of the hierarchy's block length."""
-    for width, height in ((250, 141), (141, 250)):
-        shot = _shot(width, height)
-        cmp = compare_pixels(_render(shot, line_space=False), _render(shot))
-        assert cmp.psnr >= 33.0, f"{width}x{height}: PSNR {cmp.psnr:.1f} dB"
-
-
-def test_with_half_float():
-    """One resolve per frame into an RGBA16F buffer loses far less than many blended quads."""
-    shot = _shot()
-    reference = _render(shot)
-    cmp = compare_pixels(reference, _render(shot, half_float=True))
-    assert cmp.psnr >= 40.0, f"PSNR {cmp.psnr:.1f} dB"
+def test_a_frame_renders_the_same_twice():
+    """Line space rounds its deposits at random, seeded by the segments: the same frame, the same light."""
+    first, second = light(scene_shot("crystal_field", rays=100_000, size=SIZES[0]), frames=(0, 0))
+    assert first.sum() > 0.0
+    assert np.array_equal(first, second)

@@ -85,6 +85,12 @@ struct Material {
 };
 
 // Convenience constructors
+// A material bounds a medium when light passes through it and it bends or
+// absorbs that light. Other transmitting materials are thin surfaces.
+inline bool bounds_medium(const Material& m) {
+    return m.transmission > 0.0f && (m.ior != 1.0f || m.cauchy_b != 0.0f || m.absorption > 0.0f);
+}
+
 inline Material mat_absorber() { return {.albedo = 0.0f}; }
 inline Material mat_diffuse(float reflectance) { return {.albedo = reflectance}; }
 inline Material mat_mirror(float reflectance, float roughness = 0.0f) {
@@ -177,11 +183,6 @@ struct Bezier {
     bool operator==(const Bezier&) const = default;
 };
 
-inline Vec2 bezier_eval(const Bezier& b, float t) {
-    float u = 1.0f - t;
-    return b.p0 * (u * u) + b.p1 * (2.0f * u * t) + b.p2 * (t * t);
-}
-
 enum class PolygonJoinMode : int {
     Auto,
     Sharp,
@@ -222,13 +223,6 @@ struct Polygon {
     std::vector<float> corner_radii; // optional per-vertex bevel-fillet override; empty = use corner_radius
     std::vector<PolygonJoinMode> join_modes; // optional per-vertex shading join override; empty = auto
     float smooth_angle = 0.0f; // radians; threshold for auto-smoothed polygon joins
-
-    Vec2 centroid() const {
-        if (vertices.empty()) return {0, 0};
-        Vec2 c{0, 0};
-        for (auto& v : vertices) c = c + v;
-        return c * (1.0f / vertices.size());
-    }
 
     bool operator==(const Polygon&) const = default;
 };
@@ -400,12 +394,6 @@ inline LightSpectrum light_spectrum_range(float wl_min = 380.0f, float wl_max = 
     return s;
 }
 
-inline bool is_default_range_spectrum(const LightSpectrum& s) {
-    return s.type == LightSpectrumType::Range &&
-           s.wavelength_min == 380.0f &&
-           s.wavelength_max == 780.0f;
-}
-
 struct PointLight {
     std::string id;
     Vec2 position;
@@ -522,6 +510,8 @@ struct Scene {
 std::string shape_type_name(const Shape& shape);
 std::string light_type_name(const Light& light);
 bool validate_scene(const Scene& scene, std::string* error = nullptr);
+// Give an id to every shape, light and group that has none. Ids that are there are kept, even
+// when two are the same, which validate_scene reports.
 void ensure_scene_entity_ids(Scene& scene);
 std::string next_scene_entity_id(const Scene& scene, std::string_view prefix);
 Shape* find_shape(Scene& scene, std::string_view id);
@@ -538,11 +528,8 @@ Light* find_light_in(std::vector<Light>& lights, std::string_view id);
 const Light* find_light_in(const std::vector<Light>& lights, std::string_view id);
 Material* find_material(Scene& scene, std::string_view id);
 const Material* find_material(const Scene& scene, std::string_view id);
-bool bind_material(Shape& shape, const Scene& scene, std::string_view material_id, std::string* error = nullptr);
 int material_usage_count(const Scene& scene, std::string_view material_id);
 bool rename_material(Scene& scene, std::string_view old_id, std::string_view new_id, std::string* error = nullptr);
-bool rebind_material(Scene& scene, std::string_view old_id, std::string_view new_id, std::string* error = nullptr);
-bool delete_material(Scene& scene, std::string_view material_id, std::string* error = nullptr);
 std::string next_scene_material_id(const Scene& scene, std::string_view base = "Material");
 
 // Prepare a scene for serialization: assign IDs, validate.
@@ -556,34 +543,11 @@ const std::string& light_id(const Light& l);
 std::string& light_id(Light& l);
 const std::string& shape_material_id(const Shape& s);
 std::string& shape_material_id(Shape& s);
-const Material& resolve_shape_material(const Shape& s, const MaterialMap& materials);
-std::string shape_display_name(const Shape& s, int fallback_index);
-std::string light_display_name(const Light& l, int fallback_index);
-
-// ─── Authored source enumeration ──────────────────────────────────
-
-struct AuthoredSource {
-    enum Kind { SceneLight, GroupLight, ShapeEmission } kind;
-    std::string label;
-    std::string entity_id;
-    std::string group_id; // empty for top-level
-};
-
-std::vector<AuthoredSource> collect_authored_sources(const Scene& scene);
-Scene scene_with_solo_source(const Scene& scene, const AuthoredSource& source);
 
 // Scene bounds (AABB with padding)
 struct Bounds {
     Vec2 min, max;
     bool operator==(const Bounds&) const = default;
-};
-
-// --- Rendering types ---
-
-struct LineSegment {
-    Vec2 p0, p1;
-    Vec3 color;
-    float intensity;
 };
 
 enum class ToneMap { None, Reinhard, ReinhardExtended, ACES, Logarithmic };
@@ -778,8 +742,6 @@ struct overloaded : Ts... {
     using Ts::operator()...;
 };
 
-// Transform line segments from world coords to pixel coords
-void world_to_pixel(std::span<LineSegment> segments, const Bounds& bounds, int width, int height);
-
-// Add four axis-aligned walls forming a box
+// Add four walls forming a box around the origin, named as the built-in scenes name theirs
+// (wall_floor, wall_ceiling, wall_left, wall_right).
 void add_box_walls(Scene& scene, float half_w, float half_h, std::string_view material_id);
