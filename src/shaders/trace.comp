@@ -635,6 +635,54 @@ float bend_of(Hit h, vec2 n) {
     return 0.0;
 }
 
+// ─── Rough surfaces ──────────────────────────────────────────────────
+//
+// A rough surface is a smooth one in small: facets too fine to see, each a
+// perfect mirror or a perfect interface, whose slopes follow the GGX
+// distribution of width `alpha` (the material's roughness), the profile of
+// an ellipse `alpha` times as tall as wide. A ray is followed from facet to
+// facet until it leaves, as in Heitz et al., "Multiple-Scattering Microfacet
+// BSDFs with the Smith Model" (2016), in the plane: nothing is lost to the
+// facets that shadow one another, and light sent from a to b is light sent
+// from b to a.
+
+const float LEFT = 1e30; // a height: the ray has left the facets
+const int MAX_FACETS = 32;
+
+// The height, between -1 and 1, at which a ray among the facets meets the
+// next one, or LEFT. `c` is the cosine of its direction to the surface's
+// normal, `height` where it is now.
+float next_facet(float c, float height, float alpha, float u) {
+    if (c > 0.9999)
+        return LEFT;
+    float below = clamp(0.5 * (height + 1.0), 0.0, 1.0); // the share of the surface lower than the ray
+    if (c < -0.9999)
+        return 2.0 * u * below - 1.0;
+    if (abs(c) < 1e-4)
+        return height;
+    // Smith's Lambda, for a direction that may point down.
+    float lambda = 0.5 * (sign(c) * sqrt(1.0 + alpha * alpha * (1.0 - c * c) / (c * c)) - 1.0);
+    if (c > 0.0 && (lambda <= 0.0 || u > 1.0 - pow(below, lambda)))
+        return LEFT;
+    return clamp(2.0 * below / max(pow(1.0 - u, 1.0 / lambda), 1e-30) - 1.0, -1.0, 1.0);
+}
+
+// The normal of a facet a ray meets: one of those that face the direction
+// `toward` it comes from, each in proportion to how much it shows that way.
+// `up` is the surface's normal; `toward` may point below the surface. With
+// the surface stretched until its facets are those of a half circle, they
+// are met evenly across the ray (Heitz, "Sampling the GGX Distribution of
+// Visible Normals", 2018).
+vec2 facing_facet(vec2 toward, vec2 up, float alpha, float u) {
+    vec2 along = vec2(up.y, -up.x);
+    vec2 v = normalize(vec2(alpha * dot(toward, along), dot(toward, up))); // (along, up)
+    float side = v.x < 0.0 ? -1.0 : 1.0;
+    float t = side * mix(-1.0, v.y, u); // across the stretched ray
+    vec2 m = t * vec2(v.y, -v.x) + sqrt(max(1.0 - t * t, 0.0)) * v;
+    m = normalize(vec2(alpha * m.x, max(m.y, 0.0)));
+    return along * m.x + up * m.y;
+}
+
 // The wavefront of a ray and its neighbours has curvature 1 / (the distance
 // behind it at which they meet). These are what a surface of curvature `bend`
 // makes of it, for a ray arriving at cosine cos_i to the normal: by the
@@ -985,8 +1033,8 @@ void main() {
                 return;
         }
         vec3 mat_coeffs = vec3(mat.spectral_c0, mat.spectral_c1, mat.spectral_c2);
-        vec2 n = dot(rd, h.normal) > 0.0 ? -h.normal : h.normal; // towards the side the ray is on
-        float cos_i = min(-dot(rd, n), 1.0);
+        vec4 response = spectral_response(lambda, mat_coeffs);
+        vec2 up = dot(rd, h.normal) > 0.0 ? -h.normal : h.normal; // towards the side the ray is on
         // Of the wavefront as it arrives; nothing, for a ray that is alone or exactly where its neighbours meet.
         float curvature = together && behind + h.t != 0.0 ? 1.0 / (behind + h.t) : 0.0;
         bool scattered = true; // unless it goes on by the mirror law or Snell's
@@ -995,91 +1043,110 @@ void main() {
         bool boundary = (h.medium & 0x8000u) != 0u; // of a closed shape of glass
         int from = medium_now;
         int to = boundary ? medium_beyond(int(h.medium)) : from;
-
-        // Per-wavelength Fresnel reflectance of the interface.
+        // The index on the side the ray is on, and on the other.
         vec4 n1 = vec4(ior_at(from, lambda.x), ior_at(from, lambda.y), ior_at(from, lambda.z), ior_at(from, lambda.w));
         vec4 n2 = vec4(ior_at(to, lambda.x), ior_at(to, lambda.y), ior_at(to, lambda.z), ior_at(to, lambda.w));
-        vec4 eta = n1 / n2;
-        vec4 cos_t_sq = 1.0 - eta * eta * (1.0 - cos_i * cos_i);
-        vec4 cos_t = sqrt(max(cos_t_sq, 0.0));
-        vec4 rs = (n1 * cos_i - n2 * cos_t) / (n1 * cos_i + n2 * cos_t);
-        vec4 rp = (n2 * cos_i - n1 * cos_t) / (n1 * cos_t + n2 * cos_i);
-        vec4 fresnel = mix(0.5 * (rs * rs + rp * rp), vec4(1.0), lessThan(cos_t_sq, vec4(0.0)));
 
-        // Probabilities of the three outcomes other than absorption.
-        vec4 response = spectral_response(lambda, mat_coeffs);
-        vec4 p_reflect = mix(mix(fresnel, mat.albedo * response, mat.metallic), vec4(1.0),
-                             lessThan(cos_t_sq, vec4(0.0)));
-        vec4 p_transmit = (1.0 - p_reflect) * mat.transmission;
-        vec4 p_diffuse = (1.0 - p_reflect) * (1.0 - mat.transmission) * (1.0 - mat.metallic) * mat.albedo * response;
+        // Glass against the same glass is no surface, and has no roughness either.
+        float alpha = mat.metallic <= 0.0 && n1 == n2 ? 0.0 : mat.roughness;
+        float height = 2.0; // above every facet
+        bool beyond = false; // on the other side of the surface from the one it arrived on
 
-        // One outcome for the whole ray, chosen by what its wavelengths carry
-        // between them; each is then reweighted by its own probability.
-        float total = weight.x + weight.y + weight.z + weight.w;
-        float pr = dot(weight, p_reflect) / total;
-        float pt = dot(weight, p_transmit) / total;
-        float pd = dot(weight, p_diffuse) / total;
-        // Absorption is the fourth outcome. The number is scaled by the sum of
-        // the four as computed, so that an outcome of probability zero is
-        // never chosen through rounding: clear glass loses no ray.
-        float pa = dot(weight, max(1.0 - p_reflect - p_transmit - p_diffuse, 0.0)) / total;
-        float u = (first_event ? qmc.w : rand01()) * (pr + pt + pd + pa);
-        first_event = false;
+        // One meeting with a smooth surface; with a rough one, facet after facet until the ray leaves.
+        for (int facets = 0;; facets++) {
+            vec2 n = up;
+            if (alpha > 0.0) {
+                height = next_facet(dot(rd, up), height, alpha, rand01());
+                if (height == LEFT)
+                    break;
+                if (facets == MAX_FACETS) { // as good as never: it leaves by the side it is on
+                    rd = dot(rd, up) < 0.0 ? reflect(rd, up) : rd;
+                    break;
+                }
+                n = facing_facet(-rd, up, alpha, rand01());
+            } else if (facets == 1) {
+                break;
+            }
+            float cos_i = clamp(-dot(rd, n), 0.0, 1.0);
 
-        if (u < pr) {
-            carried *= p_reflect / pr;
-            if (mat.roughness >= 1.0) {
+            // Per-wavelength Fresnel reflectance of the interface.
+            vec4 eta = n1 / n2;
+            vec4 cos_t_sq = 1.0 - eta * eta * (1.0 - cos_i * cos_i);
+            vec4 cos_t = sqrt(max(cos_t_sq, 0.0));
+            vec4 rs = (n1 * cos_i - n2 * cos_t) / (n1 * cos_i + n2 * cos_t);
+            vec4 rp = (n2 * cos_i - n1 * cos_t) / (n1 * cos_t + n2 * cos_i);
+            vec4 fresnel = mix(0.5 * (rs * rs + rp * rp), vec4(1.0), lessThan(cos_t_sq, vec4(0.0)));
+
+            // Probabilities of the three outcomes other than absorption.
+            vec4 p_reflect = mix(mix(fresnel, mat.albedo * response, mat.metallic), vec4(1.0),
+                                 lessThan(cos_t_sq, vec4(0.0)));
+            vec4 p_transmit = (1.0 - p_reflect) * mat.transmission;
+            vec4 p_diffuse = (1.0 - p_reflect) * (1.0 - mat.transmission) * (1.0 - mat.metallic) * mat.albedo * response;
+
+            // One outcome for the whole ray, chosen by what its wavelengths carry
+            // between them; each is then reweighted by its own probability.
+            weight = carried * visibility;
+            float total = weight.x + weight.y + weight.z + weight.w;
+            if (!(total > 0.0))
+                return;
+            float pr = dot(weight, p_reflect) / total;
+            float pt = dot(weight, p_transmit) / total;
+            float pd = dot(weight, p_diffuse) / total;
+            // Absorption is the fourth outcome. The number is scaled by the sum of
+            // the four as computed, so that an outcome of probability zero is
+            // never chosen through rounding: clear glass loses no ray.
+            float pa = dot(weight, max(1.0 - p_reflect - p_transmit - p_diffuse, 0.0)) / total;
+            float u = (first_event ? qmc.w : rand01()) * (pr + pt + pd + pa);
+            first_event = false;
+
+            if (u < pr) {
+                carried *= p_reflect / pr;
+                rd = reflect(rd, n);
+                scattered = alpha > 0.0;
+                curvature = reflected_curvature(curvature, bend_of(h, n), max(cos_i, 1e-6));
+            } else if (u < pr + pt) {
+                carried *= p_transmit / pt;
+                // Where the refracted direction depends on wavelength, go on with one.
+                if (share < 1.0 && (eta.x != eta.y || eta.x != eta.z || eta.x != eta.w)) {
+                    weight = carried * visibility;
+                    total = weight.x + weight.y + weight.z + weight.w;
+                    float pick = rand01() * total;
+                    int j = pick < weight.x ? 0 : pick < weight.x + weight.y ? 1 : pick < weight.x + weight.y + weight.z ? 2 : 3;
+                    if (!(weight[j] > 0.0))
+                        return;
+                    float kept = carried[j] * share * total / weight[j];
+                    lambda = vec4(lambda[j]);
+                    response = vec4(response[j]);
+                    colour = mat4x3(colour[j], vec3(0.0), vec3(0.0), vec3(0.0));
+                    visibility = vec4(visibility[j], 0.0, 0.0, 0.0);
+                    carried = vec4(kept, 0.0, 0.0, 0.0);
+                    eta = vec4(eta[j]);
+                    cos_t = vec4(cos_t[j]);
+                    n1 = vec4(n1[j]);
+                    n2 = vec4(n2[j]);
+                    share = 1.0;
+                    dispersed = true;
+                }
+                if (eta.x != 1.0) // straight on, exactly, where the index does not change
+                    rd = normalize(rd * eta.x + n * (eta.x * cos_i - cos_t.x));
+                scattered = alpha > 0.0;
+                curvature = refracted_curvature(curvature, bend_of(h, n), cos_i, max(cos_t.x, 1e-6), eta.x);
+                // Now on the other side, where the facets are the same ones seen from below.
+                beyond = !beyond;
+                up = -up;
+                height = -height;
+                vec4 swap = n1;
+                n1 = n2;
+                n2 = swap;
+            } else if (u < pr + pt + pd) {
+                carried *= p_diffuse / pd;
                 rd = cosine_scatter_2d(n);
             } else {
-                rd = reflect(rd, n);
-                scattered = mat.roughness > 0.0;
-                curvature = reflected_curvature(curvature, bend_of(h, n), max(cos_i, 1e-6));
-                if (mat.roughness > 0.0) {
-                    rd = rotate_2d(rd, (rand01() + rand01() - 1.0) * PI * mat.roughness);
-                    if (dot(rd, n) <= 0.0)
-                        rd = reflect(rd, n);
-                }
+                return;
             }
-        } else if (u < pr + pt) {
-            carried *= p_transmit / pt;
-            // Where the refracted direction depends on wavelength, go on with one.
-            if (share < 1.0 && (eta.x != eta.y || eta.x != eta.z || eta.x != eta.w)) {
-                weight = carried * visibility;
-                total = weight.x + weight.y + weight.z + weight.w;
-                float pick = rand01() * total;
-                int j = pick < weight.x ? 0 : pick < weight.x + weight.y ? 1 : pick < weight.x + weight.y + weight.z ? 2 : 3;
-                if (!(weight[j] > 0.0))
-                    return;
-                float kept = carried[j] * share * total / weight[j];
-                lambda = vec4(lambda[j]);
-                colour = mat4x3(colour[j], vec3(0.0), vec3(0.0), vec3(0.0));
-                visibility = vec4(visibility[j], 0.0, 0.0, 0.0);
-                carried = vec4(kept, 0.0, 0.0, 0.0);
-                eta = vec4(eta[j]);
-                cos_t = vec4(cos_t[j]);
-                share = 1.0;
-                dispersed = true;
-            }
-            if (mat.roughness >= 1.0) {
-                rd = cosine_scatter_2d(-n);
-            } else {
-                rd = normalize(rd * eta.x + n * (eta.x * cos_i - cos_t.x));
-                scattered = mat.roughness > 0.0;
-                curvature = refracted_curvature(curvature, bend_of(h, n), cos_i, max(cos_t.x, 1e-6), eta.x);
-                if (mat.roughness > 0.0) {
-                    rd = rotate_2d(rd, (rand01() + rand01() - 1.0) * PI * mat.roughness * 0.5);
-                    if (dot(rd, n) >= 0.0)
-                        rd = reflect(rd, n);
-                }
-            }
-            if (boundary)
-                cross_boundary(int(h.medium));
-        } else if (u < pr + pt + pd) {
-            carried *= p_diffuse / pd;
-            rd = cosine_scatter_2d(n);
-        } else {
-            return;
         }
+        if (beyond && boundary)
+            cross_boundary(int(h.medium));
         together = together && !scattered && !dispersed;
         behind = together && abs(curvature) > 1.0 / ALONE ? 1.0 / curvature : ALONE;
         // Kept to unit length here, or rounding would add up from one event to the next.

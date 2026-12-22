@@ -443,6 +443,124 @@ def test_an_opaque_surface_inside_glass_is_what_it_is_in_air(kind):
     assert returned(True) == pytest.approx(expected, abs=0.012)
 
 
+# ── Rough surfaces ──────────────────────────────────────────────────────
+def off_a_rough_plate(
+    alpha: float, incidence: float, rays: int, plate: dict | None = None
+) -> np.ndarray:
+    """The angles to the normal, positive on the far side from the source, at which the rays of
+    a thin beam leave a rough plate on y = 0 that they meet at `incidence`: the mirror
+    direction is `incidence`. Below the plate the angle is beyond a quarter turn."""
+    plate = plate or material("mirror", roughness=alpha)
+    shapes = [{"type": "segment", "a": [-50.0, 0.0], "b": [50.0, 0.0], "material_id": "plate"}]
+    source = (-math.sin(incidence), math.cos(incidence))
+    lamp = beam(source, (-source[0], -source[1]), radius=1e-4)
+    s = paths({"plate": plate}, shapes, [lamp], rays=rays, depth=2)
+    first = s[s[:, 1] > 0.5 * source[1]]
+    assert len(first) == rays
+    d = headings(continuing(s, first))
+    return np.arctan2(d[:, 0], d[:, 1])
+
+
+def ggx_lambda(alpha: float, angle):
+    return 0.5 * (np.sqrt(1.0 + (alpha * np.tan(angle)) ** 2) - 1.0)
+
+
+def once_off_ggx(alpha: float, incidence: float, out):
+    """The density, per radian of `out`, of light that leaves a GGX surface after one facet:
+    the facets that face half way, as much as they show towards the source, less what Smith's
+    shadowing takes going in and out at the heights the two share."""
+    facet = 0.5 * (out - incidence)
+    slopes = alpha**2 / (2.0 * (alpha**2 + np.tan(facet) ** 2) ** 1.5) / np.cos(facet) ** 3
+    shown = np.cos(facet + incidence) / math.cos(incidence)
+    return 0.5 * slopes * shown / (1.0 + ggx_lambda(alpha, incidence) + ggx_lambda(alpha, out))
+
+
+@pytest.mark.parametrize(
+    ("alpha", "incidence", "most"), [(0.05, 0.0, 0.002), (0.15, 0.7, 0.03), (0.3, 1.1, 0.15)]
+)
+def test_a_rough_mirror_spreads_light_as_ggx_facets_do(alpha, incidence, most):
+    """The light that leaves after one facet goes where the microfacet model sends it, shadowing
+    included; the rest, at most `most` of it here, met another facet and is added to that."""
+    rays = 400_000
+    out = off_a_rough_plate(alpha, incidence, rays)
+    edges = np.linspace(-math.pi / 2, math.pi / 2, 181)
+    seen = np.histogram(out, edges)[0] / rays
+    fine = np.linspace(-math.pi / 2, math.pi / 2, 180 * 64 + 1)[:-1] + math.pi / (2 * 180 * 64)
+    expected = once_off_ggx(alpha, incidence, fine).reshape(180, 64).mean(axis=1) * (
+        edges[1] - edges[0]
+    )
+    again = 1.0 - expected.sum()  # what meets a second facet
+    assert 0.0 <= again < most
+    # Light that met two facets can only add, and by no more than there is of it.
+    noise = 5.0 * np.sqrt(expected / rays) + 1e-5
+    assert np.all(seen > expected - noise)
+    assert np.all(seen < expected + noise + again)
+    assert np.count_nonzero(np.abs(out) < math.pi / 2) == rays
+    assert np.abs(seen - expected).sum() < again + 0.02
+
+
+@pytest.mark.parametrize(("alpha", "incidence"), [(0.2, 0.3), (0.6, 1.2), (1.0, 0.0), (1.0, 1.5)])
+def test_a_rough_mirror_loses_no_light_among_its_facets(alpha, incidence):
+    """However rough and however low the light: every ray leaves, on the side it came from."""
+    out = off_a_rough_plate(alpha, incidence, 100_000)
+    assert len(out) == 100_000
+    assert np.all(np.abs(out) < math.pi / 2)
+
+
+def test_a_rough_mirror_sends_light_back_the_way_it_can_come():
+    """From a to b is as bright as from b to a (Helmholtz), with the light of every number of
+    facets counted: what leaves per radian, over the cosine it leaves at, is the same."""
+    alpha, a, b, half = 0.7, 0.25, 1.05, 0.06
+    rays = 2_000_000
+    there = np.mean(np.abs(off_a_rough_plate(alpha, a, rays) - b) < half) / math.cos(b)
+    back = np.mean(np.abs(off_a_rough_plate(alpha, b, rays) - a) < half) / math.cos(a)
+    assert there > 0.05
+    assert there == pytest.approx(back, rel=0.02)
+
+
+def test_rough_glass_reflects_and_refracts_and_keeps_all_its_light():
+    """Every ray goes on, most of them into the glass about the direction Snell's law gives;
+    the share turned back is about what a smooth face returns."""
+    n, alpha, incidence, rays = 1.5, 0.1, 0.5, 200_000
+    block = polygon([(-50.0, 0.0), (50.0, 0.0), (50.0, -50.0), (-50.0, -50.0)], "plate")
+    source = (-math.sin(incidence), math.cos(incidence))
+    lamp = beam(source, (-source[0], -source[1]), radius=1e-4)
+    s = paths({"plate": glass(n, roughness=alpha)}, [block], [lamp], rays=rays, depth=2)
+    first = s[s[:, 1] > 0.5 * source[1]]
+    after = continuing(s, first)
+    assert len(first) == len(after) == rays
+    d = headings(after)
+    back = d[:, 1] > 0.0
+    refracted = math.asin(math.sin(incidence) / n)
+    cos_i, cos_t = math.cos(incidence), math.cos(refracted)
+    smooth = 0.5 * (
+        ((cos_i - n * cos_t) / (cos_i + n * cos_t)) ** 2
+        + ((n * cos_i - cos_t) / (n * cos_i + cos_t)) ** 2
+    )
+    assert back.mean() == pytest.approx(smooth, rel=0.1)
+    inward = np.arctan2(d[~back, 0], -d[~back, 1])
+    assert np.median(inward) == pytest.approx(refracted, abs=0.01)
+    # A facet tilted by t turns the refracted ray by about t (1 - cos_i / (n cos_t)): narrower than a mirror's 2t.
+    spread = np.subtract(*np.percentile(inward, [75, 25]))
+    assert spread == pytest.approx(
+        2.0 * math.atan(alpha / math.sqrt(3.0)) * (1.0 - cos_i / (n * cos_t)), rel=0.15
+    )
+
+
+def test_roughness_is_of_a_surface_and_glass_inside_the_same_glass_has_none():
+    """Where a rough glass overlaps more of itself there is no interface: light goes straight on."""
+    rough = glass(1.5, roughness=0.5)
+    outer = polygon([(-2.0, -1.0), (2.0, -1.0), (2.0, 1.0), (-2.0, 1.0)], "glass")
+    inner = circle((0.5, 0.0), 0.3)
+    lamp = beam((-1.0, 0.1), (1.0, 0.0), radius=0.05)
+    s = paths({"glass": rough}, [outer, inner], [lamp], rays=5_000, depth=3)
+    first = s[s[:, 0] == -1.0]
+    through = continuing(s, continuing(s, first))
+    assert len(through) == len(first) == 5_000
+    assert np.all(np.abs(headings(through)[:, 1]) < 1e-6)
+    assert np.all(through[:, 2] == 2.0)
+
+
 # ── Where rays meet ─────────────────────────────────────────────────────
 
 

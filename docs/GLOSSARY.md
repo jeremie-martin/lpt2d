@@ -65,7 +65,7 @@ consistently across C++, Python, JSON, shaders, GUI, and documentation.
 | **dispersion** | Cauchy's B of a glass, in nm²: `ior_eff = ior + dispersion / lambda_nm^2`. |
 | **absorption** | Beer-Lambert absorption inside a glass: over a distance of 1 / absorption light falls to 1/e and white light takes on the material's colour (coefficient `absorption * (1 - ln(colour))` at each wavelength). |
 | **reflectance** | The share of the light a mirror or a splitter reflects, or a diffuse surface scatters. |
-| **roughness** | 0 = light keeps its exact direction, 1 = spread as widely as by a diffuse surface. |
+| **roughness** | Width (`alpha`) of the GGX distribution of the slopes of a surface's facets: 0 is smooth, 1 very rough. |
 | **color** | Linear sRGB, 0 to 1 per channel, realised as the smooth spectrum that looks that colour (Jakob & Hanika). Greys are exactly flat. |
 | **fill** | Interior fill intensity. 0 = no fill, >0 = rasterized solid interior. |
 | **material_id** | String reference to a named entry in `Scene.materials`. |

@@ -56,11 +56,16 @@ Every kind also has `emission` and `fill`.
   smooth reflectance spectrum that looks that colour (Jakob and Hanika); a
   grey is exactly flat and white is exactly 1. On a mirror, a splitter and a
   diffuse surface it tints what is reflected or scattered.
-- `roughness`, from 0 to 1, spreads light about its exact direction. The
-  direction is turned by a random angle, most likely none and at most
-  `pi * roughness` after a reflection and half that after a refraction (a
-  triangular distribution), and kept on its side of the surface. At 1 the
-  light is scattered every way, as by a diffuse surface.
+- `roughness`, from 0 to 1, makes the surface of a glass, a mirror or a
+  splitter one of facets too small to see, each as smooth as the material at
+  0, whose slopes follow the GGX distribution of that width (its `alpha`).
+  A ray goes from facet to facet until it leaves (Heitz et al. 2016), so a
+  rough mirror of reflectance 1 returns all its light, and what goes from a
+  to b is what goes from b to a. Half of a beam that meets a rough mirror
+  head on leaves within `2 * atan(roughness / sqrt(3))` of the mirror
+  direction. Roughness belongs to a surface: where a glass meets more of the
+  same glass there is none, and a splitter lets through unturned what it does
+  not reflect.
 - `emission` is light the surface of the shape sends out, per unit of length,
   in the material's colour (`GLOSSARY.md`).
 - `fill` paints the inside of closed shapes (`FILL_SEMANTICS.md`).
