@@ -13,8 +13,6 @@ is meant to be used now.
   Builder- and composition-driven authoring.
 - [iris_ring_starter.py](/home/holo/prog/lpt2d/examples/python/iris_ring_starter.py)
   Compact iris-style prism-ring authoring with grouped transforms and a spectrum-aware projector.
-- [solid_surface_gallery.py](/home/holo/prog/lpt2d/examples/python/solid_surface_gallery.py)
-  A compact survey of solid-object surface authoring and simple group animation.
 - [thick_arc_demo.py](/home/holo/prog/lpt2d/examples/python/thick_arc_demo.py)
   Auto-smoothed thick-arc shading, explicit sharp cap joins, and selective
   end-cap beveling.
@@ -29,7 +27,6 @@ Run examples from the repo root:
 python examples/python/beam_chamber_starter.py
 python examples/python/prism_crown_builder.py --hq
 python examples/python/iris_ring_starter.py --frame 0
-python examples/python/solid_surface_gallery.py --fast
 python examples/python/thick_arc_demo.py
 python examples/python/twin_prisms_scene_patch.py --frame 0
 python examples/python/three_spheres_center_zoom.py --fast
@@ -62,9 +59,7 @@ Shared example flags:
 ## Practical Heuristics
 
 - Mirror-box plus projector setups are still the most reliable starting point
-  for optics-heavy examples and scene families.
-- Calibrate exposure from representative-frame stats rather than by eye alone,
-  and do not over-optimize for zero clipping.
+  for optics-heavy examples.
 - Keep camera bounds, enclosure bounds, and canvas aspect ratio aligned to
   avoid accidental letterboxing and misleading framing.
 
@@ -72,7 +67,5 @@ Shared example flags:
 
 - Built-in JSON shots in [`scenes/`](/home/holo/prog/lpt2d/scenes) remain the
   runtime and benchmark scene set.
-- Secondary or exploratory Python scripts live in
-  [`anim/examples/secondary/`](/home/holo/prog/lpt2d/anim/examples/secondary).
 - Render outputs belong under [`renders/`](/home/holo/prog/lpt2d/renders) or
   local scratch space, not in the example pack itself.

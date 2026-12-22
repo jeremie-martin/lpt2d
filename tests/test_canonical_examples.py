@@ -13,24 +13,13 @@ from anim import Frame, FrameContext, Scene, Shot, Timeline
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CANONICAL_DIR = REPO_ROOT / "examples" / "python"
-SECONDARY_DIR = REPO_ROOT / "anim" / "examples" / "secondary"
 EXPECTED_CANONICAL = {
     "beam_chamber_starter.py",
     "iris_ring_starter.py",
     "prism_crown_builder.py",
-    "solid_surface_gallery.py",
     "thick_arc_demo.py",
     "three_spheres_center_zoom.py",
     "twin_prisms_scene_patch.py",
-}
-EXPECTED_SECONDARY = {
-    "chromatic_kaleidoscope.py",
-    "clean_scanning_reflective_field.py",
-    "layered_orbiting_beam.py",
-    "orbiting_beam.py",
-    "prism_sweep.py",
-    "prism_sweep_generator.py",
-    "twin_prisms_vertical_swap.py",
 }
 EXPECTED_BENCHMARK_SCENES = [
     "three_spheres",
@@ -62,13 +51,6 @@ def test_canonical_pack_has_expected_entries():
     assert actual == EXPECTED_CANONICAL
 
 
-def test_secondary_examples_remain_importable():
-    actual = {path.name for path in SECONDARY_DIR.glob("*.py")}
-    assert actual == EXPECTED_SECONDARY
-    for filename in sorted(EXPECTED_SECONDARY):
-        _load_module(SECONDARY_DIR / filename)
-
-
 def test_canonical_modules_follow_contract():
     for filename in sorted(EXPECTED_CANONICAL):
         module = _load_module(CANONICAL_DIR / filename)
@@ -98,7 +80,6 @@ def test_examples_readme_lists_the_canonical_pack():
     readme = (REPO_ROOT / "examples" / "README.md").read_text()
     for filename in EXPECTED_CANONICAL:
         assert filename in readme
-    assert "anim/examples/secondary" in readme
 
 
 def test_benchmark_scene_set_stays_stable():
@@ -146,7 +127,6 @@ def test_canonical_examples_render_frame_zero(tmp_path: Path, filename: str):
     [
         "beam_chamber_starter.py",
         "prism_crown_builder.py",
-        "solid_surface_gallery.py",
     ],
 )
 def test_canonical_examples_save_json_builds_authored_scene(tmp_path: Path, filename: str):

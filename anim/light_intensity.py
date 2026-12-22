@@ -9,11 +9,8 @@ luminosity function during final RGB resolution.
 
 ``spectral_luminance_boost`` computes the multiplier that brings a narrow
 spectral band up to the same perceived luminance as full-spectrum white.
-``intensity_for_spectrum`` is the one-shot convenience for families that
-author intensity as "white-equivalent intent".
-
-Originally proven out in ``crystal_field`` (see ``crystal_field/scene.py``);
-hoisted here so every family can share the calibration.
+``intensity_for_spectrum`` is the one-shot convenience for authoring
+intensity as "white-equivalent intent".
 """
 
 from __future__ import annotations

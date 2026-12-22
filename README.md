@@ -99,8 +99,6 @@ cmake --build build --target static-analysis-iwyu
   Canonical terminology across C++, Python, JSON, GUI, and shaders.
 - [docs/OUTLINE_JOIN_SEMANTICS.md](/home/holo/prog/lpt2d/docs/OUTLINE_JOIN_SEMANTICS.md)
   Reference model for hard, smooth, and rounded boundary joins.
-- [docs/VISUAL_ITERATION.md](/home/holo/prog/lpt2d/docs/VISUAL_ITERATION.md)
-  Current look-development, comparison, and diagnostic workflow.
 - [docs/SEED_MODE.md](/home/holo/prog/lpt2d/docs/SEED_MODE.md)
   Shared seed semantics across Python, CLI, GUI, and renderer.
 - [examples/README.md](/home/holo/prog/lpt2d/examples/README.md)

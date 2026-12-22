@@ -13,8 +13,6 @@ useful over time.
   Canonical terminology across the engine and authoring surfaces.
 - [OUTLINE_JOIN_SEMANTICS.md](/home/holo/prog/lpt2d/docs/OUTLINE_JOIN_SEMANTICS.md)
   Conceptual model for hard, smooth, and rounded shape joins.
-- [VISUAL_ITERATION.md](/home/holo/prog/lpt2d/docs/VISUAL_ITERATION.md)
-  Current Python and GUI workflow for look development and diagnostics.
 - [VPS_IMAGE_GALLERIES.md](/home/holo/prog/lpt2d/docs/VPS_IMAGE_GALLERIES.md)
   Requested-only workflow for publishing JPEG render-review galleries to `vps`.
 - [GUI_UX.md](/home/holo/prog/lpt2d/docs/GUI_UX.md)
@@ -23,8 +21,6 @@ useful over time.
   Shared semantics for deterministic and decorrelated rendering.
 - [TESTING_PHILOSOPHY.md](/home/holo/prog/lpt2d/docs/TESTING_PHILOSOPHY.md)
   Repo-specific testing philosophy for renderer, authoring, and tooling code.
-- [TESTING_ANALYSIS.md](/home/holo/prog/lpt2d/docs/TESTING_ANALYSIS.md)
-  PR-oriented execution spec for short- and medium-term production-code testing work.
 - [FILL_SEMANTICS.md](/home/holo/prog/lpt2d/docs/FILL_SEMANTICS.md)
   Fill pipeline position, tonemap desaturation, and candidate fixes.
 - [FRAME_ANALYSIS.md](/home/holo/prog/lpt2d/docs/FRAME_ANALYSIS.md)

@@ -12,13 +12,6 @@ dependencies = [
     "pillow>=10.0",
 ]
 
-[project.optional-dependencies]
-publish = [
-    "google-auth-oauthlib>=1.0",
-    "google-api-python-client>=2.100",
-    "loguru>=0.7",
-]
-
 [dependency-groups]
 dev = [
     "pyright>=1.1.400",
@@ -30,7 +23,7 @@ dev = [
 
 [tool.scikit-build]
 cmake.build-type = "Release"
-wheel.packages = ["anim", "evaluation", "publish"]
+wheel.packages = ["anim", "evaluation"]
 
 [tool.ruff]
 exclude = ["external", ".claude/worktrees"]
@@ -49,7 +42,7 @@ indent-style = "space"
 line-ending = "auto"
 
 [tool.pyright]
-include = ["anim", "evaluation", "publish", "tests"]
+include = ["anim", "evaluation", "tests"]
 exclude = ["external", ".claude/worktrees"]
 pythonVersion = "3.11"
 typeCheckingMode = "basic"

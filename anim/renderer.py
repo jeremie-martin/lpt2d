@@ -2,31 +2,27 @@
 
 from __future__ import annotations
 
-from collections import Counter
-from collections.abc import Iterable, Iterator, Mapping
-from dataclasses import dataclass
 import math
 import subprocess
 import sys
 import time
 import warnings
+from collections import Counter
+from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
 import _lpt2d
 
-from .stats import (
-    QualityGate,
-    check_quality,
-)
 from .types import (
     AnimateFn,
     Camera2D,
     Frame,
-    ImageStats,
     FrameReport,
-    Quality,
+    ImageStats,
     Look,
+    Quality,
     RenderResult,
     RenderSession,
     Scene,
@@ -379,7 +375,6 @@ def render(
     end: float | None = None,
     stride: int = 1,
     frame: int | None = None,
-    gate: QualityGate | None = None,
 ) -> None:
     """Render an animation to video or image sequence."""
     timeline, shot = _resolve_args(timeline, settings)
@@ -391,7 +386,6 @@ def render(
         out = FFmpegOutput(output, width, height, timeline.fps, codec, crf)
 
     session = RenderSession(width, height, fast, line_space)
-    gate_warnings: list[str] = []
     last_report: FrameReport | None = None
 
     def _render_frame(i: int) -> bytes:
@@ -405,20 +399,10 @@ def render(
         last_report = _report_from_result(render_result, i, ms)
         return render_result.pixels
 
-    def _check_gate(frame_idx: int) -> None:
-        if gate is None or last_report is None:
-            return
-        warns = check_quality(last_report, gate)
-        for w in warns:
-            msg = f"frame {frame_idx}: WARN: {w}"
-            gate_warnings.append(msg)
-            sys.stderr.write(f"\n  {msg}")
-
     try:
         if frame is not None:
             sys.stderr.write(_header(shot, f"frame {frame}", output) + "\n")
             out.write_frame(_render_frame(frame))
-            _check_gate(frame)
             t_pos = timeline.time_at(frame)
             frame_ms = last_report.time_ms if last_report else 0.0
             sys.stderr.write(f"rendered: t={t_pos:.2f}s  {_fmt_time(frame_ms / 1000)}\n")
@@ -433,7 +417,6 @@ def render(
             wall_start = time.monotonic()
             for idx, i in enumerate(frames):
                 out.write_frame(_render_frame(i))
-                _check_gate(i)
                 done = idx + 1
                 elapsed = time.monotonic() - wall_start
                 avg_ms = elapsed / done
@@ -456,9 +439,6 @@ def render(
                 f" (avg {_fmt_time(avg)}/frame),"
                 f" wrote {Path(output).name}\n"
             )
-
-        if gate_warnings:
-            sys.stderr.write(f"Quality gate: {len(gate_warnings)} warning(s)\n")
     finally:
         session.close()
         out.close()
