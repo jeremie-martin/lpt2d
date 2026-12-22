@@ -38,6 +38,8 @@ struct Vec2 {
     }
     Vec2 perp() const { return {-y, x}; }
     Vec2 reflect(Vec2 n) const { return *this - n * (2.0f * dot(n)); }
+
+    bool operator==(const Vec2&) const = default;
 };
 
 inline Vec2 operator*(float s, Vec2 v) { return {s * v.x, s * v.y}; }
@@ -45,6 +47,8 @@ inline Vec2 operator*(float s, Vec2 v) { return {s * v.x, s * v.y}; }
 struct Vec3 {
     float r = 0, g = 0, b = 0;
     Vec3 operator*(float s) const { return {r * s, g * s, b * s}; }
+
+    bool operator==(const Vec3&) const = default;
 };
 
 // --- Materials (Principled BSDF) ---
@@ -135,6 +139,8 @@ struct Transform2D {
     bool is_identity() const {
         return translate.x == 0 && translate.y == 0 && rotate == 0 && scale.x == 1 && scale.y == 1;
     }
+
+    bool operator==(const Transform2D&) const = default;
 };
 
 // --- Geometry ---
@@ -144,12 +150,14 @@ struct Circle {
     Vec2 center;
     float radius;
     std::string material_id;
+    bool operator==(const Circle&) const = default;
 };
 
 struct Segment {
     std::string id;
     Vec2 a, b;
     std::string material_id;
+    bool operator==(const Segment&) const = default;
 };
 
 struct Arc {
@@ -159,12 +167,14 @@ struct Arc {
     float angle_start = 0.0f; // radians [0, 2π)
     float sweep = TWO_PI;     // radians [0, 2π], CCW from angle_start
     std::string material_id;
+    bool operator==(const Arc&) const = default;
 };
 
 struct Bezier {
     std::string id;
     Vec2 p0, p1, p2; // p1 is control point
     std::string material_id;
+    bool operator==(const Bezier&) const = default;
 };
 
 inline Vec2 bezier_eval(const Bezier& b, float t) {
@@ -219,6 +229,8 @@ struct Polygon {
         for (auto& v : vertices) c = c + v;
         return c * (1.0f / vertices.size());
     }
+
+    bool operator==(const Polygon&) const = default;
 };
 
 inline float polygon_signed_area2(const Polygon& p) {
@@ -351,6 +363,7 @@ struct Ellipse {
     float semi_b;          // semi-axis length along rotated Y
     float rotation = 0.0f; // radians, angle of semi_a axis from +X
     std::string material_id;
+    bool operator==(const Ellipse&) const = default;
 };
 
 struct Path {
@@ -359,6 +372,7 @@ struct Path {
                               // even-indexed are on-curve, odd-indexed are control points
     std::string material_id;
     bool closed = false;      // if true, auto-close with extra Bezier back to start
+    bool operator==(const Path&) const = default;
 };
 
 using Shape = std::variant<Circle, Segment, Arc, Bezier, Polygon, Ellipse, Path>;
@@ -418,6 +432,7 @@ struct PointLight {
     Vec2 position;
     float intensity = 1.0f;
     LightSpectrum spectrum = light_spectrum_range();
+    bool operator==(const PointLight&) const = default;
 };
 
 struct SegmentLight {
@@ -425,6 +440,7 @@ struct SegmentLight {
     Vec2 a, b;
     float intensity = 1.0f;
     LightSpectrum spectrum = light_spectrum_range();
+    bool operator==(const SegmentLight&) const = default;
 };
 
 enum class ProjectorProfile : int {
@@ -479,6 +495,7 @@ struct ProjectorLight {
     float softness = 0.0f;            // normalized [0, 1], ignored for uniform profile
     float intensity = 1.0f;           // total emitted power
     LightSpectrum spectrum = light_spectrum_range();
+    bool operator==(const ProjectorLight&) const = default;
 };
 
 inline void sanitize_projector_light(ProjectorLight& light) {
@@ -509,6 +526,7 @@ struct Group {
     Transform2D transform;
     std::vector<Shape> shapes;  // in local coordinates
     std::vector<Light> lights;  // in local coordinates
+    bool operator==(const Group&) const = default;
 };
 
 // --- Scene ---
@@ -518,6 +536,8 @@ struct Scene {
     std::vector<Light> lights;   // ungrouped lights (world coords)
     std::vector<Group> groups;
     std::map<std::string, Material> materials; // named material library
+
+    bool operator==(const Scene&) const = default;
 };
 
 std::string shape_type_name(const Shape& shape);
@@ -576,6 +596,7 @@ Scene scene_with_solo_source(const Scene& scene, const AuthoredSource& source);
 // Scene bounds (AABB with padding)
 struct Bounds {
     Vec2 min, max;
+    bool operator==(const Bounds&) const = default;
 };
 
 // --- Rendering types ---
@@ -658,6 +679,8 @@ struct TraceConfig {
     float intensity = 1.0f;
     SeedMode seed_mode = SeedMode::Deterministic;
     int frame = 0;
+
+    bool operator==(const TraceConfig&) const = default;
 };
 
 struct PostProcess {
@@ -682,6 +705,8 @@ struct PostProcess {
     float grain = 0.0f;         // film grain strength (0=off)
     int grain_seed = 0;         // grain noise seed (vary per frame for animation)
     float chromatic_aberration = 0.0f; // per-channel UV offset strength (0=off)
+
+    bool operator==(const PostProcess&) const = default;
 };
 
 // --- Shot: the authored document ---
@@ -694,12 +719,16 @@ struct Camera2D {
     // Resolve to concrete bounds. Uses fallback (e.g. scene bounds) if unset.
     Bounds resolve(float aspect, const Bounds& fallback) const;
     bool empty() const { return !bounds && !center && !width; }
+
+    bool operator==(const Camera2D&) const = default;
 };
 
 struct Canvas {
     int width = 1920;
     int height = 1080;
     float aspect() const { return (float)width / height; }
+
+    bool operator==(const Canvas&) const = default;
 };
 
 // Look: authored display intent (what the user saves).
@@ -736,6 +765,8 @@ struct Look {
                 temperature, highlights, shadows, hue_shift,
                 grain, grain_seed, chromatic_aberration};
     }
+
+    bool operator==(const Look&) const = default;
 };
 
 struct TraceDefaults {
@@ -746,6 +777,8 @@ struct TraceDefaults {
     SeedMode seed_mode = SeedMode::Deterministic;
 
     TraceConfig to_trace_config(int frame = 0) const;
+
+    bool operator==(const TraceDefaults&) const = default;
 };
 
 struct Shot {
@@ -755,6 +788,7 @@ struct Shot {
     Look look;
     TraceDefaults trace;
     std::string name;
+    bool operator==(const Shot&) const = default;
 };
 
 // --- Utilities ---

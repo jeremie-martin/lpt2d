@@ -15,15 +15,6 @@ namespace {
 constexpr int64_t kTraceLineSegBytes = 40;
 constexpr int64_t kTraceOutputBudgetBytes = 512ll * 1024ll * 1024ll;
 
-// `records` is how many segment records each of a ray's `depth` pieces can take.
-int budgeted_batch_size(const TraceConfig& cfg, int records) {
-    const int64_t requested = std::max<int64_t>(1, cfg.batch_size);
-    const int64_t depth = std::max<int64_t>(1, cfg.depth) * records;
-    const int64_t max_batch =
-        std::max<int64_t>(1, kTraceOutputBudgetBytes / (depth * kTraceLineSegBytes));
-    return static_cast<int>(std::min(requested, max_batch));
-}
-
 // Batches traced and accumulated per GPU submission. Each submission is
 // waited for, so this bounds how long one runs: the kernel cancels work that
 // holds the GPU for too long (20 s on Intel), which used to return an empty
@@ -41,6 +32,35 @@ int batches_per_submission(const TraceConfig& cfg, int records, bool line_space)
 }
 
 }  // namespace
+
+int trace_dispatch_limit(const TraceConfig& cfg, const Renderer& renderer) {
+    const int64_t per_ray = std::max<int64_t>(1, cfg.depth) * renderer.records_per_piece() * kTraceLineSegBytes;
+    return static_cast<int>(std::min<int64_t>(std::max<int64_t>(1, kTraceOutputBudgetBytes / per_ray), 1 << 30));
+}
+
+FrameTrace::FrameTrace(Renderer& renderer, const TraceConfig& cfg, int64_t total_rays)
+    : renderer_(&renderer), cfg_(cfg) {
+    cfg_.batch_size = std::min(std::max(1, cfg.batch_size), trace_dispatch_limit(cfg, renderer));
+    per_submission_ = batches_per_submission(cfg_, renderer.records_per_piece(), renderer.uses_line_space());
+    remaining_ = renderer.num_lights() > 0 ? std::max<int64_t>(0, total_rays) : 0; // nothing to trace without a light
+}
+
+void FrameTrace::step() {
+    if (done())
+        return;
+    const int64_t full_batches = remaining_ / cfg_.batch_size;
+    if (full_batches > 0) {
+        const int n = (int)std::min<int64_t>(per_submission_, full_batches);
+        renderer_->trace_and_draw_multi(cfg_, n);
+        remaining_ -= (int64_t)n * cfg_.batch_size;
+    } else {
+        TraceConfig tail = cfg_;
+        tail.batch_size = (int)remaining_;
+        renderer_->trace_and_draw(tail);
+        remaining_ = 0;
+    }
+    renderer_->finish();
+}
 
 struct RenderSession::Impl {
     HeadlessGL gl;
@@ -102,27 +122,8 @@ RenderResult RenderSession::render_frame(const Scene& scene, const Bounds& bound
     r.upload_fills(scene, bounds);
     r.clear();
 
-    // Trace rays in batched dispatches (skip if no lights)
-    if (r.num_lights() > 0 && total_rays > 0) {
-        TraceConfig batch_cfg = trace_cfg;
-        batch_cfg.batch_size = budgeted_batch_size(trace_cfg, r.records_per_piece());
-        const int per_submission = batches_per_submission(batch_cfg, r.records_per_piece(), r.uses_line_space());
-        int64_t remaining = total_rays;
-        while (remaining > 0) {
-            const int64_t full_batches = remaining / batch_cfg.batch_size;
-            if (full_batches > 0) {
-                const int n = (int)std::min<int64_t>(per_submission, full_batches);
-                r.trace_and_draw_multi(batch_cfg, n);
-                remaining -= (int64_t)n * batch_cfg.batch_size;
-            } else {
-                TraceConfig tail = batch_cfg;
-                tail.batch_size = (int)remaining;
-                r.trace_and_draw(tail);
-                remaining = 0;
-            }
-            r.finish();
-        }
-    }
+    for (FrameTrace frame(r, trace_cfg, total_rays); !frame.done();)
+        frame.step();
 
     RenderResult result = develop_result(pp, analyze, t0);
     impl_->has_current_frame = true;
