@@ -45,7 +45,7 @@ python tools/stress.py --scenes 200 --seed 1
 ## Run
 
 ```bash
-# GUI
+# GUI (0: frame view / free view, F1: shortcuts)
 ./build/lpt2d --scene diamond
 
 # CLI
@@ -132,9 +132,11 @@ Main runtime layers:
   (`tests/test_light_transport.py`)
 - `src/editor/` - the GUI's logic without a window: the
   document and its undo history, picking and handles against traced outlines,
-  scene edits, and `Preview`, the shot's frame rendered a step at a time.
+  scene edits, look presets (`looks/`), and `Preview`: the shot's frame
+  rendered a step at a time, or a free view of it (the same rays and look seen
+  by the viewport's own camera).
   Tested in `tests/cpp/test_editor.cpp` and `tests/cpp/test_preview.cpp`
-- `src/app/` - the GUI's window: ImGui panels, viewport, commands
+- `src/app/` - the GUI's window: ImGui tools, panels, viewport, commands
 - `src/bindings/lpt2d_bindings.cpp` - nanobind bridge for the Python package
 - `anim/` - Python authoring: scene types, builders, tracks, rendering to video
 
@@ -142,6 +144,7 @@ Main runtime layers:
 
 - `examples/` - canonical public example pack
 - `scenes/` - built-in authored shots
+- `looks/` - look presets for the GUI: one look per file, as a shot's `look` object
 - `tests/` - see above; C++ unit tests in `tests/cpp/`
 - `docs/` - small stable documentation set
 - `renders/` - curated render outputs

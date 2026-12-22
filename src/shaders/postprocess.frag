@@ -90,7 +90,8 @@ void main() {
 
     vec4 hdr;
     if (uChromaticAberration > 0.0) {
-        vec2 dir = flippedCoord - vec2(0.5);
+        // Away from the centre of the shot's frame, which is the image's unless it is seen from another camera.
+        vec2 dir = flippedCoord - uVignetteCenter;
         hdr.r = sceneLight(flippedCoord + dir * uChromaticAberration).r;
         hdr.g = sceneLight(flippedCoord).g;
         hdr.b = sceneLight(flippedCoord - dir * uChromaticAberration).b;

@@ -225,6 +225,25 @@ ObjectRef pick(const Scene& scene, Vec2 p, float reach, const std::string& editi
     return near ? near : around;
 }
 
+std::vector<ObjectRef> pick_along(const Scene& scene, Vec2 a, Vec2 b, float reach, const std::string& editing_group) {
+    std::vector<ObjectRef> found;
+    const auto near = [&](Vec2 p, Vec2 q) {
+        return segments_cross(a, b, p, q) || std::min({segment_distance(a, p, q), segment_distance(b, p, q),
+                                                       segment_distance(p, a, b), segment_distance(q, a, b)}) < reach;
+    };
+    const auto consider = [&](const ObjectRef& object, const Curve& curve) {
+        const ObjectRef ref = selectable(object, editing_group);
+        if (!ref || std::find(found.begin(), found.end(), ref) != found.end()) return;
+        bool hit = curve.points.size() == 1 && segment_distance(curve.points[0], a, b) < reach;
+        for_each_edge(curve, [&](Vec2 p, Vec2 q) { hit = hit || near(p, q); });
+        if (hit) found.push_back(ref);
+    };
+    for_each_placed(scene,
+        [&](const ObjectRef& object, const Shape& shape) { consider(object, shape_curve(shape)); },
+        [&](const ObjectRef& object, const Light& light) { consider(object, light_curve(light)); });
+    return found;
+}
+
 std::vector<ObjectRef> pick_in(const Scene& scene, const Bounds& rect, const std::string& editing_group) {
     std::vector<ObjectRef> found;
     const auto consider = [&](const ObjectRef& object, const Curve& curve) {

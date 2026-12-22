@@ -1,5 +1,5 @@
 // What the pointer does in the viewport: panning and zooming, selecting,
-// moving and reshaping objects, placing new ones, moving the frame.
+// moving and reshaping objects, placing new ones, erasing, moving the frame.
 
 #include "app.h"
 
@@ -9,6 +9,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
+#include <utility>
 #include <variant>
 
 namespace {
@@ -75,8 +77,28 @@ void abandon(App& app) {
     Pointer& p = app.pointer;
     if (p.action != Pointer::Place && p.action != Pointer::BoxSelect && p.action != Pointer::Measure && p.action != Pointer::Press)
         app.doc.shot = p.before;
+    if (p.action == Pointer::Erase && p.erased > 0) say(app, "Put back what the stroke had erased");
     p.action = Pointer::Idle;
     p.points.clear();
+}
+
+// Take `objects` out of the scene, as part of the stroke under way.
+void erase(App& app, const std::vector<ObjectRef>& objects) {
+    Selection gone;
+    for (const ObjectRef& ref : objects)
+        if (exists(app.scene(), ref)) gone.add(ref);
+    app.pointer.erased += (int)gone.items.size();
+    remove_objects(app.scene(), gone);
+}
+
+// Shift and the wheel: the selected lights, brighter or dimmer by a tenth a notch.
+void scale_selected_lights(App& app, float factor) {
+    const auto scale = [&](Light& light) { std::visit([&](auto& l) { l.intensity *= factor; }, light); };
+    for (const ObjectRef& ref : app.selection.items) {
+        if (Light* light = light_at(app.scene(), ref)) scale(*light);
+        else if (Group* group = group_at(app.scene(), ref))
+            for (Light& member : group->lights) scale(member);
+    }
 }
 
 // What a move can be lined up with: the frame, and whatever could be selected alongside and is not.
@@ -228,13 +250,14 @@ Candidate candidate(const App& app, std::span<const Vec2> world_points) {
         break;
     }
     case Tool::Select:
+    case Tool::Erase:
     case Tool::Measure: break;
     }
     return c;
 }
 
 bool App::editing() const {
-    return pointer.action != Pointer::Idle || ImGui::IsAnyItemActive() || ImGui::IsMouseDown(ImGuiMouseButton_Left);
+    return pointer.action != Pointer::Idle || look_before.has_value() || ImGui::IsAnyItemActive() || ImGui::IsMouseDown(ImGuiMouseButton_Left);
 }
 
 void update_viewport(App& app, const Scene& outlined) {
@@ -251,16 +274,37 @@ void update_viewport(App& app, const Scene& outlined) {
     app.handles.clear();
     if (app.tool == Tool::Select) app.handles = handles_of(app.scene(), app.selection, world_length(app, 48.0f));
 
-    // The view: the wheel zooms, the middle button pans, and so does the right one when it has nothing to abandon.
-    if (over && io.MouseWheel != 0.0f) app.view.zoom_about(mouse, std::pow(1.15f, io.MouseWheel));
+    // The view: the wheel zooms, the middle button pans, and so does the right one when it has nothing
+    // to abandon. Either makes the view a free one. A right click that goes nowhere asks for the menu.
+    // (With Shift held, the wheel arrives as a sideways one.)
+    if (over && io.KeyShift && (io.MouseWheel != 0.0f || io.MouseWheelH != 0.0f)) {
+        scale_selected_lights(app, std::pow(1.1f, io.MouseWheel + io.MouseWheelH));
+    } else if (over && io.MouseWheel != 0.0f) {
+        app.view.zoom_about(mouse, std::pow(1.15f, io.MouseWheel));
+        app.free_view = true;
+    }
     if (over && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) p.panning = true;
     if (over && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
-        if (p.action == Pointer::Idle) p.panning = true;
-        else abandon(app);
+        if (p.action == Pointer::Idle) {
+            p.panning = p.context_press = true;
+            p.pressed_at = mouse;
+        } else {
+            abandon(app);
+        }
     }
     if (p.panning) {
-        app.view.camera.center = app.view.camera.center - Vec2{io.MouseDelta.x, -io.MouseDelta.y} / app.view.camera.zoom;
+        if (p.context_press && (mouse - p.pressed_at).length() > kDragPixels * app.dpi) p.context_press = false;
+        if (!p.context_press && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f)) {
+            app.view.camera.center = app.view.camera.center - Vec2{io.MouseDelta.x, -io.MouseDelta.y} / app.view.camera.zoom;
+            app.free_view = true;
+        }
         p.panning = ImGui::IsMouseDown(ImGuiMouseButton_Middle) || ImGui::IsMouseDown(ImGuiMouseButton_Right);
+        if (!p.panning && std::exchange(p.context_press, false)) {
+            // On an object that is not selected, the menu is about that object.
+            const ObjectRef under = pick(outlined, app.view.to_world(mouse), reach, app.editing_group);
+            if (under && !app.selection.contains(under)) app.selection.set(under);
+            app.context_menu = true;
+        }
     }
     if (keys && p.action != Pointer::Idle && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) abandon(app);
 
@@ -279,12 +323,19 @@ void update_viewport(App& app, const Scene& outlined) {
             if (p.hovered_handle < 0 && app.options.frame) p.hovered_frame_handle = pick_frame_handle(app, mouse, world, reach);
             if (p.hovered_handle < 0 && p.hovered_frame_handle == FrameHandle::None)
                 p.hovered = pick(outlined, world, reach, app.editing_group);
+        } else if (app.tool == Tool::Erase) {
+            p.hovered = pick(outlined, world, reach, app.editing_group); // what a click would take
         }
         if (!left) break;
         p.pressed_at = mouse;
         p.pressed_world = world;
         if (app.tool == Tool::Measure) {
             p.action = Pointer::Measure;
+        } else if (app.tool == Tool::Erase) {
+            begin_action(app, Pointer::Erase);
+            p.erased = 0;
+            p.stroke_from = world;
+            if (p.hovered) erase(app, {p.hovered});
         } else if (app.tool != Tool::Select) {
             p.points.assign(1, snapped(app, world));
             if (app.tool == Tool::PointLight) place(app, p.points);
@@ -372,6 +423,14 @@ void update_viewport(App& app, const Scene& outlined) {
         break;
     case Pointer::Measure:
         if (released) p.action = Pointer::Idle;
+        break;
+    case Pointer::Erase:
+        erase(app, pick_along(outlined, p.stroke_from, world, reach, app.editing_group));
+        p.stroke_from = world;
+        if (released) {
+            p.action = Pointer::Idle;
+            if (p.erased > 0) say(app, "Erased " + std::to_string(p.erased) + (p.erased == 1 ? " object" : " objects") + "; Ctrl+Z puts them back");
+        }
         break;
     }
 }

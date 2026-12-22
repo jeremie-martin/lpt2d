@@ -20,3 +20,8 @@ Shot load_shot_json(const std::string& path);
 
 // Parse shot from a JSON string. Returns default shot on failure.
 Shot load_shot_json_string(std::string_view json_content);
+
+// A look on its own, written as the "look" object of a shot is: what a look
+// preset file holds. Parsing is as strict as a shot's: every field, no other.
+std::string look_to_json(const Look& look);
+std::optional<Look> try_parse_look_json(std::string_view json_content, std::string* error = nullptr);

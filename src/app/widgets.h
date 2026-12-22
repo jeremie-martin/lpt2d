@@ -17,6 +17,7 @@ inline constexpr ImU32 light = IM_COL32(255, 210, 60, 170);
 inline constexpr ImU32 hovered = IM_COL32(170, 195, 255, 220);
 inline constexpr ImU32 selected = IM_COL32(80, 140, 235, 230);
 inline constexpr ImU32 active = IM_COL32(120, 180, 255, 255);
+inline constexpr ImU32 erase = IM_COL32(255, 95, 80, 255);
 inline constexpr ImU32 faded = IM_COL32(140, 140, 150, 45);
 inline constexpr ImU32 placing = IM_COL32(255, 255, 255, 190);
 inline constexpr ImU32 handle = IM_COL32(255, 255, 255, 230);
@@ -27,6 +28,7 @@ inline constexpr ImU32 box_fill = IM_COL32(80, 140, 235, 40);
 inline constexpr ImU32 box_edge = IM_COL32(80, 140, 235, 170);
 inline constexpr ImU32 pivot = IM_COL32(255, 160, 40, 220);
 inline constexpr ImU32 backdrop = IM_COL32(30, 32, 38, 255); // the viewport outside the frame
+inline constexpr ImVec4 guide_text{0.35f, 0.86f, 0.72f, 1.0f}; // the free view, wherever it is named
 inline constexpr ImVec4 warning{1.0f, 0.75f, 0.3f, 1.0f};
 inline constexpr ImVec4 error{1.0f, 0.45f, 0.4f, 1.0f};
 } // namespace color

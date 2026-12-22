@@ -12,7 +12,9 @@
 #include <imgui_impl_opengl3.h>
 
 #include <algorithm>
+#include <cmath>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 
 namespace {
@@ -33,8 +35,8 @@ void finish_export(App& app) {
     const std::vector<uint8_t> pixels = app.preview.take_final();
     if (app.export_path.empty() || pixels.empty()) return;
     const Canvas& canvas = app.doc.shot.canvas;
-    say(app, export_png(app.export_path, pixels.data(), canvas.width, canvas.height) ? "Exported " + app.export_path
-                                                                                    : "Cannot write " + app.export_path);
+    const bool written = export_png(app.export_path, pixels.data(), canvas.width, canvas.height);
+    say(app, (written ? "Exported " : "Cannot write ") + app.export_path, !written);
     app.export_path.clear();
 }
 
@@ -44,19 +46,23 @@ void frame(App& app) {
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
 
-    // Layout: menu bar on top, status bar at the bottom, the panel on the right, the viewport in what is left.
+    // Layout: menu bar on top, status bar at the bottom, the tools on the left, the panel on the right, the
+    // viewport in what is left. Its size is in whole pixels: a free view is rendered at exactly that size.
     draw_menu_bar(app);
     const float top = ImGui::GetFrameHeight();
-    const float status = ImGui::GetFrameHeight() + 4 * app.dpi;
-    const float panel = app.options.panel ? std::min(400 * app.dpi, 0.5f * io.DisplaySize.x) : 0.0f;
-    app.view.origin = {0, top};
-    app.view.size = {std::max(io.DisplaySize.x - panel, 1.0f), std::max(io.DisplaySize.y - top - status, 1.0f)};
-    if (app.fit_pending) fit_frame(app);
-    app.fit_pending = false;
+    const float status = std::floor(ImGui::GetFrameHeight() + 6 * app.dpi);
+    const float tools = std::floor(42 * app.dpi);
+    const float panel = app.options.panel ? std::floor(std::min(400 * app.dpi, 0.5f * io.DisplaySize.x)) : 0.0f;
+    app.view.origin = {tools, top};
+    app.view.size = {std::max(io.DisplaySize.x - panel - tools, 1.0f), std::max(io.DisplaySize.y - top - status, 1.0f)};
+    // The frame view shows the frame, whatever becomes of the window or of the frame (once it is let go of).
+    if (!app.free_view && app.pointer.action != Pointer::DragFrame) app.view.fit(frame_bounds(app.doc.shot));
+    draw_tool_bar(app, top, io.DisplaySize.y - status, tools);
     if (app.options.panel) draw_side_panel(app, top, io.DisplaySize.y - status, panel);
     draw_status_bar(app, status);
     draw_stats_window(app);
     draw_shortcuts_window(app);
+    draw_context_menus(app);
     draw_prompt(app);
 
     // Input. Edits made above and here change the shot in place; the document turns them into undo steps.
@@ -73,19 +79,26 @@ void frame(App& app) {
     if (!app.preview.rendering_final()) update_viewport(app, *outlined);
     app.selection.prune(app.scene());
     app.doc.settle(ImGui::GetTime(), app.editing());
+    if (!app.shares.empty()) { // measured on another shot than this one: no longer its shares
+        Shot measured = app.shares_of;
+        measured.look = app.doc.shot.look;
+        measured.name = app.doc.shot.name;
+        if (!(measured == app.doc.shot)) app.shares.clear();
+    }
 
     // Render a step of the frame, then draw it under the interface.
     const bool was_final = app.preview.rendering_final();
     try {
         if (app.visibility.solo) filtered = visible_scene(app.scene(), app.visibility);
         const Scene& rendered = app.visibility.solo ? filtered : *outlined;
-        app.preview.update(app.doc.shot, rendered, app.frame, app.options.preview);
+        app.preview.update(app.doc.shot, rendered, app.frame, app.options.preview,
+                           app.free_view ? std::optional<FreeView>(free_view_of(app)) : std::nullopt);
     } catch (const std::runtime_error& e) {
         if (!app.preview.ready()) throw; // no renderer: nothing can be shown
         // The driver lost the context's work (a GPU reset): say so and start the frame again.
         app.preview.cancel_final();
         app.export_path.clear();
-        say(app, std::string("Render failed: ") + e.what());
+        say(app, std::string("Render failed: ") + e.what(), true);
     }
     if (was_final && !app.preview.rendering_final()) finish_export(app);
 
@@ -105,8 +118,9 @@ void frame(App& app) {
 
 } // namespace
 
-void say(App& app, std::string message) {
+void say(App& app, std::string message, bool error) {
     app.message = std::move(message);
+    app.message_is_error = error;
     app.message_at = ImGui::GetTime();
 }
 
@@ -151,7 +165,7 @@ int run_app(const AppConfig& config) {
             const std::string path = paths[0];
             unless_modified(dropped_on, [&dropped_on, path] {
                 std::string error;
-                if (!open_shot(dropped_on, path, &error)) say(dropped_on, error);
+                if (!open_shot(dropped_on, path, &error)) say(dropped_on, error, true);
             });
         });
 

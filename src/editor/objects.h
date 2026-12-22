@@ -90,6 +90,9 @@ ObjectRef selectable(const ObjectRef& object, const std::string& editing_group);
 // The object under `p`: the one whose outline passes closest within `reach`,
 // otherwise the smallest closed shape that encloses `p`.
 ObjectRef pick(const Scene& scene, Vec2 p, float reach, const std::string& editing_group = {});
+// Every selectable object that the stroke from `a` to `b` passes within `reach` of: what a drag
+// of the eraser takes. Outlines only: a stroke inside a shape does not touch it.
+std::vector<ObjectRef> pick_along(const Scene& scene, Vec2 a, Vec2 b, float reach, const std::string& editing_group = {});
 // Every selectable object whose outline touches `rect`.
 std::vector<ObjectRef> pick_in(const Scene& scene, const Bounds& rect, const std::string& editing_group = {});
 

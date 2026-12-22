@@ -1,6 +1,7 @@
-// What the viewport shows: the rendered frame where the shot's camera puts
-// it, and over it the scene as the tracer meets it, the handles of the
-// selection and whatever the pointer is doing.
+// What the viewport shows: the rendered image where it belongs in the world
+// (the frame, or all the viewport sees in a free view), and over it the frame,
+// the scene as the tracer meets it, the handles of the selection and whatever
+// the pointer is doing.
 
 #include "app.h"
 
@@ -102,6 +103,18 @@ void draw_grid(const Painter& paint, const App& app) {
         paint.line({seen.min.x, i * step}, {seen.max.x, i * step}, shade(i));
 }
 
+// In a free view, what the frame leaves out is darkened: it is light, but not in the picture.
+void dim_outside_frame(const Painter& paint, const App& app) {
+    const ImVec2 min = im(app.view.origin), max = im(app.view.origin + app.view.size);
+    const Bounds frame = frame_bounds(app.doc.shot);
+    const ImVec2 a = paint.at({frame.min.x, frame.max.y}), b = paint.at({frame.max.x, frame.min.y}); // top left, bottom right
+    const ImU32 col = IM_COL32(8, 9, 12, 110);
+    paint.dl->AddRectFilled(min, {max.x, a.y}, col);
+    paint.dl->AddRectFilled({min.x, b.y}, max, col);
+    paint.dl->AddRectFilled({min.x, a.y}, {a.x, b.y}, col);
+    paint.dl->AddRectFilled({b.x, a.y}, {max.x, b.y}, col);
+}
+
 void draw_frame(const Painter& paint, const App& app) {
     const Bounds frame = frame_bounds(app.doc.shot);
     const Pointer& p = app.pointer;
@@ -127,6 +140,11 @@ void draw_objects(const Painter& paint, const App& app, const Scene& outlined) {
         const bool is_selected = ref && app.selection.contains(ref);
         const bool is_active = ref && app.selection.active() && *app.selection.active() == ref;
         const bool is_hovered = ref && app.pointer.hovered == ref;
+        if (is_hovered && app.tool == Tool::Erase) { // what a click would delete
+            col = color::erase;
+            thickness = 2.5f;
+            return true;
+        }
         col = !ref ? color::faded : is_active ? color::active : is_selected ? color::selected : is_hovered ? color::hovered : normal;
         thickness = is_selected ? 2.0f : is_hovered ? 1.75f : 1.0f;
         return app.options.outlines || is_selected || is_hovered;
@@ -187,6 +205,21 @@ void draw_pointer(const Painter& paint, const App& app) {
         paint.dl->AddRect(a, b, color::box_edge);
     }
 
+    if (app.tool == Tool::Erase && app.view.contains(vec(ImGui::GetMousePos())) && !ImGui::GetIO().WantCaptureMouse) {
+        // The eraser: a ring of its reach, and a cross.
+        const ImVec2 c = ImGui::GetMousePos();
+        const float r = 7.0f * paint.dpi, k = 0.5f * r;
+        paint.dl->AddCircle(c, r, color::erase, 0, 1.5f * paint.dpi);
+        paint.dl->AddLine({c.x - k, c.y - k}, {c.x + k, c.y + k}, color::erase, 1.5f * paint.dpi);
+        paint.dl->AddLine({c.x - k, c.y + k}, {c.x + k, c.y - k}, color::erase, 1.5f * paint.dpi);
+        if (p.action == Pointer::Erase && p.erased > 0) {
+            std::snprintf(text, sizeof text, "%d erased", p.erased);
+            paint.label({c.x + 14 * paint.dpi, c.y + 14 * paint.dpi}, text);
+        } else if (p.action == Pointer::Idle && p.hovered) {
+            paint.label({c.x + 14 * paint.dpi, c.y + 14 * paint.dpi}, ("Erase " + p.hovered.id).c_str(), color::erase);
+        }
+    }
+
     if (p.action == Pointer::Measure) {
         const Vec2 d = world - p.pressed_world;
         paint.line(p.pressed_world, world, color::placing, 1.5f);
@@ -240,22 +273,21 @@ void draw_notes(const Painter& paint, const App& app) {
     };
     const Pointer& p = app.pointer;
     if (p.action == Pointer::Transform || p.action == Pointer::Move) y += ImGui::GetTextLineHeight() + 8 * paint.dpi;
-    if (app.tool != Tool::Select) {
-        std::string text = std::string(tool_name(app.tool)) + ":  ";
-        if (app.tool == Tool::Measure) text += "drag to measure";
-        else if (app.tool == Tool::PointLight) text += "click to place";
-        else if (app.tool == Tool::Polygon) text += "click its corners, Enter to finish, Backspace to take one back";
-        else if (app.tool == Tool::Path) text += "click its control points, Enter to finish, Backspace to take one back";
-        else text += "drag to place";
-        note(text + "     Esc: back to Select");
-    }
+    if (app.tool != Tool::Select) note(std::string(tool_name(app.tool)) + ":  " + tool_hint(app.tool) + "     Esc: back to Select");
     if (!app.editing_group.empty()) note("Editing the members of " + app.editing_group + "     double click empty space to leave");
     const ImU32 warn = ImGui::ColorConvertFloat4ToU32(color::warning);
     if (app.options.show_held && app.preview.held_texture()) note("Showing the held image", warn);
     if (app.visibility.solo) note("Preview shows only the light " + app.visibility.solo->id + "; the shot is saved and exported whole", warn);
     else if (app.visibility.filters())
         note("Preview hides " + std::to_string(app.visibility.hidden.size()) + " object(s); the shot is saved and exported whole", warn);
-    if (app.options.preview.paused && !app.preview.complete()) note("Preview paused");
+    if (app.options.preview.paused && !app.preview.complete()) note("Preview paused     Space: go on");
+    if (app.free_view && app.doc.shot.look.normalize == NormalizeMode::Max)
+        note("Brightness is the frame's, by its brightest pixel as last rendered there (0)");
+    if (app.free_view) {
+        // Bottom left, out of the way: where one is, and the way back.
+        const char* text = "Free view     0: back to the frame";
+        paint.label({x, app.view.origin.y + app.view.size.y - ImGui::GetTextLineHeight() - 12 * paint.dpi}, text, IM_COL32(170, 175, 190, 255));
+    }
 }
 
 } // namespace
@@ -273,6 +305,7 @@ void draw_viewport(App& app, const Scene& outlined) {
         paint.dl->AddImage(ImTextureRef((ImTextureID)texture), paint.at({image.min.x, image.max.y}), paint.at({image.max.x, image.min.y}),
                            {0, 1}, {1, 0});
     }
+    if (app.free_view && app.options.dim_outside) dim_outside_frame(paint, app);
     if (app.options.grid) draw_grid(paint, app);
     if (app.options.frame) draw_frame(paint, app);
     draw_objects(paint, app, outlined);

@@ -1263,6 +1263,7 @@ void Renderer::update_display(const PostProcess& pp, float display_aspect, const
         divisor = 1.0f / scale;
         break;
     }
+    display_reference_ = divisor * per_ray();
 
     float exposure_mult = std::pow(2.0f, pp.exposure);
     float inv_gamma = 1.0f / pp.gamma;
