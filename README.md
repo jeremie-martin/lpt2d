@@ -78,11 +78,28 @@ This builds:
 python examples/python/beam_chamber_starter.py --frame 0
 ```
 
-The GUI edits a shot and shows its frame: the shot's camera on its canvas,
-traced a step at a time up to the shot's ray count, with the same tracer,
-line-space accumulation and look as the CLI. Shapes are outlined as they are
-traced. Export PNG writes the bytes the CLI writes for the saved shot. F1
-lists the shortcuts.
+The GUI edits a shot. Its viewport opens on the frame view: the shot's camera
+on its canvas, traced a step at a time up to the shot's ray count, with the
+same tracer, line-space accumulation and look as the CLI, in the pixels an
+export has. Panning or zooming makes it a free view: a camera of its own that
+renders what it looks at, at the window's size, with the frame drawn over it
+and what the frame leaves out dimmed. The light and the look are the frame's
+there too (the same rays; brightness, vignette and chromatic aberration stay
+tied to the frame), so what is seen inside the frame is what is exported. `0`
+goes back to the frame, and back again to where the free view was.
+
+- Tools are down the left side: select, erase (click an object or drag across
+  several; a stroke is one undo step), measure, and one per kind of shape and
+  light. `A` opens the list of things to add at the pointer, a right click the
+  menu of what can be done there.
+- Look presets are whole looks kept as files in `looks/`. The Look tab lists
+  them, tries each on the image as the pointer passes over it, and saves the
+  current look as a new one.
+- "Measure light shares" (Scene tab) shows how much of the light in the frame
+  each light gives.
+- Shapes are outlined as they are traced. Export PNG writes the bytes the CLI
+  writes for the saved shot, whatever the viewport is looking at. F1 lists the
+  shortcuts.
 
 ## Test
 
@@ -104,6 +121,7 @@ cmake --build build --target static-analysis-iwyu
 - `anim/` - Python authoring and rendering library
 - `examples/` - canonical public example pack
 - `scenes/` - built-in authored shots
+- `looks/` - look presets: looks on their own, as JSON
 - `tests/` - optics, light transport, look, file format and authoring tests
 - `docs/` - compact project documentation
 - `renders/` - curated outputs and render notes

@@ -24,8 +24,6 @@ one place instead of spreading across multiple planning docs.
   and 2.4 GB of them is past what the GPU's address translation caches.
 - Line space makes line width free: a look with thinner lines than the quad
   pipeline's is one kernel change away.
-- Wire line space into the GUI's progressive preview; its fixed cost per
-  displayed frame is about 0.08 s at 1080p.
 
 ## Expressiveness
 

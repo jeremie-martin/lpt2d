@@ -93,6 +93,8 @@ Python wrappers in `anim/types.py` add a `color: ColorSpec` keyword for spectral
 |------|-----------|
 | **Camera2D** | Authored camera framing (saved in Shot JSON). |
 | **ViewCamera** | Where the GUI's viewport looks (`center` + `zoom`). Not serialized, unrelated to `Camera2D`. |
+| **frame view** | The GUI's viewport showing the shot's frame, whole, in the pixels an export has. |
+| **free view** | The GUI's viewport looking anywhere else: the preview renders what it sees at the window's size (`FreeView`: a world rectangle and a raster). Same rays and look as the frame; brightness, vignette and chromatic aberration stay tied to the frame. |
 | **ViewTransform** | GUI world <-> window coordinate conversion. |
 | **frame** | The world rectangle a shot's image covers: the camera's bounds fitted to the canvas. Also, in `trace`, the frame number. |
 | **Bounds** | Axis-aligned bounding box: `min`, `max` (both Vec2). |
@@ -118,6 +120,8 @@ Python wrappers in `anim/types.py` add a `color: ColorSpec` keyword for spectral
 | **white_point** | White point for reinhardx/log tonemaps. |
 | **normalize** | What the light is divided by before exposure: `max` the brightest pixel (or the `normalize_pct` percentile), `rays` nothing, `fixed` `normalize_ref`, `off` shows what has accumulated, which grows with the ray count. |
 | **normalize_ref** | The light shown as 1 under `fixed`. Light is per ray and per world unit, so the reference holds at any ray count, image size and zoom; `RenderSession.max_light()` is the one that shows a frame as `max` does. |
+| **look preset** | A whole look in a file of `looks/`, written as a shot's `look` object; the GUI applies and saves them. |
+| **light share** | The fraction of the light in the frame (mean luminance before the look) that one light gives; the GUI measures it with a short render of each light alone. |
 | **ambient** | Constant light added after exposure, before tonemap, where there is any light. |
 | **background** | Linear RGB applied to unlit pixels. |
 | **opacity** | Global opacity (fade-to-black). |
@@ -127,7 +131,7 @@ Python wrappers in `anim/types.py` add a `color: ColorSpec` keyword for spectral
 | **highlights** / **shadows** | Pre-tonemap luminance adjustment. |
 | **hue_shift** | Hue rotation in degrees. |
 | **grain** / **grain_seed** | Film grain effect. |
-| **chromatic_aberration** | Per-channel UV offset. |
+| **chromatic_aberration** | Red and blue are sampled further from and nearer to the centre of the frame, by this fraction of the distance. |
 
 ## Statistics & Metrics
 
