@@ -229,34 +229,19 @@ TEST(spectral_roundtrip_neutral) {
 
 // --- Named colors ---
 
-TEST(named_color_count_positive) {
-    ASSERT_TRUE(named_color_count() > 0);
-}
-
-TEST(named_color_red_resolves) {
-    auto c = named_color("red");
-    ASSERT_TRUE(c.has_value());
-}
-
-TEST(named_color_green_resolves) {
-    auto c = named_color("green");
-    ASSERT_TRUE(c.has_value());
-}
-
-TEST(named_color_blue_resolves) {
-    auto c = named_color("blue");
-    ASSERT_TRUE(c.has_value());
-}
-
 TEST(named_color_unknown_returns_nullopt) {
     auto c = named_color("nonexistent_color_xyz");
     ASSERT_FALSE(c.has_value());
 }
 
-TEST(named_color_red_produces_reddish_rgb) {
-    auto c = named_color("red");
-    ASSERT_TRUE(c.has_value());
-    Vec3 rgb = spectral_to_rgb(c->c0, c->c1, c->c2);
-    ASSERT_TRUE(rgb.r > rgb.g);
-    ASSERT_TRUE(rgb.r > rgb.b);
+TEST(named_primaries_have_their_own_channel_dominant) {
+    const char* names[] = {"red", "green", "blue"};
+    for (int i = 0; i < 3; ++i) {
+        auto c = named_color(names[i]);
+        REQUIRE_TRUE(c.has_value());
+        Vec3 rgb = spectral_to_rgb(c->c0, c->c1, c->c2);
+        const float v[] = {rgb.r, rgb.g, rgb.b};
+        ASSERT_TRUE(v[i] > v[(i + 1) % 3]);
+        ASSERT_TRUE(v[i] > v[(i + 2) % 3]);
+    }
 }

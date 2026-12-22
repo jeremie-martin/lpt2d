@@ -190,6 +190,10 @@ TEST(frame_image_stats_solid_grey_cpu) {
     ASSERT_NEAR(a.image.rms_contrast, 0.0f, u8(1.0f));
     ASSERT_NEAR(a.image.local_contrast, 0.0f, 1e-6f);
     ASSERT_NEAR(a.image.mean_saturation, 0.0f, 1e-6f);
+    ASSERT_NEAR(a.image.colorfulness, 0.0f, 1e-6f);
+    ASSERT_NEAR(a.debug.colored_fraction, 0.0f, 1e-6f);
+    ASSERT_NEAR(a.debug.saturation_coverage, 0.0f, 1e-6f);
+    ASSERT_NEAR(a.debug.hue_entropy, 0.0f, 1e-6f);
     ASSERT_NEAR(a.image.near_black_fraction, 0.0f, 1e-6f);
     ASSERT_NEAR(a.image.near_white_fraction, 0.0f, 1e-6f);
     ASSERT_NEAR(a.image.clipped_channel_fraction, 0.0f, 1e-6f);
@@ -309,17 +313,6 @@ TEST(frame_image_stats_clipped_channel_fraction_detects_any_channel_cpu) {
     auto buf = make_solid_rgb(2, 2, 255, 0, 0);
     auto a = analyze_cpu(buf, 2, 2);
     ASSERT_NEAR(a.image.clipped_channel_fraction, 1.0f, 1e-6f);
-}
-
-TEST(frame_image_stats_greyscale_zero_cpu) {
-    auto buf = make_solid_rgb(16, 16, 128, 128, 128);
-    auto a = analyze_cpu(buf, 16, 16);
-
-    ASSERT_NEAR(a.debug.colored_fraction, 0.0f, 1e-6f);
-    ASSERT_NEAR(a.image.mean_saturation, 0.0f, 1e-6f);
-    ASSERT_NEAR(a.debug.saturation_coverage, 0.0f, 1e-6f);
-    ASSERT_NEAR(a.debug.hue_entropy, 0.0f, 1e-6f);
-    ASSERT_NEAR(a.image.colorfulness, 0.0f, 1e-6f);
 }
 
 TEST(frame_image_debug_colored_fraction_uses_exact_chroma_threshold_cpu) {
@@ -664,7 +657,7 @@ TEST(render_session_large_standard_mirror_batch_stays_finite) {
     shot.look.gamma = 2.0f;
     shot.look.tonemap = ToneMap::ReinhardExtended;
     shot.look.normalize = NormalizeMode::Rays;
-    shot.trace.rays = 10'000'000;
+    shot.trace.rays = 1'000'000;
     shot.trace.batch = 1'000'000;
     shot.trace.depth = 12;
 

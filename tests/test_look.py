@@ -1,0 +1,197 @@
+"""From light to pixels: normalisation, replaying the look, precision, statistics, seeds."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+from _render import make_shot, pixels, render
+
+import _lpt2d
+from anim import Circle, Look, PointLight, glass
+
+GLASS = {"glass": glass(1.45, cauchy_b=5_000, absorption=0.1)}
+LENS = Circle(id="lens", center=[0.0, 0.0], radius=0.3, material_id="glass")
+LAMP = PointLight(id="lamp", position=[-0.6, 0.2])
+
+
+def lens_shot(lamp=LAMP, **options):
+    return make_shot([LENS], [lamp], GLASS, **options)
+
+
+def assert_same_pixels(a, b, *, max_diff: int = 1, max_changed: float = 1e-3):
+    """Equal, but for a rounding step in the odd channel that some drivers do not repeat."""
+    diff = np.abs(pixels(a).astype(int) - pixels(b).astype(int))
+    assert pixels(b).std() > 1.0  # an image, not a flat field
+    assert diff.max() <= max_diff
+    assert (diff > 0).mean() <= max_changed
+
+
+# ── Normalisation ───────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("normalize", ["rays", "max"])
+def test_brightness_does_not_depend_on_the_ray_count(normalize):
+    exposure = {"rays": -5.0, "max": 4.0}[normalize]
+    few, many = (
+        render(lens_shot(rays=n, normalize=normalize, exposure=exposure)).metrics.mean_luma
+        for n in (100_000, 1_000_000)
+    )
+    assert 0.05 < many < 0.9
+    assert few == pytest.approx(many, rel=0.03)
+
+
+def test_brightness_does_not_depend_on_the_resolution():
+    small, large = (
+        render(lens_shot(size=(n, n), rays=1_000_000, normalize="rays")).metrics.mean_luma
+        for n in (120, 480)
+    )
+    assert 0.05 < large < 0.9
+    assert small == pytest.approx(large, rel=0.02)
+
+
+def test_dividing_by_a_percentile_is_brighter_than_by_the_maximum():
+    session = _lpt2d.RenderSession(160, 160)
+    try:
+        session.render_shot(lens_shot().to_cpp())
+        by_max, by_p99 = (
+            session.postprocess(Look(normalize="max", normalize_pct=p).to_post_process())
+            for p in (1.0, 0.99)
+        )
+    finally:
+        session.close()
+    assert by_p99.metrics.mean_luma > 1.5 * by_max.metrics.mean_luma
+
+
+def test_fixed_reference_and_exposure_trade_one_for_one():
+    """Twice the divisor is one stop less exposure."""
+    a = render(lens_shot(normalize="fixed", normalize_ref=1e6, exposure=-1.0))
+    b = render(lens_shot(normalize="fixed", normalize_ref=2e6, exposure=0.0))
+    assert_same_pixels(a, b)
+
+
+def test_fill_is_not_exposed():
+    """A shape's fill is an absolute brightness, whatever the exposure (docs/FILL_SEMANTICS.md)."""
+    disc = Circle(id="disc", center=[0.0, 0.0], radius=0.5, material_id="solid")
+    for exposure in (-3.0, 3.0):
+        shot = make_shot(
+            [disc], [], {"solid": glass(fill=0.25)}, tonemap="none", gamma=1.0, exposure=exposure
+        )
+        image = pixels(render(shot))
+        assert image[80, 80] == pytest.approx(np.full(3, 0.25 * 255), abs=2)
+        assert image[5, 5].max() == 0
+
+
+# ── Replaying the look on a traced frame ────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "look",
+    [
+        dict(exposure=-4.0),
+        dict(gamma=0.7, contrast=1.2),
+        dict(tonemap="none", gamma=1.0, normalize="fixed", normalize_ref=1e4),
+        dict(tonemap="aces", temperature=0.2, saturation=0.8),
+        dict(vignette=0.35, vignette_radius=0.4),
+        dict(normalize="max", normalize_pct=0.99),
+    ],
+    ids=lambda look: ",".join(look),
+)
+def test_postprocess_equals_rendering_with_that_look(look):
+    session = _lpt2d.RenderSession(160, 160)
+    try:
+        before = session.render_shot(lens_shot(exposure=-6.5).to_cpp())
+        replay = session.postprocess(Look(**look).to_post_process(), analyze=True)
+    finally:
+        session.close()
+    full = render(lens_shot(**look), analyze=True)
+    assert_same_pixels(replay, full)
+    assert np.abs(pixels(replay).astype(int) - pixels(before)).max() > 10  # the look did change
+    assert replay.total_rays == full.total_rays
+    assert replay.metrics.mean_luma == pytest.approx(full.metrics.mean_luma, abs=1e-4)
+    assert [l.id for l in replay.analysis.lights] == ["lamp"]  # noqa: E741
+
+
+def test_postprocess_uses_the_latest_frame():
+    other = PointLight(id="lamp", position=[0.6, -0.4])
+    session = _lpt2d.RenderSession(160, 160)
+    try:
+        session.render_shot(lens_shot().to_cpp())
+        session.render_shot(lens_shot(other).to_cpp())
+        replay = session.postprocess(Look(gamma=1.1).to_post_process())
+    finally:
+        session.close()
+    assert_same_pixels(replay, render(lens_shot(other, gamma=1.1)))
+
+
+def test_postprocess_needs_a_frame_of_the_current_size():
+    look = Look().to_post_process()
+    session = _lpt2d.RenderSession(160, 160)
+    try:
+        with pytest.raises(RuntimeError, match="no frame"):
+            session.postprocess(look)
+        session.render_shot(lens_shot().to_cpp())
+        session.resize(160, 160)  # the same size: the frame is still good
+        session.postprocess(look)
+        session.resize(168, 168)
+        with pytest.raises(RuntimeError, match="no frame"):
+            session.postprocess(look)
+    finally:
+        session.close()
+    with pytest.raises(RuntimeError, match="closed"):
+        session.postprocess(look)
+
+
+# ── Precision, statistics, seeds ────────────────────────────────────────
+
+
+def test_half_float_quads_are_close_at_low_ray_counts():
+    """16-bit sums lose the smallest additions, so they darken as rays pile up in a pixel.
+
+    Only few rays per pixel are close to full precision, which is what is checked here.
+    """
+    shot = lens_shot(rays=10_000)
+    full, half = (
+        pixels(render(shot, half_float=h, line_space=False)).astype(float) for h in (False, True)
+    )
+    assert np.sqrt(((full - half) ** 2).mean()) < 2.0
+
+
+def test_statistics_describe_the_pixels():
+    """What the GPU reports about an image is what NumPy finds in it."""
+    result = render(lens_shot(exposure=-3.0), analyze=True)
+    image = pixels(result).astype(np.float64)
+    luma = image @ [0.2126, 0.7152, 0.0722] / 255.0
+    stats = result.metrics
+    step = 1.0 / 255.0
+    assert (stats.width, stats.height) == (160, 160)
+    assert stats.mean_luma == pytest.approx(luma.mean(), abs=step)
+    assert stats.median_luma == pytest.approx(np.median(luma), abs=2 * step)
+    assert stats.p95_luma == pytest.approx(np.percentile(luma, 95), abs=2 * step)
+    assert stats.rms_contrast == pytest.approx(luma.std(), abs=step)
+    clipped = (image == 255).any(axis=2).mean()
+    assert 0.0 < clipped < 0.5
+    assert stats.clipped_channel_fraction == pytest.approx(clipped, abs=1e-6)
+    assert result.analysis.image.mean_luma == stats.mean_luma
+    assert sum(result.analysis.debug.luma_histogram) == 160 * 160
+
+
+def test_analysis_finds_the_light_only_when_asked():
+    lamp = PointLight(id="lamp", position=[0.0, 0.5])
+    shot = make_shot([], [lamp])
+    assert list(render(shot).analysis.lights) == []
+    (found,) = render(shot, analyze=True).analysis.lights
+    assert found.id == "lamp"
+    assert found.visible
+    assert (found.image_x, found.image_y) == pytest.approx((80.0, 40.0), abs=1.0)
+    assert 0.0 < found.radius_ratio < 0.25
+
+
+def test_seed_mode_decides_whether_noise_changes_from_frame_to_frame():
+    def frame(mode: str, index: int) -> bytes:
+        shot = lens_shot(rays=2_000)
+        shot.trace.seed_mode = mode
+        return render(shot, frame=index).pixels
+
+    assert frame("deterministic", 0) == frame("deterministic", 1)
+    assert frame("decorrelated", 0) != frame("decorrelated", 1)
+    assert frame("decorrelated", 1) == frame("decorrelated", 1)

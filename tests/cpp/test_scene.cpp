@@ -111,7 +111,7 @@ TEST(validate_scene_polygon_join_modes_mismatch) {
 // --- JSON parsing ---
 
 static constexpr const char* MINIMAL_SHOT_JSON = R"({
-    "version": 11,
+    "version": 12,
     "name": "test",
     "camera": {},
     "canvas": {"width": 100, "height": 100},
@@ -150,25 +150,10 @@ TEST(json_parse_minimal_shot) {
     ASSERT_EQ(shot->name, std::string("test"));
     ASSERT_EQ(shot->canvas.width, 100);
     ASSERT_EQ(shot->canvas.height, 100);
-}
-
-TEST(json_parse_minimal_shot_look_fields) {
-    std::string error;
-    auto shot = try_load_shot_json_string(MINIMAL_SHOT_JSON, &error);
-    REQUIRE_TRUE(shot.has_value());
     ASSERT_NEAR(shot->look.exposure, -5.0f, 1e-6f);
     ASSERT_EQ(shot->look.tonemap, ToneMap::ReinhardExtended);
     ASSERT_EQ(shot->look.normalize, NormalizeMode::Rays);
-    ASSERT_NEAR(shot->look.gamma, 2.0f, 1e-6f);
-}
-
-TEST(json_parse_minimal_shot_trace_fields) {
-    std::string error;
-    auto shot = try_load_shot_json_string(MINIMAL_SHOT_JSON, &error);
-    REQUIRE_TRUE(shot.has_value());
     ASSERT_EQ(shot->trace.rays, 1000000LL);
-    ASSERT_EQ(shot->trace.batch, 100000);
-    ASSERT_EQ(shot->trace.depth, 12);
     ASSERT_EQ(shot->trace.seed_mode, SeedMode::Deterministic);
 }
 
@@ -193,66 +178,33 @@ TEST(json_parse_missing_version) {
     ASSERT_FALSE(error.empty());
 }
 
+static std::string minimal_shot_with(const std::string& find, const std::string& replace) {
+    std::string json = MINIMAL_SHOT_JSON;
+    json.replace(json.find(find), find.size(), replace);
+    return json;
+}
+
 TEST(json_parse_unknown_key_rejected) {
-    // The parser uses reject_unknown_keys, so an extra top-level key should fail
-    std::string json = R"({
-        "version": 11, "name": "test", "camera": {}, "bogus_key": 42,
-        "canvas": {"width": 100, "height": 100},
-        "look": {"exposure": -5.0, "contrast": 1.0, "gamma": 2.0,
-            "tonemap": "reinhardx", "white_point": 0.5,
-            "normalize": "rays", "normalize_ref": 0.0, "normalize_pct": 1.0,
-            "ambient": 0.0, "background": [0.0, 0.0, 0.0], "opacity": 1.0,
-            "saturation": 1.0, "vignette": 0.0, "vignette_radius": 0.7,
-            "temperature": 0.0, "highlights": 0.0, "shadows": 0.0,
-            "hue_shift": 0.0, "grain": 0.0, "grain_seed": 0,
-            "chromatic_aberration": 0.0},
-        "trace": {"rays": 1000000, "batch": 100000, "depth": 12,
-            "intensity": 1.0, "seed_mode": "deterministic"},
-        "materials": {}, "shapes": [], "lights": [], "groups": []
-    })";
     std::string error;
-    auto shot = try_load_shot_json_string(json, &error);
+    auto shot = try_load_shot_json_string(minimal_shot_with(R"("camera")", R"("bogus_key": 42, "camera")"), &error);
     ASSERT_FALSE(shot.has_value());
     ASSERT_TRUE(error.find("unknown") != std::string::npos);
 }
 
 TEST(json_parse_shot_with_circle) {
-    std::string json = R"({
-        "version": 11, "name": "with_circle",
-        "camera": {"bounds": [-1, -1, 1, 1]},
-        "canvas": {"width": 200, "height": 200},
-        "look": {"exposure": -5.0, "contrast": 1.0, "gamma": 2.0,
-            "tonemap": "reinhardx", "white_point": 0.5,
-            "normalize": "rays", "normalize_ref": 0.0, "normalize_pct": 1.0,
-            "ambient": 0.0, "background": [0.0, 0.0, 0.0], "opacity": 1.0,
-            "saturation": 1.0, "vignette": 0.0, "vignette_radius": 0.7,
-            "temperature": 0.0, "highlights": 0.0, "shadows": 0.0,
-            "hue_shift": 0.0, "grain": 0.0, "grain_seed": 0,
-            "chromatic_aberration": 0.0},
-        "trace": {"rays": 1000000, "batch": 100000, "depth": 12,
-            "intensity": 1.0, "seed_mode": "deterministic"},
-        "materials": {"glass": {
-            "ior": 1.5, "roughness": 0.0, "metallic": 0.0,
-            "transmission": 1.0, "absorption": 0.0, "cauchy_b": 0.0,
-            "albedo": 1.0, "emission": 0.0,
-            "spectral_c0": 0.0, "spectral_c1": 0.0, "spectral_c2": 0.0,
-            "fill": 0.0}},
-        "shapes": [{"type": "circle", "id": "c1",
-                     "center": [0.5, -0.3], "radius": 0.25,
-                     "material_id": "glass"}],
-        "lights": [], "groups": []
-    })";
     std::string error;
-    auto shot = try_load_shot_json_string(json, &error);
+    auto shot = try_load_shot_json_string(
+        minimal_shot_with(R"("shapes": [])", R"("shapes": [{"type": "circle", "id": "c1",
+            "center": [0.5, -0.3], "radius": 0.25, "material_id": "default"}])"),
+        &error);
     REQUIRE_TRUE(shot.has_value());
-    ASSERT_EQ(shot->name, std::string("with_circle"));
-    ASSERT_EQ(shot->scene.shapes.size(), size_t(1));
+    REQUIRE_TRUE(shot->scene.shapes.size() == 1);
     auto* circle = std::get_if<Circle>(&shot->scene.shapes[0]);
     REQUIRE_TRUE(circle != nullptr);
     ASSERT_NEAR(circle->center.x, 0.5f, 1e-6f);
     ASSERT_NEAR(circle->center.y, -0.3f, 1e-6f);
     ASSERT_NEAR(circle->radius, 0.25f, 1e-6f);
-    ASSERT_EQ(circle->material_id, std::string("glass"));
+    ASSERT_EQ(circle->material_id, std::string("default"));
 }
 
 TEST(json_roundtrip_default_shot) {

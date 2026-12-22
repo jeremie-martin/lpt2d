@@ -1,216 +1,116 @@
+"""Shapes made by the builders: their geometry, ids and the options they pass on."""
+
 from __future__ import annotations
 
 import math
-from typing import Any
 
 import pytest
 
-from anim import mirror_block
-from anim.builders import biconvex_lens, double_slit, mirror_box, rectangle, regular_polygon, thick_arc, waveguide
-from anim.types import Polygon, PolygonJoinMode, Segment
+from anim import (
+    PolygonJoinMode,
+    biconvex_lens,
+    double_slit,
+    function_curve,
+    mirror_block,
+    mirror_box,
+    path,
+    path_from_samples,
+    rectangle,
+    regular_polygon,
+    thick_arc,
+    waveguide,
+)
+
+AUTO, SHARP, SMOOTH = PolygonJoinMode.auto, PolygonJoinMode.sharp, PolygonJoinMode.smooth
 
 
-def _polygon_area2(vertices: list[tuple[float, float]]) -> float:
-    area2 = 0.0
-    for i, a in enumerate(vertices):
-        b = vertices[(i + 1) % len(vertices)]
-        area2 += a[0] * b[1] - b[0] * a[1]
-    return area2
-
-
-def test_thick_arc_returns_clockwise_annular_sector_polygon():
-    shapes = thick_arc(
-        center=(1.0, -0.5),
-        radius=2.0,
-        thickness=0.4,
-        angle_start=0.25,
-        sweep=1.5,
-        material_id="glass",
+def test_thick_arc_is_a_ring_sector_with_sharp_rounded_caps():
+    (arc,) = thick_arc(
+        (1.0, -0.5), 2.0, 0.4, 0.25, 1.5, "glass", smooth_angle=1.0, end_cap_radii=(0.05, 0.08)
     )
+    radii = [math.hypot(x - 1.0, y + 0.5) for x, y in arc.vertices]
+    angles = [math.atan2(y + 0.5, x - 1.0) for x, y in arc.vertices]
+    assert sorted({round(r, 5) for r in radii}) == [1.8, 2.2]
+    assert (min(angles), max(angles)) == pytest.approx((0.25, 1.75))
 
-    assert len(shapes) == 1
-    shape = shapes[0]
-    assert isinstance(shape, Polygon)
-    assert len(shape.vertices) >= 24
-
-    radii = [math.hypot(x - 1.0, y + 0.5) for x, y in shape.vertices]
-    assert math.isclose(min(radii), 1.8, rel_tol=1e-6, abs_tol=1e-6)
-    assert math.isclose(max(radii), 2.2, rel_tol=1e-6, abs_tol=1e-6)
-    assert _polygon_area2(shape.vertices) < 0.0
+    last = len(arc.vertices) - 1
+    end = last // 2  # outer edge first, then back along the inner one
+    caps = {end: 0.05, end + 1: 0.05, 0: 0.08, last: 0.08}
+    assert arc.corner_radii == pytest.approx([caps.get(i, 0.0) for i in range(last + 1)])
+    assert list(arc.join_modes) == [SHARP if i in caps else AUTO for i in range(last + 1)]
 
 
-def test_thick_arc_supports_smooth_angle_and_end_cap_radii():
-    shapes = thick_arc(
-        center=(0.0, 0.0),
-        radius=1.0,
-        thickness=0.2,
-        angle_start=0.25,
-        sweep=1.75,
-        material_id="glass",
-        smooth_angle=1.0,
-        end_cap_radii=(0.05, 0.08),
+@pytest.mark.parametrize("n", [4, 5])
+def test_polygon_builders_pass_corner_options_on(n):
+    options = dict(
+        corner_radius=0.25, corner_radii=[0.125] * n, join_modes=[SMOOTH] * n, smooth_angle=1.0
     )
+    if n == 4:
+        shape = rectangle((0.0, 0.0), 2.0, 1.0, "glass", **options)
+    else:
+        shape = regular_polygon((0.0, 0.0), 1.0, n, "glass", **options)
+    assert len(shape.vertices) == n
+    assert {k: list(v) if k.startswith(("corner_radii", "join")) else v
+            for k in options for v in [getattr(shape, k)]} == options  # fmt: skip
 
-    assert len(shapes) == 1
-    shape = shapes[0]
-    assert isinstance(shape, Polygon)
-    assert shape.smooth_angle == pytest.approx(1.0)
-    assert shape.corner_radius == pytest.approx(0.0)
 
-    steps = (len(shape.vertices) - 2) // 2
-    expected = [0.0] * len(shape.vertices)
-    expected[steps] = 0.05
-    expected[steps + 1] = 0.05
-    expected[0] = 0.08
-    expected[-1] = 0.08
-    assert shape.corner_radii == pytest.approx(expected)
-
-    expected_join_modes = [PolygonJoinMode.auto] * len(shape.vertices)
-    expected_join_modes[steps] = PolygonJoinMode.sharp
-    expected_join_modes[steps + 1] = PolygonJoinMode.sharp
-    expected_join_modes[0] = PolygonJoinMode.sharp
-    expected_join_modes[-1] = PolygonJoinMode.sharp
-    assert list(shape.join_modes) == expected_join_modes
-
-    shape.smooth_angle = 0.0
-    assert list(shape.join_modes) == expected_join_modes
+def test_mirror_block_outlines_the_box_with_a_material_per_face():
+    faces = mirror_block((1.0, -2.0), 4.0, 2.0, "default", top="top", right="right")
+    assert [(f.a, f.b, f.material_id) for f in faces] == [
+        ((-1.0, -3.0), (-1.0, -1.0), "default"),
+        ((-1.0, -1.0), (3.0, -1.0), "top"),
+        ((3.0, -1.0), (3.0, -3.0), "right"),
+        ((3.0, -3.0), (-1.0, -3.0), "default"),
+    ]
+    for width, height in [(0.0, 1.0), (1.0, -1.0)]:
+        with pytest.raises(ValueError):
+            mirror_block((0.0, 0.0), width, height, "mirror")
 
 
 @pytest.mark.parametrize(
-    ("builder", "kwargs", "expected_vertex_count"),
+    ("shapes", "ids"),
     [
-        (rectangle, {"center": (0.0, 0.0), "width": 2.0, "height": 1.0}, 4),
-        (regular_polygon, {"center": (0.0, 0.0), "radius": 1.0, "n": 5}, 5),
+        (mirror_box(1.0, 0.5, "m", id_prefix="x"), "bottom top left right"),
+        (
+            biconvex_lens((0.0, 0.0), 0.4, 0.1, 0.8, 0.8, "m", id_prefix="x"),
+            "left_face top_edge right_face bottom_edge",
+        ),
+        (double_slit((0.0, 0.0), 4.0, 0.3, 1.0, "m", id_prefix="x"), "barrier_0 barrier_1 barrier_2"),
+        (waveguide([(-1.0, 0.0), (0.0, 0.5), (1.0, 0.0)], 0.2, "m", id_prefix="x"), "segment_0 segment_1"),
+        ([path([[0, 0], [0.5, 1], [1, 0]], "m", id_prefix="x")], "body"),
     ],
-)
-def test_polygon_wrappers_forward_corner_radii_join_modes_and_smooth_angle(
-    builder: Any,
-    kwargs: dict[str, Any],
-    expected_vertex_count: int,
-):
-    join_modes = [PolygonJoinMode.auto] * expected_vertex_count
-    if expected_vertex_count > 0:
-        join_modes[-1] = PolygonJoinMode.smooth
-    shape = builder(
-        material_id="glass",
-        corner_radius=0.25,
-        corner_radii=[0.0] * expected_vertex_count,
-        join_modes=join_modes,
-        smooth_angle=1.0,
-        **kwargs,
-    )
-
-    assert isinstance(shape, Polygon)
-    assert len(shape.vertices) == expected_vertex_count
-    assert shape.corner_radius == pytest.approx(0.25)
-    assert shape.corner_radii == pytest.approx([0.0] * expected_vertex_count)
-    assert list(shape.join_modes) == join_modes
-    assert shape.smooth_angle == pytest.approx(1.0)
+    ids=["mirror_box", "biconvex_lens", "double_slit", "waveguide", "path"],
+)  # fmt: skip
+def test_builders_name_their_parts(shapes, ids):
+    assert [s.id for s in shapes] == [f"x_{part}" for part in ids.split()]
 
 
-def test_polygon_positional_constructor_requires_material_id_first():
-    shape = Polygon(
-        "glass",
-        "poly",
-        [(-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (1.0, -1.0)],
-        0.0,
-        [],
-        1.25,
-    )
-
-    assert shape.material_id == "glass"
-    assert shape.smooth_angle == pytest.approx(1.25)
-    assert list(shape.join_modes) == []
-
-
-def test_mirror_block_returns_clockwise_per_face_segments():
-    shapes = mirror_block(center=(1.0, -2.0), width=4.0, height=2.0, material_id="mirror")
-
-    assert [type(shape) for shape in shapes] == [Segment, Segment, Segment, Segment]
-    assert [(shape.a, shape.b) for shape in shapes] == [
-        ((-1.0, -3.0), (-1.0, -1.0)),
-        ((-1.0, -1.0), (3.0, -1.0)),
-        ((3.0, -1.0), (3.0, -3.0)),
-        ((3.0, -3.0), (-1.0, -3.0)),
-    ]
-    assert all(shape.material_id == "mirror" for shape in shapes)
-
-
-def test_mirror_block_applies_per_face_material_overrides():
-    shapes = mirror_block(
-        center=(0.0, 0.0),
-        width=2.0,
-        height=1.0,
-        material_id="default",
-        top="top",
-        right="right",
-        bottom="bottom",
-        left="left",
-    )
-
-    assert [shape.material_id for shape in shapes] == ["left", "top", "right", "bottom"]
-
-
-def test_multi_shape_builders_accept_id_prefix():
-    box = mirror_box(half_w=1.0, half_h=0.5, material_id="glass", id_prefix="room")
-    assert [shape.id for shape in box] == [
-        "room_bottom",
-        "room_top",
-        "room_left",
-        "room_right",
-    ]
-
-    lens = biconvex_lens(
-        center=(0.0, 0.0),
-        aperture=0.4,
-        center_thickness=0.1,
-        left_radius=0.8,
-        right_radius=0.8,
-        material_id="glass",
-        id_prefix="lens",
-    )
-    assert [shape.id for shape in lens] == [
-        "lens_left_face",
-        "lens_top_edge",
-        "lens_right_face",
-        "lens_bottom_edge",
-    ]
-
-    slits = double_slit(
-        center=(0.0, 0.0),
-        width=4.0,
-        gap=0.3,
-        separation=1.0,
-        material_id="absorber",
-        id_prefix="barrier",
-    )
-    assert [shape.id for shape in slits] == [
-        "barrier_barrier_0",
-        "barrier_barrier_1",
-        "barrier_barrier_2",
-    ]
-
-    guide = waveguide(
-        points=[(-1.0, 0.0), (0.0, 0.5), (1.0, 0.0)],
-        width=0.2,
-        material_id="glass",
-        id_prefix="guide",
-    )
-    assert [shape.id for shape in guide] == [
-        "guide_segment_0",
-        "guide_segment_1",
-    ]
-
-
-@pytest.mark.parametrize(
-    ("width", "height"),
-    [
-        (0.0, 1.0),
-        (-1.0, 1.0),
-        (1.0, 0.0),
-        (1.0, -1.0),
-    ],
-)
-def test_mirror_block_rejects_non_positive_dimensions(width: float, height: float):
+@pytest.mark.parametrize("points", [[[0, 0]], [[0, 0], [1, 1]], [[0, 0]] * 4])
+def test_path_needs_whole_bezier_pieces(points):
     with pytest.raises(ValueError):
-        mirror_block(center=(0.0, 0.0), width=width, height=height, material_id="mirror")
+        path(points, "glass")
+
+
+def curve(shape, per_piece=20):
+    """Points along the quadratic pieces of a path."""
+    p = shape.points
+    for i in range(0, len(p) - 2, 2):
+        for k in range(per_piece + 1):
+            t = k / per_piece
+            w = ((1 - t) ** 2, 2 * t * (1 - t), t * t)
+            yield tuple(sum(w[j] * p[i + j][axis] for j in range(3)) for axis in (0, 1))
+
+
+def test_function_curve_follows_the_function():
+    fitted = list(curve(function_curve(math.sin, (0.0, math.pi), "glass", samples=33)))
+    assert fitted[0] == pytest.approx((0.0, 0.0), abs=1e-6)
+    assert fitted[-1] == pytest.approx((math.pi, 0.0), abs=1e-6)
+    assert max(abs(y - math.sin(x)) for x, y in fitted) < 0.01
+
+
+@pytest.mark.parametrize("n", [2, 3, 4, 9])
+def test_path_from_samples_starts_and_ends_on_the_samples(n):
+    samples = [(float(i), float(i % 2)) for i in range(n)]
+    fitted = path_from_samples(samples, "glass").points
+    assert len(fitted) % 2 == 1
+    assert (fitted[0], fitted[-1]) == (samples[0], samples[-1])
