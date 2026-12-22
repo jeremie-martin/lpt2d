@@ -381,14 +381,24 @@ def test_thick_biconvex_lens_focal_length():
 
 
 def test_overlapping_shapes_of_one_glass_are_one_piece_of_glass():
-    """Inside two overlapping discs of the same glass there is no surface to bend at."""
+    """Inside two overlapping discs of the same glass there is no surface to bend or reflect at."""
     discs = [circle((-0.15, 0.0), 0.4), circle((0.15, 0.0), 0.4)]
     s = paths({"glass": glass(1.5)}, discs, [beam((-1.5, 0.1), (1, 0), radius=0.05)], depth=4)
-    first = starting_on(s, lambda x, y: np.hypot(x + 0.15, y) - 0.4)
-    first = first[(first[:, 0] < -0.3) & (heading(first)[:, 0] > 0.0) & (first[:, 4] > 0.5)]
-    assert len(first) > 15_000
-    # Each such piece runs from the first disc's left side to the second disc's right side.
-    assert np.hypot(first[:, 2] - 0.15, first[:, 3]) == pytest.approx(0.4, abs=1e-5)
+    entering = starting_on(s, lambda x, y: np.hypot(x + 0.15, y) - 0.4)
+    entering = entering[(entering[:, 0] < -0.3) & (heading(entering)[:, 0] > 0.0) & (length(entering) < 1.0)]
+    assert len(entering) > 15_000
+    # Each such piece ends on the second disc's left side, inside the first disc ...
+    assert np.hypot(entering[:, 2] - 0.15, entering[:, 3]) == pytest.approx(0.4, abs=1e-5)
+    assert entering[:, 2].max() < 0.0
+    # ... where every ray goes straight on, to the first disc's right side, and straight on again.
+    direction = {p.tobytes(): d for p, d in zip(np.float32(end(entering)), heading(entering))}
+    for _ in range(2):
+        onward = continuing(s, entering)
+        assert len(onward) == len(entering)
+        before = np.array([direction[p.tobytes()] for p in np.float32(start(onward))])
+        assert np.abs(heading(onward) - before).max() < 2e-6
+        direction = {p.tobytes(): d for p, d in zip(np.float32(end(onward)), heading(onward))}
+        entering = onward
 
 
 def test_glass_inside_water_refracts_by_the_ratio_of_the_two():
