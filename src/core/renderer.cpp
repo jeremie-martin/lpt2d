@@ -1393,8 +1393,9 @@ void Renderer::read_light(std::vector<float>& out_rgb) {
     const float* m = wxyz_to_rgb_matrix();
     out_rgb.resize(pixels * 3);
     for (int y = 0; y < height_; ++y) {
-        // The accumulation buffer holds the image's top row last.
-        const float* src = raw.data() + (size_t)(height_ - 1 - y) * (size_t)width_ * 3;
+        // The accumulation buffer holds the image's top row first (the display stage and the
+        // readback of its pixels each turn it over).
+        const float* src = raw.data() + (size_t)y * (size_t)width_ * 3;
         float* dst = out_rgb.data() + (size_t)y * (size_t)width_ * 3;
         for (int x = 0; x < width_; ++x, src += 3, dst += 3)
             for (int c = 0; c < 3; ++c)

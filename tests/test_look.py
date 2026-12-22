@@ -101,6 +101,21 @@ def test_the_fixed_reference_holds_at_any_ray_count_and_size():
     assert mean[2] == pytest.approx(mean[0], rel=0.05)
 
 
+@pytest.mark.parametrize("line_space", [True, False])
+def test_light_and_pixels_are_the_same_way_up_and_round(line_space):
+    """A lamp up and to the right is in the upper right of both, rows from the top."""
+    shot = make_shot([], [PointLight(id="lamp", position=[0.5, 0.25])], size=(64, 64), exposure=-6.0)
+    session = _lpt2d.RenderSession(64, 64, line_space=line_space)
+    try:
+        shown = pixels(session.render_shot(shot.to_cpp())).sum(axis=2)
+        light = np.array(session.read_light()).sum(axis=2)
+    finally:
+        session.close()
+    for image in (shown, light):
+        row, col = np.unravel_index(image.argmax(), image.shape)
+        assert abs(row - 24) <= 1 and abs(col - 48) <= 1
+
+
 def test_fill_is_not_exposed():
     """A shape's fill is an absolute brightness, whatever the exposure (docs/FILL_SEMANTICS.md)."""
     disc = Circle(id="disc", center=[0.0, 0.0], radius=0.5, material_id="solid")
