@@ -25,7 +25,8 @@ times the resolution and averaging down.
    a segment deposits exactly its length. A ray of level L spans L rows and
    ends D columns from where it starts, with |D| <= L. There are two
    hierarchies: one for lines closer to vertical, one for lines closer to
-   horizontal. Each end of a block goes to the nearest column. A segment that
+   horizontal. Each end of a block goes to one of its two neighbouring columns
+   at random, in proportion to how close it is. A segment that
    fades along its length (absorption) uses blocks short enough for the colour
    to change by under 1 % across one.
 2. **Gather** (`linespace_gather.comp`). From the longest rays down, every ray
@@ -52,26 +53,26 @@ light itself (`read_light`) after a fixed display curve.
 
 | Scene | Quads | Line space | Quads time | Line-space time |
 | --- | --- | --- | --- | --- |
-| crystal_field | 42.5 dB | 48.9 dB | 51 s | 10.2 s |
-| diamond | 47.8 dB | 54.1 dB | 129 s | 10.9 s |
-| double_slit | 45.9 dB | 51.9 dB | 30 s | 2.8 s |
-| fiber | 40.5 dB | 49.0 dB | 11 s | 2.5 s |
-| lens | 34.7 dB | 42.4 dB | 124 s | 7.5 s |
-| mirror_box | 48.4 dB | 54.2 dB | 129 s | 11.2 s |
-| mirrors | 45.3 dB | 55.9 dB | 58 s | 7.6 s |
-| prism | 41.8 dB | 46.4 dB | 16 s | 2.2 s |
-| ring | 45.4 dB | 50.6 dB | 92 s | 9.7 s |
-| three_spheres | 47.0 dB | 52.7 dB | 116 s | 12.6 s |
-| twin_prisms | 34.3 dB | 39.3 dB | 81 s | 6.2 s |
+| crystal_field | 42.5 dB | 49.1 dB | 51 s | 10.2 s |
+| diamond | 47.8 dB | 55.6 dB | 129 s | 10.9 s |
+| double_slit | 45.9 dB | 52.5 dB | 30 s | 2.8 s |
+| fiber | 40.5 dB | 48.8 dB | 11 s | 2.5 s |
+| lens | 34.7 dB | 43.4 dB | 124 s | 7.5 s |
+| mirror_box | 48.4 dB | 56.2 dB | 129 s | 11.2 s |
+| mirrors | 45.3 dB | 50.7 dB | 58 s | 7.6 s |
+| prism | 41.8 dB | 47.2 dB | 16 s | 2.2 s |
+| ring | 45.4 dB | 51.4 dB | 92 s | 9.7 s |
+| three_spheres | 47.0 dB | 53.8 dB | 116 s | 12.6 s |
+| twin_prisms | 34.3 dB | 38.3 dB | 81 s | 6.2 s |
 
 The quads lose to their own width: a line is drawn three pixels wide, which
 blurs every edge. Line space draws it one pixel wide. What separates line
 space from the exact image is that a line's position across its width is
-rounded to a whole pixel; over many rays this averages out, and it shows most
-where very bright beams have sharp edges (lens, twin_prisms).
+rounded to a whole pixel, at random so that it is right on average; it shows
+most where very bright beams have sharp edges (lens, twin_prisms).
 
 Total light agrees with the exact image to 0.1 % for line space and 0.3 % for
-quads.
+quads (a little is rounded off the edge of the image).
 
 `tests/test_light_transport.py` holds line space to 40 dB on prism and lens and
 to within 1 dB of the quads or better.
@@ -104,10 +105,13 @@ Measured on the Iris Xe; see `OPTIMIZATION_LOG.md` for the numbers.
 - Lines are not widened. An earlier version widened them towards the quads'
   three pixels and ended segments on whole rows, because it was scored
   against the quads; against the exact image both lose several dB.
-- Rounding block ends to the nearest column beats rounding them at random.
-  Random rounding makes the expected position exact but blurs lines by a
-  further pixel and adds noise: about 1 dB lower at low ray counts, the same
-  or lower at high ones.
+- Block ends are rounded at random, not to the nearest column. Nearest
+  puts a single line closer to where it belongs (mirrors: 55.9 dB against
+  50.7), but rays leaving one point in nearly the same direction then share a
+  line of the hierarchy, and every point light is surrounded by visible
+  spokes. Random rounding removes them and scores higher on 8 of the 11
+  scenes. One random shift per segment, or an exact start with a randomly
+  rounded slope, scored lower than both.
 - The buffer is cleared in a compute pass. `glClearBufferData` runs on the CPU
   in Mesa and took 240 ms for 600 MB, three times the rest of the gather.
 - Finer hierarchies buy little: in a NumPy model, columns at half a pixel halve

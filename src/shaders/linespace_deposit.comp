@@ -98,12 +98,13 @@ void add(int o, int k, int r, int a, int b, vec3 w) {
     }
 }
 
-// A block from column xs to column xe. Both ends go to the nearest column.
-// Rounding them at random instead, so that the expected position is exact,
-// blurs every line by a further pixel and adds noise at low ray counts; it
-// scored the same or lower on every scene.
+// A block from column xs to column xe. Each end is rounded to one of its two
+// neighbouring columns at random, in proportion to how close it is. Rounding
+// to the nearest column puts single lines closer to where they belong, but
+// rays that leave one point in nearly the same direction then fall on the
+// same line of the hierarchy, and every light is surrounded by spokes.
 void put(int o, int k, int r, float xs, float xe, vec3 w) {
-    add(o, k, r, int(floor(xs + 0.5)), int(floor(xe + 0.5)), w);
+    add(o, k, r, int(floor(xs + rand())), int(floor(xe + rand())), w);
 }
 
 // Clip p0 + t * (p1 - p0) to [0, hi]: the range of t that is left, empty if t.x >= t.y.

@@ -151,14 +151,16 @@ def test_refraction_does_not_depend_on_the_primitive():
 
 def test_refraction_does_not_depend_on_winding():
     """Reversing the direction a glass edge is drawn in changes nothing."""
-    reference = light(prism_shot())
+    # Quads, so that only the tracer is compared: line space rounds each
+    # segment at random, seeded by its coordinates, which differ in the last bit.
+    reference = light(prism_shot(), line_space=False)
 
     def reverse(doc):
         for shape in doc["shapes"]:
             if shape["material_id"] == "prism_glass":
                 shape["a"], shape["b"] = shape["b"], shape["a"]
 
-    assert psnr(light(prism_shot(reverse)), reference) >= 60.0
+    assert psnr(light(prism_shot(reverse), line_space=False), reference) >= 60.0
 
 
 def test_light_inside_glass_starts_inside():

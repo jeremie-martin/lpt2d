@@ -119,18 +119,20 @@ void main() {
         color = max(color, vec3(0.0));
     }
 
-    // Tone mapping, per channel. Each channel is first given a small share
-    // of the other two and the mix is undone afterwards: greys and colours
-    // inside the curve's linear range are unchanged, while a saturated colour
-    // far above white compresses to white instead of sticking at a primary
-    // (as light too bright for a sensor does).
-    const float kInset = 0.12;
-    color = mix(color, vec3((color.r + color.g + color.b) / 3.0), kInset);
+    // Light brighter than the display's white loses its colour, as it does
+    // on a sensor or on film: left alone, per-channel clipping turns a
+    // saturated colour a few times brighter than white into a flat primary
+    // or secondary (cyan, magenta, yellow fringes on bright dispersed beams).
+    // The fade starts where the mean of the channels nears white and is
+    // complete about four times above it; darker colours are untouched.
+    float mean = (color.r + color.g + color.b) / 3.0;
+    float over = smoothstep(0.15, 1.0, toneMap(0.25 * mean, uToneMapOp, uWhitePoint));
+    color = mix(color, vec3(mean), over);
+
+    // Tone mapping, per channel.
     for (int c = 0; c < 3; c++)
         color[c] = toneMap(color[c], uToneMapOp, uWhitePoint);
-    color = sanitizeRadiance(color);
-    color = (color - kInset * (color.r + color.g + color.b) / 3.0) / (1.0 - kInset);
-    color = clamp(color, 0.0, 1.0);
+    color = clamp(sanitizeRadiance(color), 0.0, 1.0);
 
     // Contrast
     color = clamp((color - 0.5) * uContrast + 0.5, 0.0, 1.0);
