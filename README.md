@@ -13,6 +13,26 @@ surface, strict JSON shot interchange, and a GUI for exploration.
 - polygons support per-vertex join intent (`join_modes`) plus per-vertex bevel radii
 - the canonical example pack lives in [`examples/python/`](/home/holo/prog/lpt2d/examples/python)
 
+## How A Frame Is Made
+
+Three stages, each with one job:
+
+1. **Trace** (`src/shaders/trace.comp`). Rays are followed from the lights
+   through the scene: reflection, refraction with dispersion, absorption,
+   scattering. This is the path tracer, and there is only one. Its output is a
+   list of straight pieces of ray paths, each with a colour.
+2. **Draw**. Those pieces are added up into an image of light. There are two
+   ways to do it, and both draw the same pieces: *line space* (the default:
+   faster and sharper, `docs/LINE_SPACE.md`) and *quads* (one blended
+   rectangle per piece; `--quads`, and what the GUI preview uses). Neither
+   changes what light does, only how lines become pixels.
+3. **Display** (`src/shaders/postprocess.frag`). The look is applied: exposure,
+   tone mapping, colour.
+
+The tracer is checked on its own against optics formulas
+(`tests/test_optics.py`), and the two ways of drawing against the same rays
+drawn at four times the resolution (`tests/test_light_transport.py`).
+
 ## Build
 
 ```bash
