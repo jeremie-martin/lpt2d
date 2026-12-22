@@ -1167,6 +1167,63 @@ Vec2 light_centroid(const Light& l) {
     }, l);
 }
 
+// ─── Interior ────────────────────────────────────────────────────
+
+std::vector<Vec2> shape_outline(const Shape& s) {
+    constexpr int kRound = 96; // points around a circle or an ellipse
+    constexpr int kCurve = 12; // points along one curve of a path
+    return std::visit(overloaded{
+        [&](const Circle& c) {
+            std::vector<Vec2> out;
+            for (int i = 0; i < kRound; ++i) {
+                const float a = TWO_PI * static_cast<float>(i) / kRound;
+                out.push_back(c.center + Vec2{std::cos(a), std::sin(a)} * c.radius);
+            }
+            return out;
+        },
+        [&](const Ellipse& e) {
+            std::vector<Vec2> out;
+            const float cr = std::cos(e.rotation), sr = std::sin(e.rotation);
+            for (int i = 0; i < kRound; ++i) {
+                const float a = TWO_PI * static_cast<float>(i) / kRound;
+                const float x = e.semi_a * std::cos(a), y = e.semi_b * std::sin(a);
+                out.push_back(e.center + Vec2{x * cr - y * sr, x * sr + y * cr});
+            }
+            return out;
+        },
+        [&](const Polygon& p) {
+            return p.vertices.size() < 3 ? std::vector<Vec2>{} : polygon_fill_boundary(p);
+        },
+        [&](const Path& path) {
+            std::vector<Vec2> out;
+            if (!path.closed)
+                return out;
+            for (const Bezier& curve : decompose_path(path).curves)
+                for (int i = 0; i < kCurve; ++i)
+                    out.push_back(bezier_eval(curve, static_cast<float>(i) / kCurve));
+            return out;
+        },
+        [](const auto&) { return std::vector<Vec2>{}; },
+    }, s);
+}
+
+bool outline_contains(const std::vector<Vec2>& outline, Vec2 p) {
+    bool inside = false;
+    for (size_t i = 0, j = outline.size() - 1; i < outline.size(); j = i++) {
+        const Vec2 a = outline[i], b = outline[j];
+        if ((a.y > p.y) != (b.y > p.y) && p.x < a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y))
+            inside = !inside;
+    }
+    return inside;
+}
+
+float outline_area(const std::vector<Vec2>& outline) {
+    float twice = 0.0f;
+    for (size_t i = 0, j = outline.size() - 1; i < outline.size(); j = i++)
+        twice += outline[j].x * outline[i].y - outline[i].x * outline[j].y;
+    return std::abs(twice) * 0.5f;
+}
+
 // ─── Perimeter and emission ──────────────────────────────────────
 
 float shape_perimeter(const Shape& s) {

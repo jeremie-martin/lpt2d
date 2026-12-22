@@ -31,8 +31,8 @@ useful over time.
   What each field of `FrameAnalysis` measures, what scale it lives on,
   and what range to expect for well-formed animation frames.
 - [LINE_SPACE.md](/home/holo/prog/lpt2d/docs/LINE_SPACE.md)
-  Optional line-space accumulation: what it is, when it helps, how close it
-  gets to the default pipeline, and what it costs.
+  Line-space accumulation, the default way traced rays become pixels: how it
+  works, how exact it is, and what it costs.
 - [IDEAS.md](/home/holo/prog/lpt2d/IDEAS.md)
   Centralized unscheduled ideas and follow-up work.
 

@@ -12,7 +12,7 @@
 
 namespace {
 
-constexpr int64_t kTraceLineSegBytes = 32;
+constexpr int64_t kTraceLineSegBytes = 40;
 constexpr int64_t kTraceOutputBudgetBytes = 512ll * 1024ll * 1024ll;
 
 int budgeted_batch_size(const TraceConfig& cfg) {
@@ -23,14 +23,20 @@ int budgeted_batch_size(const TraceConfig& cfg) {
     return static_cast<int>(std::min(requested, max_batch));
 }
 
-int budgeted_dispatches_per_draw(const TraceConfig& cfg) {
-    constexpr int kMaxDispatchesPerDraw = 16;
+// Batches traced and accumulated per GPU submission. Each submission is
+// waited for, so this bounds how long one runs: the kernel cancels work that
+// holds the GPU for too long (20 s on Intel), which used to return an empty
+// frame without an error. Quads cost far more per ray than line space, hence
+// one batch at a time there. The count never depends on timing, so a frame
+// is split the same way on every run.
+int batches_per_submission(const TraceConfig& cfg, bool line_space) {
+    if (!line_space)
+        return 1;
+    constexpr int kMaxBatches = 16;
     const int64_t batch = std::max<int64_t>(1, cfg.batch_size);
     const int64_t depth = std::max<int64_t>(1, cfg.depth);
-    const int64_t bytes_per_dispatch = batch * depth * kTraceLineSegBytes;
-    const int64_t max_dispatches =
-        std::max<int64_t>(1, kTraceOutputBudgetBytes / std::max<int64_t>(1, bytes_per_dispatch));
-    return static_cast<int>(std::min<int64_t>(kMaxDispatchesPerDraw, max_dispatches));
+    const int64_t fit = std::max<int64_t>(1, kTraceOutputBudgetBytes / (batch * depth * kTraceLineSegBytes));
+    return static_cast<int>(std::min<int64_t>(kMaxBatches, fit));
 }
 
 }  // namespace
@@ -55,6 +61,7 @@ RenderSession::RenderSession(int width, int height, bool half_float, bool line_s
 
     if (!impl_->renderer.init(width, height, half_float, line_space))
         throw std::runtime_error("RenderSession: failed to initialize renderer");
+    impl_->renderer.set_clip_to_view(true);
 }
 
 RenderSession::~RenderSession() { close(); }
@@ -100,21 +107,21 @@ RenderResult RenderSession::render_frame(const Scene& scene, const Bounds& bound
     if (r.num_lights() > 0 && total_rays > 0) {
         TraceConfig batch_cfg = trace_cfg;
         batch_cfg.batch_size = budgeted_batch_size(trace_cfg);
-        const int dispatches_per_draw = budgeted_dispatches_per_draw(batch_cfg);
+        const int per_submission = batches_per_submission(batch_cfg, r.uses_line_space());
         int64_t remaining = total_rays;
         while (remaining > 0) {
-            int64_t full_batches = remaining / batch_cfg.batch_size;
+            const int64_t full_batches = remaining / batch_cfg.batch_size;
             if (full_batches > 0) {
-                int n = (int)std::min((int64_t)dispatches_per_draw, full_batches);
+                const int n = (int)std::min<int64_t>(per_submission, full_batches);
                 r.trace_and_draw_multi(batch_cfg, n);
                 remaining -= (int64_t)n * batch_cfg.batch_size;
-                continue;
+            } else {
+                TraceConfig tail = batch_cfg;
+                tail.batch_size = (int)remaining;
+                r.trace_and_draw(tail);
+                remaining = 0;
             }
-
-            TraceConfig tail = batch_cfg;
-            tail.batch_size = (int)remaining;
-            r.trace_and_draw(tail);
-            remaining = 0;
+            r.finish();
         }
     }
 
@@ -156,6 +163,16 @@ RenderResult RenderSession::develop_result(const PostProcess& pp, bool analyze,
     return result;
 }
 
+std::vector<float> RenderSession::read_light() {
+    if (!impl_)
+        throw std::runtime_error("RenderSession: session is closed");
+    if (!impl_->has_current_frame)
+        throw std::runtime_error("RenderSession: no frame has been rendered to read light from");
+    std::vector<float> light;
+    impl_->renderer.read_light(light);
+    return light;
+}
+
 void RenderSession::close() {
     if (!impl_)
         return;
@@ -174,6 +191,12 @@ void RenderSession::resize(int width, int height) {
     impl_->renderer.resize(width, height);
     impl_->width = width;
     impl_->height = height;
+}
+
+bool RenderSession::uses_line_space() const {
+    if (!impl_)
+        throw std::runtime_error("RenderSession: session is closed");
+    return impl_->renderer.uses_line_space();
 }
 
 int RenderSession::width() const {

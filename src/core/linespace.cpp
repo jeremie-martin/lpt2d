@@ -23,13 +23,6 @@ constexpr float kColourBound = 8.0f;
 // covers a typical frame.
 constexpr int64_t kFlushRays = 16'000'000;
 
-// Widening kernel: the weight a ray leaves on its own cell; the rest goes to
-// its neighbour on either side. Chosen on the authored scenes: less suits
-// dense light, more the edges of saturated beams. No negative taps, which fit
-// the quad cross-section better on average but leave dark fringes beside
-// bright beams.
-constexpr float kKernelCentre = 0.6f;
-
 GLuint build_compute(const char* define, const char* body, const char* label) {
     std::string src = "#version 430 core\n";
     if (define) {
@@ -297,7 +290,6 @@ void LineSpace::resolve(GLuint target_fbo) {
         glUniform1ui(loc(pixels_, "uBase"), level_base(1));
         glUniform1i(loc(pixels_, "uOrient"), o);
         glUniform1i(loc(pixels_, "uRows"), rows_[o]);
-        glUniform1f(loc(pixels_, "uEdge"), (1.0f - kKernelCentre) / 2.0f);
         glDispatchCompute(groups(cols, 8), groups(rows, 8), 1);
         glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
     }

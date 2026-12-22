@@ -346,3 +346,26 @@ Retained lessons:
   RMSE 0.47-1.19 against lpt2d on the authored scenes.
 - Two GPU jobs at once on this machine corrupted a render; benchmark one at a
   time.
+
+## Tracer rewrite and line space as the default (2026-12)
+
+The measurements above this section compare against the quad pipeline of the
+time, whose tracer dropped segments below fixed brightness thresholds, drew
+absorption flat along a segment and clamped colours per wavelength. They do
+not carry over.
+
+Since the rewrite (`trace.comp` header; `docs/LINE_SPACE.md` for the current
+table) accuracy is measured against the same rays drawn at four times the
+resolution, on the light before the look (`RenderSession.read_light`). By that
+measure line space is 5 to 10 dB closer than quads on every authored scene and
+4 to 16 times faster at authored settings.
+
+Per ray, the rewrite costs more than the tracer it replaced: rays are no
+longer dropped when dim, colours are non-negative in all three channels (three
+writes per deposit where a clamped single-wavelength colour often wrote one or
+two), and segment ends are deposited row by row. Prism at authored settings
+takes 2.2 s where the previous line-space build took 0.7 s. Noise per ray, in
+display RGB against a 40x reference: 3.4 to 4.5 times fewer rays needed where
+nothing disperses (mirrors, double_slit), 2.3 times on prism, no change where
+almost every path goes through dispersive glass (three_spheres,
+crystal_field).

@@ -1,106 +1,130 @@
 #version 430 core
+// Forward light tracer.
+//
+// Each invocation follows one ray from a light through the scene and appends
+// the straight pieces of its path to the output buffer, to be accumulated
+// into the image by the quad or the line-space pipeline.
+//
+// What a ray carries
+//   Its spectrum, in three stages. A ray starts whole: nothing it has met
+//   depends on wavelength, so it carries the exact colour of the light's
+//   spectrum (white for the full range) with no colour noise at all. When it
+//   first meets a material that does depend on wavelength (dispersive or
+//   coloured) it takes on four wavelengths spread evenly over the light's
+//   range, which travel together while the path is the same for all of them.
+//   At a refraction that sends them different ways it keeps one, chosen in
+//   proportion to what it carries.
+//
+//   The media it is inside, as a short stack of material indices. Crossing
+//   the boundary of a medium the ray is inside leaves it; crossing any other
+//   enters it. Refraction therefore does not depend on how a shape is wound
+//   or on which side a primitive calls "out", and nested media work.
+//
+// Colour is written in white-normalised CIE XYZ (see spectrum.cpp): every
+// channel is non-negative and equal-energy white is (1, 1, 1).
+//
+// Sampling: the first four decisions of a ray (direction, wavelengths, which
+// light and where on it, first surface event) come from an
+// Owen-scrambled Sobol sequence indexed by the ray's number in the frame;
+// later decisions from a hash-seeded PCG stream. Nothing is cut off at a
+// brightness threshold: faint rays end by Russian roulette.
+
 layout(local_size_x = 64) in;
+
+// ── Scene ───────────────────────────────────────────────────────────────
 
 struct GPUCircle {
     vec2 center;
     float radius;
-    float ior, roughness, metallic, transmission;
-    float absorption, cauchy_b, albedo;
-    float emission;
-    float spectral_c0, spectral_c1, spectral_c2;
-    float radius_sq;
-    float inv_radius;
+    uint material;
 };
 
 struct GPUSeg {
     vec2 a;
     vec2 b;
-    vec2 normal_a;
+    vec2 normal_a; // shading normals at the ends, for smooth joins
     vec2 normal_b;
-    float ior, roughness, metallic, transmission;
-    float absorption, cauchy_b, albedo;
-    float emission;
-    float spectral_c0, spectral_c1, spectral_c2;
-    float inv_len;
+    uint material;
+    float _pad;
 };
-
-struct GPULight {
-    uint type;       // 0=point, 1=segment, 2=projector
-    uint profile;    // 0=uniform, 1=soft, 2=gaussian
-    float intensity;
-    float softness;
-    vec2 pos_a;
-    vec2 pos_b;
-    vec2 dir;
-    float spread;    // projector half-angle
-    float source_radius;
-    float wavelength_min;
-    float wavelength_max;
-    uint spectrum_type; // 0=range, 1=color
-    float spectral_c0;
-    float spectral_c1;
-    float spectral_c2;
-};
-
-struct LineSeg {
-    vec2 p0;
-    vec2 p1;
-    vec4 color;
-};
-
-layout(std430, binding = 0) readonly buffer CircleBuf  { GPUCircle circles[]; };
-layout(std430, binding = 1) readonly buffer SegmentBuf { GPUSeg segments[]; };
-layout(std430, binding = 2) readonly buffer LightBuf   { GPULight lights[]; };
-layout(std430, binding = 3) writeonly buffer OutputBuf  { LineSeg output_segs[]; };
-layout(std430, binding = 4) buffer DrawCmd {
-    uint vertex_count;
-    uint instance_count;
-    uint first_vertex;
-    uint base_instance;
-};
-layout(std430, binding = 5) readonly buffer WeightBuf  { float light_cum_weights[]; };
 
 struct GPUArc {
     vec2 center;
     float radius;
     float angle_start;
     float sweep;
-    float radius_sq;
-    float ior, roughness, metallic, transmission;
-    float absorption, cauchy_b, albedo;
-    float emission;
-    float spectral_c0, spectral_c1, spectral_c2;
-    float inv_radius;
+    uint material;
 };
 
 struct GPUBezier {
     vec2 p0;
     vec2 p1;
     vec2 p2;
-    float ior, roughness, metallic, transmission;
-    float absorption, cauchy_b, albedo;
-    float emission;
-    float spectral_c0, spectral_c1, spectral_c2;
+    uint material;
     float _pad;
 };
-
-layout(std430, binding = 6) readonly buffer ArcBuf    { GPUArc arcs[]; };
-layout(std430, binding = 7) readonly buffer BezierBuf { GPUBezier beziers[]; };
 
 struct GPUEllipse {
     vec2 center;
     float inv_a2, inv_b2;
-    float rot_cos;
-    float rot_sin;
-    float ior, roughness, metallic, transmission;
-    float absorption, cauchy_b, albedo, emission;
-    float spectral_c0, spectral_c1, spectral_c2;
-    float _pad1;
+    float rot_cos, rot_sin;
+    uint material;
+    float _pad;
 };
 
-layout(std430, binding = 8) readonly buffer EllipseBuf { GPUEllipse ellipses[]; };
+struct GPUMaterial {
+    float ior, roughness, metallic, transmission;
+    float absorption, cauchy_b, albedo;
+    float medium; // 1 when crossing its boundary changes the medium a ray is in
+    float spectral_c0, spectral_c1, spectral_c2;
+    float spectral; // 1 when anything about it depends on wavelength
+};
 
-uniform sampler1D uWavelengthLUT;
+struct GPULight {
+    uint type;    // 0 = point, 1 = segment, 2 = projector
+    uint profile; // projector: 0 = uniform, 1 = soft, 2 = gaussian
+    float intensity;
+    float softness;
+    vec2 pos_a;
+    vec2 pos_b; // projector: x > 0.5 selects a ball source
+    vec2 dir;
+    float spread; // projector half-angle
+    float source_radius;
+    float wavelength_min;
+    float wavelength_max;
+    uint spectrum_type; // 0 = range, 1 = colour
+    float spectral_c0, spectral_c1, spectral_c2;
+    int media[4]; // media the light sits in, outermost first; -1 = none
+    float whole_x, whole_y, whole_z; // colour of the light's whole spectrum
+    uint starts_whole;               // 0 when the light sits in a medium that depends on wavelength
+};
+
+layout(std430, binding = 0) readonly buffer CircleBuf { GPUCircle circles[]; };
+layout(std430, binding = 1) readonly buffer SegmentBuf { GPUSeg segments[]; };
+layout(std430, binding = 2) readonly buffer LightBuf { GPULight lights[]; };
+layout(std430, binding = 5) readonly buffer WeightBuf { float light_cum_weights[]; };
+layout(std430, binding = 6) readonly buffer ArcBuf { GPUArc arcs[]; };
+layout(std430, binding = 7) readonly buffer BezierBuf { GPUBezier beziers[]; };
+layout(std430, binding = 8) readonly buffer EllipseBuf { GPUEllipse ellipses[]; };
+layout(std430, binding = 9) readonly buffer MaterialBuf { GPUMaterial materials[]; };
+
+// ── Output ──────────────────────────────────────────────────────────────
+
+// A piece of a ray: colour c0 at p0 and c1 at p1, fading exponentially in
+// between (they differ only inside absorbing media).
+struct LineSeg {
+    float v[10]; // p0.xy, p1.xy, c0.xyz, c1.xyz
+};
+
+layout(std430, binding = 3) writeonly buffer OutputBuf { LineSeg output_segs[]; };
+layout(std430, binding = 4) buffer DrawCmd {
+    uint vertex_count;
+    uint instance_count;
+    uint first_vertex;
+    uint base_instance;
+};
+
+uniform sampler1D uSpectrumLUT; // colour of each wavelength, 380..780 nm in 1 nm steps
 
 uniform uint uNumCircles;
 uniform uint uNumSegments;
@@ -108,15 +132,24 @@ uniform uint uNumArcs;
 uniform uint uNumBeziers;
 uniform uint uNumEllipses;
 uniform uint uNumLights;
-uniform uint uBatchRays;
-uniform uint uNumDispatches;
+uniform uint uRayCount;   // rays in this dispatch
+uniform uint uRayBase;    // the first one's number in the frame
+uniform uint uSeed;       // frame seed
 uniform uint uMaxDepth;
-uniform uint uSeed;
-uniform uint uDispatchSeeds[16];
 uniform float uIntensity;
 uniform uint uMaxSegments;
+uniform vec4 uClip;       // world rectangle outside which nothing is recorded: min.xy, max.xy
+uniform uint uSobol[96];  // direction numbers of Sobol dimensions 1 to 3
 
-// ── PCG RNG ──
+const float PI = 3.14159265358979;
+const float TWO_PI = 2.0 * PI;
+const float EPS = 1e-5;            // nearest accepted hit on a curved primitive
+const float SURFACE_OFFSET = 1e-4; // how far a ray leaving a curved primitive starts from it
+const float ROULETTE_BELOW = 0.25; // a ray carrying less than this share of what it set out with may end
+const int NO_PRIM = -1;
+
+// ── Random numbers ──────────────────────────────────────────────────────
+
 uint rng_state;
 
 uint pcg_next() {
@@ -126,484 +159,555 @@ uint pcg_next() {
     return (word >> 22u) ^ word;
 }
 
-float rand01() { return float(pcg_next()) / 4294967295.0; }
+// In [0, 1): 24 bits, so the result can never round up to 1.
+float to_unit(uint x) { return float(x >> 8u) * (1.0 / 16777216.0); }
+float rand01() { return to_unit(pcg_next()); }
 
-// ── Constants ──
-const float PI = 3.14159265358979;
-const float TWO_PI = 2.0 * PI;
-const float INTERSECT_EPS = 1e-5;
-const float SCATTER_EPS = 1e-4;
-const float ESCAPE_DIST = 10.0;
-
-vec3 wavelength_rgb(float nm) {
-    float t = (nm - 380.0) / 400.0;
-    return texture(uWavelengthLUT, t).rgb;
+uint hash_u32(uint x) {
+    x ^= x >> 16u;
+    x *= 0x7feb352du;
+    x ^= x >> 15u;
+    x *= 0x846ca68bu;
+    x ^= x >> 16u;
+    return x;
 }
 
-// ── Scattering helpers ──
+// Owen scrambling by hashing (Burley, "Practical Hash-based Owen Scrambling", 2020).
+uint laine_karras(uint x, uint seed) {
+    x += seed;
+    x ^= x * 0x6c50b47cu;
+    x ^= x * 0xb82f1e52u;
+    x ^= x * 0xc7afe638u;
+    x ^= x * 0x8d22f6e6u;
+    return x;
+}
 
+uint owen(uint x, uint seed) { return bitfieldReverse(laine_karras(bitfieldReverse(x), seed)); }
+
+// Four scrambled Sobol coordinates of point `index`.
+vec4 sobol4(uint index, uint seed) {
+    index = owen(index, seed); // shuffles the order, so that seeds give different sets
+    uvec4 x = uvec4(bitfieldReverse(index), 0u, 0u, 0u);
+    for (uint i = index; i != 0u; i &= i - 1u) {
+        int b = findLSB(i);
+        x.y ^= uSobol[b];
+        x.z ^= uSobol[32 + b];
+        x.w ^= uSobol[64 + b];
+    }
+    return vec4(to_unit(owen(x.x, hash_u32(seed + 1u))), to_unit(owen(x.y, hash_u32(seed + 2u))),
+                to_unit(owen(x.z, hash_u32(seed + 3u))), to_unit(owen(x.w, hash_u32(seed + 4u))));
+}
+
+// ── Spectrum ────────────────────────────────────────────────────────────
+
+vec3 wavelength_colour(float nm) { return texture(uSpectrumLUT, (nm - 380.0 + 0.5) / 401.0).rgb; }
+
+// Sigmoid spectral reflectance (Jakob & Hanika). All-zero coefficients mean neutral.
+float spectral_response(float nm, vec3 c) {
+    if (c == vec3(0.0))
+        return 1.0;
+    float t = (nm - 380.0) / 400.0;
+    float x = c.x + c.y * t + c.z * t * t;
+    return 0.5 + x / (2.0 * sqrt(1.0 + x * x));
+}
+
+vec4 spectral_response(vec4 nm, vec3 c) {
+    return vec4(spectral_response(nm.x, c), spectral_response(nm.y, c), spectral_response(nm.z, c),
+                spectral_response(nm.w, c));
+}
+
+// ── Scattering helpers ──────────────────────────────────────────────────
+
+// Lambertian in 2D: density proportional to the cosine about n.
 vec2 cosine_scatter_2d(vec2 n) {
-    float u = rand01();
-    float sin_theta = 2.0 * u - 1.0;
-    float cos_theta = sqrt(1.0 - sin_theta * sin_theta);
-    vec2 tangent = vec2(-n.y, n.x);
-    return n * cos_theta + tangent * sin_theta;
+    float s = 2.0 * rand01() - 1.0;
+    return n * sqrt(1.0 - s * s) + vec2(-n.y, n.x) * s;
 }
 
 vec2 rotate_2d(vec2 v, float angle) {
     float cs = cos(angle), sn = sin(angle);
-    return vec2(v.x*cs - v.y*sn, v.x*sn + v.y*cs);
-}
-
-float sample_uniform_angle(float half_angle) {
-    return (rand01() - 0.5) * 2.0 * half_angle;
+    return vec2(v.x * cs - v.y * sn, v.x * sn + v.y * cs);
 }
 
 float sample_soft_angle(float half_angle, float softness) {
-    if (half_angle <= 1e-6) return 0.0;
     float exponent = mix(1.0, 16.0, clamp(softness, 0.0, 1.0));
     for (int i = 0; i < 24; ++i) {
-        float theta = sample_uniform_angle(half_angle);
+        float theta = (2.0 * rand01() - 1.0) * half_angle;
         if (rand01() <= pow(max(cos(theta), 0.0), exponent))
             return theta;
     }
-    return sample_uniform_angle(half_angle);
+    return (2.0 * rand01() - 1.0) * half_angle;
 }
 
 float sample_gaussian_angle(float half_angle, float softness) {
-    if (half_angle <= 1e-6) return 0.0;
     float sigma = max(half_angle * mix(0.45, 0.12, clamp(softness, 0.0, 1.0)), 1e-4);
     for (int i = 0; i < 24; ++i) {
-        float u1 = max(rand01(), 1e-6);
-        float u2 = rand01();
-        float radius = sigma * sqrt(-2.0 * log(u1));
-        float theta = radius * cos(TWO_PI * u2);
+        float radius = sigma * sqrt(-2.0 * log(max(rand01(), 1e-6)));
+        float theta = radius * cos(TWO_PI * rand01());
         if (abs(theta) <= half_angle)
             return theta;
     }
-    return clamp(sample_uniform_angle(sigma), -half_angle, half_angle);
+    return clamp((2.0 * rand01() - 1.0) * sigma, -half_angle, half_angle);
 }
 
-float sample_projector_angle(GPULight lt) {
-    if (lt.spread <= 1e-6) return 0.0;
-    if (lt.profile == 1u) return sample_soft_angle(lt.spread, lt.softness);
-    if (lt.profile == 2u) return sample_gaussian_angle(lt.spread, lt.softness);
-    return sample_uniform_angle(lt.spread);
-}
+// ── Intersection ────────────────────────────────────────────────────────
 
-// ── Intersection (geometry-only, material deferred) ──
-
-struct HitGeo {
+struct Hit {
     float t;
-    vec2 point;
     vec2 normal;
+    uint material;
+    int segment; // index of the straight segment hit, or NO_PRIM
 };
 
-const HitGeo NO_HIT = HitGeo(1e30, vec2(0), vec2(0));
-
-// Flat material buffer for branchless deferred lookup
-struct GPUMaterial {
-    float ior, roughness, metallic, transmission;
-    float absorption, cauchy_b, albedo, emission;
-    float spectral_c0, spectral_c1, spectral_c2;
-    float _pad;
-};
-
-layout(std430, binding = 9) readonly buffer MaterialBuf { GPUMaterial flat_materials[]; };
-uniform uint uMaterialOffsets[5]; // base index per type: circle, segment, arc, bezier, ellipse
-
-const uint PRIM_CIRCLE  = 0u;
-const uint PRIM_SEGMENT = 1u;
-const uint PRIM_ARC     = 2u;
-const uint PRIM_BEZIER  = 3u;
-const uint PRIM_ELLIPSE = 4u;
-
-HitGeo hit_circle(vec2 ro, vec2 rd, GPUCircle c, float max_t) {
+void hit_circle(vec2 ro, vec2 rd, GPUCircle c, inout Hit best) {
     vec2 oc = ro - c.center;
     float b = dot(oc, rd);
-    float cc = dot(oc, oc) - c.radius_sq;
-    float disc = b * b - cc;
-    if (disc < 0.0) return NO_HIT;
-
+    float disc = b * b - (dot(oc, oc) - c.radius * c.radius);
+    if (disc < 0.0)
+        return;
     float sq = sqrt(disc);
-    float t1 = -b - sq;
-    float t2 = -b + sq;
-    float t = (t1 > INTERSECT_EPS) ? t1 : t2;
-    if (t < INTERSECT_EPS || t >= max_t) return NO_HIT;
-
-    vec2 p = ro + rd * t;
-    return HitGeo(t, p, (p - c.center) * c.inv_radius);
+    float t = -b - sq;
+    if (t <= EPS)
+        t = -b + sq;
+    if (t <= EPS || t >= best.t)
+        return;
+    best = Hit(t, (oc + rd * t) / c.radius, c.material, NO_PRIM);
 }
 
-HitGeo hit_segment(vec2 ro, vec2 rd, GPUSeg s, float max_t) {
+void hit_segment(vec2 ro, vec2 rd, GPUSeg s, int index, inout Hit best) {
     vec2 d = s.b - s.a;
     float denom = rd.x * d.y - rd.y * d.x;
-    if (abs(denom) < INTERSECT_EPS) return NO_HIT;
-
+    if (abs(denom) < 1e-12)
+        return;
     vec2 f = ro - s.a;
     float t = (d.x * f.y - d.y * f.x) / denom;
     float u = (rd.x * f.y - rd.y * f.x) / denom;
-    if (t < INTERSECT_EPS || t >= max_t || u < 0.0 || u > 1.0) return NO_HIT;
-
-    vec2 p = ro + rd * t;
-    vec2 flat_n = vec2(-d.y, d.x) * s.inv_len;
-    vec2 mixed_n = mix(s.normal_a, s.normal_b, u);
-    float mixed_len_sq = dot(mixed_n, mixed_n);
+    // The ends reach a hair past the vertices so that rays cannot slip
+    // between two segments that share one.
+    if (t <= 0.0 || t >= best.t || u < -1e-5 || u > 1.0 + 1e-5)
+        return;
+    vec2 flat_n = normalize(vec2(-d.y, d.x));
     vec2 n = flat_n;
-    if (mixed_len_sq > 1e-8) {
-        vec2 candidate = mixed_n * inversesqrt(mixed_len_sq);
-        if (dot(candidate, flat_n) > 0.0)
-            n = candidate;
-    }
-    return HitGeo(t, p, n);
+    vec2 mixed = mix(s.normal_a, s.normal_b, clamp(u, 0.0, 1.0));
+    float len_sq = dot(mixed, mixed);
+    if (len_sq > 1e-8 && dot(mixed, flat_n) > 0.0)
+        n = mixed * inversesqrt(len_sq);
+    best = Hit(t, n, s.material, index);
 }
 
-bool in_arc(float angle, float start, float sweep) {
-    float arc_sweep = clamp(sweep, 0.0, 2.0 * PI);
-    if (arc_sweep >= 2.0 * PI - INTERSECT_EPS)
-        return true;
-    float delta = mod(angle - start, 2.0 * PI);
-    if (delta < 0.0) delta += 2.0 * PI;
-    return delta <= arc_sweep + INTERSECT_EPS;
-}
-
-HitGeo hit_arc(vec2 ro, vec2 rd, GPUArc a, float max_t) {
+void hit_arc(vec2 ro, vec2 rd, GPUArc a, inout Hit best) {
     vec2 oc = ro - a.center;
-    float qb = dot(oc, rd);
-    float qc = dot(oc, oc) - a.radius_sq;
-    float disc = qb * qb - qc;
-    if (disc < 0.0) return NO_HIT;
-
+    float b = dot(oc, rd);
+    float disc = b * b - (dot(oc, oc) - a.radius * a.radius);
+    if (disc < 0.0)
+        return;
     float sq = sqrt(disc);
-    float t1 = -qb - sq;
-    float t2 = -qb + sq;
-
+    float sweep = clamp(a.sweep, 0.0, TWO_PI);
     for (int i = 0; i < 2; i++) {
-        float t = (i == 0) ? t1 : t2;
-        if (t < INTERSECT_EPS || t >= max_t) continue;
-        vec2 p = ro + rd * t;
-        float angle = atan(p.y - a.center.y, p.x - a.center.x);
-        if (angle < 0.0) angle += 2.0 * PI;
-        if (angle >= 2.0 * PI) angle -= 2.0 * PI;
-        if (in_arc(angle, a.angle_start, a.sweep)) {
-            return HitGeo(t, p, (p - a.center) * a.inv_radius);
-        }
+        float t = i == 0 ? -b - sq : -b + sq;
+        if (t <= EPS || t >= best.t)
+            continue;
+        vec2 p = oc + rd * t;
+        if (sweep < TWO_PI - EPS && mod(atan(p.y, p.x) - a.angle_start, TWO_PI) > sweep + EPS)
+            continue;
+        best = Hit(t, p / a.radius, a.material, NO_PRIM);
+        return;
     }
-    return NO_HIT;
 }
 
-HitGeo hit_bezier(vec2 ro, vec2 rd, GPUBezier b, float max_t) {
-    vec2 A = b.p0 - 2.0*b.p1 + b.p2;
-    vec2 B = 2.0*(b.p1 - b.p0);
-    vec2 C = b.p0;
-
-    float qa = rd.y*A.x - rd.x*A.y;
-    float qb = rd.y*B.x - rd.x*B.y;
-    float qc = rd.y*(C.x - ro.x) - rd.x*(C.y - ro.y);
+void hit_bezier(vec2 ro, vec2 rd, GPUBezier b, inout Hit best) {
+    vec2 A = b.p0 - 2.0 * b.p1 + b.p2;
+    vec2 B = 2.0 * (b.p1 - b.p0);
+    vec2 C = b.p0 - ro;
+    // Signed distance of the curve point from the ray's line, as a quadratic in the curve parameter.
+    float qa = rd.y * A.x - rd.x * A.y;
+    float qb = rd.y * B.x - rd.x * B.y;
+    float qc = rd.y * C.x - rd.x * C.y;
 
     float roots[2];
     int n_roots = 0;
-
-    if (abs(qa) < INTERSECT_EPS) {
-        if (abs(qb) >= INTERSECT_EPS) {
+    if (abs(qa) < 1e-9) {
+        if (abs(qb) >= 1e-12) {
             roots[0] = -qc / qb;
             n_roots = 1;
         }
     } else {
-        float disc = qb*qb - 4.0*qa*qc;
+        float disc = qb * qb - 4.0 * qa * qc;
         if (disc >= 0.0) {
-            float sq = sqrt(disc);
-            roots[0] = (-qb - sq) / (2.0*qa);
-            roots[1] = (-qb + sq) / (2.0*qa);
-            n_roots = 2;
+            // Numerically stable pair of roots.
+            float q = -0.5 * (qb + (qb < 0.0 ? -1.0 : 1.0) * sqrt(disc));
+            roots[0] = q / qa;
+            n_roots = 1;
+            if (abs(q) > 0.0)
+                roots[n_roots++] = qc / q;
         }
     }
-
-    HitGeo best = HitGeo(max_t, vec2(0), vec2(0));
     for (int i = 0; i < n_roots; i++) {
-        float t = roots[i];
-        if (t < 0.0 || t > 1.0) continue;
-        vec2 p = A*t*t + B*t + C;
-        float s = dot(p - ro, rd);
-        if (s < INTERSECT_EPS || s >= best.t) continue;
-
-        vec2 tangent = 2.0*A*t + B;
-        vec2 n = normalize(vec2(-tangent.y, tangent.x));
-        if (dot(n, rd) > 0.0) n = -n;
-
-        best = HitGeo(s, p, n);
+        float u = roots[i];
+        if (u < -1e-5 || u > 1.0 + 1e-5)
+            continue;
+        u = clamp(u, 0.0, 1.0);
+        float t = dot((A * u + B) * u + C, rd);
+        if (t <= EPS || t >= best.t)
+            continue;
+        vec2 tangent = 2.0 * A * u + B;
+        best = Hit(t, normalize(vec2(-tangent.y, tangent.x)), b.material, NO_PRIM);
     }
-    return best.t < max_t ? best : NO_HIT;
 }
 
-HitGeo hit_ellipse(vec2 ro, vec2 rd, GPUEllipse e, float max_t) {
+void hit_ellipse(vec2 ro, vec2 rd, GPUEllipse e, inout Hit best) {
     float cr = e.rot_cos, sr = e.rot_sin;
     vec2 oc = ro - e.center;
-    vec2 lo = vec2(oc.x*cr + oc.y*sr, -oc.x*sr + oc.y*cr);
-    vec2 ld = vec2(rd.x*cr + rd.y*sr, -rd.x*sr + rd.y*cr);
-
-    float A = ld.x*ld.x*e.inv_a2 + ld.y*ld.y*e.inv_b2;
-    float B = 2.0*(lo.x*ld.x*e.inv_a2 + lo.y*ld.y*e.inv_b2);
-    float C = lo.x*lo.x*e.inv_a2 + lo.y*lo.y*e.inv_b2 - 1.0;
-    float disc = B*B - 4.0*A*C;
-    if (disc < 0.0) return NO_HIT;
-
+    vec2 lo = vec2(oc.x * cr + oc.y * sr, -oc.x * sr + oc.y * cr);
+    vec2 ld = vec2(rd.x * cr + rd.y * sr, -rd.x * sr + rd.y * cr);
+    vec2 inv = vec2(e.inv_a2, e.inv_b2);
+    float A = dot(ld * ld, inv);
+    float B = dot(lo * ld, inv);
+    float C = dot(lo * lo, inv) - 1.0;
+    float disc = B * B - A * C;
+    if (disc < 0.0 || A <= 0.0)
+        return;
     float sq = sqrt(disc);
-    float t1 = (-B - sq) / (2.0*A);
-    float t2 = (-B + sq) / (2.0*A);
-    float t = (t1 > INTERSECT_EPS) ? t1 : t2;
-    if (t < INTERSECT_EPS || t >= max_t) return NO_HIT;
-
-    vec2 lp = lo + ld * t;
-    vec2 ln = normalize(vec2(2.0*lp.x*e.inv_a2, 2.0*lp.y*e.inv_b2));
-    vec2 n = vec2(ln.x*cr - ln.y*sr, ln.x*sr + ln.y*cr);
-
-    vec2 p = ro + rd * t;
-    return HitGeo(t, p, n);
+    float t = (-B - sq) / A;
+    if (t <= EPS)
+        t = (-B + sq) / A;
+    if (t <= EPS || t >= best.t)
+        return;
+    vec2 ln = normalize((lo + ld * t) * inv);
+    best = Hit(t, vec2(ln.x * cr - ln.y * sr, ln.x * sr + ln.y * cr), e.material, NO_PRIM);
 }
 
-// Sigmoid spectral reflectance (Jakob & Hanika model).
-float spectral_response(float lambda_nm, float c0, float c1, float c2) {
-    if (c0 == 0.0 && c1 == 0.0 && c2 == 0.0) return 1.0;
-    float t = (lambda_nm - 380.0) / 400.0;
-    float x = c0 + c1 * t + c2 * t * t;
-    return 0.5 + x / (2.0 * sqrt(1.0 + x * x));
-}
-
-// hit_scene: find closest hit, track primitive type+index for deferred material
-HitGeo hit_scene(vec2 ro, vec2 rd, out uint out_type, out uint out_index) {
-    HitGeo best = NO_HIT;
-    out_type = 0u;
-    out_index = 0u;
-    for (uint i = 0u; i < uNumCircles; i++) {
-        HitGeo h = hit_circle(ro, rd, circles[i], best.t);
-        if (h.t < best.t) { best = h; out_type = PRIM_CIRCLE; out_index = i; }
-    }
-    for (uint i = 0u; i < uNumSegments; i++) {
-        HitGeo h = hit_segment(ro, rd, segments[i], best.t);
-        if (h.t < best.t) { best = h; out_type = PRIM_SEGMENT; out_index = i; }
-    }
-    for (uint i = 0u; i < uNumArcs; i++) {
-        HitGeo h = hit_arc(ro, rd, arcs[i], best.t);
-        if (h.t < best.t) { best = h; out_type = PRIM_ARC; out_index = i; }
-    }
-    for (uint i = 0u; i < uNumBeziers; i++) {
-        HitGeo h = hit_bezier(ro, rd, beziers[i], best.t);
-        if (h.t < best.t) { best = h; out_type = PRIM_BEZIER; out_index = i; }
-    }
-    for (uint i = 0u; i < uNumEllipses; i++) {
-        HitGeo h = hit_ellipse(ro, rd, ellipses[i], best.t);
-        if (h.t < best.t) { best = h; out_type = PRIM_ELLIPSE; out_index = i; }
-    }
+// Nearest hit. `skip` is the straight segment the ray starts on, which it
+// cannot hit again; that replaces nudging the origin off the surface.
+Hit hit_scene(vec2 ro, vec2 rd, int skip) {
+    Hit best = Hit(1e30, vec2(0.0), 0u, NO_PRIM);
+    for (uint i = 0u; i < uNumCircles; i++)
+        hit_circle(ro, rd, circles[i], best);
+    for (uint i = 0u; i < uNumSegments; i++)
+        if (int(i) != skip)
+            hit_segment(ro, rd, segments[i], int(i), best);
+    for (uint i = 0u; i < uNumArcs; i++)
+        hit_arc(ro, rd, arcs[i], best);
+    for (uint i = 0u; i < uNumBeziers; i++)
+        hit_bezier(ro, rd, beziers[i], best);
+    for (uint i = 0u; i < uNumEllipses; i++)
+        hit_ellipse(ro, rd, ellipses[i], best);
     return best;
 }
 
-void emit(vec2 p0, vec2 p1, vec4 color) {
+// ── Recording ───────────────────────────────────────────────────────────
+
+// Record the part of p0..p1 inside the clip rectangle.
+void record(vec2 p0, vec2 p1, vec3 c0, vec3 c1) {
+    vec2 d = p1 - p0;
+    float t0 = 0.0, t1 = 1.0;
+    for (int axis = 0; axis < 2; axis++) {
+        float lo = uClip[axis] - p0[axis], hi = uClip[axis + 2] - p0[axis];
+        if (abs(d[axis]) < 1e-20) {
+            if (lo > 0.0 || hi < 0.0)
+                return;
+            continue;
+        }
+        float ta = lo / d[axis], tb = hi / d[axis];
+        t0 = max(t0, min(ta, tb));
+        t1 = min(t1, max(ta, tb));
+    }
+    if (!(t0 < t1))
+        return;
+    vec3 ca = c0, cb = c1;
+    if ((t0 > 0.0 || t1 < 1.0) && c0 != c1) {
+        // Exponential in between, as the consumers interpolate it.
+        vec3 ratio = max(c1, vec3(1e-30)) / max(c0, vec3(1e-30));
+        ca = c0 * pow(ratio, vec3(t0));
+        cb = c0 * pow(ratio, vec3(t1));
+    }
+    if (max(ca.x, max(ca.y, ca.z)) <= 0.0)
+        return;
     uint idx = atomicAdd(instance_count, 1u);
-    if (idx >= uMaxSegments) return;
-    output_segs[idx].p0 = p0;
-    output_segs[idx].p1 = p1;
-    output_segs[idx].color = color;
+    if (idx >= uMaxSegments)
+        return;
+    vec2 a = p0 + d * t0, b = p0 + d * t1;
+    output_segs[idx].v = float[10](a.x, a.y, b.x, b.y, ca.x, ca.y, ca.z, cb.x, cb.y, cb.z);
 }
 
-void main() {
-    if (uNumLights == 0u) return;
+// Distance along the ray to where it leaves the clip rectangle, from inside
+// or out; rays that escape the scene are recorded that far.
+float exit_distance(vec2 ro, vec2 rd) {
+    float t = 0.0;
+    for (int axis = 0; axis < 2; axis++)
+        if (abs(rd[axis]) > 1e-20)
+            t = max(t, max((uClip[axis] - ro[axis]) / rd[axis], (uClip[axis + 2] - ro[axis]) / rd[axis]));
+    return t;
+}
 
-    uint gid = gl_GlobalInvocationID.x;
-    uint total_rays = uBatchRays * uNumDispatches;
-    if (gid >= total_rays) return;
-    uint batch_id = gid / uBatchRays;
-    uint ray_id = gid - batch_id * uBatchRays;
-    rng_state = ray_id * 1099087573u + uDispatchSeeds[batch_id];
-    pcg_next(); pcg_next();
+// ── Media ───────────────────────────────────────────────────────────────
 
-    // Choose light (weighted, binary search over cumulative weights)
-    float total_w = light_cum_weights[uNumLights - 1u];
-    float r = rand01() * total_w;
-    uint li = 0u;
-    if (uNumLights <= 4u) {
-        if (uNumLights > 1u && r > light_cum_weights[0u]) li = 1u;
-        if (uNumLights > 2u && r > light_cum_weights[1u]) li = 2u;
-        if (uNumLights > 3u && r > light_cum_weights[2u]) li = 3u;
-    } else {
-        uint lo = 0u, hi = uNumLights - 1u;
-        while (lo < hi) {
-            uint mid = (lo + hi) / 2u;
-            if (light_cum_weights[mid] < r) lo = mid + 1u;
-            else hi = mid;
-        }
-        li = lo;
+int media[4];
+int media_count;
+
+float ior_at(int m, float nm) { return m < 0 ? 1.0 : materials[m].ior + materials[m].cauchy_b / (nm * nm); }
+int current_medium() { return media_count > 0 ? media[media_count - 1] : -1; }
+
+int find_medium(int m) {
+    for (int i = media_count - 1; i >= 0; i--)
+        if (media[i] == m)
+            return i;
+    return -1;
+}
+
+// The medium on the far side of a boundary of material m.
+int medium_beyond(int m) {
+    int at = find_medium(m);
+    if (at < 0)
+        return m;
+    if (at == media_count - 1)
+        return media_count > 1 ? media[media_count - 2] : -1;
+    return media[media_count - 1]; // leaving an outer medium while inside an inner one
+}
+
+void cross_boundary(int m) {
+    int at = find_medium(m);
+    if (at < 0) {
+        if (media_count < 4)
+            media[media_count++] = m;
+        return;
     }
-    GPULight lt = lights[li];
+    for (int i = at; i < media_count - 1; i++)
+        media[i] = media[i + 1];
+    media_count--;
+}
 
-    // Generate ray
+// ── Main ────────────────────────────────────────────────────────────────
+
+void main() {
+    uint gid = gl_GlobalInvocationID.x;
+    if (uNumLights == 0u || gid >= uRayCount)
+        return;
+    uint index = uRayBase + gid;
+    rng_state = hash_u32(index ^ hash_u32(uSeed + 0x9e3779b9u));
+    vec4 qmc = sobol4(index, hash_u32(uSeed));
+
+    // Choose a light in proportion to its intensity. What is left of the
+    // number that chose it is uniform again and places the ray on an extended
+    // light; directions come from another coordinate of the same point, so
+    // each light gets an evenly spread fan of rays.
+    float total_w = light_cum_weights[uNumLights - 1u];
+    float r = qmc.z * total_w;
+    uint lo = 0u, hi = uNumLights - 1u;
+    while (lo < hi) {
+        uint mid = (lo + hi) / 2u;
+        if (light_cum_weights[mid] <= r)
+            lo = mid + 1u;
+        else
+            hi = mid;
+    }
+    float below = lo > 0u ? light_cum_weights[lo - 1u] : 0.0;
+    float u_light = clamp((r - below) / max(light_cum_weights[lo] - below, 1e-30), 0.0, 0.99999994);
+    GPULight lt = lights[lo];
+
     vec2 ro, rd;
     if (lt.type == 0u) {
-        float a = rand01() * 2.0 * PI;
+        float a = qmc.x * TWO_PI;
         ro = lt.pos_a;
         rd = vec2(cos(a), sin(a));
     } else if (lt.type == 1u) {
-        float t = rand01();
-        ro = mix(lt.pos_a, lt.pos_b, t);
-        float a = rand01() * 2.0 * PI;
+        ro = mix(lt.pos_a, lt.pos_b, u_light);
+        float a = qmc.x * TWO_PI;
         rd = vec2(cos(a), sin(a));
     } else {
         ro = lt.pos_a;
-        vec2 dir = lt.dir;
         if (lt.source_radius > 0.0) {
             if (lt.pos_b.x > 0.5) {
-                // Ball source: sample circle boundary
-                float a = rand01() * 2.0 * PI;
+                float a = u_light * TWO_PI;
                 ro += lt.source_radius * vec2(cos(a), sin(a));
             } else {
-                // Line source: sample perpendicular segment
-                vec2 tangent = vec2(-dir.y, dir.x);
-                float offset = (rand01() - 0.5) * 2.0 * lt.source_radius;
-                ro += tangent * offset;
+                ro += vec2(-lt.dir.y, lt.dir.x) * ((2.0 * u_light - 1.0) * lt.source_radius);
             }
         }
-        float spread = sample_projector_angle(lt);
-        rd = rotate_2d(dir, spread);
+        float theta = 0.0;
+        if (lt.spread > 1e-6) {
+            if (lt.profile == 1u)
+                theta = sample_soft_angle(lt.spread, lt.softness);
+            else if (lt.profile == 2u)
+                theta = sample_gaussian_angle(lt.spread, lt.softness);
+            else
+                theta = (2.0 * qmc.x - 1.0) * lt.spread;
+        }
+        rd = rotate_2d(lt.dir, theta);
     }
 
-    float wavelength;
-    float light_response = 1.0;
-    if (lt.spectrum_type == 1u) {
-        wavelength = 380.0 + rand01() * 400.0;
-        light_response = spectral_response(wavelength, lt.spectral_c0, lt.spectral_c1, lt.spectral_c2);
-    } else {
-        wavelength = lt.wavelength_min + rand01() * (lt.wavelength_max - lt.wavelength_min);
-    }
-    vec3 rgb = wavelength_rgb(wavelength);
-    vec4 color = vec4(rgb * light_response * uIntensity * total_w,
-                      light_response * uIntensity * total_w);
+    // Four wavelengths, evenly spaced over the light's range from a random
+    // start, and what the light emits at each.
+    vec3 light_coeffs = vec3(lt.spectral_c0, lt.spectral_c1, lt.spectral_c2);
+    vec2 range = lt.spectrum_type == 1u ? vec2(380.0, 780.0) : vec2(lt.wavelength_min, lt.wavelength_max);
+    vec4 sampled = range.x + fract(qmc.y + vec4(0.0, 0.25, 0.5, 0.75)) * (range.y - range.x);
+    vec4 emission = lt.spectrum_type == 1u ? spectral_response(sampled, light_coeffs) : vec4(1.0);
 
-    // Trace
-    float current_absorption = 0.0;
-    float current_sc0 = 0.0;
-    float current_sc1 = 0.0;
-    float current_sc2 = 0.0;
+    // The ray's four slots. While it is whole they are four equal shares of
+    // the light's spectrum, whose colour is known exactly; once it is split
+    // each is one of the sampled wavelengths.
+    bool whole = lt.starts_whole == 1u;
+    vec3 whole_colour = vec3(lt.whole_x, lt.whole_y, lt.whole_z);
+    vec4 lambda = whole ? vec4(550.0) : sampled; // unused by anything a whole ray meets
+    vec4 carried = whole ? vec4(1.0) : emission; // relative to the light's emission
+    mat4x3 colour = whole ? mat4x3(whole_colour, whole_colour, whole_colour, whole_colour)
+                          : mat4x3(wavelength_colour(lambda.x), wavelength_colour(lambda.y),
+                                   wavelength_colour(lambda.z), wavelength_colour(lambda.w));
+    // How much each slot matters to the image; averages 1 over the visible range.
+    vec4 visibility = vec3(1.0 / 3.0) * colour;
+    float share = 0.25; // 1 / number of slots still travelling
+    float power = uIntensity * total_w;
 
+    media_count = 0;
+    for (int i = 0; i < 4; i++)
+        if (lt.media[i] >= 0)
+            media[media_count++] = lt.media[i];
+
+    float emitted = dot(carried, visibility) * share;
+    int skip = NO_PRIM;
+    bool first_event = true;
     for (uint depth = 0u; depth < uMaxDepth; depth++) {
-        uint hit_type, hit_index;
-        HitGeo h = hit_scene(ro, rd, hit_type, hit_index);
+        Hit h = hit_scene(ro, rd, skip);
+        vec3 c0 = (colour * carried) * (share * power);
+
+        // Beer-Lambert absorption in the medium the ray is in. Coloured media
+        // absorb more where their spectral response is low.
+        int inside = current_medium();
+        vec4 sigma = vec4(0.0);
+        if (inside >= 0 && materials[inside].absorption > 0.0) {
+            GPUMaterial m = materials[inside];
+            vec3 mc = vec3(m.spectral_c0, m.spectral_c1, m.spectral_c2);
+            sigma = m.absorption * (1.0 + 2.0 * (1.0 - spectral_response(lambda, mc)));
+        }
 
         if (h.t >= 1e29) {
-            if (max(color.r, max(color.g, color.b)) >= 0.01)
-                emit(ro, ro + rd * ESCAPE_DIST, color);
+            float far = exit_distance(ro, rd);
+            record(ro, ro + rd * far, c0, (colour * (carried * exp(-sigma * far))) * (share * power));
             return;
         }
 
-        // Beer-Lambert attenuation
-        float vol_response = spectral_response(wavelength, current_sc0, current_sc1, current_sc2);
-        float absorption_eff = current_absorption * (1.0 + 2.0 * (1.0 - vol_response));
-        color *= exp(-absorption_eff * h.t);
+        vec2 point = ro + rd * h.t;
+        carried *= exp(-sigma * h.t);
+        record(ro, point, c0, (colour * carried) * (share * power));
 
-        if (max(color.r, max(color.g, color.b)) >= 0.2)
-            emit(ro, h.point, color);
-
-        // Branchless material lookup from flat buffer
-        GPUMaterial mat = flat_materials[uMaterialOffsets[hit_type] + hit_index];
-        float mat_ior = mat.ior, mat_roughness = mat.roughness, mat_metallic = mat.metallic;
-        float mat_transmission = mat.transmission, mat_absorption = mat.absorption;
-        float mat_cauchy_b = mat.cauchy_b, mat_albedo = mat.albedo, mat_emission = mat.emission;
-        float mat_sc0 = mat.spectral_c0, mat_sc1 = mat.spectral_c1, mat_sc2 = mat.spectral_c2;
-
-        // Emissive surface
-        if (mat_emission > 0.0) {
-            float emit_resp = spectral_response(wavelength, mat_sc0, mat_sc1, mat_sc2);
-            color += vec4(rgb * mat_emission * emit_resp * uIntensity * total_w,
-                          mat_emission * emit_resp * uIntensity * total_w);
+        // Russian roulette on what the ray still carries.
+        vec4 weight = carried * visibility;
+        float alive = (weight.x + weight.y + weight.z + weight.w) * share;
+        if (!(alive > 0.0))
+            return;
+        if (alive < ROULETTE_BELOW * emitted) {
+            float p = alive / (ROULETTE_BELOW * emitted);
+            if (rand01() >= p)
+                return;
+            carried /= p;
+            weight /= p;
         }
 
-        // Early termination: skip BSDF when ray contribution is negligible
-        if (max(color.r, max(color.g, color.b)) < 0.25) return;
-
-        // ── Unified Principled BSDF ──
-        {
-            vec2 n = h.normal;
-            float cos_i = dot(rd, n);
-
-            float response = spectral_response(wavelength, mat_sc0, mat_sc1, mat_sc2);
-            float ior = mat_ior + mat_cauchy_b / (wavelength * wavelength);
-
-            float n1, n2;
-            bool entering;
-            if (cos_i > 0.0) {
-                n1 = ior; n2 = 1.0;
-                n = -n;
-                entering = false;
-            } else {
-                n1 = 1.0; n2 = ior;
-                cos_i = -cos_i;
-                entering = true;
-            }
-
-            float ratio = n1 / n2;
-            float cos_t_sq = 1.0 - ratio * ratio * (1.0 - cos_i * cos_i);
-
-            float F_dielectric;
-            float cos_t = 0.0;
-            bool tir = false;
-            if (cos_t_sq < 0.0) {
-                F_dielectric = 1.0;
-                tir = true;
-            } else {
-                cos_t = sqrt(cos_t_sq);
-                float rs = (n1 * cos_i - n2 * cos_t) / (n1 * cos_i + n2 * cos_t);
-                float rp = (n2 * cos_i - n1 * cos_t) / (n1 * cos_t + n2 * cos_i);
-                F_dielectric = 0.5 * (rs * rs + rp * rp);
-            }
-
-            float F_eff = mix(F_dielectric, mat_albedo * response, mat_metallic);
-            if (tir) F_eff = 1.0;
-
-            if (rand01() < F_eff) {
-                if (mat_roughness >= 1.0) {
-                    rd = cosine_scatter_2d(n);
-                } else {
-                    rd = reflect(rd, n);
-                    if (mat_roughness > 0.0) {
-                        rd = rotate_2d(rd, (rand01() + rand01() - 1.0) * PI * mat_roughness);
-                        if (dot(rd, n) <= 0.0)
-                            rd = rd - 2.0 * dot(rd, n) * n;
-                    }
-                }
-                ro = h.point + n * SCATTER_EPS;
-            } else {
-                if (mat_transmission > 0.0 && rand01() < mat_transmission) {
-                    if (mat_roughness >= 1.0) {
-                        rd = cosine_scatter_2d(-n);
-                    } else {
-                        rd = normalize(rd * ratio + n * (ratio * cos_i - cos_t));
-                        if (mat_roughness > 0.0) {
-                            rd = rotate_2d(rd, (rand01() + rand01() - 1.0) * PI * mat_roughness * 0.5);
-                            if (dot(rd, n) >= 0.0)
-                                rd = rd - 2.0 * dot(rd, n) * n;
-                        }
-                    }
-                    ro = h.point - n * SCATTER_EPS;
-                    if (entering) {
-                        current_absorption = mat_absorption;
-                        current_sc0 = mat_sc0;
-                        current_sc1 = mat_sc1;
-                        current_sc2 = mat_sc2;
-                    } else {
-                        current_absorption = 0.0;
-                        current_sc0 = 0.0;
-                        current_sc1 = 0.0;
-                        current_sc2 = 0.0;
-                    }
-                } else {
-                    float diffuse_p = (1.0 - mat_metallic) * mat_albedo * response;
-                    if (rand01() < diffuse_p) {
-                        rd = cosine_scatter_2d(n);
-                        ro = h.point + n * SCATTER_EPS;
-                    } else {
-                        return;
-                    }
-                }
-            }
+        // ── Surface ──
+        GPUMaterial mat = materials[h.material];
+        if (whole && mat.spectral > 0.5) {
+            // From here on wavelength matters: split into the four sampled
+            // ones, each with the light's emission there and the losses so far.
+            whole = false;
+            lambda = sampled;
+            carried *= emission;
+            colour = mat4x3(wavelength_colour(lambda.x), wavelength_colour(lambda.y), wavelength_colour(lambda.z),
+                            wavelength_colour(lambda.w));
+            visibility = vec3(1.0 / 3.0) * colour;
+            weight = carried * visibility;
+            if (!(weight.x + weight.y + weight.z + weight.w > 0.0))
+                return;
         }
+        vec3 mat_coeffs = vec3(mat.spectral_c0, mat.spectral_c1, mat.spectral_c2);
+        vec2 n = dot(rd, h.normal) > 0.0 ? -h.normal : h.normal; // towards the side the ray is on
+        float cos_i = min(-dot(rd, n), 1.0);
+
+        bool boundary = mat.medium > 0.5;
+        int from = current_medium();
+        int to = boundary ? medium_beyond(int(h.material)) : from;
+
+        // Per-wavelength Fresnel reflectance of the interface.
+        vec4 n1 = vec4(ior_at(from, lambda.x), ior_at(from, lambda.y), ior_at(from, lambda.z), ior_at(from, lambda.w));
+        vec4 n2 = vec4(ior_at(to, lambda.x), ior_at(to, lambda.y), ior_at(to, lambda.z), ior_at(to, lambda.w));
+        if (mat.transmission <= 0.0) // an opaque surface reflects by its own index
+            n2 = mat.ior + mat.cauchy_b / (lambda * lambda);
+        vec4 eta = n1 / n2;
+        vec4 cos_t_sq = 1.0 - eta * eta * (1.0 - cos_i * cos_i);
+        vec4 cos_t = sqrt(max(cos_t_sq, 0.0));
+        vec4 rs = (n1 * cos_i - n2 * cos_t) / (n1 * cos_i + n2 * cos_t);
+        vec4 rp = (n2 * cos_i - n1 * cos_t) / (n1 * cos_t + n2 * cos_i);
+        vec4 fresnel = mix(0.5 * (rs * rs + rp * rp), vec4(1.0), lessThan(cos_t_sq, vec4(0.0)));
+
+        // Probabilities of the three outcomes other than absorption.
+        vec4 response = spectral_response(lambda, mat_coeffs);
+        vec4 p_reflect = mix(mix(fresnel, mat.albedo * response, mat.metallic), vec4(1.0),
+                             lessThan(cos_t_sq, vec4(0.0)));
+        vec4 p_transmit = (1.0 - p_reflect) * mat.transmission;
+        vec4 p_diffuse = (1.0 - p_reflect) * (1.0 - mat.transmission) * (1.0 - mat.metallic) * mat.albedo * response;
+
+        // One outcome for the whole ray, chosen by what its wavelengths carry
+        // between them; each is then reweighted by its own probability.
+        float total = weight.x + weight.y + weight.z + weight.w;
+        float pr = dot(weight, p_reflect) / total;
+        float pt = dot(weight, p_transmit) / total;
+        float pd = dot(weight, p_diffuse) / total;
+        float u = first_event ? qmc.w : rand01();
+        float side = 1.0; // which side of the surface the ray leaves on
+        first_event = false;
+
+        if (u < pr) {
+            carried *= p_reflect / pr;
+            if (mat.roughness >= 1.0) {
+                rd = cosine_scatter_2d(n);
+            } else {
+                rd = reflect(rd, n);
+                if (mat.roughness > 0.0) {
+                    rd = rotate_2d(rd, (rand01() + rand01() - 1.0) * PI * mat.roughness);
+                    if (dot(rd, n) <= 0.0)
+                        rd = reflect(rd, n);
+                }
+            }
+        } else if (u < pr + pt) {
+            side = -1.0;
+            carried *= p_transmit / pt;
+            // Where the refracted direction depends on wavelength, go on with one.
+            if (share < 1.0 && (eta.x != eta.y || eta.x != eta.z || eta.x != eta.w)) {
+                weight = carried * visibility;
+                total = weight.x + weight.y + weight.z + weight.w;
+                float pick = rand01() * total;
+                int j = pick < weight.x ? 0 : pick < weight.x + weight.y ? 1 : pick < weight.x + weight.y + weight.z ? 2 : 3;
+                if (!(weight[j] > 0.0))
+                    return;
+                float kept = carried[j] * share * total / weight[j];
+                lambda = vec4(lambda[j]);
+                colour = mat4x3(colour[j], vec3(0.0), vec3(0.0), vec3(0.0));
+                visibility = vec4(visibility[j], 0.0, 0.0, 0.0);
+                carried = vec4(kept, 0.0, 0.0, 0.0);
+                eta = vec4(eta[j]);
+                cos_t = vec4(cos_t[j]);
+                share = 1.0;
+            }
+            if (mat.roughness >= 1.0) {
+                rd = cosine_scatter_2d(-n);
+            } else {
+                rd = normalize(rd * eta.x + n * (eta.x * cos_i - cos_t.x));
+                if (mat.roughness > 0.0) {
+                    rd = rotate_2d(rd, (rand01() + rand01() - 1.0) * PI * mat.roughness * 0.5);
+                    if (dot(rd, n) >= 0.0)
+                        rd = reflect(rd, n);
+                }
+            }
+            if (boundary)
+                cross_boundary(int(h.material));
+        } else if (u < pr + pt + pd) {
+            carried *= p_diffuse / pd;
+            rd = cosine_scatter_2d(n);
+        } else {
+            return;
+        }
+        // A straight segment cannot be hit again; a curved primitive can, so
+        // the ray starts a little off it.
+        ro = h.segment == NO_PRIM ? point + n * (side * SURFACE_OFFSET) : point;
+        skip = h.segment;
     }
 }

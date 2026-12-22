@@ -37,16 +37,29 @@ bool HeadlessGL::init() {
         return false;
     }
 
-    // Require GL 4.3+ (compute shaders)
-    EGLint ctx_attribs[] = {EGL_CONTEXT_MAJOR_VERSION,
-                            4,
-                            EGL_CONTEXT_MINOR_VERSION,
-                            3,
-                            EGL_CONTEXT_OPENGL_PROFILE_MASK,
-                            EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT,
-                            EGL_NONE};
+    // Require GL 4.3+ (compute shaders). Ask to be told when the GPU resets
+    // the context (a submission that ran too long, a driver fault): without
+    // that the driver carries on and the frame comes back empty.
+    EGLint robust_attribs[] = {EGL_CONTEXT_MAJOR_VERSION,
+                               4,
+                               EGL_CONTEXT_MINOR_VERSION,
+                               3,
+                               EGL_CONTEXT_OPENGL_PROFILE_MASK,
+                               EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT,
+                               EGL_CONTEXT_OPENGL_RESET_NOTIFICATION_STRATEGY,
+                               EGL_LOSE_CONTEXT_ON_RESET,
+                               EGL_NONE};
+    EGLint plain_attribs[] = {EGL_CONTEXT_MAJOR_VERSION,
+                              4,
+                              EGL_CONTEXT_MINOR_VERSION,
+                              3,
+                              EGL_CONTEXT_OPENGL_PROFILE_MASK,
+                              EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT,
+                              EGL_NONE};
 
-    context_ = eglCreateContext(display_, config, EGL_NO_CONTEXT, ctx_attribs);
+    context_ = eglCreateContext(display_, config, EGL_NO_CONTEXT, robust_attribs);
+    if (context_ == EGL_NO_CONTEXT)
+        context_ = eglCreateContext(display_, config, EGL_NO_CONTEXT, plain_attribs);
     if (context_ == EGL_NO_CONTEXT) {
         std::cerr << "EGL: failed to create GL 4.3 context\n";
         eglTerminate(display_);

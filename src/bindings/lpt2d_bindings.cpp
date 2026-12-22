@@ -1,4 +1,5 @@
 #include <nanobind/nanobind.h>
+#include <nanobind/ndarray.h>
 #include <nanobind/stl/array.h>
 #include <nanobind/stl/map.h>
 #include <nanobind/stl/optional.h>
@@ -840,7 +841,7 @@ NB_MODULE(_lpt2d, m) {
 
     // ── RenderSession ────────────────────────────────────────────
     nb::class_<RenderSession>(m, "RenderSession")
-        .def(nb::init<int, int, bool, bool>(), "width"_a, "height"_a, "half_float"_a = false, "line_space"_a = false)
+        .def(nb::init<int, int, bool, bool>(), "width"_a, "height"_a, "half_float"_a = false, "line_space"_a = true)
         .def("close", &RenderSession::close)
         .def("render_shot", &RenderSession::render_shot,
              "shot"_a, "frame"_a = 0, "analyze"_a = false)
@@ -849,7 +850,15 @@ NB_MODULE(_lpt2d, m) {
              "analyze"_a = false)
         .def("postprocess", &RenderSession::postprocess,
              "pp"_a, "analyze"_a = false)
+        .def("read_light", [](RenderSession& s) {
+            // Owned by the returned array: float32, shape (height, width, 3).
+            auto* light = new std::vector<float>(s.read_light());
+            const size_t shape[3] = {(size_t)s.height(), (size_t)s.width(), 3};
+            nb::capsule owner(light, [](void* p) noexcept { delete static_cast<std::vector<float>*>(p); });
+            return nb::ndarray<nb::numpy, float, nb::ndim<3>>(light->data(), 3, shape, owner);
+        })
         .def("resize", &RenderSession::resize, "width"_a, "height"_a)
         .def_prop_ro("width", &RenderSession::width)
-        .def_prop_ro("height", &RenderSession::height);
+        .def_prop_ro("height", &RenderSession::height)
+        .def_prop_ro("uses_line_space", &RenderSession::uses_line_space);
 }

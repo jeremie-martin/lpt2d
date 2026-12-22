@@ -32,7 +32,12 @@ def parse_example_args(
     parser.add_argument("--output", type=Path, help="explicit output path")
     parser.add_argument("--save-json", type=Path, help="optional authored shot export path")
     parser.add_argument("--fast", action="store_true", help="pass --fast to the renderer")
-    parser.add_argument("--line-space", action="store_true", help="accumulate rays in line space (docs/LINE_SPACE.md)")
+    parser.add_argument(
+        "--quads",
+        dest="line_space",
+        action="store_false",
+        help="draw rays as blended quads instead of accumulating them in line space (docs/LINE_SPACE.md)",
+    )
     return parser.parse_args(argv)
 
 

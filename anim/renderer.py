@@ -293,7 +293,7 @@ def iter_frame_variants(
     settings: Shot | Quality | str | None = None,
     camera: Camera2D | None = None,
     fast: bool = False,
-    line_space: bool = False,
+    line_space: bool = True,
     analyze: bool = False,
 ) -> Iterator[RenderVariant]:
     """Yield post-processing variants for one traced frame.
@@ -342,7 +342,7 @@ def render_frame_variants(
     settings: Shot | Quality | str | None = None,
     camera: Camera2D | None = None,
     fast: bool = False,
-    line_space: bool = False,
+    line_space: bool = True,
     analyze: bool = False,
 ) -> dict[str, RenderVariant]:
     """Render one frame once and return all post-processing variants."""
@@ -372,7 +372,7 @@ def render(
     settings: Shot | Quality | str | None = None,
     camera: Camera2D | None = None,
     fast: bool = False,
-    line_space: bool = False,
+    line_space: bool = True,
     codec: str = "libx264",
     crf: int = 18,
     start: float = 0.0,
@@ -472,7 +472,7 @@ def render_frame(
     settings: Shot | Quality | str | None = None,
     camera: Camera2D | None = None,
     fast: bool = False,
-    line_space: bool = False,
+    line_space: bool = True,
     analyze: bool = False,
 ) -> _lpt2d.RenderResult:
     """Render a single frame and return the result.
@@ -500,9 +500,9 @@ def render_frame(
     fast : bool
         Use half-float precision for faster rendering (default False).
     line_space : bool
-        Accumulate rays in line space instead of drawing quads: several times
-        faster above about 100k rays, close to but not identical with the
-        default result (default False). See docs/LINE_SPACE.md.
+        Accumulate rays in line space (default True) rather than drawing them
+        as blended quads, which is slower and blurrier but needs far less GPU
+        memory. See docs/LINE_SPACE.md.
     analyze : bool
         When True, the returned ``RenderResult`` also carries a full
         :class:`FrameAnalysis` (colour statistics + per-light circles) on
@@ -535,7 +535,7 @@ def render_still(
     settings: Shot | Quality | str | None = None,
     camera: Camera2D | None = None,
     fast: bool = False,
-    line_space: bool = False,
+    line_space: bool = True,
 ) -> None:
     """Render a single frame to an image file."""
     timeline_r, shot = _resolve_args(timeline, settings)
@@ -562,7 +562,7 @@ def render_contact_sheet(
     settings: Shot | Quality | str | None = None,
     camera: Camera2D | None = None,
     fast: bool = False,
-    line_space: bool = False,
+    line_space: bool = True,
 ) -> None:
     """Render a grid of frames spread across the timeline."""
     timeline, shot = _resolve_args(timeline, settings)
@@ -617,7 +617,7 @@ def render_stats(
     settings: Shot | Quality | str | None = None,
     camera: Camera2D | None = None,
     fast: bool = False,
-    line_space: bool = False,
+    line_space: bool = True,
 ) -> list[tuple[int, float, ImageStats]]:
     """Render frames and return their per-frame C++ ImageStats."""
     timeline, shot = _resolve_args(timeline, settings)

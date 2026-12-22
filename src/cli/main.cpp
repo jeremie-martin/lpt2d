@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <optional>
 #include <string>
@@ -104,8 +105,11 @@ static void print_usage() {
               << "  --grain-seed <int>       Grain noise seed (vary per frame for animation)\n"
               << "  --chromatic-aberration <float> Per-channel UV offset (0=off, overrides shot look)\n"
               << "  --fast                   Half-precision FBO (RGBA16F) — ~3x faster, slight precision loss\n"
-              << "  --line-space             Accumulate rays in line space instead of drawing quads —\n"
-              << "                           several times faster on long renders, near-identical image\n"
+              << "  --quads                  Draw rays as blended quads instead of accumulating them in\n"
+              << "                           line space: slower and blurrier, but needs little GPU memory\n"
+              << "  --line-space             Accumulate rays in line space (the default)\n"
+              << "  --hdr <path.pfm>         Also save the light before the look is applied, as a\n"
+              << "                           float image (linear sRGB, per traced ray)\n"
               << "\nBuilt-in scenes: ";
     for (const auto& entry : get_builtin_scenes())
         std::cerr << entry.name << " ";
@@ -161,7 +165,8 @@ int main(int argc, char** argv) {
     std::string output = "output.png";
     std::string save_shot_path;
     bool fast_mode = false;
-    bool line_space = false;
+    bool line_space = true;
+    std::string hdr_path;
     bool convert_ranges_to_color = false;
     int frame = 0;
 
@@ -270,6 +275,10 @@ int main(int argc, char** argv) {
             fast_mode = true;
         } else if (std::strcmp(argv[i], "--line-space") == 0) {
             line_space = true;
+        } else if (std::strcmp(argv[i], "--quads") == 0) {
+            line_space = false;
+        } else if (std::strcmp(argv[i], "--hdr") == 0 && i + 1 < argc) {
+            hdr_path = argv[++i];
         } else if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0) {
             print_usage();
             return 0;
@@ -301,6 +310,21 @@ int main(int argc, char** argv) {
     auto result = session.render_shot(shot, frame);
 
     std::cerr << shot.trace.rays << "/" << shot.trace.rays << " rays\n";
+
+    if (!hdr_path.empty()) {
+        // Portable float map: rows bottom-up, little-endian.
+        const std::vector<float> light = session.read_light();
+        std::ofstream out(hdr_path, std::ios::binary);
+        out << "PF\n" << result.width << " " << result.height << "\n-1.0\n";
+        const size_t row = (size_t)result.width * 3 * sizeof(float);
+        for (int y = result.height - 1; y >= 0; --y)
+            out.write(reinterpret_cast<const char*>(light.data()) + (size_t)y * row, (std::streamsize)row);
+        if (!out) {
+            std::cerr << "Failed to save: " << hdr_path << "\n";
+            return 1;
+        }
+        std::cerr << "Saved: " << hdr_path << "\n";
+    }
 
     if (export_png(output, result.pixels.data(), result.width, result.height)) {
         std::cerr << "Saved: " << output << "\n";

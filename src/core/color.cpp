@@ -153,7 +153,8 @@ RangeToColorSpectrum range_to_color_spectrum(float wl_min, float wl_max, float h
         }
     }
 
-    Vec3 averaged{r / std::max(n, 1), g / std::max(n, 1), b / std::max(n, 1)};
+    // A band of the spectrum can lie outside the sRGB gamut; fit the nearest displayable colour.
+    Vec3 averaged = to_srgb_gamut({r / std::max(n, 1), g / std::max(n, 1), b / std::max(n, 1)});
     float m = std::max({averaged.r, averaged.g, averaged.b, 1e-6f});
     LightSpectrum spectrum = light_spectrum_color((averaged.r / m) * headroom,
                                                   (averaged.g / m) * headroom,

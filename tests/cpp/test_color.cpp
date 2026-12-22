@@ -47,14 +47,38 @@ TEST(wavelength_blue_dominant_at_450) {
     ASSERT_TRUE(rgb.b > rgb.g);
 }
 
-TEST(wavelength_positive_channels) {
-    // All RGB channels should be non-negative across the visible range
-    for (float nm = 380.0f; nm <= 780.0f; nm += 10.0f) {
-        Vec3 rgb = wavelength_to_rgb(nm);
-        ASSERT_TRUE(rgb.r >= 0.0f);
-        ASSERT_TRUE(rgb.g >= 0.0f);
-        ASSERT_TRUE(rgb.b >= 0.0f);
+TEST(wavelength_wxyz_is_non_negative) {
+    // The accumulation basis never goes negative, unlike sRGB for single wavelengths.
+    for (float nm = 380.0f; nm <= 780.0f; nm += 1.0f) {
+        Vec3 c = wavelength_to_wxyz(nm);
+        ASSERT_TRUE(c.r >= 0.0f);
+        ASSERT_TRUE(c.g >= 0.0f);
+        ASSERT_TRUE(c.b >= 0.0f);
     }
+}
+
+TEST(flat_spectrum_is_white) {
+    // Averaged over the visible range, both bases give (1, 1, 1): a flat
+    // spectrum is neutral, with single wavelengths' negative sRGB kept.
+    double wxyz[3] = {0, 0, 0}, rgb[3] = {0, 0, 0};
+    for (int i = 0; i <= 400; ++i) {
+        Vec3 w = wavelength_to_wxyz(380.0f + (float)i);
+        Vec3 c = wavelength_to_rgb(380.0f + (float)i);
+        wxyz[0] += w.r / 401.0; wxyz[1] += w.g / 401.0; wxyz[2] += w.b / 401.0;
+        rgb[0] += c.r / 401.0; rgb[1] += c.g / 401.0; rgb[2] += c.b / 401.0;
+    }
+    for (int c = 0; c < 3; ++c) {
+        ASSERT_NEAR((float)wxyz[c], 1.0f, 1e-4f);
+        ASSERT_NEAR((float)rgb[c], 1.0f, 1e-4f);
+    }
+}
+
+TEST(single_wavelengths_are_outside_the_srgb_gamut) {
+    Vec3 green = wavelength_to_rgb(520.0f);
+    ASSERT_TRUE(green.r < 0.0f);
+    Vec3 mapped = to_srgb_gamut(green);
+    ASSERT_TRUE(mapped.r >= 0.0f && mapped.g >= 0.0f && mapped.b >= 0.0f);
+    ASSERT_NEAR(luminance(mapped), luminance(green), 1e-4f);
 }
 
 TEST(wavelength_clamps_out_of_range) {
@@ -102,8 +126,8 @@ TEST(range_to_color_spectrum_orange_is_reddish_and_scales_energy) {
     auto converted = range_to_color_spectrum(550.0f, 700.0f);
     ASSERT_EQ(converted.spectrum.type, LightSpectrumType::Color);
     ASSERT_NEAR(converted.spectrum.linear_r, 1.0f, 1e-6f);
-    ASSERT_TRUE(converted.spectrum.linear_g > 0.35f);
-    ASSERT_TRUE(converted.spectrum.linear_g < 0.45f);
+    ASSERT_TRUE(converted.spectrum.linear_g > 0.27f);
+    ASSERT_TRUE(converted.spectrum.linear_g < 0.35f);
     ASSERT_TRUE(converted.spectrum.linear_b < 0.01f);
     ASSERT_TRUE(converted.intensity_scale > 1.0f);
 }

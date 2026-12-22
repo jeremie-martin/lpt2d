@@ -38,10 +38,9 @@ void main() {
 
 layout(local_size_x = 64) in; // GROUP
 
+// p0.xy, p1.xy, colour at p0, colour at p1 (see trace.comp)
 struct LineSeg {
-    vec2 p0;
-    vec2 p1;
-    vec4 color;
+    float v[10];
 };
 
 layout(std430, binding = 3) readonly buffer OutputBuf { LineSeg segs[]; };
@@ -107,26 +106,30 @@ void put(int o, int k, int r, float xs, float xe, vec3 w) {
     add(o, k, r, int(floor(xs + 0.5)), int(floor(xe + 0.5)), w);
 }
 
-// Clip p0 + t * (p1 - p0) to [0, hi]; false if nothing is left.
-bool clip(inout vec2 p0, inout vec2 p1, vec2 hi) {
+// Clip p0 + t * (p1 - p0) to [0, hi]: the range of t that is left, empty if t.x >= t.y.
+vec2 clip(vec2 p0, vec2 p1, vec2 hi) {
     vec2 d = p1 - p0;
     float t0 = 0.0, t1 = 1.0;
     for (int axis = 0; axis < 2; axis++) {
         float p = p0[axis], q = d[axis];
         if (abs(q) < 1e-12) {
             if (p < 0.0 || p > hi[axis])
-                return false;
+                return vec2(1.0, 0.0);
             continue;
         }
         float ta = (0.0 - p) / q, tb = (hi[axis] - p) / q;
         t0 = max(t0, min(ta, tb));
         t1 = min(t1, max(ta, tb));
     }
-    if (t0 >= t1)
-        return false;
-    p1 = p0 + t1 * d;
-    p0 = p0 + t0 * d;
-    return true;
+    return vec2(t0, t1);
+}
+
+// Mean over [ta, tb] of exp(rate * t), for the colour of a block of a fading segment.
+vec3 mean_fade(vec3 rate, float ta, float tb) {
+    vec3 x = rate * (tb - ta);
+    vec3 series = 1.0 + x * (0.5 + x * (1.0 / 6.0));
+    vec3 exact = (exp(x) - 1.0) / mix(x, vec3(1.0), lessThan(abs(x), vec3(1e-3)));
+    return exp(rate * ta) * mix(exact, series, lessThan(abs(x), vec3(1e-3)));
 }
 
 void main() {
@@ -134,19 +137,26 @@ void main() {
     if (id >= min(instance_count, uCapacity))
         return;
     LineSeg s = segs[id];
+    vec2 w0 = vec2(s.v[0], s.v[1]), w1 = vec2(s.v[2], s.v[3]);
+    vec3 c0 = max(vec3(s.v[4], s.v[5], s.v[6]), 0.0), c1 = max(vec3(s.v[7], s.v[8], s.v[9]), 0.0);
     // Seeded by the segment itself, not by where the tracer happened to store it.
-    uvec4 bits = floatBitsToUint(vec4(s.p0, s.p1));
+    uvec4 bits = floatBitsToUint(vec4(w0, w1));
     rng = (bits.x * 2654435761u ^ bits.y * 2246822519u ^ bits.z * 3266489917u ^ bits.w * 668265263u) + uSeed;
 
     // Framebuffer pixel coordinates (y up, as the quad pipeline rasterises), plus the border.
-    vec2 p0 = (s.p0 - uBoundsMin) * uViewScale + uViewOffset;
-    vec2 p1 = (s.p1 - uBoundsMin) * uViewScale + uViewOffset;
+    vec2 p0 = (w0 - uBoundsMin) * uViewScale + uViewOffset;
+    vec2 p1 = (w1 - uBoundsMin) * uViewScale + uViewOffset;
     if (!(distance(p0, p1) >= 0.001)) // too short to draw, or not a number
         return;
     p0 = vec2(p0.x, uResolution.y - p0.y) + uMargin;
     p1 = vec2(p1.x, uResolution.y - p1.y) + uMargin;
-    if (!clip(p0, p1, uResolution + 2.0 * uMargin - 1e-3))
+    vec2 kept = clip(p0, p1, uResolution + 2.0 * uMargin - 1e-3);
+    if (!(kept.x < kept.y))
         return;
+
+    // Colour along the segment is c0 * exp(rate * t), t from 0 at p0 to 1 at p1.
+    bool fades = c0 != c1;
+    vec3 rate = fades ? log(max(c1, vec3(1e-30)) / max(c0, vec3(1e-30))) : vec3(0.0);
 
     // Orientation 0 runs along y with columns in x; orientation 1 the reverse.
     vec2 d = abs(p1 - p0);
@@ -155,34 +165,86 @@ void main() {
         p0 = p0.yx;
         p1 = p1.yx;
     }
-    if (p0.y > p1.y) {
-        vec2 t = p0;
-        p0 = p1;
-        p1 = t;
-    }
-    float span = p1.y - p0.y;
-    if (span < 1e-6)
+    // From here on the segment is x(y) = x0 + slope * (y - y0) for y in [ya, yb], with t linear in y.
+    float dy = p1.y - p0.y;
+    if (abs(dy) < 1e-6)
         return;
-    float slope = (p1.x - p0.x) / span;
+    float slope = (p1.x - p0.x) / dy;
+    float ya = p0.y + kept.x * dy, yb = p0.y + kept.y * dy;
+    if (ya > yb) {
+        float t = ya;
+        ya = yb;
+        yb = t;
+    }
 #ifdef COUNT
     atomicAdd(segment_count, 1u);
 #endif
-    vec3 w = max(s.color.rgb, 0.0) * (sqrt(1.0 + slope * slope) * uLineArea);
+    // Light a row the segment crosses whole receives per unit of its colour:
+    // its length within the row, times the line's cross-section. A block's
+    // deposit is handed to each of its rows, so it is this and not a total.
+    float per_row = sqrt(1.0 + slope * slope) * uLineArea;
 
-    // Rows are covered whole, and only those whose centre the segment reaches:
-    // segments end as hard as the quads' do, sampled at pixel centres.
-    int ra = int(ceil(p0.y - 0.5)), rb = int(floor(p1.y - 0.5)) + 1;
-
-    // Column index of the line where it crosses row boundary ROW.
-    #define COL(ROW) (p0.x + slope * (float(ROW) - p0.y) - 0.5)
+    vec3 w = c0 * per_row;
     int kmax = findMSB(uLmax);
+    // Column index of the line at height Y.
+    #define COL(Y) (p0.x + slope * ((Y) - p0.y) - 0.5)
+
+    // Rows the segment crosses whole are cut into aligned blocks. The rows it
+    // ends in get the share of them it covers, so that a segment deposits
+    // exactly its length however it sits on the grid.
+    int ra = int(ceil(ya)), rb = int(floor(yb));
+    if (!fades) {
+        if (ra > rb) { // within one row
+            float x = COL(0.5 * (ya + yb));
+            put(o, 0, int(floor(ya)), x, x, w * (yb - ya));
+            return;
+        }
+        if (float(ra) - ya > 1e-4) {
+            float x = COL(0.5 * (ya + float(ra)));
+            put(o, 0, ra - 1, x, x, w * (float(ra) - ya));
+        }
+        if (yb - float(rb) > 1e-4) {
+            float x = COL(0.5 * (float(rb) + yb));
+            put(o, 0, rb, x, x, w * (yb - float(rb)));
+        }
+        for (int r = ra; r < rb;) {
+            // Largest aligned block that starts at r and fits before rb.
+            int k = r == 0 ? kmax : min(kmax, findLSB(r));
+            while (r + (1 << k) > rb)
+                k--;
+            put(o, k, r, COL(float(r)), COL(float(r + (1 << k))), w);
+            r += 1 << k;
+        }
+        return;
+    }
+
+    // The same for a segment that fades: each deposit takes the mean colour
+    // of the stretch it stands for.
+    #define FADE(YA, YB) mean_fade(rate, ((YA) - p0.y) / dy, ((YB) - p0.y) / dy)
+    if (ra > rb) {
+        float x = COL(0.5 * (ya + yb));
+        put(o, 0, int(floor(ya)), x, x, w * FADE(ya, yb) * (yb - ya));
+        return;
+    }
+    if (float(ra) - ya > 1e-4) {
+        float x = COL(0.5 * (ya + float(ra)));
+        put(o, 0, ra - 1, x, x, w * FADE(ya, float(ra)) * (float(ra) - ya));
+    }
+    if (yb - float(rb) > 1e-4) {
+        float x = COL(0.5 * (float(rb) + yb));
+        put(o, 0, rb, x, x, w * FADE(float(rb), yb) * (yb - float(rb)));
+    }
+    // A block gives all its rows the same colour, so blocks are kept short
+    // enough for the colour to change by under 1 % across one.
+    float fade_per_row = max(abs(rate.x), max(abs(rate.y), abs(rate.z))) / abs(dy);
+    kmax = clamp(int(floor(log2(0.01 / max(fade_per_row, 1e-9)))), 0, kmax);
     for (int r = ra; r < rb;) {
-        // Largest aligned block that starts at r and fits before rb.
         int k = r == 0 ? kmax : min(kmax, findLSB(r));
         while (r + (1 << k) > rb)
             k--;
-        put(o, k, r, COL(r), COL(r + (1 << k)), w);
-        r += 1 << k;
+        int rows = 1 << k;
+        put(o, k, r, COL(float(r)), COL(float(r + rows)), w * FADE(float(r), float(r + rows)));
+        r += rows;
     }
 }
 

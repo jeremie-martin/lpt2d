@@ -79,6 +79,15 @@ Light transform_light(const Light& l, const Transform2D& t);
 Vec2 shape_centroid(const Shape& s);
 Vec2 light_centroid(const Light& l);
 
+// ─── Interior ────────────────────────────────────────────────────
+
+// Outline of a shape that encloses an area, as a closed polyline; empty for
+// shapes that do not (segments, arcs, single curves, open paths).
+std::vector<Vec2> shape_outline(const Shape& s);
+// Whether `p` lies inside the area a closed outline encloses (even-odd rule).
+bool outline_contains(const std::vector<Vec2>& outline, Vec2 p);
+float outline_area(const std::vector<Vec2>& outline);
+
 // ─── Perimeter and emission ──────────────────────────────────────
 
 float shape_perimeter(const Shape& s);

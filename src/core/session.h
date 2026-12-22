@@ -27,9 +27,10 @@ struct RenderResult {
 class RenderSession {
 public:
     // `half_float` accumulates in RGBA16F. `line_space` accumulates traced
-    // segments in line space instead of drawing them as quads: several times
-    // faster on long renders, at about 40-55 dB PSNR from the quad result.
-    RenderSession(int width, int height, bool half_float = false, bool line_space = false);
+    // segments in line space (docs/LINE_SPACE.md), which is both faster and
+    // closer to the exact image than drawing them as blended quads; pass
+    // false for the quad pipeline, which needs far less GPU memory.
+    RenderSession(int width, int height, bool half_float = false, bool line_space = true);
     ~RenderSession();
 
     RenderSession(const RenderSession&) = delete;
@@ -54,10 +55,19 @@ public:
     // re-uploading scene data or tracing rays.
     RenderResult postprocess(const PostProcess& pp, bool analyze = false);
 
+    // The light of the most recently traced frame before the look is
+    // applied: linear sRGB floats, three per pixel, top row first, per traced
+    // ray. For measuring renders against each other or against a reference
+    // without tone mapping and 8-bit rounding in the way.
+    std::vector<float> read_light();
+
     void close();
     void resize(int width, int height);
     int width() const;
     int height() const;
+    // False when line space was not asked for or the GPU cannot hold it at
+    // this size, in which case the session draws quads.
+    bool uses_line_space() const;
 
 private:
     struct Impl;

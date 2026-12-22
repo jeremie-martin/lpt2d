@@ -2,7 +2,8 @@
 in vec2 TexCoord;
 out vec4 FragColor;
 
-uniform sampler2D uFloatTexture;
+uniform sampler2D uFloatTexture; // accumulated light, white-normalised XYZ
+uniform mat3 uToRGB;             // from that to linear sRGB
 uniform sampler2D uFillTexture;
 uniform float uMaxVal;
 uniform float uExposureMult;
@@ -72,18 +73,30 @@ float toneMap(float v, int op, float wp) {
     return clamp(v, 0.0, 1.0);
 }
 
+// Accumulated light at uv as linear sRGB. Saturated spectral colours lie
+// outside the sRGB gamut and come out with a negative component; they are
+// moved towards grey of the same luminance just far enough to be displayable.
+vec3 sceneLight(vec2 uv) {
+    vec3 rgb = uToRGB * texture(uFloatTexture, uv).rgb;
+    float lum = max(dot(rgb, vec3(0.2126, 0.7152, 0.0722)), 0.0);
+    float low = min(rgb.r, min(rgb.g, rgb.b));
+    if (low < 0.0)
+        rgb = lum + (rgb - lum) * (lum / (lum - low));
+    return rgb;
+}
+
 void main() {
     vec2 flippedCoord = vec2(TexCoord.x, 1.0 - TexCoord.y);
 
     vec4 hdr;
     if (uChromaticAberration > 0.0) {
         vec2 dir = flippedCoord - vec2(0.5);
-        hdr.r = texture(uFloatTexture, flippedCoord + dir * uChromaticAberration).r;
-        hdr.g = texture(uFloatTexture, flippedCoord).g;
-        hdr.b = texture(uFloatTexture, flippedCoord - dir * uChromaticAberration).b;
+        hdr.r = sceneLight(flippedCoord + dir * uChromaticAberration).r;
+        hdr.g = sceneLight(flippedCoord).g;
+        hdr.b = sceneLight(flippedCoord - dir * uChromaticAberration).b;
         hdr.a = 1.0;
     } else {
-        hdr = texture(uFloatTexture, flippedCoord);
+        hdr = vec4(sceneLight(flippedCoord), 1.0);
     }
 
     vec3 color = sanitizeRadiance(hdr.rgb / uMaxVal * uExposureMult);
@@ -106,10 +119,18 @@ void main() {
         color = max(color, vec3(0.0));
     }
 
-    // Tone mapping
+    // Tone mapping, per channel. Each channel is first given a small share
+    // of the other two and the mix is undone afterwards: greys and colours
+    // inside the curve's linear range are unchanged, while a saturated colour
+    // far above white compresses to white instead of sticking at a primary
+    // (as light too bright for a sensor does).
+    const float kInset = 0.12;
+    color = mix(color, vec3((color.r + color.g + color.b) / 3.0), kInset);
     for (int c = 0; c < 3; c++)
         color[c] = toneMap(color[c], uToneMapOp, uWhitePoint);
     color = sanitizeRadiance(color);
+    color = (color - kInset * (color.r + color.g + color.b) / 3.0) / (1.0 - kInset);
+    color = clamp(color, 0.0, 1.0);
 
     // Contrast
     color = clamp((color - 0.5) * uContrast + 0.5, 0.0, 1.0);
@@ -147,5 +168,14 @@ void main() {
     }
 
     color *= uOpacity;
+
+    // Dither by under one 8-bit step, so that smooth dark gradients do not
+    // band when quantised. The pattern is fixed per pixel: no flicker between
+    // frames, and identical input gives identical output.
+    vec2 px = gl_FragCoord.xy;
+    float n1 = fract(52.9829189 * fract(dot(px, vec2(0.06711056, 0.00583715))));
+    float n2 = fract(52.9829189 * fract(dot(px + 5.588238, vec2(0.06711056, 0.00583715))));
+    // Triangular, +-1 step; exact black and white are left alone.
+    color += (n1 + n2 - 1.0) / 255.0 * step(1e-5, color) * step(color, vec3(1.0 - 1e-5));
     FragColor = vec4(color, 1.0);
 }

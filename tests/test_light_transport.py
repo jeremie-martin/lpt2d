@@ -1,0 +1,222 @@
+"""What the tracer and the accumulators must get right, measured on the light itself.
+
+Every check reads `RenderSession.read_light()`, the accumulated light before
+the look is applied, so tone mapping and 8-bit rounding are not in the way.
+Each one pins a property the renderer once got wrong: brightness that depended
+on how a light's intensity was scaled, absorption drawn flat along a segment,
+refraction that depended on how a shape was wound or which primitive it was
+built from, light that started inside glass, white that was only white on
+average, and an accumulator judged against a blurred image instead of the
+exact one.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import _lpt2d
+
+ROOT = Path(__file__).resolve().parents[1]
+W, H = 480, 270
+BOUNDS = (-1.2, -0.675, 1.2, 0.675)
+
+MATERIAL = {
+    "ior": 1.0, "roughness": 0.0, "metallic": 0.0, "transmission": 0.0, "absorption": 0.0, "cauchy_b": 0.0,
+    "albedo": 1.0, "emission": 0.0, "spectral_c0": 0.0, "spectral_c1": 0.0, "spectral_c2": 0.0, "fill": 0.0,
+}  # fmt: skip
+
+
+def material(**fields) -> dict:
+    return {**MATERIAL, **fields}
+
+
+def beam(y: float = 0.0, radius: float = 0.1, nm: tuple[float, float] = (550.0, 550.0), intensity=1.0) -> dict:
+    """A collimated beam travelling in +x from the left edge."""
+    return {
+        "id": "beam", "type": "projector", "position": [-1.1, y], "direction": [1, 0], "source_radius": radius,
+        "spread": 0.0, "profile": "uniform", "source": "line", "softness": 0.0, "intensity": intensity,
+        "spectrum": {"type": "range", "wavelength_min": nm[0], "wavelength_max": nm[1]},
+    }  # fmt: skip
+
+
+def point(x: float, y: float, intensity: float = 1.0) -> dict:
+    return {"id": "point", "type": "point", "position": [x, y], "intensity": intensity,
+            "spectrum": {"type": "range", "wavelength_min": 380.0, "wavelength_max": 780.0}}  # fmt: skip
+
+
+def shot(materials: dict, shapes: list, lights: list, rays: int = 400_000, size=(W, H), depth: int = 12):
+    doc = json.loads((ROOT / "scenes" / "prism.json").read_text())
+    doc.update(materials=materials, shapes=shapes, lights=lights, groups=[])
+    doc["camera"] = {"bounds": list(BOUNDS)}
+    doc["canvas"] = {"width": size[0], "height": size[1]}
+    doc["trace"].update(rays=rays, depth=depth)
+    return _lpt2d.load_shot_json_string(json.dumps(doc))
+
+
+def light(sh, line_space: bool = True) -> np.ndarray:
+    session = _lpt2d.RenderSession(sh.canvas.width, sh.canvas.height, line_space=line_space)
+    try:
+        assert session.uses_line_space == line_space
+        session.render_shot(sh)
+        return np.array(session.read_light(), dtype=np.float64)
+    finally:
+        session.close()
+
+
+def column(x: float, width: int = W) -> int:
+    return int((x - BOUNDS[0]) / (BOUNDS[2] - BOUNDS[0]) * width)
+
+
+def psnr(image: np.ndarray, reference: np.ndarray) -> float:
+    """PSNR after a fixed display-like curve keyed to the reference's mean."""
+    key = 1.0 / (4.0 * reference.mean())
+
+    def shown(x):
+        x = np.clip(x, 0.0, None) * key
+        return np.sqrt(x / (1.0 + x))
+
+    mse = float(np.mean((shown(image) - shown(reference)) ** 2))
+    return 99.0 if mse == 0.0 else -10.0 * math.log10(mse)
+
+
+PRISM = json.loads((ROOT / "scenes" / "prism.json").read_text())
+
+
+def prism_shot(mutate=None, rays: int = 400_000, size=(W, H)):
+    doc = copy.deepcopy(PRISM)
+    doc["canvas"] = {"width": size[0], "height": size[1]}
+    doc["trace"]["rays"] = rays
+    if mutate:
+        mutate(doc)
+    return _lpt2d.load_shot_json_string(json.dumps(doc))
+
+
+@pytest.mark.parametrize("line_space", [True, False])
+def test_brightness_scales_with_light_intensity(line_space):
+    """Ten times less light is the same image ten times dimmer: nothing is cut off at a threshold."""
+    full = light(prism_shot(), line_space)
+
+    def dim(doc):
+        doc["lights"][0]["intensity"] = 0.1
+
+    dimmed = light(prism_shot(dim), line_space)
+    # Quads trace the same rays and differ only by float rounding in the
+    # sums; line space rounds its fixed-point deposits at random, which
+    # leaves a little unbiased noise.
+    tolerance = 1e-2 if line_space else 1e-3
+    assert np.abs(dimmed - 0.1 * full).sum() <= tolerance * 0.1 * full.sum()
+    assert dimmed.sum() == pytest.approx(0.1 * full.sum(), rel=1e-3)
+
+
+@pytest.mark.parametrize("line_space", [True, False])
+def test_absorption_fades_along_the_path(line_space):
+    """Inside an absorbing medium light follows exp(-absorption * distance), pixel by pixel."""
+    absorption = 2.0
+    slab = {"id": "slab", "type": "polygon", "material_id": "slab",
+            "vertices": [[-0.8, -0.3], [1.0, -0.3], [1.0, 0.3], [-0.8, 0.3]]}  # fmt: skip
+    image = light(shot({"slab": material(transmission=1.0, absorption=absorption)}, [slab], [beam()]), line_space)
+    rows = slice(H // 2 - 8, H // 2 + 8)
+    profile = image[rows, :, 1].mean(axis=0)
+    before = profile[column(-1.05) : column(-0.85)].mean()
+    for x in (-0.7, -0.3, 0.0, 0.3, 0.9):
+        expected = math.exp(-absorption * (x + 0.8))
+        assert profile[column(x)] / before == pytest.approx(expected, rel=0.03), x
+    # Past the slab the beam keeps what it left with.
+    assert profile[column(1.1)] / before == pytest.approx(math.exp(-absorption * 1.8), rel=0.03)
+
+
+def test_refraction_does_not_depend_on_the_primitive():
+    """A glass disc outlined by curves focuses a beam as a circle does."""
+    glass = {"glass": material(ior=1.5, transmission=1.0)}
+    n, radius = 16, 0.3
+    points = []
+    for i in range(n):
+        a0, am = 2 * math.pi * i / n, 2 * math.pi * (i + 0.5) / n
+        points.append([radius * math.cos(a0), radius * math.sin(a0)])
+        control = radius / math.cos(math.pi / n)
+        points.append([control * math.cos(am), control * math.sin(am)])
+    points.append(points[0])
+    circle = {"id": "disc", "type": "circle", "center": [0, 0], "radius": radius, "material_id": "glass"}
+    path = {"id": "disc", "type": "path", "points": points, "closed": False, "material_id": "glass"}
+    lights = [beam(radius=0.2)]
+    reference = light(shot(glass, [circle], lights))
+    assert psnr(light(shot(glass, [path], lights)), reference) >= 40.0
+
+
+def test_refraction_does_not_depend_on_winding():
+    """Reversing the direction a glass edge is drawn in changes nothing."""
+    reference = light(prism_shot())
+
+    def reverse(doc):
+        for shape in doc["shapes"]:
+            if shape["material_id"] == "prism_glass":
+                shape["a"], shape["b"] = shape["b"], shape["a"]
+
+    assert psnr(light(prism_shot(reverse)), reference) >= 60.0
+
+
+def test_light_inside_glass_starts_inside():
+    """Rays from a light inside a glass disc meet its surface from within: the steep ones stay trapped."""
+    disc = {"id": "disc", "type": "circle", "center": [0, 0], "radius": 0.3, "material_id": "glass"}
+    lights = [point(0.27, 0.0)]
+    ys, xs = np.mgrid[0:H, 0:W]
+    scale = W / (BOUNDS[2] - BOUNDS[0])
+    within = np.hypot(xs + 0.5 - W / 2, ys + 0.5 - H / 2) < 0.29 * scale
+    free = light(shot({}, [], lights))[within].sum()
+    glass = light(shot({"glass": material(ior=1.5, transmission=1.0)}, [disc], lights))[within].sum()
+    # From 0.9 of the radius, about half the rays meet the surface beyond the
+    # critical angle and circle inside for the rest of their twelve bounces,
+    # so the disc holds several times the light that crosses it once. Treated
+    # as arriving from outside, they would all leave at the first surface.
+    assert glass / free > 2.5
+
+
+def test_flat_spectrum_is_white_on_every_ray():
+    """A full-spectrum light gives equal channels wherever it falls, not just on average."""
+    image = light(shot({}, [], [point(0.0, 0.0)], rays=200_000))
+    lit = image[image.sum(axis=2) > 0.2 * image.sum(axis=2).mean()]
+    channel_mean = lit.mean(axis=0)
+    assert channel_mean == pytest.approx(np.full(3, channel_mean.mean()), rel=0.01)
+    # Pixel by pixel the colour stays close to grey: no rainbow speckle.
+    chroma = np.abs(lit - lit.mean(axis=1, keepdims=True)).mean() / lit.mean()
+    assert chroma < 0.05
+
+
+def test_result_does_not_depend_on_batch_size():
+    """Rays are numbered through the frame, so splitting it into batches differently traces the same rays."""
+
+    def batch(size):
+        def apply(doc):
+            doc["trace"]["batch"] = size
+
+        return apply
+
+    whole = light(prism_shot(batch(400_000)), line_space=False)
+    split = light(prism_shot(batch(50_000)), line_space=False)
+    assert np.abs(whole - split).sum() <= 1e-4 * whole.sum()
+
+
+@pytest.mark.parametrize("scene", ["prism", "lens"])
+def test_line_space_is_closer_to_the_exact_image_than_quads(scene):
+    """Against the same rays supersampled four times, line space beats the quad pipeline's blur."""
+    doc = json.loads((ROOT / "scenes" / f"{scene}.json").read_text())
+    rays = 1_000_000
+
+    def at(size):
+        d = copy.deepcopy(doc)
+        d["canvas"] = {"width": size[0], "height": size[1]}
+        d["trace"]["rays"] = rays
+        return _lpt2d.load_shot_json_string(json.dumps(d))
+
+    fine = light(at((W * 4, H * 4)), line_space=False)
+    exact = fine.reshape(H, 4, W, 4, 3).mean(axis=(1, 3))
+    lines = psnr(light(at((W, H))), exact)
+    quads = psnr(light(at((W, H)), line_space=False), exact)
+    assert lines >= 40.0
+    assert lines >= quads - 1.0

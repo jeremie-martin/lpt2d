@@ -48,11 +48,24 @@ public:
     GLuint fill_texture() const { return fill_texture_; }
 
 
+    // Record only what the uploaded view shows (plus a small border), so
+    // that off-screen light costs nothing. Leave off when the traced segments
+    // are also drawn from another camera (draw_trace_output_from).
+    void set_clip_to_view(bool clip) { clip_to_view_ = clip; }
+
     // GPU compute trace + instanced draw (one batch)
     void trace_and_draw(const TraceConfig& cfg);
 
     // Multi-batch: dispatch N compute batches, then one draw call
     void trace_and_draw_multi(const TraceConfig& cfg, int num_dispatches);
+
+    // Whether traced segments are accumulated in line space; false when it
+    // was not asked for or could not be set up, and quads are drawn instead.
+    bool uses_line_space() const { return linespace_ != nullptr; }
+
+    // Wait for the GPU to finish everything submitted so far. Throws if the
+    // GPU reset the context meanwhile, in which case the frame is lost.
+    void finish();
 
     // Draw the most recent traced world-space line batch from another
     // renderer into this renderer's accumulation buffer using this
@@ -69,6 +82,12 @@ public:
                      const VignetteFrame* vignette_frame = nullptr, ImageStats* out_metrics = nullptr,
                      FrameAnalysis* out_analysis = nullptr);
     void read_display_rgba(std::vector<uint8_t>& out_rgba);
+    // The accumulated light itself, before the look is applied: linear sRGB
+    // floats, three per pixel, top row first, per traced ray (the scale
+    // NormalizeMode::Rays displays at exposure 0), so it does not depend on
+    // the ray count or the resolution. Out-of-gamut colours keep their
+    // negative components.
+    void read_light(std::vector<float>& out_rgb);
 
     GLuint display_texture() const { return display_texture_; }
     float last_max() const { return last_max_; }
@@ -91,6 +110,7 @@ private:
     int width_ = 0, height_ = 0;
     bool half_precision_ = false; // RGBA16F instead of RGBA32F (fast preview mode)
     bool line_space_ = false;     // accumulate segments in line space instead of drawing quads
+    bool clip_to_view_ = false;
 
     // Float accumulation FBO
     GLuint fbo_ = 0;
@@ -126,23 +146,6 @@ private:
     GLuint output_ssbo_ = 0;
     GLuint draw_cmd_buffer_ = 0;
     size_t max_output_segments_ = 0;
-
-    // Trace shader uniform locations
-    GLint trace_loc_num_circles_ = -1;
-    GLint trace_loc_num_segments_ = -1;
-    GLint trace_loc_num_arcs_ = -1;
-    GLint trace_loc_num_beziers_ = -1;
-    GLint trace_loc_num_ellipses_ = -1;
-    GLint trace_loc_num_lights_ = -1;
-    GLint trace_loc_depth_ = -1;
-    GLint trace_loc_seed_ = -1;
-    GLint trace_loc_intensity_ = -1;
-    GLint trace_loc_batch_rays_ = -1;
-    GLint trace_loc_num_dispatches_ = -1;
-    GLint trace_loc_dispatch_seeds_ = -1;
-    GLint trace_loc_max_segments_ = -1;
-    GLint trace_loc_wavelength_lut_ = -1;
-    GLint trace_loc_material_offsets_ = -1;
 
     uint32_t batch_counter_ = 0;
     int64_t total_rays_ = 0;

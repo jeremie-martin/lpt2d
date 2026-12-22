@@ -42,8 +42,12 @@ This builds:
 # CLI render
 ./build/lpt2d-cli --scene scenes/prism.json --output render.png
 
-# Same render with line-space accumulation (several times faster on long renders)
-./build/lpt2d-cli --scene scenes/prism.json --output render.png --line-space
+# Same render drawing blended quads instead of line-space accumulation
+# (several times slower on long renders; see docs/LINE_SPACE.md)
+./build/lpt2d-cli --scene scenes/prism.json --output render.png --quads
+
+# Also save the light before the look is applied, as a linear float image
+./build/lpt2d-cli --scene scenes/prism.json --output render.png --hdr render.pfm
 
 # Save a resolved shot without rendering
 ./build/lpt2d-cli --scene prism --save-shot /tmp/prism.json
