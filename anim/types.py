@@ -84,6 +84,11 @@ def glasses() -> dict[str, str]:
     return _lpt2d.glasses()
 
 
+def lamps() -> dict[str, str]:
+    """The lamps `LightSpectrum.lamp()` takes by name, each with a few words about it."""
+    return _lpt2d.lamps()
+
+
 def mirror(
     reflectance: float = 1.0, roughness: float = 0.0, *, color: ColorSpec = None, fill: float = 0.0
 ) -> Material:

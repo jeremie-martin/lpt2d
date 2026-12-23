@@ -130,12 +130,13 @@ struct GPULight {
     float source_radius;
     float wavelength_min;
     float wavelength_max;
-    uint spectrum_type; // 0 = range, 1 = colour, 2 = black body at spectral_c0 kelvin
+    uint spectrum_type; // 0 = range, 1 = colour, 2 = black body at spectral_c0 kelvin, 3 = lines
     float spectral_c0, spectral_c1, spectral_c2;
     float whole_x, whole_y, whole_z; // colour of the light's whole spectrum
     int from;                        // type 3: the primitive that shines
     int interior;                    // type 3: +1 if the shape's inside is on the normal's side, -1 the other, 0 none
     float length;                    // type 3: its length
+    uint lines_first, lines_count;   // a spectrum of lines: which of spectral_lines are its own
 };
 
 // A region a ray can be inside: the word its boundary primitives carry, and
@@ -153,6 +154,9 @@ layout(std430, binding = 6) readonly buffer ConicBuf { GPUConic conics[]; };
 layout(std430, binding = 7) readonly buffer RegionBuf { GPURegion regions[]; };
 layout(std430, binding = 8) readonly buffer EllipseBuf { GPUEllipse ellipses[]; };
 layout(std430, binding = 9) readonly buffer MaterialBuf { GPUMaterial materials[]; };
+// A line of a light's spectrum: its wavelength, its width as the standard deviation of a bell,
+// and where its share of the light ends among its spectrum's lines, the last at 1.
+layout(std430, binding = 14) readonly buffer LineBuf { vec4 spectral_lines[]; };
 
 // ── Output ──────────────────────────────────────────────────────────────
 
@@ -256,6 +260,40 @@ float spectral_response(float nm, vec3 c) {
     float t = (nm - 380.0) / 400.0;
     float x = c.x + c.y * t + c.z * t * t;
     return 0.5 + x / (2.0 * sqrt(1.0 + x * x));
+}
+
+// Where the share p of a bell of mean 0 and deviation 1 lies below (Acklam's rational
+// approximation of the normal quantile, good to 1e-8).
+float normal_quantile(float p) {
+    // The lower half; the upper is its mirror image.
+    float side = p > 0.5 ? -1.0 : 1.0;
+    p = clamp(min(p, 1.0 - p), 1e-6, 0.5);
+    if (p < 0.02425) {
+        float q = sqrt(-2.0 * log(p));
+        return side * (((((-7.784894002430293e-03 * q - 3.223964580411365e-01) * q - 2.400758277161838) * q - 2.549732539343734) * q +
+                 4.374664141464968) * q + 2.938163982698783) /
+               ((((7.784695709041462e-03 * q + 3.224671290700398e-01) * q + 2.445134137142996) * q + 3.754408661907416) * q + 1.0);
+    }
+    float q = p - 0.5, r = q * q;
+    return side * (((((-3.969683028665376e+01 * r + 2.209460984245205e+02) * r - 2.759285104469687e+02) * r + 1.383577518672690e+02) * r -
+             3.066479806614716e+01) * r + 2.506628277459239) * q /
+           (((((-5.447609879822406e+01 * r + 1.615858368580409e+02) * r - 1.556989798598866e+02) * r + 6.680131188771972e+01) * r -
+             1.328068155288572e+01) * r + 1.0);
+}
+
+// The wavelength a light whose spectrum is lines emits for the number u in [0, 1): each line
+// has u's share of that range, and within it the bell is gone through from one side to the
+// other, so that numbers evenly spread give the lines their shares and each its shape.
+float line_wavelength(uint first, uint count, float u) {
+    uint i = first;
+    float from = 0.0;
+    for (; i + 1u < first + count && u >= spectral_lines[i].z; i++)
+        from = spectral_lines[i].z;
+    vec4 line = spectral_lines[i];
+    if (line.y <= 0.0)
+        return line.x;
+    float within = (u - from) / max(line.z - from, 1e-12);
+    return clamp(line.x + line.y * normal_quantile(within), 380.0, 780.0);
 }
 
 vec4 spectral_response(vec4 nm, vec3 c) {
@@ -971,8 +1009,14 @@ void main() {
     // start, and what the light emits at each.
     vec3 light_coeffs = vec3(lt.spectral_c0, lt.spectral_c1, lt.spectral_c2);
     vec2 range = vec2(lt.wavelength_min, lt.wavelength_max);
-    vec4 sampled = range.x + fract(u_wavelength + vec4(0.0, 0.25, 0.5, 0.75)) * (range.y - range.x);
+    vec4 evenly = fract(u_wavelength + vec4(0.0, 0.25, 0.5, 0.75));
+    vec4 sampled = range.x + evenly * (range.y - range.x);
     vec4 emission = vec4(lt.level);
+    if (lt.spectrum_type == 3u) {
+        // Lines are drawn in proportion to what they emit, so each wavelength drawn counts the same.
+        for (int j = 0; j < 4; j++)
+            sampled[j] = line_wavelength(lt.lines_first, lt.lines_count, evenly[j]);
+    }
     if (lt.spectrum_type == 1u) {
         emission *= spectral_response(sampled, light_coeffs);
     } else if (lt.spectrum_type == 2u) {

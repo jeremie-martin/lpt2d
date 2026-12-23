@@ -4,6 +4,7 @@
 
 #include "color.h"
 #include "glass.h"
+#include "lamp.h"
 #include "widgets.h"
 
 #include <imgui.h>
@@ -51,9 +52,17 @@ void name_field(const char* label, const std::string& current, IsFree&& is_free,
 }
 
 void edit_spectrum(LightSpectrum& spectrum) {
-    const char* const types[] = {"Wavelength range", "Colour", "Black body"};
+    // A real lamp: its spectrum takes the place of this one.
+    if (ImGui::BeginCombo("Lamp", "Choose...")) {
+        for (const Lamp& lamp : lamps()) {
+            if (ImGui::Selectable(lamp.name)) spectrum = lamp.spectrum;
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", lamp.what);
+        }
+        ImGui::EndCombo();
+    }
+    const char* const types[] = {"Wavelength range", "Colour", "Black body", "Lines"};
     // Each kind keeps its own numbers, so going from one to another and back loses nothing.
-    combo_enum("Spectrum", spectrum.type, types, 3);
+    combo_enum("Spectrum", spectrum.type, types, 4);
     switch (spectrum.type) {
         case LightSpectrumType::Range:
             ImGui::DragFloatRange2("Wavelengths", &spectrum.wavelength_min, &spectrum.wavelength_max, 1.0f, 380.0f, 780.0f,
@@ -69,6 +78,32 @@ void edit_spectrum(LightSpectrum& spectrum) {
                                ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
             hint("What a body this hot radiates: a candle is 1900 K, a filament 2800 K, the sun 5800 K.");
             break;
+        case LightSpectrumType::Lines: {
+            ImGui::TextDisabled("Wavelength, width at half height, share");
+            int remove = -1;
+            for (size_t i = 0; i < spectrum.lines.size(); ++i) {
+                SpectralLine& line = spectrum.lines[i];
+                ImGui::PushID(static_cast<int>(i));
+                ImGui::SetNextItemWidth(ImGui::CalcItemWidth() - ImGui::GetFrameHeight() - ImGui::GetStyle().ItemInnerSpacing.x);
+                float numbers[3] = {line.wavelength, line.width, line.weight};
+                if (ImGui::DragFloat3("##line", numbers, 0.5f, 0.0f, 780.0f, "%.1f")) {
+                    line.wavelength = std::clamp(numbers[0], 380.0f, 780.0f);
+                    line.width = std::clamp(numbers[1], 0.0f, 400.0f);
+                    line.weight = std::max(numbers[2], 0.0f);
+                }
+                ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+                ImGui::BeginDisabled(spectrum.lines.size() == 1);
+                if (ImGui::Button("x", {ImGui::GetFrameHeight(), 0.0f})) remove = static_cast<int>(i);
+                ImGui::EndDisabled();
+                ImGui::PopID();
+            }
+            if (remove >= 0) spectrum.lines.erase(spectrum.lines.begin() + remove);
+            ImGui::BeginDisabled(spectrum.lines.size() >= kMostSpectralLines);
+            if (ImGui::Button("Add a line")) spectrum.lines.push_back(spectrum.lines.back());
+            ImGui::EndDisabled();
+            hint("Light about a few wavelengths, as a gas discharge, a laser or a diode emits. A width of 0 is a sharp line.");
+            break;
+        }
     }
 }
 

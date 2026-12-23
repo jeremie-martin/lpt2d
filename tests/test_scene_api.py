@@ -166,6 +166,25 @@ def test_a_glass_is_a_real_one_by_name_or_one_of_its_own_by_two_numbers():
     assert emissive(1.0, glass("fused silica")).glass == "fused silica"
 
 
+def test_a_lamp_by_name_is_its_spectrum():
+    sodium = LightSpectrum.lamp("sodium")
+    assert (sodium.type, sodium.lines) == (
+        "lines",
+        ((589.0, 0.0, 2.0), (589.5999755859375, 0.0, 1.0)),
+    )
+    assert LightSpectrum.lamp("tungsten") == LightSpectrum.blackbody(2800.0)
+    assert {"sodium", "white LED", "candle", "HeNe laser"} <= set(_lpt2d.lamps())
+    with pytest.raises(ValueError, match="is not one of candle"):
+        LightSpectrum.lamp("glow-worm")
+    # The lines are given whole: there is no changing one where it would change nothing.
+    with pytest.raises(TypeError):
+        sodium.lines[0] = (600.0, 0.0, 1.0)
+    sodium.lines = [(600.0, 5.0, 1.0)]
+    assert sodium == LightSpectrum.of_lines([(600.0, 5.0, 1.0)])
+    lamp = PointLight(spectrum=LightSpectrum.lamp("neon"))
+    assert len(lamp.spectrum.lines) == 10
+
+
 def test_a_path_is_edited_vertex_by_vertex():
     path = Path(material_id="glass", vertices=[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)], closed=True)
     path.vertices[1] = (1.0, 0.0, "smooth")

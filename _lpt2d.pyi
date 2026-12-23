@@ -52,6 +52,8 @@ class LightSpectrumType(enum.Enum):
 
     blackbody = 2
 
+    lines = 3
+
 class Material:
     def __init__(
         self,
@@ -119,6 +121,10 @@ class Material:
     def fill(self, arg: float, /) -> None: ...
     def __eq__(self, arg: Material, /) -> bool: ...
     def __repr__(self) -> str: ...
+
+def lamps() -> dict[str, str]:
+    """The lamps `LightSpectrum.lamp` takes by name, each with a few words about it."""
+    ...
 
 def glasses() -> dict[str, str]:
     """The real glasses a material can be, by name, each with a few words about it."""
@@ -316,6 +322,22 @@ class LightSpectrum:
     def colored(color: Vec3Like) -> LightSpectrum: ...
     @staticmethod
     def blackbody(temperature: float) -> LightSpectrum: ...
+    @staticmethod
+    def of_lines(lines: Sequence[tuple[float, float, float]]) -> LightSpectrum:
+        """Light about a few wavelengths: each line its wavelength in nm, how wide it is at half
+        its height (0 for a sharp line) and its share of the light, relative to the others'."""
+        ...
+    @staticmethod
+    def lamp(name: str) -> LightSpectrum:
+        """What a real lamp emits, by its name in `lamps()`: "sodium", "white LED", "candle" ..."""
+        ...
+    @property
+    def lines(self) -> tuple[tuple[float, float, float], ...]:
+        """The lines of a spectrum of lines, each (wavelength, width, weight). Assign a list of
+        them to change them."""
+        ...
+    @lines.setter
+    def lines(self, arg: Sequence[tuple[float, float, float]], /) -> None: ...
     @property
     def type(self) -> str: ...
     @type.setter

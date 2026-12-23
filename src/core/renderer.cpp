@@ -1,6 +1,7 @@
 #include "renderer.h"
 
 #include "glass.h"
+#include "lamp.h"
 
 #include "color.h"
 #include "geometry.h"
@@ -173,8 +174,16 @@ struct GPULight {
     int32_t from;          // type 3: the primitive that shines, as trace.comp numbers them; else -1
     int32_t interior;      // type 3: +1 if the shape's inside is on the primitive's normal side, -1 if on the other, 0 if it has none
     float length;          // type 3: length of the primitive
+    uint32_t lines_first;  // a spectrum of lines: its first line among all the lights' and how many it has
+    uint32_t lines_count;
 };
-static_assert(sizeof(GPULight) == 96);
+static_assert(sizeof(GPULight) == 104);
+
+// One line of a light's spectrum: a bell about `nm`, `sigma` wide. `share_end` is where its
+// share of the light ends among its spectrum's lines, the last at 1.
+struct GPUSpectralLine {
+    float nm, sigma, share_end, unused;
+};
 
 // An authored material as the tracer has it: one surface model whose numbers
 // say which of reflection, refraction, scattering and absorption happen
@@ -330,6 +339,7 @@ void Renderer::shutdown() {
     del_buf(region_ssbo_);
     del_buf(light_ssbo_);
     del_buf(light_weights_ssbo_);
+    del_buf(spectral_lines_ssbo_);
     del_buf(output_ssbo_);
     del_buf(traced_count_buffer_);
     del_buf(fill_vbo_);
@@ -694,6 +704,7 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
 
     std::vector<GPULight> gpu_lights;
     std::vector<float> cum_weights;
+    std::vector<GPUSpectralLine> spectral_lines;
     float total = 0.0f;
 
     // Rebuild the LightRef cache for frame analysis. Only point lights
@@ -718,6 +729,15 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
             gl.spectral_c2 = coeffs.c2;
         } else if (spectrum.type == LightSpectrumType::Blackbody) {
             gl.spectral_c0 = (float)kelvin;
+        } else if (spectrum.type == LightSpectrumType::Lines) {
+            gl.lines_first = (uint32_t)spectral_lines.size();
+            gl.lines_count = (uint32_t)spectrum.lines.size();
+            double share_end = 0.0;
+            for (size_t i = 0; i < spectrum.lines.size(); ++i) {
+                share_end += line_share(spectrum, i);
+                spectral_lines.push_back({spectrum.lines[i].wavelength, (float)line_sigma(spectrum.lines[i]),
+                                          i + 1 == spectrum.lines.size() ? 1.0f : (float)share_end, 0.0f});
+            }
         }
 
         // What the light emits at each wavelength of its range, and the colour
@@ -731,10 +751,36 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
             switch (spectrum.type) {
                 case LightSpectrumType::Color: return spectral_response(nm, coeffs);
                 case LightSpectrumType::Blackbody: return blackbody_radiance(nm, kelvin);
-                case LightSpectrumType::Range: break;
+                case LightSpectrumType::Range:
+                case LightSpectrumType::Lines: break;
             }
             return 1.0;
         };
+        if (spectrum.type == LightSpectrumType::Lines) {
+            // The tracer draws its wavelengths from the lines themselves, each in proportion to
+            // its share: the colour of all of them is the mean over each bell, which it holds
+            // to the visible range as the tracer does.
+            double colour[3] = {0.0, 0.0, 0.0};
+            for (size_t i = 0; i < spectrum.lines.size(); ++i) {
+                const double nm = spectrum.lines[i].wavelength, sigma = line_sigma(spectrum.lines[i]);
+                const int steps = sigma > 0.0 ? 801 : 1;
+                double mean[3] = {0.0, 0.0, 0.0}, all = 0.0;
+                for (int k = 0; k < steps; ++k) {
+                    const double z = steps > 1 ? -5.0 + 10.0 * k / (steps - 1) : 0.0;
+                    const double density = std::exp(-0.5 * z * z);
+                    const Vec3 c = wavelength_to_wxyz((float)std::clamp(nm + sigma * z, 380.0, 780.0));
+                    all += density;
+                    mean[0] += density * c.r; mean[1] += density * c.g; mean[2] += density * c.b;
+                }
+                for (int c = 0; c < 3; ++c) colour[c] += line_share(spectrum, i) * mean[c] / all;
+            }
+            gl.level = 1.0f;
+            for (int c = 0; c < 3; ++c) gl.whole[c] = (float)colour[c];
+            total += intensity;
+            cum_weights.push_back(total);
+            gpu_lights.push_back(gl);
+            return;
+        }
         double sum[3] = {0.0, 0.0, 0.0};
         double power = 0.0;
         for (int i = 0; i < kSteps; ++i) {
@@ -871,6 +917,7 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
     upload(ellipse_ssbo_, gpu_ellipses.data(), gpu_ellipses.size() * sizeof(GPUEllipse));
     upload(light_ssbo_, gpu_lights.data(), gpu_lights.size() * sizeof(GPULight));
     upload(light_weights_ssbo_, cum_weights.data(), cum_weights.size() * sizeof(float));
+    upload(spectral_lines_ssbo_, spectral_lines.data(), spectral_lines.size() * sizeof(GPUSpectralLine));
     upload(material_ssbo_, gpu_materials.data(), gpu_materials.size() * sizeof(GPUMaterial));
     upload(region_ssbo_, regions.data(), regions.size() * sizeof(GPURegion));
     num_regions_ = (int)regions.size();
@@ -1131,6 +1178,7 @@ void Renderer::trace(const TraceConfig& cfg, int num_dispatches) {
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 8, ellipse_ssbo_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 9, material_ssbo_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, region_ssbo_);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 14, spectral_lines_ssbo_);
 
     glDispatchCompute((GLuint)((rays + 63u) / 64u), 1, 1);
     batch_counter_ += (uint32_t)num_dispatches;

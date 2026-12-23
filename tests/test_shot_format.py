@@ -151,6 +151,21 @@ def test_a_named_glass_is_saved_by_its_name_and_one_of_its_own_by_its_numbers(tm
     assert (loaded.glass, loaded.ior) == ("N-SF11", pytest.approx(1.78472, abs=1e-5))
 
 
+def test_a_spectrum_of_lines_is_saved_line_by_line(tmp_path):
+    shot = full_shot()
+    shot.scene.lights[0].spectrum = LightSpectrum.of_lines(
+        [(450.0, 22.0, 0.25), (570.0, 125.0, 0.75)]
+    )
+    data = saved(shot, tmp_path / "lines.json")
+    assert data["lights"][0]["spectrum"] == {
+        "type": "lines",
+        "lines": [[450.0, 22.0, 0.25], [570.0, 125.0, 0.75]],
+    }
+    assert (
+        Shot.load(tmp_path / "lines.json").scene.lights[0].spectrum == shot.scene.lights[0].spectrum
+    )
+
+
 def test_defaults_are_written_out(tmp_path):
     """A file states every value it relies on, so changing a default cannot change a saved shot."""
     data = saved(Shot(name="empty"), tmp_path / "a.json")
@@ -309,6 +324,26 @@ def test_a_scene_that_means_nothing_is_refused_not_rendered(damage, message):
         ),
         (lambda d: d["materials"]["glass"].update(absorption=-1.0), "absorption must be >= 0"),
         (lambda d: d["lights"][0].update(intensity=-1.0), "light lamp: intensity must be >= 0"),
+        (
+            lambda d: d["lights"][0].update(spectrum={"type": "lines", "lines": []}),
+            "spectrum must have from 1 to 16 lines",
+        ),
+        (
+            lambda d: d["lights"][0].update(
+                spectrum={"type": "lines", "lines": [[300.0, 0.0, 1.0]]}
+            ),
+            "a line's wavelength must be between 380 and 780",
+        ),
+        (
+            lambda d: d["lights"][0].update(
+                spectrum={"type": "lines", "lines": [[500.0, 0.0, 0.0]]}
+            ),
+            "spectrum must have a line of some weight",
+        ),
+        (
+            lambda d: d["lights"][0].update(spectrum={"type": "lines", "lines": [[500.0, 0.0]]}),
+            "lines must hold",
+        ),
         (
             lambda d: d["lights"][0]["spectrum"].update(wavelength_min=300.0),
             "380 <= wavelength_min",

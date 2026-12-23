@@ -178,6 +178,31 @@ def test_a_coloured_light_is_white_light_through_a_filter_of_that_colour(colour)
     )  # and the filter looks the colour it is named by
 
 
+@pytest.mark.parametrize("lamp", ["sodium", "mercury", "white LED", "fluorescent", "blue laser"])
+def test_a_spectrum_of_lines_has_the_colour_of_its_lines_each_by_its_share(lamp):
+    """Each line a bell of its width about its wavelength, or that wavelength alone."""
+    spectrum = LightSpectrum.lamp(lamp)
+    fine = np.arange(380.0, 780.01, 0.25)
+    rgb = np.array([_lpt2d.wavelength_to_rgb(float(nm)) for nm in fine])
+    expected, shares = np.zeros(3), sum(weight for _, _, weight in spectrum.lines)
+    for nm, width, weight in spectrum.lines:
+        if width == 0.0:
+            colour = np.array(_lpt2d.wavelength_to_rgb(nm))
+        else:
+            bell = np.exp(-0.5 * ((fine - nm) / (width / 2.3548200450309493)) ** 2)
+            colour = (bell[:, None] * rgb).sum(axis=0) / bell.sum()
+        expected += weight / shares * colour
+    # As bright in all as an even spectrum where it is as bright to the eye: a few per cent of
+    # that is what the tails of the widest bells past the ends of the spectrum come to.
+    assert colour_of(spectrum) == pytest.approx(expected, abs=0.012 * np.abs(expected).max())
+
+
+def test_one_sharp_line_is_a_laser():
+    line = light(make_shot([], [PointLight(spectrum=LightSpectrum.of_lines([(632.8, 0.0, 3.0)]))]))
+    laser = light(make_shot([], [PointLight(spectrum=LightSpectrum.range(632.8, 632.8))]))
+    assert np.abs(line - laser).max() <= 1e-6 * laser.max()
+
+
 def test_a_band_of_wavelengths_has_the_colour_of_that_part_of_the_spectrum():
     band = (WAVELENGTHS > 560.0) & (WAVELENGTHS < 640.0)
     measured = colour_of(LightSpectrum.range(560.0, 640.0))

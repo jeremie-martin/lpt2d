@@ -46,9 +46,9 @@ consistently across C++, Python, JSON, shaders, GUI, and documentation.
 | **PointLight** | Omnidirectional point source. Fields: `position`, `intensity`, `spectrum`. |
 | **SegmentLight** | Linear source between two points. Fields: `a`, `b`, `intensity`, `spectrum`. |
 | **ProjectorLight** | A beam from an aperture. Fields: `position`, `direction`, `source_radius` (half the aperture; 0 a point), `spread` (full angle; 0 collimated), `source` (`line` or `ball`), `softness` (the share of the beam, from its edge inwards, that fades out: 0 a hard edge, 1 a bell), `intensity`, `spectrum`. |
-| **LightSpectrum** | What a light emits at each wavelength: `range` evenly between two wavelengths, `color` white light through a filter of a colour, `blackbody` Planck's law at a temperature. |
+| **LightSpectrum** | What a light emits at each wavelength: `range` evenly between two wavelengths, `color` white light through a filter of a colour, `blackbody` Planck's law at a temperature, `lines` bells or sharp lines about a few wavelengths. `LightSpectrum.lamp(name)` gives that of a real lamp (`src/core/lamp.cpp`). |
 | **Light** | Union type of all light variants. |
-| **intensity** | Total emitted power of a light source whose spectrum is a range or a black body; of the white light behind the filter when it is a colour. |
+| **intensity** | Total emitted power of a light source whose spectrum is a range, a black body or lines; of the white light behind the filter when it is a colour. |
 | **emission** | Material field: power per unit length that the surface of a shape gives off, evenly along it and by Lambert's law, outwards from a closed shape and on both sides of an open one. |
 
 ## Materials

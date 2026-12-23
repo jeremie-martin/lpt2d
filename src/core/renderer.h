@@ -141,6 +141,7 @@ private:
     GLuint conic_ssbo_ = 0;
     GLuint light_ssbo_ = 0;
     GLuint light_weights_ssbo_ = 0;
+    GLuint spectral_lines_ssbo_ = 0;
     GLuint ellipse_ssbo_ = 0;
     GLuint material_ssbo_ = 0;
     GLuint region_ssbo_ = 0;

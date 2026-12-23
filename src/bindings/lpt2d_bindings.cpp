@@ -12,6 +12,7 @@
 #include "outline.h"
 #include "image_analysis.h"
 #include "glass.h"
+#include "lamp.h"
 #include "scene.h"
 #include "serialize.h"
 #include "session.h"
@@ -148,6 +149,12 @@ static LightSpectrumType parse_light_spectrum_type_arg(nb::object obj) {
         throw nb::value_error(("invalid light spectrum type: " + s).c_str());
     }
     return nb::cast<LightSpectrumType>(obj);
+}
+
+static std::vector<SpectralLine> spectral_lines(const std::vector<std::array<float, 3>>& lines) {
+    std::vector<SpectralLine> out;
+    for (const auto& line : lines) out.push_back({line[0], line[1], line[2]});
+    return out;
 }
 
 static LightSpectrum parse_light_spectrum_arg(nb::object obj) {
@@ -427,6 +434,12 @@ NB_MODULE(_lpt2d, m) {
             return os.str();
         });
 
+    m.def("lamps", [] {
+        nb::dict out; // name -> a few words about it
+        for (const Lamp& lamp : lamps()) out[lamp.name] = lamp.what;
+        return out;
+    });
+
     m.def("glasses", [] {
         nb::dict out; // name -> a few words about it
         for (const Glass& glass : glasses()) out[glass.name] = glass.what;
@@ -527,7 +540,8 @@ NB_MODULE(_lpt2d, m) {
     nb::enum_<LightSpectrumType>(m, "LightSpectrumType")
         .value("range", LightSpectrumType::Range)
         .value("color", LightSpectrumType::Color)
-        .value("blackbody", LightSpectrumType::Blackbody);
+        .value("blackbody", LightSpectrumType::Blackbody)
+        .value("lines", LightSpectrumType::Lines);
 
     nb::class_<LightSpectrum>(m, "LightSpectrum")
         .def("__init__", [](LightSpectrum* s) { new (s) LightSpectrum{}; })
@@ -536,6 +550,22 @@ NB_MODULE(_lpt2d, m) {
         }, "wavelength_min"_a = 380.0f, "wavelength_max"_a = 780.0f)
         .def_static("colored", [](Vec3 color) { return light_spectrum_color(color); }, "color"_a)
         .def_static("blackbody", [](float kelvin) { return light_spectrum_blackbody(kelvin); }, "temperature"_a)
+        .def_static("of_lines", [](const std::vector<std::array<float, 3>>& lines) { return light_spectrum_lines(spectral_lines(lines)); },
+                    "lines"_a)
+        .def_static("lamp", [](const std::string& name) {
+            if (const Lamp* lamp = find_lamp(name)) return lamp->spectrum;
+            std::string known;
+            for (const Lamp& lamp : lamps()) known += std::string(known.empty() ? "" : ", ") + lamp.name;
+            throw nb::value_error(("lamp '" + name + "' is not one of " + known).c_str());
+        }, "name"_a)
+        // As a tuple of (wavelength, width, weight): assign a list of them to change the lines.
+        .def_prop_rw("lines",
+            [](const LightSpectrum& s) {
+                nb::list out;
+                for (const SpectralLine& line : s.lines) out.append(nb::make_tuple(line.wavelength, line.width, line.weight));
+                return nb::tuple(out);
+            },
+            [](LightSpectrum& s, const std::vector<std::array<float, 3>>& lines) { s.lines = spectral_lines(lines); })
         .def_prop_rw("type",
             [](const LightSpectrum& s) { return light_spectrum_type_to_string(s.type); },
             [](LightSpectrum& s, nb::object obj) { s.type = parse_light_spectrum_type_arg(obj); })

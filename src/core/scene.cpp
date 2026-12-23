@@ -250,6 +250,20 @@ std::string light_fault(const Light& light) {
             case LightSpectrumType::Color: return color_fault("spectrum.color", s.color);
             case LightSpectrumType::Blackbody:
                 return out_of("spectrum.temperature", s.temperature, 500.0f, 40000.0f, "between 500 and 40000 kelvin");
+            case LightSpectrumType::Lines: {
+                if (s.lines.empty() || s.lines.size() > kMostSpectralLines) return "spectrum must have from 1 to 16 lines";
+                float all = 0.0f;
+                for (const SpectralLine& line : s.lines) {
+                    if (std::string fault =
+                            first_of({out_of("a line's wavelength", line.wavelength, 380.0f, 780.0f, "between 380 and 780"),
+                                      out_of("a line's width", line.width, 0.0f, 400.0f, "between 0 and 400"),
+                                      out_of("a line's weight", line.weight, 0.0f, kMost, ">= 0")});
+                        !fault.empty())
+                        return "spectrum: " + fault;
+                    all += line.weight;
+                }
+                return all > 0.0f ? std::string() : std::string("spectrum must have a line of some weight");
+            }
         }
         return {};
     };

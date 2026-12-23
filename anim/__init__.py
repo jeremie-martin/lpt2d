@@ -65,6 +65,7 @@ from .types import (
     emissive,
     glass,
     glasses,
+    lamps,
     mirror,
     splitter,
 )
@@ -114,6 +115,7 @@ __all__ = [
     "function_curve",
     "glass",
     "glasses",
+    "lamps",
     "grating",
     "hemispherical_lens",
     "mirror",

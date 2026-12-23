@@ -438,13 +438,31 @@ LightSpectrum read_light_spectrum(const Json& json, std::string_view context) {
         const float kelvin = read_required_float(json, "temperature", context);
         return light_spectrum_blackbody(kelvin);
     }
-    fail(std::string(context) + ".type must be one of range, color, blackbody");
+    if (type == "lines") {
+        // Each line as [wavelength, width, weight].
+        reject_unknown_keys(json, {"type", "lines"}, context);
+        const Json& lines = require_key(json, "lines", context);
+        if (!lines.is_array()) fail(std::string(context) + ".lines must be a list");
+        LightSpectrum spectrum = light_spectrum_lines({});
+        for (const Json& line : lines) {
+            if (!line.is_array() || line.size() != 3 || !line[0].is_number() || !line[1].is_number() || !line[2].is_number())
+                fail(std::string(context) + ".lines must hold [wavelength, width, weight] each");
+            spectrum.lines.push_back({line[0].get<float>(), line[1].get<float>(), line[2].get<float>()});
+        }
+        return spectrum;
+    }
+    fail(std::string(context) + ".type must be one of range, color, blackbody, lines");
 }
 
 Json write_light_spectrum(const LightSpectrum& spectrum) {
     switch (spectrum.type) {
         case LightSpectrumType::Color: return Json{{"type", "color"}, {"color", color_json(spectrum.color)}};
         case LightSpectrumType::Blackbody: return Json{{"type", "blackbody"}, {"temperature", spectrum.temperature}};
+        case LightSpectrumType::Lines: {
+            Json lines = Json::array();
+            for (const SpectralLine& line : spectrum.lines) lines.push_back(Json::array({line.wavelength, line.width, line.weight}));
+            return Json{{"type", "lines"}, {"lines", std::move(lines)}};
+        }
         case LightSpectrumType::Range: break;
     }
     return Json{{"type", "range"},

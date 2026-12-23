@@ -103,7 +103,7 @@ nothing for white. `glass(1.62, dispersion=0.017)` is a glass of its own,
 
 ## Light Spectra
 
-A light's `spectrum` is one of three kinds:
+A light's `spectrum` is one of four kinds:
 
 - `{"type": "range", "wavelength_min": 550.0, "wavelength_max": 700.0}`
   emits evenly between two wavelengths, within 380 to 780 nm. The same
@@ -114,12 +114,25 @@ A light's `spectrum` is one of three kinds:
 - `{"type": "blackbody", "temperature": 2800.0}` is what a body at that many
   kelvin radiates (Planck's law), from 500 to 40 000 K: a candle is 1 900, a
   filament 2 800, the sun 5 800.
+- `{"type": "lines", "lines": [[589.0, 0.0, 2.0], [589.6, 0.0, 1.0]]}` is
+  light about a few wavelengths, as a gas discharge, a laser or a diode
+  emits. Each line is its wavelength in nm, how wide it is at half its
+  height (0 for a sharp line; otherwise a bell), and its share of the
+  light relative to the other lines'. From 1 to 16 lines.
 
-In Python: `LightSpectrum.range(lo, hi)`, `LightSpectrum.colored(color)` and
-`LightSpectrum.blackbody(kelvin)`.
+In Python: `LightSpectrum.range(lo, hi)`, `LightSpectrum.colored(color)`,
+`LightSpectrum.blackbody(kelvin)` and `LightSpectrum.of_lines(lines)`.
 
-A light's `intensity` is the power it emits when its spectrum is a range or a
-black body, whatever the range or the temperature: a narrow band is not a
+`LightSpectrum.lamp(name)` is the spectrum of a real lamp (`lamps()` lists
+them, and the GUI's spectrum panel offers them): `candle`, `tungsten`,
+`halogen`, `sun` and `daylight` are black bodies; `sodium`, `mercury`,
+`hydrogen`, `helium` and `neon` the lines of those gases; `white LED`,
+`warm LED` and `fluorescent` a few bells; `HeNe laser`, `green laser`,
+`argon laser`, `blue laser`, `violet laser` and `red laser` one or two lines.
+A lamp is not a kind of spectrum: what is saved is the spectrum it gave.
+
+A light's `intensity` is the power it emits when its spectrum is a range, a
+black body or lines, whatever the range, the temperature or the lines: a narrow band is not a
 dimmer light, though the eye is less sensitive to some wavelengths than
 others. A colour is a filter in front of a white light of that intensity, so a
 darker colour is a dimmer light.

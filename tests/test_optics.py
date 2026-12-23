@@ -291,6 +291,64 @@ def test_refraction_follows_snell_with_dispersion(nm, incidence, which):
     assert np.abs(headings(inside) - expected).max() < 2e-6
 
 
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [(486.1, 0.0, 1.0), (589.3, 0.0, 2.0)],
+        [(550.0, 40.0, 1.0)],
+        [(480.0, 20.0, 1.0), (600.0, 50.0, 3.0)],
+    ],
+)
+def test_a_light_of_lines_sends_each_line_by_its_share_as_a_bell_of_its_width(lines):
+    """The wavelengths of its rays, read off the angle each is refracted to by a glass whose
+    index is known at every wavelength."""
+    ior, dispersion, incidence = 1.6, 0.05, 0.9
+    d = downwards(incidence)
+    lamp = beam(np.array([0.0, 0.0]) - 0.8 * d, d, radius=0.05)
+    lamp["spectrum"] = {"type": "lines", "lines": [list(line) for line in lines]}
+    s = paths({"glass": glass(ior, dispersion=dispersion)}, [box(-1.5, -1.0, 1.5, 0.0)], [lamp],
+              rays=60_000, depth=2)  # fmt: skip
+    inside = starting_on(s, lambda x, y: y)
+    inside = inside[headings(inside)[:, 1] < 0.0]
+    assert len(inside) > 40_000
+    n = math.sin(incidence) / headings(inside)[:, 0].astype(np.float64)
+    nm = ((n - ior) * (F_LINE**-2 - C_LINE**-2) / dispersion + D_LINE**-2) ** -0.5
+    # A ray goes on into the glass with one of its wavelengths, carrying what all of them
+    # brought across: so what the pieces carry, added up wavelength by wavelength, is what
+    # the lamp emits there, times what crosses the surface, times how bright it looks.
+    to_wxyz = np.linalg.inv(np.array(_lpt2d.wxyz_to_rgb()).reshape(3, 3))
+    cos_i = math.cos(incidence)
+
+    def seen(wavelengths):
+        looks = [(to_wxyz @ _lpt2d.wavelength_to_rgb(float(w))).mean() for w in wavelengths]
+        crosses = [1.0 - fresnel(cos_i, 1.0, float(index(ior, dispersion, w))) for w in wavelengths]
+        return np.array(looks) * np.array(crosses)
+
+    share = np.array([line[2] for line in lines]) / sum(line[2] for line in lines)
+    centre = np.array([line[0] for line in lines])
+    sigma = np.array([line[1] for line in lines]) / (2.0 * math.sqrt(2.0 * math.log(2.0)))
+    carried = flux(inside).astype(np.float64)
+    if not sigma.any():
+        nearest = np.abs(nm[:, None] - centre).argmin(axis=1)
+        assert np.abs(nm - centre[nearest]).max() < 0.02
+        expected = share * seen(centre)
+        for k in range(len(lines)):
+            assert carried[nearest == k].sum() / 60_000 == pytest.approx(expected[k], rel=0.02)
+        return
+    grid = np.arange(380.0, 780.0, 0.1)
+    emitted = sum(
+        a * np.exp(-0.5 * ((grid - c) / w) ** 2) / w for a, c, w in zip(share, centre, sigma)
+    )
+    expected = emitted * seen(grid)
+    expected /= expected.sum()
+    mean = (expected * grid).sum()
+    measured = (carried * nm).sum() / carried.sum()
+    assert measured == pytest.approx(mean, abs=0.6)
+    assert math.sqrt((carried * (nm - measured) ** 2).sum() / carried.sum()) == pytest.approx(
+        math.sqrt((expected * (grid - mean) ** 2).sum()), rel=0.03
+    )
+
+
 @pytest.mark.parametrize("nm", [420.0, 550.0, 680.0])
 def test_prism_at_minimum_deviation(nm):
     """An equilateral prism crossed symmetrically deviates by 2 asin(n sin(A/2)) - A."""
