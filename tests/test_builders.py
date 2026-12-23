@@ -21,6 +21,7 @@ from anim import (
     plano_convex_lens,
     polygon,
     polyline,
+    prism,
     rectangle,
     regular_polygon,
     slit,
@@ -164,19 +165,20 @@ def test_mirror_block_outlines_the_box_with_a_material_per_face():
 @pytest.mark.parametrize(
     ("shapes", "ids"),
     [
-        (mirror_box(1.0, 0.5, "m", id_prefix="x"), "bottom top left right"),
-        ([biconvex_lens((0.0, 0.0), 0.4, 0.1, 0.8, 0.8, "m", id_prefix="x")], "body"),
-        (double_slit((0.0, 0.0), 4.0, 0.3, 1.0, "m", id_prefix="x"), "barrier_0 barrier_1 barrier_2"),
-        ([waveguide([(-1.0, 0.0), (0.0, 0.5), (1.0, 0.0)], 0.2, "m", id_prefix="x")], "body"),
-        ([curve([[0, 0], [0.5, 1], [1, 0]], "m", id_prefix="x")], "body"),
-        ([ball_lens((0.0, 0.0), 0.3, "m", id_prefix="x")], "body"),
-        ([elliptical_lens((0.0, 0.0), 0.3, 0.2, "m", id_prefix="x")], "body"),
-        ([thick_arc((0.0, 0.0), 1.0, 0.2, 0.0, 1.0, "m", id_prefix="x")], "body"),
+        (mirror_box(1.0, 0.5, "m", id_prefix="x"), "x_bottom x_top x_left x_right"),
+        (double_slit((0.0, 0.0), 4.0, 0.3, 1.0, "m", id_prefix="x"), "x_barrier_0 x_barrier_1 x_barrier_2"),
+        ([biconvex_lens((0.0, 0.0), 0.4, 0.1, 0.8, 0.8, "m", id="x")], "x"),
+        ([waveguide([(-1.0, 0.0), (0.0, 0.5), (1.0, 0.0)], 0.2, "m", id="x")], "x"),
+        ([curve([[0, 0], [0.5, 1], [1, 0]], "m", id="x")], "x"),
+        ([ball_lens((0.0, 0.0), 0.3, "m", id="x")], "x"),
+        ([elliptical_lens((0.0, 0.0), 0.3, 0.2, "m", id="x")], "x"),
+        ([thick_arc((0.0, 0.0), 1.0, 0.2, 0.0, 1.0, "m", id="x")], "x"),
+        ([prism((0.0, 0.0), 0.3, "m", id="x")], "x"),
     ],
-    ids=["mirror_box", "biconvex_lens", "double_slit", "waveguide", "curve", "ball", "ellipse", "arc"],
+    ids=["mirror_box", "double_slit", "biconvex_lens", "waveguide", "curve", "ball", "ellipse", "arc", "prism"],
 )  # fmt: skip
-def test_builders_name_their_parts(shapes, ids):
-    assert [s.id for s in shapes] == [f"x_{part}" for part in ids.split()]
+def test_a_builder_of_one_shape_names_it_and_one_of_several_names_each_part(shapes, ids):
+    assert [s.id for s in shapes] == ids.split()
 
 
 def test_function_curve_follows_the_function():

@@ -309,8 +309,8 @@ def test_group_transform_of_an_ellipse_is_exact():
 def test_polygon_winding_does_not_matter():
     corners = [[-0.4, -0.25], [0.25, -0.1], [0.35, 0.1], [-0.4, 0.25]]
     assert_same_light(
-        make_shot([polygon(corners, "glass", id_prefix="p")], [BEAM], GLASS),
-        make_shot([polygon(corners[::-1], "glass", id_prefix="p")], [BEAM], GLASS),
+        make_shot([polygon(corners, "glass", id="p")], [BEAM], GLASS),
+        make_shot([polygon(corners[::-1], "glass", id="p")], [BEAM], GLASS),
     )
 
 

@@ -35,7 +35,7 @@ def _wedge(i: int, radius: float, spin: float) -> a.Group:
             rotate=angle + math.pi / 2,
             scale=0.92 + 0.12 * math.sin(angle * 2.0),
         ),
-        shapes=[a.prism((0.0, 0.0), 0.16, "glass", id_prefix=f"wedge_{i}")],
+        shapes=[a.prism((0.0, 0.0), 0.16, "glass", id=f"wedge_{i}")],
     )
 
 

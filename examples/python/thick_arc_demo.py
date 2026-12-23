@@ -48,7 +48,7 @@ def frame(_ctx: FrameContext) -> Frame:
     arc = thick_arc((0, 0), radius=0.5, thickness=0.15,
                     angle_start=math.pi / 2, sweep=math.pi,
                     material_id="arc",
-                    end_cap_radii=(0.075, 0.0), id_prefix="arc")
+                    end_cap_radii=(0.075, 0.0), id="arc")
 
     walls = mirror_box(1.2, 0.675, "wall", id_prefix="wall")
 

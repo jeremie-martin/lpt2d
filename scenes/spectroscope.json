@@ -1,0 +1,108 @@
+{
+  "version": 15,
+  "name": "spectroscope",
+  "camera": {
+    "bounds": [-0.75, -1.0, 1.85, 0.4625]
+  },
+  "canvas": {
+    "width": 1920,
+    "height": 1080
+  },
+  "look": {
+    "exposure": -3.83,
+    "contrast": 1.0,
+    "gamma": 2.0,
+    "tonemap": "reinhardx",
+    "white_point": 0.5,
+    "normalize": "rays",
+    "normalize_ref": 0.0,
+    "normalize_pct": 1.0,
+    "ambient": 0.0,
+    "background": [0.0, 0.0, 0.0],
+    "opacity": 1.0,
+    "saturation": 1.0,
+    "vignette": 0.0,
+    "vignette_radius": 0.7,
+    "temperature": 0.0,
+    "highlights": 0.0,
+    "shadows": 0.0,
+    "hue_shift": 0.0,
+    "grain": 0.0,
+    "grain_seed": 0,
+    "chromatic_aberration": 0.0
+  },
+  "trace": {
+    "rays": 10000000,
+    "batch": 200000,
+    "depth": 12,
+    "intensity": 1.0,
+    "seed_mode": "deterministic"
+  },
+  "materials": {
+    "dark": {
+      "type": "absorber",
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "prism": {
+      "type": "glass",
+      "glass": "N-SF11",
+      "absorption": 0.0,
+      "color": [1.0, 1.0, 1.0],
+      "roughness": 0.0,
+      "emission": 0.0,
+      "fill": 0.05
+    },
+    "screen": {
+      "type": "diffuse",
+      "reflectance": 0.9,
+      "color": [1.0, 1.0, 1.0],
+      "emission": 0.0,
+      "fill": 0.0
+    }
+  },
+  "shapes": [
+    {
+      "id": "prism",
+      "type": "path",
+      "vertices": [
+        [-0.31, -0.17897858],
+        [0.31, -0.17897858],
+        [0.0, 0.35795715]
+      ],
+      "closed": true,
+      "material_id": "prism"
+    },
+    {
+      "id": "screen",
+      "type": "segment",
+      "a": [1.84, 0.4],
+      "b": [1.84, -1.0],
+      "material_id": "dark"
+    }
+  ],
+  "lights": [
+    {
+      "id": "lamp",
+      "type": "projector",
+      "position": [-0.9880884, -0.4636505],
+      "direction": [0.83308846, 0.5531398],
+      "source_radius": 0.008,
+      "spread": 0.0,
+      "source": "line",
+      "softness": 0.0,
+      "intensity": 0.293,
+      "spectrum": {
+        "type": "lines",
+        "lines": [
+          [404.7, 0.0, 0.4],
+          [435.8, 0.0, 1.0],
+          [546.1, 0.0, 0.9],
+          [577.0, 0.0, 0.25],
+          [579.1, 0.0, 0.25]
+        ]
+      }
+    }
+  ],
+  "groups": []
+}

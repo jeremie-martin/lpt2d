@@ -1,6 +1,7 @@
 """Shape composition helpers — common geometry from primitives.
 
-A builder of one shape returns that shape; a builder of several returns a list of them.
+A builder of one shape returns that shape, and `id` names it; a builder of several returns
+a list of them, named `id_prefix` and what each is: `wall_left`, `wall_top`.
 """
 
 from __future__ import annotations
@@ -46,7 +47,7 @@ def polygon(
     *,
     corner_radius: float = 0.0,
     smooth: bool = False,
-    id_prefix: str | None = None,
+    id: str = "",
 ) -> Path:
     """Closed path through *vertices*.
 
@@ -56,7 +57,7 @@ def polygon(
     as a plain ``(x, y)``.
     """
     return Path(
-        id=_shape_id(id_prefix, "body"),
+        id=id,
         vertices=_vertices(vertices, corner_radius, smooth, ends=False),
         material_id=material_id,
         closed=True,
@@ -69,7 +70,7 @@ def polyline(
     *,
     corner_radius: float = 0.0,
     smooth: bool = False,
-    id_prefix: str | None = None,
+    id: str = "",
 ) -> Path:
     """Open path through *vertices*: lines joined end to end, as one shape.
 
@@ -78,7 +79,7 @@ def polyline(
     every line between the points in between.
     """
     return Path(
-        id=_shape_id(id_prefix, "body"),
+        id=id,
         vertices=_vertices(vertices, corner_radius, smooth, ends=True),
         material_id=material_id,
         closed=False,
@@ -94,7 +95,7 @@ def regular_polygon(
     *,
     corner_radius: float = 0.0,
     smooth: bool = False,
-    id_prefix: str | None = None,
+    id: str = "",
 ) -> Path:
     """Regular *n*-sided polygon inscribed in a circle.
 
@@ -109,9 +110,7 @@ def regular_polygon(
         )
         for i in range(n)
     ]
-    return polygon(
-        verts, material_id, corner_radius=corner_radius, smooth=smooth, id_prefix=id_prefix
-    )
+    return polygon(verts, material_id, corner_radius=corner_radius, smooth=smooth, id=id)
 
 
 def rectangle(
@@ -121,7 +120,7 @@ def rectangle(
     material_id: str,
     *,
     corner_radius: float = 0.0,
-    id_prefix: str | None = None,
+    id: str = "",
 ) -> Path:
     """Axis-aligned rectangle centered at *center*."""
     cx, cy = center
@@ -130,7 +129,7 @@ def rectangle(
         [(cx - hw, cy - hh), (cx - hw, cy + hh), (cx + hw, cy + hh), (cx + hw, cy - hh)],
         material_id,
         corner_radius=corner_radius,
-        id_prefix=id_prefix,
+        id=id,
     )
 
 
@@ -179,7 +178,7 @@ def thick_arc(
     material_id: str,
     *,
     end_cap_radii: float | tuple[float, float] = 0.0,
-    id_prefix: str | None = None,
+    id: str = "",
 ) -> Path:
     """An arc with thickness: the part of a ring between two angles.
 
@@ -228,7 +227,7 @@ def thick_arc(
         count - 1: end_cap_radius,
     }
     return Path(
-        id=_shape_id(id_prefix, "body"),
+        id=id,
         vertices=[
             (x, y, caps[i]) if caps.get(i, 0.0) > 0 else (x, y) if i in caps else (x, y, "smooth")
             for i, (x, y) in enumerate(outer + inner)
@@ -284,7 +283,7 @@ def _build_lens(
     right_radius: float | None,
     material_id: str,
     *,
-    id_prefix: str | None = None,
+    id: str = "",
 ) -> Path:
     """A lens as one closed path. A face with a radius is convex, an exact circular arc; without, flat.
 
@@ -325,7 +324,7 @@ def _build_lens(
         vertices.append([right_x, cy - half])
         sharp.append(len(vertices) - 1)
     return Path(
-        id=_shape_id(id_prefix, "body"),
+        id=id,
         vertices=[(x, y) if i in sharp else (x, y, "smooth") for i, (x, y) in enumerate(vertices)],
         material_id=material_id,
         closed=True,
@@ -340,7 +339,7 @@ def biconvex_lens(
     right_radius: float,
     material_id: str,
     *,
-    id_prefix: str | None = None,
+    id: str = "",
 ) -> Path:
     """Biconvex lens: one closed shape with two convex circular faces.
 
@@ -349,7 +348,7 @@ def biconvex_lens(
     """
     return _build_lens(
         center, aperture, center_thickness, left_radius, right_radius, material_id,
-        id_prefix=id_prefix,
+        id=id,
     )  # fmt: skip
 
 
@@ -361,7 +360,7 @@ def plano_convex_lens(
     material_id: str,
     curved_side: Literal["left", "right"] = "right",
     *,
-    id_prefix: str | None = None,
+    id: str = "",
 ) -> Path:
     """Plano-convex lens: one closed shape with a flat face and a convex circular one."""
     if curved_side not in ("left", "right"):
@@ -373,7 +372,7 @@ def plano_convex_lens(
         radius if curved_side == "left" else None,
         radius if curved_side == "right" else None,
         material_id,
-        id_prefix=id_prefix,
+        id=id,
     )
 
 
@@ -383,7 +382,7 @@ def hemispherical_lens(
     material_id: str,
     curved_side: Literal["left", "right"] = "right",
     *,
-    id_prefix: str | None = None,
+    id: str = "",
 ) -> Path:
     """Hemispherical lens: a plano-convex lens whose curved face is a semicircle."""
     return plano_convex_lens(
@@ -393,7 +392,7 @@ def hemispherical_lens(
         radius=radius,
         material_id=material_id,
         curved_side=curved_side,
-        id_prefix=id_prefix,
+        id=id,
     )
 
 
@@ -402,13 +401,11 @@ def ball_lens(
     radius: float,
     material_id: str,
     *,
-    id_prefix: str | None = None,
+    id: str = "",
 ) -> Circle:
     """Ball lens: a circle."""
     cx, cy = center
-    return Circle(
-        id=_shape_id(id_prefix, "body"), center=(cx, cy), radius=radius, material_id=material_id
-    )
+    return Circle(id=id, center=(cx, cy), radius=radius, material_id=material_id)
 
 
 # ─── Thick shapes ───────────────────────────────────────────────────────
@@ -421,7 +418,7 @@ def thick_segment(
     material_id: str,
     *,
     corner_radius: float = 0.0,
-    id_prefix: str | None = None,
+    id: str = "",
 ) -> Path:
     """Segment with physical width: a rectangle.
 
@@ -439,7 +436,7 @@ def thick_segment(
         [(ax + nx, ay + ny), (bx + nx, by + ny), (bx - nx, by - ny), (ax - nx, ay - ny)],
         material_id,
         corner_radius=corner_radius,
-        id_prefix=id_prefix,
+        id=id,
     )
 
 
@@ -453,7 +450,7 @@ def prism(
     rotation: float = math.pi / 2,
     *,
     corner_radius: float = 0.0,
-    id_prefix: str | None = None,
+    id: str = "",
 ) -> Path:
     """Equilateral triangular prism (2D cross-section).
 
@@ -466,7 +463,7 @@ def prism(
         material_id,
         rotation=rotation,
         corner_radius=corner_radius,
-        id_prefix=id_prefix,
+        id=id,
     )
 
 
@@ -519,12 +516,12 @@ def elliptical_lens(
     material_id: str,
     rotation: float = 0.0,
     *,
-    id_prefix: str | None = None,
+    id: str = "",
 ) -> Ellipse:
     """Elliptical lens: an ellipse."""
     cx, cy = center
     return Ellipse(
-        id=_shape_id(id_prefix, "body"),
+        id=id,
         center=(cx, cy),
         semi_a=semi_a,
         semi_b=semi_b,
@@ -641,7 +638,7 @@ def waveguide(
     material_id: str,
     *,
     corner_radius: float = 0.0,
-    id_prefix: str | None = None,
+    id: str = "",
 ) -> Path:
     """A band of *width* along the line through *points*: one closed path.
 
@@ -681,9 +678,7 @@ def waveguide(
             at = (x + sign * ox, y + sign * oy)
             side.append((*at, radius) if radius > 0 else at)
     outline = left + right[::-1]
-    return Path(
-        id=_shape_id(id_prefix, "body"), vertices=outline, material_id=material_id, closed=True
-    )
+    return Path(id=id, vertices=outline, material_id=material_id, closed=True)
 
 
 # ─── Curves ──────────────────────────────────────────────────────
@@ -694,7 +689,7 @@ def curve(
     material_id: str,
     *,
     closed: bool = False,
-    id_prefix: str | None = None,
+    id: str = "",
 ) -> Path:
     """A smooth curve past *points*.
 
@@ -705,7 +700,7 @@ def curve(
     if len(points) < (3 if closed else 2):
         raise ValueError("a curve needs at least 2 points, 3 when closed")
     return Path(
-        id=_shape_id(id_prefix, "body"),
+        id=id,
         vertices=_vertices(points, 0.0, True, ends=not closed),
         material_id=material_id,
         closed=closed,
@@ -718,7 +713,7 @@ def function_curve(
     material_id: str,
     *,
     samples: int = 64,
-    id_prefix: str | None = None,
+    id: str = "",
 ) -> Path:
     """The graph of ``fn`` over *x_range* as a smooth curve.
 
@@ -746,6 +741,4 @@ def function_curve(
             if xs[i] < x < xs[i + 1]:  # not across an inflection, where the tangents meet elsewhere
                 vertices.append((x, ys[i] + slopes[i] * (x - xs[i]), "smooth"))
         vertices.append((xs[i + 1], ys[i + 1]))
-    return Path(
-        id=_shape_id(id_prefix, "body"), vertices=vertices, material_id=material_id, closed=False
-    )
+    return Path(id=id, vertices=vertices, material_id=material_id, closed=False)

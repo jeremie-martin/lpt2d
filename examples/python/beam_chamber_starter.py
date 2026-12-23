@@ -127,7 +127,7 @@ def frame(ctx: FrameContext) -> Frame:
                 (0.24, 0.30 + panel_sway),
                 0.05,
                 "splitter_panel",
-                id_prefix="splitter_panel",
+                id="splitter_panel",
             ),
         ],
         lights=[
