@@ -18,14 +18,14 @@
 //   The media it is inside, as a set of regions, one bit each. A region is
 //   what one closed shape of glass encloses, and has that shape's material.
 //   Glass on an open shape encloses nothing and is no surface at all. A ray
-//   starts inside the regions whose boundary its line ahead crosses an odd
-//   number of times, wherever on a light it starts.
-//   From then on, crossing the boundary of a region the ray is inside leaves
-//   it; crossing any other enters it. The medium at a point is that of the
-//   smallest region around it, so it does not depend on how a ray got there,
-//   on how a shape is wound or on which side a primitive calls "out"; nested
-//   media work, and where shapes of one material overlap there is no
-//   interface, because the index does not change.
+//   is inside the regions whose boundary its line ahead crosses an odd
+//   number of times, and that is found again each time it sets out, from a
+//   light or from a surface: nothing about media is carried from one piece
+//   of a path to the next. The medium at a point is that of the smallest
+//   region around it, so it does not depend on how a ray got there, on how
+//   a shape is wound or on which side a primitive calls "out"; nested media
+//   work, and where shapes of one material overlap there is no interface,
+//   because the index does not change.
 //
 //   The primitive it has just left. A ray starts on that primitive, so the
 //   intersection with it is known without computing it: a straight piece
@@ -317,15 +317,14 @@ struct Hit {
     float u; // where along a piece of an outline
 };
 
-// On a ray's first search every crossing ahead of it is noted, not only the
-// nearest: a region whose boundary is crossed an odd number of times is one
-// the ray starts inside. One bit a region.
+// A search notes every crossing ahead of the ray, not only the nearest: a
+// region whose boundary is crossed an odd number of times is one the ray is
+// inside as it sets out. One bit a region.
 const int REGION_WORDS = 32; // 1024 regions, the most the host uploads
-bool counting = false;
 uint crossed_odd[REGION_WORDS];
 
 void crossed(uint medium) {
-    if (counting && (medium & 0x8000u) != 0u) {
+    if ((medium & 0x8000u) != 0u) {
         uint region = medium >> 16;
         crossed_odd[region >> 5] ^= 1u << (region & 31u);
     }
@@ -764,8 +763,14 @@ float exit_distance(vec2 ro, vec2 rd) {
 // The regions the ray is inside, one bit each. The host numbers regions from
 // the innermost out (the smaller inside the larger; of two of one size, the
 // later in the scene), so the medium the ray is in, the smallest region
-// around it, is the lowest bit set, whatever order it entered them in and
-// however many there are.
+// around it, is the lowest bit set, however many there are.
+//
+// They are found again every time the ray sets out, from what lies ahead of
+// it (`search`), and not kept from one piece of its path to the next by
+// noting what it enters and leaves: a ray through the very point where two
+// outlines cross meets one of them and, by rounding, has the other behind it
+// already or still ahead, and a set kept up crossing by crossing would be
+// wrong about that region for the rest of the path.
 uint in_region[REGION_WORDS];
 // The `medium` word of that region's primitives; -1 stands for empty space.
 int medium_now;
@@ -788,39 +793,40 @@ int innermost() {
     return -1;
 }
 
-// Crossing a boundary of region m leaves the region if the ray is inside it and enters it if not.
-void cross_boundary(int m) {
+// The medium on the far side of a boundary of region m: crossing it leaves the region if the
+// ray is inside it and enters it if not.
+int medium_beyond(int m) {
     uint region = uint(m) >> 16;
     in_region[region >> 5] ^= 1u << (region & 31u);
-    medium_now = innermost();
-}
-
-// The medium on the far side of a boundary of region m.
-int medium_beyond(int m) {
-    int here = medium_now;
-    cross_boundary(m);
-    int beyond = medium_now;
-    cross_boundary(m);
-    medium_now = here;
+    int beyond = innermost();
+    in_region[region >> 5] ^= 1u << (region & 31u);
     return beyond;
 }
 
-// The regions a ray starts inside, from the crossings its first search noted,
-// and whether none of them depends on wavelength.
-bool start_inside() {
-    bool plain = true;
-    for (uint word = 0u; word * 32u < uNumRegions; word++) {
+// The nearest hit of a ray that has just left primitive `from`, and with it the regions the
+// ray is inside on its way there.
+Hit search(vec2 ro, vec2 rd, int from, float from_u) {
+    for (uint word = 0u; word * 32u < uNumRegions; word++)
+        crossed_odd[word] = 0u;
+    Hit h = hit_scene(ro, rd, from, from_u);
+    for (uint word = 0u; word * 32u < uNumRegions; word++)
         in_region[word] = crossed_odd[word];
-        uint bits = crossed_odd[word];
+    medium_now = innermost();
+    return h;
+}
+
+// Whether none of the regions the ray is inside depends on wavelength.
+bool inside_plain() {
+    for (uint word = 0u; word * 32u < uNumRegions; word++) {
+        uint bits = in_region[word];
         while (bits != 0u) {
-            uint bit = bits & -bits;
             GPURegion region = regions[word * 32u + uint(findLSB(bits))];
-            bits ^= bit;
-            plain = plain && materials[material_of(region.medium)].spectral <= 0.5;
+            bits &= bits - 1u;
+            if (materials[material_of(region.medium)].spectral > 0.5)
+                return false;
         }
     }
-    medium_now = innermost();
-    return plain;
+    return true;
 }
 
 // ── Main ────────────────────────────────────────────────────────────────
@@ -970,12 +976,8 @@ void main() {
     // The first search, which also tells what the ray starts inside.
     int from_prim = lt.type == 3u ? lt.from : NO_PRIM;
     float from_u = u_place;
-    for (uint word = 0u; word * 32u < uNumRegions; word++)
-        crossed_odd[word] = 0u;
-    counting = true;
-    Hit first = hit_scene(ro, rd, from_prim, from_u);
-    counting = false;
-    bool whole = start_inside(); // unless it starts in a medium that depends on wavelength
+    Hit first = search(ro, rd, from_prim, from_u);
+    bool whole = inside_plain(); // unless it starts in a medium that depends on wavelength
 
     // The ray's four slots. While it is whole they are four equal shares of
     // the light's spectrum, whose colour is known exactly; once it is split
@@ -999,7 +1001,7 @@ void main() {
     behind = point_source ? 0.0 : ALONE;
     bool first_event = true;
     for (uint depth = 0u; depth < uMaxDepth; depth++) {
-        Hit h = depth == 0u ? first : hit_scene(ro, rd, from_prim, from_u);
+        Hit h = depth == 0u ? first : search(ro, rd, from_prim, from_u);
 
         // Beer-Lambert absorption in the medium the ray is in. Over a distance
         // of 1 / absorption light falls to 1/e and white light takes on the
@@ -1083,7 +1085,6 @@ void main() {
         // Glass against the same glass is no surface, and has no roughness either.
         float alpha = mat.metallic <= 0.0 && n1 == n2 ? 0.0 : mat.roughness;
         float height = 2.0; // above every facet
-        bool beyond = false; // on the other side of the surface from the one it arrived on
 
         // One meeting with a smooth surface; with a rough one, facet after facet until the ray leaves.
         for (int facets = 0;; facets++) {
@@ -1165,7 +1166,6 @@ void main() {
                 scattered = alpha > 0.0;
                 curvature = refracted_curvature(curvature, bend_of(h, n), cos_i, max(cos_t.x, 1e-6), eta.x);
                 // Now on the other side, where the facets are the same ones seen from below.
-                beyond = !beyond;
                 up = -up;
                 height = -height;
                 vec4 swap = n1;
@@ -1178,8 +1178,6 @@ void main() {
                 return;
             }
         }
-        if (beyond && boundary)
-            cross_boundary(int(h.medium));
         together = together && !scattered && !dispersed;
         behind = together && abs(curvature) > 1.0 / ALONE ? 1.0 / curvature : ALONE;
         // Kept to unit length here, or rounding would add up from one event to the next.

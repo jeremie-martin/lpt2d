@@ -684,6 +684,40 @@ def test_overlapping_shapes_of_one_glass_are_one_piece_of_glass():
         entering = onward
 
 
+def test_a_ray_through_the_point_where_two_outlines_cross_still_knows_what_it_is_in():
+    """Rays aimed at the very point where two discs of one glass cross meet one outline there
+    and have the other, by rounding, just behind them or just ahead. Whichever it is, they
+    leave the glass further on by Snell's law: what a ray is in is found from what lies ahead
+    of it each time it sets out, and a crossing that rounding hid cannot be carried along."""
+    centres, radius, n = ((-0.15, 0.0), (0.15, 0.0)), 0.4, 1.5
+    crossing = np.array([0.0, math.sqrt(radius**2 - 0.15**2)])
+    lights = []
+    for k in range(96):
+        towards = unit(math.pi * (0.03 + 0.94 * k / 95))  # from every side above, left to right
+        lights.append({**beam(crossing + 1.2 * towards, -towards), "id": f"beam{k}"})
+    s = paths({"glass": glass(n)}, [circle(c, radius) for c in centres], lights, rays=96 * 40)
+
+    def in_glass(points):
+        return np.any([np.hypot(*(points - c).T) < radius for c in centres], axis=0)
+
+    arrived = {p.tobytes(): piece for p, piece in zip(np.float32(end(s)), s)}
+    leaving = s[
+        (length(s) > 3.0) & np.array([p.tobytes() in arrived for p in np.float32(start(s))])
+    ]
+    before = np.array([arrived[p.tobytes()] for p in np.float32(start(leaving))])
+    # Those that come out of the glass, away from the two points where the outlines cross.
+    out = in_glass(0.5 * (start(before) + end(before))) & (np.abs(start(leaving)[:, 1]) < 0.3)
+    leaving, before = leaving[out], before[out]
+    assert len(leaving) > 1000
+    at = start(leaving).astype(np.float64)
+    nearest = np.argmin([np.abs(np.hypot(*(at - c).T) - radius) for c in centres], axis=0)
+    normal = (at - np.array(centres)[nearest]) / radius
+    d_in, d_out = headings(before), headings(leaving)
+    sine_in = normal[:, 0] * d_in[:, 1] - normal[:, 1] * d_in[:, 0]
+    sine_out = normal[:, 0] * d_out[:, 1] - normal[:, 1] * d_out[:, 0]
+    assert np.abs(n * sine_in - sine_out).max() < 2e-5
+
+
 def test_glass_inside_water_refracts_by_the_ratio_of_the_two():
     water, crown = 1.33, 1.6
     incidence = 0.6
