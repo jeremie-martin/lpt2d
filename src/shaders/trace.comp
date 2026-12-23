@@ -3,7 +3,7 @@
 //
 // Each invocation follows one ray from a light through the scene and appends
 // the straight pieces of its path to the output buffer, to be accumulated
-// into the image by the quad or the line-space pipeline.
+// into the image in line space (linespace_deposit.comp).
 //
 // What a ray carries
 //   Its spectrum, in three stages. A ray starts whole: nothing it has met

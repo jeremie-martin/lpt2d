@@ -86,7 +86,6 @@ public:
     int64_t rays_of_frame() const { return target_rays_; }
     // Nothing is left to trace: the frame has its rays, or the scene has no light.
     bool complete() const { return ready_ && !final_ && !changing_ && (rays() >= target_rays_ || renderer_.num_lights() == 0); }
-    bool uses_line_space() const { return renderer_.uses_line_space(); }
     double trace_seconds() const { return trace_seconds_; } // spent tracing and accumulating this frame
     double step_ms() const { return step_ms_; }
     double refresh_ms() const { return refresh_ms_; }

@@ -248,6 +248,13 @@ NB_MODULE(_lpt2d, m) {
     m.def("color_response", [](Vec3 color, float nm) { return spectral_response(nm, rgb_to_spectral(color)); },
           "color"_a, "nm"_a,
           "How much of the light of a wavelength a colour lets through or reflects: its spectrum there.");
+    m.def("wxyz_to_rgb", []() {
+        const float* m = wxyz_to_rgb_matrix();
+        nb::list rows;
+        for (int r = 0; r < 3; ++r) rows.append(nb::make_tuple(m[3 * r], m[3 * r + 1], m[3 * r + 2]));
+        return rows;
+    }, "The matrix that takes the colours of `trace_paths` (white-normalised CIE XYZ) to the linear "
+       "sRGB of `read_light`, as three rows.");
     m.def("wavelength_to_rgb", [](float nm) -> nb::tuple {
         Vec3 rgb = wavelength_to_rgb(nm);
         return nb::make_tuple(rgb.r, rgb.g, rgb.b);
@@ -779,7 +786,7 @@ NB_MODULE(_lpt2d, m) {
 
     // ── RenderSession ────────────────────────────────────────────
     nb::class_<RenderSession>(m, "RenderSession")
-        .def(nb::init<int, int, bool>(), "width"_a, "height"_a, "line_space"_a = true)
+        .def(nb::init<int, int>(), "width"_a, "height"_a)
         .def("close", &RenderSession::close)
         .def("render_shot", &RenderSession::render_shot,
              "shot"_a, "frame"_a = 0, "analyze"_a = false)
@@ -806,5 +813,5 @@ NB_MODULE(_lpt2d, m) {
         .def("resize", &RenderSession::resize, "width"_a, "height"_a)
         .def_prop_ro("width", &RenderSession::width)
         .def_prop_ro("height", &RenderSession::height)
-        .def_prop_ro("uses_line_space", &RenderSession::uses_line_space);
+        ;
 }

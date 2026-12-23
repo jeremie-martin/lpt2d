@@ -18,6 +18,10 @@ from anim import Camera2D, Canvas, Look, Scene, Shot, TraceDefaults
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# What `read_light` holds per unit of ray length in a pixel, over the pixel's area, per ray and
+# per unit of the lights' intensity (kLineArea in src/core/linespace.cpp).
+LIGHT_UNIT = 2.25
+
 WHITE_COLOUR = [1.0, 1.0, 1.0]
 # Every field of each kind of material (docs/AUTHORED.md), at the value that does the least.
 MATERIALS = {
@@ -116,15 +120,14 @@ def _cpp(shot) -> _lpt2d.Shot:
     return shot.to_cpp() if isinstance(shot, Shot) else shot
 
 
-def light(shot, *, line_space: bool = True, frames=(0,)) -> np.ndarray:
+def light(shot, *, frames=(0,)) -> np.ndarray:
     """The light of a render before the look: (H, W, 3), linear, per traced ray.
 
     With several `frames`, one array for each, rendered in one session.
     """
     shot = _cpp(shot)
-    session = _lpt2d.RenderSession(shot.canvas.width, shot.canvas.height, line_space=line_space)
+    session = _lpt2d.RenderSession(shot.canvas.width, shot.canvas.height)
     try:
-        assert session.uses_line_space == line_space
         images = []
         for frame in frames:
             session.render_shot(shot, frame)
@@ -142,8 +145,76 @@ def paths(shot, rays: int) -> np.ndarray:
     the end (3), how far behind the start the ray meets its neighbours, and the ray's number."""
     global _paths_session
     if _paths_session is None:
-        _paths_session = _lpt2d.RenderSession(64, 64, line_space=False)
+        _paths_session = _lpt2d.RenderSession(64, 64)
     return np.array(_paths_session.trace_paths(_cpp(shot), rays), dtype=np.float64)
+
+
+def exact_light(shot, rays: int | None = None) -> np.ndarray:
+    """What `light(shot)` tends to, with nothing between the rays and the pixels: every piece
+    of every path gives each pixel its colour times the length of it inside that pixel, over
+    the pixel's area and the number of rays. The same rays as a render of the shot traces, or
+    the first `rays` of them.
+
+    The colour runs evenly from one end of a piece to the other, as it is drawn.
+    """
+    shot = _cpp(shot)
+    width, height = shot.canvas.width, shot.canvas.height
+    frame = shot.camera.bounds
+    (x_min, y_min), (x_max, y_max) = frame.min, frame.max
+    # The camera's bounds are shown whole, in the middle of a canvas of another shape.
+    scale = min(width / (x_max - x_min), height / (y_max - y_min))
+    margin = (0.5 * (width - scale * (x_max - x_min)), 0.5 * (height - scale * (y_max - y_min)))
+    rays = rays or shot.trace.rays
+    pieces = paths(shot, rays)
+    start = (pieces[:, 0:2] - (x_min, y_min)) * scale + margin
+    step = (pieces[:, 2:4] - pieces[:, 0:2]) * scale
+    # The part of each piece inside the image, as a range of its parameter (Liang-Barsky).
+    low, high = np.zeros(len(pieces)), np.ones(len(pieces))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        for axis, size in ((0, width), (1, height)):
+            a, b = (0.0 - start[:, axis]) / step[:, axis], (size - start[:, axis]) / step[:, axis]
+            still = step[:, axis] == 0.0
+            inside = (start[:, axis] >= 0.0) & (start[:, axis] <= size)
+            low = np.maximum(low, np.where(still, np.where(inside, 0.0, 2.0), np.minimum(a, b)))
+            high = np.minimum(high, np.where(still, 1.0, np.maximum(a, b)))
+    keep = high > low
+    pieces, start, step, low, high = pieces[keep], start[keep], step[keep], low[keep], high[keep]
+    length = np.linalg.norm(step, axis=1)
+    # Pieces that cross about as many pixel edges are worked together.
+    crossings = np.abs(step[:, 0]) + np.abs(step[:, 1])
+    order = np.argsort(crossings * (high - low))
+    image = np.zeros((height * width, 3))
+    for chunk in np.array_split(order, max(1, len(order) // 20_000)):
+        s0, d, lo, hi = start[chunk], step[chunk], low[chunk][:, None], high[chunk][:, None]
+        cuts = [lo, hi]
+        for axis in (0, 1):
+            a, b = s0[:, axis] + d[:, axis] * lo[:, 0], s0[:, axis] + d[:, axis] * hi[:, 0]
+            first = np.floor(np.minimum(a, b))[:, None] + 1.0
+            edges = first + np.arange(int(np.max(np.abs(b - a))) + 2)[None, :]
+            with np.errstate(divide="ignore", invalid="ignore"):
+                t = (edges - s0[:, axis, None]) / d[:, axis, None]
+            cuts.append(
+                np.where((t > lo) & (t < hi), t, hi)
+            )  # an edge it does not reach adds nothing
+        t = np.sort(np.concatenate(cuts, axis=1), axis=1)
+        middle, part = 0.5 * (t[:, 1:] + t[:, :-1]), t[:, 1:] - t[:, :-1]
+        x = np.clip((s0[:, 0, None] + d[:, 0, None] * middle).astype(np.int64), 0, width - 1)
+        y = np.clip((s0[:, 1, None] + d[:, 1, None] * middle).astype(np.int64), 0, height - 1)
+        index = ((height - 1 - y) * width + x).ravel()  # the top row first
+        weight = part * length[chunk][:, None]
+        for c in range(3):
+            colour = (
+                pieces[chunk, 4 + c, None]
+                + (pieces[chunk, 7 + c] - pieces[chunk, 4 + c])[:, None] * middle
+            )
+            image[:, c] += np.bincount(index, (weight * colour).ravel(), minlength=height * width)
+    # Each ray carries the intensity of all the lights between them, and a length in pixels over
+    # a pixel's area is a length in the world times the scale.
+    scene = shot.scene
+    assert all(m.emission == 0.0 for m in scene.materials.values()), "lights only"
+    lights = [*scene.lights, *(light for group in scene.groups for light in group.lights)]
+    xyz = LIGHT_UNIT * image * scale * sum(light.intensity for light in lights) / rays
+    return (xyz @ np.array(_lpt2d.wxyz_to_rgb()).T).reshape(height, width, 3)
 
 
 def pixels(result: _lpt2d.RenderResult) -> np.ndarray:

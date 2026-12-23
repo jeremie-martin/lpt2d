@@ -15,7 +15,9 @@ namespace {
 // Border kept around the image so that light just outside still reaches the
 // pixels at its edge.
 constexpr int kMargin = 2;
-// Integral of the quad pipeline's cross-section, 1 - smoothstep(0.5, 1, |d| / 1.5).
+// The unit of light: a pixel holds this many times the length of ray inside it. It is 2.25
+// and not 1 because every exposure ever authored was set against the renderer that came
+// before line space, whose lines had a profile of that area.
 constexpr float kLineArea = 2.25f;
 // Largest colour expected of a ray at unit intensity: the wavelength table's
 // peak with headroom. Brighter light can overflow a slot, which is detected.

@@ -26,12 +26,6 @@ def parse_example_args(
     parser.add_argument("--frame", type=int, help="render a still frame instead of a video")
     parser.add_argument("--output", type=Path, help="explicit output path")
     parser.add_argument("--save-json", type=Path, help="optional authored shot export path")
-    parser.add_argument(
-        "--quads",
-        dest="line_space",
-        action="store_false",
-        help="draw rays as blended quads instead of accumulating them in line space (docs/LINE_SPACE.md)",
-    )
     return parser.parse_args(argv)
 
 
@@ -69,7 +63,6 @@ def run_example(
             str(output),
             frame=args.frame,
             settings=settings,
-            line_space=args.line_space,
         )
         return
 
@@ -79,6 +72,5 @@ def run_example(
         timeline,
         str(output),
         settings=settings,
-        line_space=args.line_space,
         crf=hq_crf if args.hq else preview_crf,
     )

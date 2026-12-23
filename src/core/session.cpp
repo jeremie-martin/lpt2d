@@ -19,12 +19,9 @@ constexpr int64_t kTraceOutputBudgetBytes = 512ll * 1024ll * 1024ll;
 // Batches traced and accumulated per GPU submission. Each submission is
 // waited for, so this bounds how long one runs: the kernel cancels work that
 // holds the GPU for too long (20 s on Intel), which used to return an empty
-// frame without an error. Quads cost far more per ray than line space, hence
-// one batch at a time there. The count never depends on timing, so a frame
-// is split the same way on every run.
-int batches_per_submission(const TraceConfig& cfg, int records, bool line_space) {
-    if (!line_space)
-        return 1;
+// frame without an error. The count never depends on timing, so a frame is
+// split the same way on every run.
+int batches_per_submission(const TraceConfig& cfg, int records) {
     constexpr int kMaxBatches = 16;
     const int64_t batch = std::max<int64_t>(1, cfg.batch_size);
     const int64_t depth = std::max<int64_t>(1, cfg.depth) * records;
@@ -42,7 +39,7 @@ int trace_dispatch_limit(const TraceConfig& cfg, const Renderer& renderer) {
 FrameTrace::FrameTrace(Renderer& renderer, const TraceConfig& cfg, int64_t total_rays)
     : renderer_(&renderer), cfg_(cfg) {
     cfg_.batch_size = std::min(std::max(1, cfg.batch_size), trace_dispatch_limit(cfg, renderer));
-    per_submission_ = batches_per_submission(cfg_, renderer.records_per_piece(), renderer.uses_line_space());
+    per_submission_ = batches_per_submission(cfg_, renderer.records_per_piece());
     remaining_ = renderer.num_lights() > 0 ? std::max<int64_t>(0, total_rays) : 0; // nothing to trace without a light
 }
 
@@ -71,7 +68,7 @@ struct RenderSession::Impl {
     bool has_current_frame = false;
 };
 
-RenderSession::RenderSession(int width, int height, bool line_space) : impl_(std::make_unique<Impl>()) {
+RenderSession::RenderSession(int width, int height) : impl_(std::make_unique<Impl>()) {
     if (width < 1 || height < 1)
         throw std::runtime_error("RenderSession: width and height must be >= 1");
 
@@ -81,8 +78,9 @@ RenderSession::RenderSession(int width, int height, bool line_space) : impl_(std
     if (!impl_->gl.init())
         throw std::runtime_error("RenderSession: failed to initialize EGL context");
 
-    if (!impl_->renderer.init(width, height, line_space))
-        throw std::runtime_error("RenderSession: failed to initialize renderer");
+    if (!impl_->renderer.init(width, height))
+        throw std::runtime_error("RenderSession: the renderer could not be set up: OpenGL 4.3 is required, and "
+                                 "a GPU that can hold an image of this size in line space (docs/LINE_SPACE.md)");
     impl_->renderer.set_clip_to_view(true);
 }
 
@@ -242,11 +240,6 @@ void RenderSession::resize(int width, int height) {
     impl_->renderer.resize(width, height);
     impl_->width = width;
     impl_->height = height;
-}
-
-bool RenderSession::uses_line_space() const {
-    use();
-    return impl_->renderer.uses_line_space();
 }
 
 int RenderSession::width() const {

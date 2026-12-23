@@ -1,18 +1,13 @@
 # Line-Space Accumulation
 
-The stage that turns traced ray segments into pixels. It is the default in
-`RenderSession`, the CLI and the GUI. The alternative, one blended quad per
-segment, is kept as `line_space=False` / `--quads`.
+The stage that turns traced ray segments into pixels, in `RenderSession`, the
+CLI and the GUI alike. (Until format 14 there was a second one, a blended quad
+per segment three pixels wide; it was slower and blurrier and is gone.)
 
-```python
-session = _lpt2d.RenderSession(width, height)                     # line space
-session = _lpt2d.RenderSession(width, height, line_space=False)   # quads
-session.uses_line_space   # False if the GPU could not hold the buffers
-```
-
-Both draw the same rays. Neither is the reference for the other: each is
-judged against the exact image of those rays, obtained by drawing them at four
-times the resolution and averaging down.
+It is judged against the exact image of the rays it was given: every piece of
+every path gives each pixel its colour times the length of it inside that
+pixel. `exact_light` in `tests/_render.py` computes that image from
+`trace_paths()`.
 
 ## How It Works
 
@@ -40,8 +35,8 @@ times the resolution and averaging down.
    buffer and its cost depends on the image size only.
 3. **Add**. The single-row rays are lines one pixel wide. They are written to
    an image and added to the accumulation buffer (`linespace_resolve.frag`).
-   Everything after that (normalisation, tone mapping, analysis) is shared with
-   the quads.
+   Everything after that (normalisation, tone mapping, analysis) works on
+   that buffer.
 
 Slots are 32-bit fixed point. The hierarchy is gathered once per frame, or every
 16 million rays if a frame has more. A gather is reported on stderr if any slot
@@ -126,42 +121,43 @@ both.
 
 ## Accuracy And Speed
 
-Against the same rays drawn as quads at four times the resolution and averaged
-down. 2M rays at 480x270 for the accuracy columns; authored settings at
-1920x1080 for the times (whole CLI run, Intel Iris Xe). PSNR is taken on the
-light itself (`read_light`) after a fixed display curve.
+Against the exact image of the same rays (`exact_light`). 200 000 rays at
+480x270 for the accuracy column; authored settings at 1920x1080 for the times
+(whole CLI run, Intel Iris Xe). PSNR is taken on the light itself
+(`read_light`) after a fixed display curve.
 
-| Scene | Quads | Line space | Quads time | Line-space time |
-| --- | --- | --- | --- | --- |
-| crystal_field | 42.4 dB | 50.0 dB | 53 s | 16.1 s |
-| diamond | 47.8 dB | 56.8 dB | 130 s | 15.5 s |
-| double_slit | 45.9 dB | 54.0 dB | 31 s | 3.4 s |
-| fiber | 40.5 dB | 49.6 dB | 11 s | 3.0 s |
-| lens | 35.3 dB | 45.1 dB | 128 s | 9.1 s |
-| mirror_box | 48.4 dB | 57.7 dB | 130 s | 15.2 s |
-| mirrors | 45.3 dB | 52.4 dB | 59 s | 9.5 s |
-| prism | 41.8 dB | 48.6 dB | 17 s | 3.4 s |
-| ring | 45.4 dB | 52.4 dB | 93 s | 14.5 s |
-| three_spheres | 47.0 dB | 54.8 dB | 117 s | 16.6 s |
-| twin_prisms | 34.3 dB | 38.5 dB | 81 s | 7.3 s |
+| Scene | Against the exact image | Time |
+| --- | --- | --- |
+| crystal_field | 43.8 dB | 16.9 s |
+| diamond | 48.7 dB | 16.4 s |
+| double_slit | 46.0 dB | 3.6 s |
+| fiber | 40.1 dB | 3.6 s |
+| lens | 38.2 dB | 9.6 s |
+| mirror_box | 49.0 dB | 15.0 s |
+| mirrors | 48.8 dB | 9.6 s |
+| prism | 39.0 dB | 3.2 s |
+| ring | 46.0 dB | 14.1 s |
+| three_spheres | 47.9 dB | 16.4 s |
+| twin_prisms | 36.0 dB | 7.9 s |
 
-The quads lose to their own width: a line is drawn three pixels wide, which
-blurs every edge. Line space draws it one pixel wide. What separates line
-space from the exact image is that a line's position across its width is
-rounded to a whole pixel, at random so that it is right on average; it shows
-most where very bright beams have sharp edges (lens, twin_prisms).
+What separates line space from the exact image is that a line is one pixel
+wide wherever it falls across the pixels, and that its position across its
+width is rounded to a whole pixel, at random so that it is right on average.
+It shows most where very bright beams have sharp edges (lens, twin_prisms),
+and with few rays, which leave single lines: prism is 35 dB at 40 000 rays.
 
-Total light agrees with the exact image to 0.1 % for line space and 0.3 % for
-quads (a little is rounded off the edge of the image).
+Total light is that of the exact image to 0.01 % away from the edge of the
+frame. In the last row of pixels a line a pixel wide falls partly outside, so
+a scene with walls along its frame has 0.1 % less in all.
 
-`tests/test_light_transport.py` holds line space to 40 dB on prism and lens and
-to within 1 dB of the quads or better.
+`tests/test_light_transport.py` holds line space to these on prism, lens and
+twin_prisms at 40 000 rays.
 
 ## Cost
 
 - GPU memory: about 600 MB at 1920x1080 and 2.4 GB at 3840x2160, in one buffer
-  per orientation. If a buffer cannot be allocated the session prints a
-  warning, draws quads, and reports `uses_line_space == False`.
+  per orientation. A session that cannot allocate them raises; the GUI says
+  so and waits for a smaller canvas.
 - Time is in the deposits: at 1080p, tracing, depositing and the gather take
   0.6 s, 1.9 s and 0.08 s on prism, and 1.1 s, 7.6 s and 0.09 s on mirrors,
   where 97 million pieces of ray make 2.5 billion deposits. A white ray writes
@@ -185,9 +181,9 @@ Measured on the Iris Xe; see `OPTIMIZATION_LOG.md` for the numbers.
   start cell next to each other beats storing one offset per plane.
 - Grouping every level of an image tile together was about five times slower.
   Ordering start cells by column instead of by row was 0 to 30% slower.
-- Lines are not widened. An earlier version widened them towards the quads'
-  three pixels and ended segments on whole rows, because it was scored
-  against the quads; against the exact image both lose several dB.
+- Lines are not widened. An earlier version widened them towards the three
+  pixels of the quads it was then scored against, and ended segments on whole
+  rows; against the exact image both lose several dB.
 - Block ends are rounded at random, not to the nearest column. Nearest
   puts a single line closer to where it belongs, but its error is then the
   same for every ray that falls the same way between columns, which is a

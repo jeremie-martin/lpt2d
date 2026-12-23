@@ -16,7 +16,7 @@ import math
 
 import numpy as np
 import pytest
-from _render import json_shot, light, load_json, material, scene_json, scene_shot
+from _render import exact_light, json_shot, light, load_json, material, scene_json, scene_shot
 
 import _lpt2d
 
@@ -74,32 +74,26 @@ def prism_shot(mutate=None, **options):
     return scene_shot("prism", mutate, **options)
 
 
-@pytest.mark.parametrize("line_space", [True, False])
-def test_brightness_scales_with_light_intensity(line_space):
+def test_brightness_scales_with_light_intensity():
     """Ten times less light is the same image ten times dimmer: nothing is cut off at a threshold."""
-    full = light(prism_shot(), line_space=line_space)
+    full = light(prism_shot())
 
     def dim(doc):
         doc["lights"][0]["intensity"] = 0.1
 
-    dimmed = light(prism_shot(dim), line_space=line_space)
-    # Quads trace the same rays and differ only by float rounding in the
-    # sums; line space rounds its fixed-point deposits at random, which
-    # leaves a little unbiased noise.
-    tolerance = 1e-2 if line_space else 1e-3
-    assert np.abs(dimmed - 0.1 * full).sum() <= tolerance * 0.1 * full.sum()
+    dimmed = light(prism_shot(dim))
+    # Line space rounds its fixed-point deposits at random, which leaves a little unbiased noise.
+    assert np.abs(dimmed - 0.1 * full).sum() <= 1e-2 * 0.1 * full.sum()
     assert dimmed.sum() == pytest.approx(0.1 * full.sum(), rel=1e-3)
 
 
-@pytest.mark.parametrize("line_space", [True, False])
-def test_absorption_fades_along_the_path(line_space):
+def test_absorption_fades_along_the_path():
     """Inside an absorbing medium light follows exp(-absorption * distance), pixel by pixel."""
     absorption = 2.0
     slab = {"id": "slab", "type": "path", "closed": True, "material_id": "slab",
             "vertices": [[-0.8, -0.3], [1.0, -0.3], [1.0, 0.3], [-0.8, 0.3]]}  # fmt: skip
     image = light(
-        shot({"slab": material("glass", ior=1.0, absorption=absorption)}, [slab], [beam()]),
-        line_space=line_space,
+        shot({"slab": material("glass", ior=1.0, absorption=absorption)}, [slab], [beam()])
     )
     rows = slice(H // 2 - 8, H // 2 + 8)
     profile = image[rows, :, 1].mean(axis=0)
@@ -140,16 +134,16 @@ def test_refraction_does_not_depend_on_the_primitive():
 
 def test_refraction_does_not_depend_on_winding():
     """Reversing the direction a glass outline is drawn in changes nothing."""
-    # Quads, so that only the tracer is compared: line space rounds each
+    # The exact image of the rays, so that only the tracer is compared: line space rounds each
     # segment at random, seeded by its coordinates, which differ in the last bit.
-    reference = light(prism_shot(), line_space=False)
+    reference = exact_light(prism_shot(rays=40_000))
 
     def reverse(doc):
         for shape in doc["shapes"]:
             if shape["material_id"] == "prism_glass":
                 shape["vertices"].reverse()
 
-    assert psnr(light(prism_shot(reverse), line_space=False), reference) >= 60.0
+    assert psnr(exact_light(prism_shot(reverse, rays=40_000)), reference) >= 60.0
 
 
 def test_light_inside_glass_starts_inside():
@@ -188,22 +182,28 @@ def test_result_does_not_depend_on_batch_size():
 
         return apply
 
-    whole = light(prism_shot(batch(400_000)), line_space=False)
-    split = light(prism_shot(batch(50_000)), line_space=False)
+    whole = light(prism_shot(batch(400_000)))
+    split = light(prism_shot(batch(50_000)))
     assert np.abs(whole - split).sum() <= 1e-4 * whole.sum()
 
 
-@pytest.mark.parametrize("scene", ["prism", "lens"])
-def test_line_space_is_closer_to_the_exact_image_than_quads(scene):
-    """Against the same rays supersampled four times, line space beats the quad pipeline's blur."""
-    size, rays = (W // 2, H // 2), 300_000
-    fine = light(scene_shot(scene, rays=rays, size=(size[0] * 4, size[1] * 4)), line_space=False)
-    exact = fine.reshape(size[1], 4, size[0], 4, 3).mean(axis=(1, 3))
-    lines = psnr(light(scene_shot(scene, rays=rays, size=size)), exact)
-    quads = psnr(light(scene_shot(scene, rays=rays, size=size), line_space=False), exact)
-    # Observed (2026-12, Iris Xe): prism 44.5 dB against 38.5, lens 41.4 against 31.5.
-    assert lines >= 40.0
-    assert lines >= quads + 3.0
+@pytest.mark.parametrize(
+    ("scene", "least"), [("prism", 33.5), ("lens", 34.5), ("twin_prisms", 32.0)]
+)
+def test_line_space_draws_the_exact_image_of_its_rays(scene, least):
+    """Against what the rays it traced amount to, pixel by pixel, with nothing in between
+    (`exact_light`): the same light in all, and close to it in each."""
+    shot = scene_shot(scene, rays=40_000, size=(W // 2, H // 2))
+    drawn, exact = light(shot), exact_light(shot)
+    # A line is drawn a pixel wide, so of the light in the last row of pixels before the walls
+    # these scenes have along their frame, part falls outside it: 0.2 % of all of it. Away from
+    # the frame's edge the two agree to 0.01 %.
+    assert drawn.sum() == pytest.approx(exact.sum(), rel=2.5e-3)
+    inner = np.s_[8:-8, 8:-8]
+    assert drawn[inner].sum() == pytest.approx(exact[inner].sum(), rel=5e-4)
+    # Observed (2026-12, Iris Xe): prism 35.0 dB, lens 36.4, twin_prisms 33.7, and a few dB more
+    # with more rays: so few leave single lines, which a line one pixel wide blurs the most.
+    assert psnr(drawn, exact) >= least
 
 
 def test_fan_through_a_lens_stays_whole():
@@ -222,7 +222,7 @@ def test_fan_through_a_lens_stays_whole():
     doc["camera"] = {"bounds": [-0.6, 0.1, 1.0, 1.0]}
     doc["canvas"] = {"width": 1920, "height": 1080}
     doc["trace"].update(rays=1_000_000, depth=2)  # the beam to the lens, and its first piece inside
-    image = light(load_json(doc), line_space=False).mean(axis=2)
+    image = light(load_json(doc)).mean(axis=2)
     # Mid-lens: the lens spans columns 648 to 792, the beam rows 507 to 573.
     inside = image[512:569, 700]
     assert inside.min() >= 0.9 * np.median(inside)
@@ -319,8 +319,7 @@ def test_the_image_of_a_light_in_a_mirror_has_no_pattern_either():
     assert math.sqrt(max(float((error[0][cone] * error[1][cone]).mean()), 0.0)) < 2e-3
 
 
-@pytest.mark.parametrize("line_space", [False, True])
-def test_coloured_glass_filters_white_light_exactly(line_space):
+def test_coloured_glass_filters_white_light_exactly():
     """White light in coloured glass is every wavelength fading at its own rate.
 
     Over a distance of 1 / absorption light falls to 1/e and white light
@@ -345,7 +344,7 @@ def test_coloured_glass_filters_white_light_exactly(line_space):
         rays=2_000_000,
         depth=3,
     )
-    row = light(sh, line_space=line_space)[H // 2 - 8 : H // 2 + 8].mean(axis=0)
+    row = light(sh)[H // 2 - 8 : H // 2 + 8].mean(axis=0)
     wavelengths = np.arange(380.5, 780.0, 1.0)
     rgb = np.array([_lpt2d.wavelength_to_rgb(float(nm)) for nm in wavelengths])
     white = row[column(-0.9) : column(-0.7)].mean(axis=0)

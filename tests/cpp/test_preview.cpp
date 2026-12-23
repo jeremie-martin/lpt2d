@@ -96,7 +96,6 @@ TEST(preview_progressive_frame_matches_the_headless_frame) {
     }
     ASSERT_TRUE(steps > 3); // it was rendered in steps, not at once
     ASSERT_EQ(ctx.preview->rays(), shot.trace.rays);
-    ASSERT_TRUE(ctx.preview->uses_line_space());
     // Stepping on does nothing more: the frame has its rays.
     ctx.preview->update(shot, shot.scene, 0);
     ASSERT_EQ(ctx.preview->rays(), shot.trace.rays);
@@ -318,7 +317,6 @@ TEST(a_free_view_keeps_its_light_while_the_frame_is_moved) {
     ctx.preview->update(shot, shot.scene, 0, {.coarse_while_changing = false}, odd);
     ASSERT_EQ(ctx.preview->width(), 1157);
     ASSERT_EQ(ctx.preview->height(), 853);
-    ASSERT_TRUE(ctx.preview->uses_line_space());
     ASSERT_TRUE(ctx.preview->rays() > 0);
     ASSERT_FALSE(ctx.preview->reduced());
     ctx.preview->update(shot, shot.scene, 0, {.divisor = 2, .coarse_while_changing = false}, odd);

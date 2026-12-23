@@ -16,8 +16,8 @@ against a second model of the same scene written here in double precision:
              matte surface but never through it; an absorber gives back only
              what its surface reflects
   energy     a scene that absorbs nothing gives back all the light it was sent
-  images     line space and quads accumulate the same total light, finite and
-             non-negative
+  images     the image is finite and non-negative, and holds the light of the
+             pieces that were traced for it: their lengths inside the frame
 
 A scene that fails any check is saved under --out with what failed, and can be
 rendered with `lpt2d-cli --scene <file>`. `--images` also saves a picture of
@@ -551,23 +551,49 @@ def lossless(doc: dict) -> bool:
     )
 
 
-def check_images(shot) -> dict:
+def check_images(doc, shot) -> dict:
     out = {"bad": {}}
-    totals = {}
-    for name, line_space in (("line space", True), ("quads", False)):
-        session = _lpt2d.RenderSession(shot.canvas.width, shot.canvas.height, line_space=line_space)
-        try:
-            session.render_shot(shot)
-            light = np.array(session.read_light(), dtype=np.float64)
-        finally:
-            session.close()
-        if not np.isfinite(light).all():
-            out["bad"][f"{name}: light not finite"] = int((~np.isfinite(light)).sum())
-        totals[name] = float(np.nan_to_num(light).sum())
-    if totals["quads"] > 0.0:
-        out["line space / quads"] = totals["line space"] / totals["quads"]
-        if abs(out["line space / quads"] - 1.0) > 0.03:
-            out["bad"]["line space and quads disagree on the total light"] = 1
+    session = _lpt2d.RenderSession(shot.canvas.width, shot.canvas.height)
+    try:
+        session.render_shot(shot)
+        light = np.array(session.read_light(), dtype=np.float64)
+        pieces = np.array(session.trace_paths(shot, shot.trace.rays), dtype=np.float64)
+    finally:
+        session.close()
+    if not np.isfinite(light).all():
+        out["bad"]["light not finite"] = int((~np.isfinite(light)).sum())
+    # A pure colour is outside sRGB and has a negative channel there; in XYZ, where light is
+    # accumulated, nothing is below zero.
+    xyz_light = np.nan_to_num(light) @ np.linalg.inv(np.array(_lpt2d.wxyz_to_rgb())).T
+    if xyz_light.min() < -1e-4 * xyz_light.max():
+        out["bad"]["light below nothing"] = float(xyz_light.min())
+    # What the pieces amount to: each gives its colour times its length inside the frame, per
+    # unit of area and per ray, times the light of all the lamps. A shape that shines adds light
+    # by its length, which is not worked out here: such scenes are not compared.
+    used = {shape["material_id"] for shape in doc["shapes"]}
+    if any(doc["materials"][name]["emission"] > 0.0 for name in used):
+        return out
+    start, step = pieces[:, 0:2], pieces[:, 2:4] - pieces[:, 0:2]
+    low, high = np.zeros(len(pieces)), np.ones(len(pieces))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        for axis in (0, 1):
+            a, b = (-VIEW - start[:, axis]) / step[:, axis], (VIEW - start[:, axis]) / step[:, axis]
+            still = step[:, axis] == 0.0
+            inside = np.abs(start[:, axis]) <= VIEW
+            low = np.maximum(low, np.where(still, np.where(inside, 0.0, 2.0), np.minimum(a, b)))
+            high = np.minimum(high, np.where(still, 1.0, np.maximum(a, b)))
+    part = np.clip(high - low, 0.0, None)
+    middle = 0.5 * (low + high)[:, None]
+    colour = pieces[:, 4:7] + (pieces[:, 7:10] - pieces[:, 4:7]) * middle
+    xyz = (colour * (part * np.linalg.norm(step, axis=1))[:, None]).sum(axis=0)
+    scale = shot.canvas.width / (2.0 * VIEW)
+    lamps = sum(light["intensity"] for light in doc["lights"])
+    unit = 2.25  # kLineArea in src/core/linespace.cpp
+    exact = float((np.array(_lpt2d.wxyz_to_rgb()) @ xyz).sum()) * unit * scale * scale * lamps / shot.trace.rays
+    if exact > 0.0:
+        out["image / pieces"] = float(np.nan_to_num(light).sum()) / exact
+        if abs(out["image / pieces"] - 1.0) > 0.02:
+            out["bad"]["the image does not hold the light of its pieces"] = round(out["image / pieces"], 4)
     return out
 
 
@@ -583,7 +609,7 @@ def main() -> int:
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
 
-    session = _lpt2d.RenderSession(64, 64, line_space=False)
+    session = _lpt2d.RenderSession(64, 64)
     failed, totals, began = [], {"pieces": 0, "events": 0, "refractions": 0, "zero length": 0, "sharp": 0}, time.time()
     worst_end, balance = 0.0, []
     for seed in range(args.seed, args.seed + args.scenes):
@@ -601,9 +627,9 @@ def main() -> int:
                 result["bad"]["light lost or made in a scene that absorbs nothing"] = round(result["left"], 4)
         doc["trace"].update(rays=200_000, depth=12)
         picture = _lpt2d.load_shot_json_string(json.dumps(doc))
-        images = check_images(picture)
+        images = check_images(doc, picture)
         result["bad"].update(images["bad"])
-        result["line space / quads"] = images.get("line space / quads")
+        result["image / pieces"] = images.get("image / pieces")
         for name in totals:
             totals[name] += result.get(name, 0)
         worst_end = max(worst_end, result.get("worst end", 0.0))

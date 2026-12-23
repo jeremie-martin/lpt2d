@@ -12,7 +12,7 @@ import math
 
 import numpy as np
 import pytest
-from _render import flux, headings, light, make_shot, paths
+from _render import exact_light, flux, headings, light, make_shot, paths
 
 import _lpt2d
 from anim import (
@@ -52,14 +52,10 @@ def test_lights_add_up():
     assert below.mean() == pytest.approx(2.0 * above.mean(), rel=1e-3)
 
 
-@pytest.mark.parametrize("line_space", [True, False])
-def test_amount_of_light_does_not_depend_on_the_ray_count(line_space):
-    """Twenty times the rays is the same light, however they are drawn. (Sums kept in 16-bit floats
-    lost the smallest additions and grew darker as rays piled up: half of the light at 200 000 rays
-    drawn as quads. That mode is gone.)"""
+def test_amount_of_light_does_not_depend_on_the_ray_count():
+    """Twenty times the rays is the same light: nothing is lost as they pile up."""
     few, many = (
-        light(make_shot([LENS], [ABOVE], GLASS, rays=n), line_space=line_space).mean()
-        for n in (50_000, 1_000_000)
+        light(make_shot([LENS], [ABOVE], GLASS, rays=n)).mean() for n in (50_000, 1_000_000)
     )
     assert few == pytest.approx(many, rel=2e-3)
 
@@ -204,8 +200,8 @@ BEAM = ProjectorLight(
 
 
 def assert_same_light(a, b):
-    """The same rays, up to float rounding (hence quads: line space rounds at random)."""
-    first, second = light(a, line_space=False), light(b, line_space=False)
+    """The same rays, up to float rounding: their exact images are one image."""
+    first, second = exact_light(a, 20_000), exact_light(b, 20_000)
     assert first.sum() > 0.0
     assert np.abs(first - second).sum() < 0.01 * first.sum()
 

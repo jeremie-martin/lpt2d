@@ -222,10 +222,9 @@ static constexpr size_t kLineSegBytes = kLineSegFloats * sizeof(float);
 
 Renderer::~Renderer() { shutdown(); }
 
-bool Renderer::init(int width, int height, bool line_space) {
+bool Renderer::init(int width, int height) {
     width_ = width;
     height_ = height;
-    line_space_ = line_space;
 
     glewExperimental = GL_TRUE;
     if (glewContextInit() != GLEW_OK) {
@@ -246,17 +245,12 @@ bool Renderer::init(int width, int height, bool line_space) {
         return false;
     if (!create_trace_shader())
         return false;
-    if (!create_line_shader())
-        return false;
     if (!create_fill_shader())
         return false;
     if (!create_pp_shader())
         return false;
 
     create_wavelength_lut();
-
-    // Empty VAO for instanced line drawing (data comes from SSBO)
-    glGenVertexArrays(1, &line_vao_);
 
     // Post-process VAO (fullscreen triangle via gl_VertexID)
     glGenVertexArrays(1, &pp_vao_);
@@ -269,20 +263,20 @@ bool Renderer::init(int width, int height, bool line_space) {
         std::cerr << "Renderer: GpuImageAnalyzer init failed (analysis disabled)\n";
     }
 
-    create_linespace();
-
-    return true;
+    return create_linespace();
 }
 
 void Renderer::resize(int width, int height) {
-    if (width == width_ && height == height_) return;
+    if (width == width_ && height == height_ && linespace_) return;
     glFinish();
     delete_framebuffers();
     width_ = width;
     height_ = height;
     if (!create_framebuffers())
         std::cerr << "Renderer: framebuffer recreation failed on resize\n";
-    create_linespace();
+    if (!create_linespace())
+        throw std::runtime_error("Renderer: this GPU cannot hold an image of " + std::to_string(width) + " x " +
+                                 std::to_string(height) + " in line space");
 }
 
 void Renderer::shutdown() {
@@ -294,7 +288,6 @@ void Renderer::shutdown() {
         if (p) { glDeleteProgram(p); p = 0; }
     };
     del_prog(trace_program_);
-    del_prog(line_program_);
     del_prog(fill_program_);
     del_prog(pp_program_);
 
@@ -316,7 +309,6 @@ void Renderer::shutdown() {
     auto del_vao = [](GLuint& v) {
         if (v) { glDeleteVertexArrays(1, &v); v = 0; }
     };
-    del_vao(line_vao_);
     del_vao(fill_vao_);
     del_vao(pp_vao_);
 
@@ -419,20 +411,6 @@ bool Renderer::create_trace_shader() {
     glUseProgram(trace_program_);
     glUniform1uiv(glGetUniformLocation(trace_program_, "uSobol"), 128, sobol.data());
     glUseProgram(0);
-    return true;
-}
-
-bool Renderer::create_line_shader() {
-    GLuint v = compile_shader(GL_VERTEX_SHADER, line_vert);
-    GLuint f = compile_shader(GL_FRAGMENT_SHADER, line_frag);
-    if (!v || !f) return false;
-    line_program_ = link_program(v, f);
-    if (!line_program_) return false;
-    loc_resolution_ = glGetUniformLocation(line_program_, "uResolution");
-    loc_thickness_ = glGetUniformLocation(line_program_, "uThickness");
-    line_loc_bounds_min_ = glGetUniformLocation(line_program_, "uBoundsMin");
-    line_loc_view_scale_ = glGetUniformLocation(line_program_, "uViewScale");
-    line_loc_view_offset_ = glGetUniformLocation(line_program_, "uViewOffset");
     return true;
 }
 
@@ -1146,16 +1124,11 @@ void Renderer::finish() {
         throw std::runtime_error("Renderer: the GPU reset the rendering context; the frame is lost");
 }
 
-void Renderer::create_linespace() {
-    linespace_.reset();
-    if (!line_space_)
-        return;
-    auto ls = std::make_unique<LineSpace>();
-    if (ls->init(width_, height_))
-        linespace_ = std::move(ls);
-    else
-        std::cerr << "Renderer: line-space accumulation is unavailable at " << width_ << "x" << height_
-                  << " on this GPU; drawing quads instead (slower, slightly blurrier)\n";
+bool Renderer::create_linespace() {
+    linespace_ = std::make_unique<LineSpace>();
+    if (!linespace_->init(width_, height_))
+        linespace_.reset();
+    return linespace_ != nullptr;
 }
 
 void Renderer::flush_linespace() {
@@ -1168,37 +1141,14 @@ void Renderer::draw_trace_output(GLuint output_ssbo, GLuint draw_cmd_buffer, siz
     if (output_ssbo == 0 || draw_cmd_buffer == 0)
         return;
 
-    if (linespace_) {
-        if (linespace_->must_resolve_before(rays, intensity))
-            linespace_->resolve(fbo_);
-        const LineSpace::View view{last_upload_bounds_.min.x, last_upload_bounds_.min.y, viewport_scale_,
-                                   viewport_offset_x_, viewport_offset_y_};
-        linespace_->deposit(output_ssbo, draw_cmd_buffer, capacity, view, intensity, rays);
-        return;
-    }
-
-    // ── Single draw for all supplied segments ──
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
-    glViewport(0, 0, width_, height_);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_ONE, GL_ONE);
-
-    glUseProgram(line_program_);
-    glUniform2f(loc_resolution_, (float)width_, (float)height_);
-    glUniform1f(loc_thickness_, 1.5f);
-    glUniform2f(line_loc_bounds_min_, last_upload_bounds_.min.x, last_upload_bounds_.min.y);
-    glUniform2f(line_loc_view_scale_, viewport_scale_, viewport_scale_);
-    glUniform2f(line_loc_view_offset_, viewport_offset_x_, viewport_offset_y_);
-
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, output_ssbo);
-    glBindVertexArray(line_vao_);
-    glBindBuffer(GL_DRAW_INDIRECT_BUFFER, draw_cmd_buffer);
-    glDrawArraysIndirect(GL_TRIANGLES, nullptr);
-
-    glBindVertexArray(0);
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, 0);
-    glDisable(GL_BLEND);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (!linespace_)
+        throw std::runtime_error("Renderer: this GPU cannot hold an image of " + std::to_string(width_) + " x " +
+                                 std::to_string(height_) + " in line space");
+    if (linespace_->must_resolve_before(rays, intensity))
+        linespace_->resolve(fbo_);
+    const LineSpace::View view{last_upload_bounds_.min.x, last_upload_bounds_.min.y, viewport_scale_,
+                               viewport_offset_x_, viewport_offset_y_};
+    linespace_->deposit(output_ssbo, draw_cmd_buffer, capacity, view, intensity, rays);
 }
 
 // ─── Post-processing (unchanged logic) ───────────────────────────────

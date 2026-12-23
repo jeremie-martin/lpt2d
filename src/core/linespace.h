@@ -1,13 +1,11 @@
 #pragma once
 //
-// Line-space accumulation: an alternative to drawing traced ray segments as
-// blended quads.
+// Line-space accumulation: how traced ray segments become pixels.
 //
-// The quad pipeline costs rays x segment length x line width in blended
-// pixels, which is where nearly all of a frame's time goes. Here each segment
-// is deposited onto O(log length) rays of a hierarchy, and a gather pass
-// turns the deposits into pixels at a cost that depends on the image size
-// only.
+// Drawing a segment pixel by pixel costs its length, for every ray. Here each
+// segment is deposited onto O(log length) rays of a hierarchy, and a gather
+// pass turns the deposits into pixels at a cost that depends on the image
+// size only.
 //
 // The hierarchy and the gather are the downward pass of Holographic Radiance
 // Cascades (Freeman, Sannikov, Margel, arXiv:2505.02041) in the transposed
@@ -55,7 +53,7 @@ public:
     // more rays traced at `intensity`.
     bool must_resolve_before(int64_t rays, float intensity) const;
     // Deposit the segments the tracer wrote: `segments` holds LineSeg records
-    // and `draw_cmd` their count, as the quad pipeline consumes them.
+    // and `draw_cmd` their count.
     void deposit(GLuint segments, GLuint draw_cmd, size_t capacity, const View& view, float intensity, int64_t rays);
     bool pending() const { return pending_rays_ > 0; }
     // Gather everything deposited, add it to `target_fbo` and empty the

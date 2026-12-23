@@ -102,9 +102,6 @@ static void print_usage() {
               << "  --grain <float>          Film grain strength (0=off, overrides shot look)\n"
               << "  --grain-seed <int>       Grain noise seed (vary per frame for animation)\n"
               << "  --chromatic-aberration <float> Per-channel UV offset (0=off, overrides shot look)\n"
-              << "  --quads                  Draw rays as blended quads instead of accumulating them in\n"
-              << "                           line space: slower and blurrier, but needs little GPU memory\n"
-              << "  --line-space             Accumulate rays in line space (the default)\n"
               << "  --hdr <path.pfm>         Also save the light before the look is applied, as a\n"
               << "                           float image (linear sRGB, per traced ray)\n"
               << "\nBuilt-in scenes: ";
@@ -143,7 +140,6 @@ int main(int argc, char** argv) {
     std::string scene_name = "three_spheres";
     std::string output = "output.png";
     std::string save_shot_path;
-    bool line_space = true;
     std::string hdr_path;
     int frame = 0;
 
@@ -239,10 +235,6 @@ int main(int argc, char** argv) {
             overrides.grain_seed = std::atoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--chromatic-aberration") == 0 && i + 1 < argc) {
             overrides.chromatic_aberration = (float)std::max(std::atof(argv[++i]), 0.0);
-        } else if (std::strcmp(argv[i], "--line-space") == 0) {
-            line_space = true;
-        } else if (std::strcmp(argv[i], "--quads") == 0) {
-            line_space = false;
         } else if (std::strcmp(argv[i], "--hdr") == 0 && i + 1 < argc) {
             hdr_path = argv[++i];
         } else if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0) {
@@ -271,7 +263,7 @@ int main(int argc, char** argv) {
     }
 
     // Render using RenderSession
-    RenderSession session(shot.canvas.width, shot.canvas.height, line_space);
+    RenderSession session(shot.canvas.width, shot.canvas.height);
     auto result = session.render_shot(shot, frame);
 
     std::cerr << shot.trace.rays << "/" << shot.trace.rays << " rays\n";

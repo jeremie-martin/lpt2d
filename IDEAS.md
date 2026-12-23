@@ -22,8 +22,6 @@ one place instead of spreading across multiple planning docs.
   top-level rays nor a column-first layout help. Untested guess: the buffers are backed by 4 KB pages
   (`transparent_hugepage/shmem_enabled` is `never` on the machine measured),
   and 2.4 GB of them is past what the GPU's address translation caches.
-- Line space makes line width free: a look with thinner lines than the quad
-  pipeline's is one kernel change away.
 
 ## Expressiveness
 

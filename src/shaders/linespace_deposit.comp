@@ -1,6 +1,6 @@
 // Line-space accumulation, step 1: deposit traced segments.
 //
-// Replaces drawing each segment as a blended quad. The rows a segment covers
+// The rows a segment covers
 // along its major axis are cut into O(log length) blocks whose lengths are
 // powers of two, and each block adds the segment's colour to one ray of the
 // HRC hierarchy (see src/core/linespace.h). Fixed-point colour values are
@@ -67,7 +67,7 @@ uniform ivec2 uCols;      // per orientation: columns across
 // start cell together is what makes deposits fast.
 uniform uint uLevelBase[16];
 uniform float uScale;     // fixed-point units per unit of weight
-uniform float uLineArea;  // integral of the line's cross-section, in pixels
+uniform float uLineArea;  // the unit of light: what a pixel holds per unit length of ray in it
 uniform uint uSeed;
 
 uint rng;
@@ -297,7 +297,7 @@ void main() {
     uvec4 bits = floatBitsToUint(vec4(w0, w1));
     rng = (bits.x * 2654435761u ^ bits.y * 2246822519u ^ bits.z * 3266489917u ^ bits.w * 668265263u) + uSeed;
 
-    // Framebuffer pixel coordinates (y up, as the quad pipeline rasterises), plus the border.
+    // Framebuffer pixel coordinates (y up), plus the border.
     vec2 p0 = (w0 - uBoundsMin) * uViewScale + uViewOffset;
     vec2 p1 = (w1 - uBoundsMin) * uViewScale + uViewOffset;
     if (!(distance(p0, p1) >= 0.001)) // too short to draw, or not a number

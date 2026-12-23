@@ -51,9 +51,6 @@ python tools/stress.py --scenes 200 --seed 1
 # CLI
 ./build/lpt2d-cli --scene scenes/prism.json --output render.png
 
-# CLI drawing blended quads instead of line-space accumulation (docs/LINE_SPACE.md)
-./build/lpt2d-cli --scene scenes/prism.json --output render.png --quads
-
 # Also save the light before the look is applied (linear float image)
 ./build/lpt2d-cli --scene scenes/prism.json --output render.png --hdr render.pfm
 
@@ -139,11 +136,10 @@ Main runtime layers:
   as: straight pieces and conic arcs sharing end points (`docs/OUTLINES.md`).
   `trace_shape` is a shape as traced where its group puts it; the renderer,
   the fill, scene bounds and the editor's picking all use it
-- `src/core/linespace.*` - line-space accumulation of traced segments, the
-  default in `RenderSession`, the CLI and the GUI; blended quads remain as
-  `line_space=False` / `--quads`. Neither is the reference for the other:
-  accuracy is judged against the same rays drawn at four times the resolution
-  (`tests/test_light_transport.py`)
+- `src/core/linespace.*` - line-space accumulation: how traced segments
+  become pixels. Its accuracy is judged against the exact image of the same
+  rays, which `exact_light` in `tests/_render.py` computes from
+  `trace_paths()` (`tests/test_light_transport.py`, `docs/LINE_SPACE.md`)
 - `src/editor/` - the GUI's logic without a window: the
   document and its undo history, picking and handles against traced outlines,
   scene edits, look presets (`looks/`), and `Preview`: the shot's frame

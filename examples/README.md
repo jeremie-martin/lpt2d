@@ -27,7 +27,7 @@ python examples/python/beam_chamber_starter.py
 python examples/python/iris_ring_starter.py --hq
 python examples/python/thick_arc_demo.py
 python examples/python/twin_prisms_scene_patch.py --frame 0
-python examples/python/three_spheres_center_zoom.py --quads
+python examples/python/three_spheres_center_zoom.py
 ```
 
 Shared example flags:
@@ -36,9 +36,6 @@ Shared example flags:
 - `--frame N` - render a still instead of a movie
 - `--output PATH` - override the default output path
 - `--save-json PATH` - write the shot of that frame as JSON instead of rendering
-- `--quads` - draw rays as blended quads instead of accumulating them in line
-  space, the default: several times slower on anything but very short
-  renders, and a little blurrier (`docs/LINE_SPACE.md`)
 
 ## Corners
 

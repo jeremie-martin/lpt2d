@@ -49,11 +49,9 @@ int trace_dispatch_limit(const TraceConfig& cfg, const Renderer& renderer);
 
 class RenderSession {
 public:
-    // `line_space` accumulates traced segments in line space
-    // (docs/LINE_SPACE.md), which is both faster and closer to the exact
-    // image than drawing them as blended quads; pass false for the quad
-    // pipeline, which needs far less GPU memory.
-    explicit RenderSession(int width, int height, bool line_space = true);
+    // Throws when the GPU cannot hold an image of this size in line space
+    // (docs/LINE_SPACE.md), where traced segments are accumulated.
+    explicit RenderSession(int width, int height);
     ~RenderSession();
 
     RenderSession(const RenderSession&) = delete;
@@ -99,9 +97,6 @@ public:
     void resize(int width, int height);
     int width() const;
     int height() const;
-    // False when line space was not asked for or the GPU cannot hold it at
-    // this size, in which case the session draws quads.
-    bool uses_line_space() const;
 
 private:
     struct Impl;

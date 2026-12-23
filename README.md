@@ -23,11 +23,10 @@ Three stages, each with one job:
    through the scene: reflection, refraction with dispersion, absorption,
    scattering. This is the path tracer, and there is only one. Its output is a
    list of straight pieces of ray paths, each with a colour.
-2. **Draw**. Those pieces are added up into an image of light. There are two
-   ways to do it, and both draw the same pieces: *line space* (the default:
-   faster and sharper, `docs/LINE_SPACE.md`) and *quads* (one blended
-   rectangle per piece; `--quads`). Neither changes what light does, only how
-   lines become pixels.
+2. **Draw**. Those pieces are added up into an image of light, in *line
+   space* (`docs/LINE_SPACE.md`). This changes nothing of what light does,
+   only how lines become pixels, and is checked against the exact image of
+   the same pieces.
 3. **Display** (`src/shaders/postprocess.frag`). The look is applied: exposure,
    tone mapping, colour.
 
@@ -63,10 +62,6 @@ This builds:
 
 # CLI render
 ./build/lpt2d-cli --scene scenes/prism.json --output render.png
-
-# Same render drawing blended quads instead of line-space accumulation
-# (several times slower on long renders; see docs/LINE_SPACE.md)
-./build/lpt2d-cli --scene scenes/prism.json --output render.png --quads
 
 # Also save the light before the look is applied, as a linear float image
 ./build/lpt2d-cli --scene scenes/prism.json --output render.png --hdr render.pfm

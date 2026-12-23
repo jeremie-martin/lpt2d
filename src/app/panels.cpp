@@ -541,11 +541,6 @@ void draw_status_bar(App& app, float height) {
     if (app.options.preview.paused && !preview.complete()) ImGui::TextColored(color::warning, "paused");
     else if (preview.complete()) ImGui::TextDisabled("done in %.1f s", preview.trace_seconds());
     else if (preview.trace_seconds() > 0.0) ImGui::TextDisabled("%.1f M rays/s", (double)rays * 1e-6 / preview.trace_seconds());
-    if (!preview.uses_line_space() && preview.width() > 0) {
-        ImGui::SameLine(0, 14 * app.dpi);
-        ImGui::TextColored(color::warning, "quads");
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("This GPU cannot hold line space at this size: rays are drawn as blended quads, slower and slightly softer.");
-    }
 
     // On the right: where the pointer is in the world, or what the editor has to say.
     std::string right;

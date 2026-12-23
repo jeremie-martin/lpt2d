@@ -26,9 +26,10 @@ class Renderer {
 public:
     ~Renderer();
 
-    // `line_space` replaces the blended-quad draw of traced segments by
-    // line-space accumulation (see linespace.h); it suits offline renders.
-    bool init(int width, int height, bool line_space = false);
+    // False when the GPU cannot do it: OpenGL 4.3 is missing, or line space (linespace.h)
+    // cannot be held at this size.
+    bool init(int width, int height);
+    // Throws when line space cannot be held at the new size.
     void resize(int width, int height);
     void shutdown();
     void clear();
@@ -60,15 +61,11 @@ public:
     // carrying the light's colour, which is (1, 1, 1) for the full spectrum.
     void read_segments(std::vector<float>& out);
 
-    // GPU compute trace + instanced draw (one batch)
+    // Trace one batch of rays and accumulate its segments.
     void trace_and_draw(const TraceConfig& cfg);
 
-    // Multi-batch: dispatch N compute batches, then one draw call
+    // Trace N batches, then accumulate their segments together.
     void trace_and_draw_multi(const TraceConfig& cfg, int num_dispatches);
-
-    // Whether traced segments are accumulated in line space; false when it
-    // was not asked for or could not be set up, and quads are drawn instead.
-    bool uses_line_space() const { return linespace_ != nullptr; }
 
     // How many segment records one piece of a ray's path can take in the
     // uploaded scene: four where a medium absorbs wavelengths differently
@@ -117,7 +114,6 @@ public:
 
 private:
     int width_ = 0, height_ = 0;
-    bool line_space_ = false;     // accumulate segments in line space instead of drawing quads
     bool clip_to_view_ = false;
     int records_per_piece_ = 1;
     float total_light_intensity_ = 0.0f;
@@ -162,14 +158,6 @@ private:
     int64_t total_rays_ = 0;
     int64_t last_trace_rays_ = 0;
 
-    // --- Instanced line drawing ---
-    GLuint line_program_ = 0;
-    GLuint line_vao_ = 0;
-    GLint loc_resolution_ = -1;
-    GLint loc_thickness_ = -1;
-    GLint line_loc_bounds_min_ = -1;
-    GLint line_loc_view_scale_ = -1;
-    GLint line_loc_view_offset_ = -1;
 
     // --- Fill pass (shape interiors) ---
     GLuint fill_program_ = 0;
@@ -237,14 +225,12 @@ private:
     bool create_framebuffers();
     void delete_framebuffers();
     bool create_trace_shader();
-    bool create_line_shader();
     bool create_fill_shader();
     bool create_pp_shader();
     void draw_trace_output(GLuint output_ssbo, GLuint draw_cmd_buffer, size_t capacity, int64_t rays, float intensity);
-    // Optional line-space accumulation (init's line_space): segments are
-    // deposited instead of drawn, and resolved into the accumulation buffer
-    // before anything reads it.
-    void create_linespace();
+    // Traced segments are accumulated in line space (linespace.h): deposited as they are
+    // traced, and resolved into the accumulation buffer before anything reads it.
+    bool create_linespace();
     void flush_linespace();
     std::unique_ptr<LineSpace> linespace_;
     float last_trace_intensity_ = 1.0f;

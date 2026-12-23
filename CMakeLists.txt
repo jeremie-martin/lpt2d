@@ -17,8 +17,6 @@ include(cmake/static_analysis.cmake)
 set(SHADER_DIR ${PROJECT_SOURCE_DIR}/src/shaders)
 set(SHADER_FILES
     ${SHADER_DIR}/trace.comp
-    ${SHADER_DIR}/line.vert
-    ${SHADER_DIR}/line.frag
     ${SHADER_DIR}/fill.vert
     ${SHADER_DIR}/fill.frag
     ${SHADER_DIR}/postprocess.vert

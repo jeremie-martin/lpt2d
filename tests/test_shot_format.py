@@ -347,24 +347,17 @@ def test_cli_saves_the_same_shot_with_its_overrides(tmp_path):
     assert json.loads((tmp_path / "b.json").read_text()) == data
 
 
-@pytest.mark.parametrize("flags", [[], ["--quads"]], ids=["line space", "quads"])
-def test_cli_renders_what_a_session_renders(tmp_path, flags):
-    """The picture and the light before the look (`--hdr`), in either pipeline; byte for byte in line space."""
+def test_cli_renders_what_a_session_renders(tmp_path):
+    """The picture and the light before the look (`--hdr`), byte for byte."""
     shot = full_shot()
     shot.trace.rays = 50_000
     shot.save(tmp_path / "a.json")
     run = cli(
-        "--scene",
-        tmp_path / "a.json",
-        "--output",
-        tmp_path / "a.png",
-        "--hdr",
-        tmp_path / "a.pfm",
-        *flags,
+        "--scene", tmp_path / "a.json", "--output", tmp_path / "a.png", "--hdr", tmp_path / "a.pfm"
     )
     assert run.returncode == 0, run.stderr
 
-    session = _lpt2d.RenderSession(320, 200, line_space=not flags)
+    session = _lpt2d.RenderSession(320, 200)
     try:
         result = session.render_shot(shot.to_cpp())
         light = np.array(session.read_light())
@@ -376,30 +369,8 @@ def test_cli_renders_what_a_session_renders(tmp_path, flags):
     kind, size, scale, floats = (tmp_path / "a.pfm").read_bytes().split(b"\n", 3)
     assert (kind, size, scale) == (b"PF", b"320 200", b"-1.0")
     written = np.frombuffer(floats, "<f4").reshape(200, 320, 3)[::-1]
-    if (
-        flags
-    ):  # blended quads are summed in the order the GPU happens to draw them: equal to rounding
-        assert np.allclose(written, light, rtol=1e-5, atol=1e-6)
-        assert np.abs(picture.astype(int) - pixels(result)).max() <= 1
-    else:
-        assert np.array_equal(written, light)
-        assert np.array_equal(picture, pixels(result))
-    # The two pipelines do differ, so the flag was not ignored.
-    other = tmp_path / ("quads.pfm" if not flags else "lines.pfm")
-    other_flags = ["--quads"] if not flags else []
-    assert (
-        cli(
-            "--scene",
-            tmp_path / "a.json",
-            "--output",
-            tmp_path / "b.png",
-            "--hdr",
-            other,
-            *other_flags,
-        ).returncode
-        == 0
-    )
-    assert (tmp_path / "a.pfm").read_bytes() != other.read_bytes()
+    assert np.array_equal(written, light)
+    assert np.array_equal(picture, pixels(result))
 
 
 def test_cli_refuses_bad_input_and_writes_nothing(tmp_path):
