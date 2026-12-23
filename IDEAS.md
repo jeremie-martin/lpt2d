@@ -1,42 +1,54 @@
-# Ideas And To-Dos
+# Ideas
 
-This file is the single parking lot for unscheduled follow-up work.
+What is known to be missing or improvable, with what was measured. Not a
+roadmap. An entry that has no number or no concrete gap behind it does not
+belong here; one that is done or disproved is deleted.
 
-It is not a roadmap and it is not a promise. It exists so future ideas stay in
-one place instead of spreading across multiple planning docs.
+## Renderer
 
-## Near-Term Cleanup
+- **Depositing segments in the order of where they land.** A deposit costs
+  what its cache miss does, so segments that land together should be written
+  together. Two things stand in for that today: rays are traced in the order
+  of their direction (`ray_of` in `trace.comp`), and deposits are written a
+  band of rows at a time, every band a pass over all the segments
+  (`docs/LINE_SPACE.md`, Cost). What each leaves on the table, measured at
+  1080p on the Iris Xe:
+  - a narrow beam pays for passes over bands it has nothing in: `fiber` is
+    10 % slower with bands than without;
+  - a light with an extent spreads its rays by where they start, which the
+    order by direction does not follow: a bare segment light 1.6 long costs
+    2.31 ns a deposit against 2.00 ns for a point. With glass in the scene the
+    difference is within the noise, since a ray's order is lost at its first
+    bounces anyway.
 
-- Keep trimming broad mixed-role modules when the result removes code and
-  reduces coupling rather than just redistributing it.
-- Continue include and dead-code cleanup after the recent structural changes.
+  Binning the segments of a batch by band (a counting sort on the GPU) would
+  remove both. It is worth at most 10 to 15 % of the deposit stage on the
+  scenes above and nothing on the others, against a pass to count and a pass
+  to move 30 million segments. Not tried; probably not worth it.
+- **Sub-pixel line position.** Line space is limited by where in a pixel a
+  line falls. Doubling the column resolution was measured to halve the error
+  at four times the memory. Untried: carrying each slot's mean sub-pixel
+  offset and spread.
+- **A point two outlines share.** A ray that meets such a point is turned by
+  the outline it met as if the other were not there (`trace.comp`, "Media").
+  `tools/stress.py` leaves these turns unjudged.
 
-## Physics And Renderer
+## Optics
 
-- Line-space accumulation (`docs/LINE_SPACE.md`) is limited by sub-pixel line
-  position. Doubling the column resolution was measured to halve the error at
-  four times the memory. Untried: carrying each slot's mean sub-pixel offset
-  and spread.
-- Deposits are written a band of rows at a time because the GPU reaches only
-  a few hundred megabytes of slots at once (`docs/LINE_SPACE.md`, Cost). Each
-  band is a pass over all the segments; sorting segments by band first would
-  spare a narrow beam the passes it has nothing in.
-- Rays are ordered by the coordinate their direction comes from. A light with
-  an extent (a segment light, a shape that shines, a beam with a radius) also
-  spreads its rays by where they start, which the order does not follow.
+- **Graded index.** Every medium has one index; a ray is straight inside it.
+  Mirages, fibres that guide by a gradient and lenses of that kind cannot be
+  made.
+- **Waves.** There is no interference or diffraction: two slits make two
+  beams.
 
-## Expressiveness
+## Authoring
 
-- Only add new lights, materials, or higher-level optical systems when they
-  unlock reusable scene families rather than one-off novelty.
-
-## Workflow
-
-- Improve animation-level fluency between GUI inspection and Python authoring.
-- Grow the GUI toward better animation-aware preview and inspection only when
-  that work clearly strengthens the authoring loop.
-
-## Ongoing Discipline
-
-- Keep the canonical example pack small and use it as a pressure test for new
-  API and workflow ideas.
+- **Motion exists only in Python.** The GUI shows one frame and has no
+  timeline.
+- **Exposure is a number.** There is no "expose for this region".
+- **`scripts/`** (untracked) predate versions 14 and 15 of the format and the
+  current Python API.
+- **Type checking is not clean.** `pyright` reports about 60 errors, nearly
+  all in tests that pass a wrong type on purpose or read a field of one shape
+  kind from a union of them.
+- **No CI.**
