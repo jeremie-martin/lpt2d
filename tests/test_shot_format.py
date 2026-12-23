@@ -45,7 +45,7 @@ def full_shot() -> Shot:
         name="full",
         scene=Scene(
             materials={
-                "glass": Material(kind="glass", ior=1.5, dispersion=5000.0, color=(0.5, 0.75, 1.0), fill=0.25),
+                "glass": Material(kind="glass", ior=1.5, dispersion=0.25, color=(0.5, 0.75, 1.0), fill=0.25),
                 "steel": Material(kind="mirror", reflectance=0.75, roughness=0.25),
             },
             shapes=[
@@ -115,7 +115,7 @@ def test_everything_survives_a_round_trip(tmp_path):
     assert lights["beam"]["spectrum"] == {"type": "blackbody", "temperature": 2800.0}
     assert (lights["beam"]["softness"], lights["beam"]["source"]) == (0.5, "ball")
     assert data["materials"]["glass"] == {
-        "type": "glass", "ior": 1.5, "dispersion": 5000.0, "absorption": 0.0, "color": [0.5, 0.75, 1.0],
+        "type": "glass", "ior": 1.5, "dispersion": 0.25, "absorption": 0.0, "color": [0.5, 0.75, 1.0],
         "roughness": 0.0, "emission": 0.0, "fill": 0.25,
     }  # fmt: skip
     assert data["groups"][0]["transform"]["scale"] == [1.0, 2.0]
@@ -138,10 +138,23 @@ def test_edits_after_loading_are_saved(tmp_path):
     assert data["groups"][0]["transform"]["translate"] == [0.75, 0.0]
 
 
+def test_a_named_glass_is_saved_by_its_name_and_one_of_its_own_by_its_numbers(tmp_path):
+    shot = full_shot()
+    shot.scene.materials["glass"].glass = "N-SF11"
+    data = saved(shot, tmp_path / "named.json")
+    assert data["materials"]["glass"] == {
+        "type": "glass", "glass": "N-SF11", "absorption": 0.0, "color": [0.5, 0.75, 1.0],
+        "roughness": 0.0, "emission": 0.0, "fill": 0.25,
+    }  # fmt: skip
+    loaded = Shot.load(tmp_path / "named.json").scene.materials["glass"]
+    assert loaded == shot.scene.materials["glass"]
+    assert (loaded.glass, loaded.ior) == ("N-SF11", pytest.approx(1.78472, abs=1e-5))
+
+
 def test_defaults_are_written_out(tmp_path):
     """A file states every value it relies on, so changing a default cannot change a saved shot."""
     data = saved(Shot(name="empty"), tmp_path / "a.json")
-    assert data["version"] == 14
+    assert data["version"] == 15
     fields = {n for n in dir(_lpt2d.Look()) if not n.startswith("_")}
     assert set(data["look"]) == {n for n in fields if not callable(getattr(_lpt2d.Look(), n))}
     assert set(data["trace"]) == {"rays", "batch", "depth", "intensity", "seed_mode"}
@@ -275,6 +288,18 @@ def test_a_scene_that_means_nothing_is_refused_not_rendered(damage, message):
         (lambda d: d["materials"]["glass"].pop("dispersion"), "requires key: dispersion"),
         (lambda d: d["materials"]["glass"].update(ior=0.9), "material glass: ior must be >= 1"),
         (
+            lambda d: d["materials"]["glass"].update(ior=1.1),
+            "the index of red light would be under 1",
+        ),
+        (lambda d: d["materials"]["glass"].update(glass="N-BK7"), "glass"),  # a name or two numbers
+        (
+            lambda d: (
+                [d["materials"]["glass"].pop(k) for k in ("ior", "dispersion")]
+                and d["materials"]["glass"].update(glass="unobtainium")
+            ),
+            "glass 'unobtainium' is not one of N-BK7",
+        ),
+        (
             lambda d: d["materials"]["glass"].update(roughness=1.5),
             "roughness must be between 0 and 1",
         ),
@@ -377,7 +402,7 @@ def test_cli_refuses_bad_input_and_writes_nothing(tmp_path):
     bad, output = tmp_path / "bad.json", tmp_path / "out.png"
     good = json.dumps(saved(full_shot(), tmp_path / "a.json"))
     for text, message in [
-        (good.replace('"version": 14', '"version": 4'), "Unsupported shot version"),
+        (good.replace('"version": 15', '"version": 4'), "Unsupported shot version"),
         (good + " trailing", "Invalid JSON"),
     ]:
         bad.write_text(text)

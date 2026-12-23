@@ -75,7 +75,7 @@ def frame(ctx: FrameContext) -> Frame:
     left.transform.rotate += 0.16 * swing
     right.transform.rotate += 0.22 * swing
     right.transform.scale = [0.8 + 0.05 * swing, 0.8 + 0.05 * swing]
-    prism_glass.dispersion = 26_000 + 6_000 * max(0.0, swing)
+    prism_glass.dispersion = 0.0496 + 0.0115 * max(0.0, swing)
     prism_glass.absorption = 0.24 + 0.12 * (0.5 + 0.5 * math.cos(math.tau * ctx.progress))
 
     beam = _require_primary_beam(scene)

@@ -1,10 +1,10 @@
 # Authored Format
 
-This repo treats authored shot JSON as a strict `version: 14` format.
+This repo treats authored shot JSON as a strict `version: 15` format.
 
 ## Policy
 
-- Python and C++ writers always emit authored JSON as `version: 14`, and
+- Python and C++ writers always emit authored JSON as `version: 15`, and
   loaders accept nothing else.
 - A loader refuses what it does not understand: an unknown key, a missing
   one, a number outside its range (an index below 1, a share outside 0 to 1,
@@ -35,7 +35,7 @@ fields that mean something for it:
 
 | `type` | What it does to a ray | Fields |
 |---|---|---|
-| `glass` | Reflects and refracts by Fresnel's and Snell's laws; fills the inside of its shapes (see Media). | `ior`, `dispersion`, `absorption`, `color`, `roughness` |
+| `glass` | Reflects and refracts by Fresnel's and Snell's laws; fills the inside of its shapes (see Media). | `ior` and `dispersion`, or `glass`; `absorption`, `color`, `roughness` |
 | `mirror` | Reflects the share `reflectance` and absorbs the rest. | `reflectance`, `color`, `roughness` |
 | `splitter` | Reflects the share `reflectance`; the rest goes through unbent. A half-silvered mirror. | `reflectance`, `color`, `roughness` |
 | `diffuse` | Scatters the share `reflectance` every way (Lambert) and absorbs the rest. | `reflectance`, `color` |
@@ -43,10 +43,19 @@ fields that mean something for it:
 
 Every kind also has `emission` and `fill`.
 
-- `ior` is the refractive index, at least 1. `dispersion` is Cauchy's B in
-  nm²: the index at a wavelength is `ior + dispersion / wavelength²`. Crown
-  glass is about 4 000, a dense flint 13 000; the committed scenes use up to
-  30 000 for show.
+- A glass is known by the two numbers every table of glasses gives. `ior` is
+  its refractive index for yellow light (587.6 nm, the d line), at least 1.
+  `dispersion` is how much higher the index is for blue (486.1 nm) than for
+  red (656.3 nm): crown glass is 0.008, a dense flint 0.03, diamond 0.026;
+  the committed scenes use up to 0.057 for show. Between and beyond those
+  wavelengths the index follows Cauchy's A + B / wavelength² through them.
+- Or it is a real glass, by name: `"glass": "N-BK7"` in place of the two
+  numbers. Its index at every wavelength is then its maker's formula
+  (Sellmeier), which a dense flint leaves the two-number line by as much as
+  0.01 towards the violet. The names: `N-BK7`, `N-BAK4`, `F2`, `SF10`,
+  `N-SF11`, `fused silica`, `fluorite`, `sapphire`, `diamond`,
+  `cubic zirconia`, `moissanite`, `water`, `acrylic`, `polycarbonate`
+  (`src/core/glass.cpp`).
 - `absorption` is per unit of distance inside the glass: over `1 / absorption`
   light falls to 1/e, and white light has also taken on `color`. At each
   wavelength the coefficient is `absorption * (1 - ln(color))`, so white glass
@@ -72,7 +81,9 @@ Every kind also has `emission` and `fill`.
 
 ```json
 "materials": {
-  "flint":   {"type": "glass", "ior": 1.62, "dispersion": 13000.0, "absorption": 0.2,
+  "flint":   {"type": "glass", "ior": 1.62, "dispersion": 0.017, "absorption": 0.2,
+              "color": [1.0, 1.0, 1.0], "roughness": 0.0, "emission": 0.0, "fill": 0.0},
+  "crown":   {"type": "glass", "glass": "N-BK7", "absorption": 0.0,
               "color": [1.0, 1.0, 1.0], "roughness": 0.0, "emission": 0.0, "fill": 0.0},
   "silver":  {"type": "mirror", "reflectance": 0.97, "color": [1.0, 1.0, 1.0],
               "roughness": 0.0, "emission": 0.0, "fill": 0.0},
@@ -86,7 +97,9 @@ Every kind also has `emission` and `fill`.
 
 In Python: `glass()`, `mirror()`, `splitter()`, `diffuse()`, `absorber()` and
 `emissive()` in `anim`, each taking `color` as a name, three numbers or
-nothing for white.
+nothing for white. `glass(1.62, dispersion=0.017)` is a glass of its own,
+`glass("N-BK7")` a real one; `glasses()` lists the names and
+`material.index(nm)` is the index at a wavelength.
 
 ## Light Spectra
 

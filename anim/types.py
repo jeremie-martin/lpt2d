@@ -50,7 +50,7 @@ ColorSpec = str | tuple[float, float, float] | None
 
 
 def glass(
-    ior: float = 1.5,
+    ior: float | str = 1.5,
     dispersion: float = 0.0,
     absorption: float = 0.0,
     *,
@@ -58,19 +58,30 @@ def glass(
     roughness: float = 0.0,
     fill: float = 0.0,
 ) -> Material:
-    """A transparent medium: index `ior`, higher towards the blue by `dispersion` / wavelength_nm ** 2.
+    """A transparent medium.
+
+    Its index is `ior` for yellow light (587.6 nm), and higher for blue (486.1 nm) than for red
+    (656.3 nm) by `dispersion`: 0.008 is crown glass, 0.03 a dense flint. Or name a real one,
+    `glass("N-BK7")`, `glass("diamond")`, `glass("water")`: see `glasses()`.
 
     Inside, light falls to 1/e over a distance of 1 / `absorption`, and white light takes on `color`.
     """
+    index = {"glass": ior} if isinstance(ior, str) else {"ior": ior, "dispersion": dispersion}
+    if isinstance(ior, str) and dispersion != 0.0:
+        raise ValueError(f"glass {ior!r} has its own dispersion")
     return Material(
         kind="glass",
-        ior=ior,
-        dispersion=dispersion,
+        **index,
         absorption=absorption,
         color=resolve_color(color),
         roughness=roughness,
         fill=fill,
     )
+
+
+def glasses() -> dict[str, str]:
+    """The real glasses `glass()` takes by name, each with a few words about it."""
+    return _lpt2d.glasses()
 
 
 def mirror(
@@ -115,7 +126,7 @@ def emissive(emission: float, base: Material | None = None, *, color: ColorSpec 
     m = Material(
         kind=base.kind, ior=base.ior, dispersion=base.dispersion, absorption=base.absorption,
         reflectance=base.reflectance, roughness=base.roughness, color=base.color, emission=emission,
-        fill=base.fill,
+        fill=base.fill, glass=base.glass,
     )  # fmt: skip
     if color is not None:
         m.color = resolve_color(color)

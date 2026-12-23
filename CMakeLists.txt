@@ -46,6 +46,7 @@ add_library(lpt2d-core STATIC
     src/core/scenes.cpp
     src/core/renderer.cpp
     src/core/spectrum.cpp
+    src/core/glass.cpp
     src/core/color.cpp
     src/core/export.cpp
     src/core/serialize.cpp

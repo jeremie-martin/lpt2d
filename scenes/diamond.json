@@ -1,5 +1,5 @@
 {
-  "version": 14,
+  "version": 15,
   "name": "diamond",
   "camera": {
     "bounds": [-1.0, -0.5625, 1.0, 0.5625]
@@ -41,8 +41,8 @@
   "materials": {
     "diamond_material": {
       "type": "glass",
-      "ior": 2.42,
-      "dispersion": 30000.0,
+      "ior": 2.5069,
+      "dispersion": 0.057289,
       "absorption": 0.2,
       "color": [1.0, 1.0, 1.0],
       "roughness": 0.0,

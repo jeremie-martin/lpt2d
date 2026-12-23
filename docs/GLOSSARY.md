@@ -61,8 +61,9 @@ consistently across C++, Python, JSON, shaders, GUI, and documentation.
 | **splitter** | Kind: reflects a share; the rest goes through unbent. |
 | **diffuse** | Kind: scatters a share every way by Lambert's law and absorbs the rest. |
 | **absorber** | Kind: stops all light. |
-| **ior** | Index of refraction of a glass, at least 1. |
-| **dispersion** | Cauchy's B of a glass, in nm²: `ior_eff = ior + dispersion / lambda_nm^2`. |
+| **ior** | Index of refraction of a glass for yellow light (587.6 nm), at least 1. |
+| **dispersion** | How much higher the index of a glass is for blue (486.1 nm) than for red (656.3 nm); its Abbe number is `(ior - 1) / dispersion`. |
+| **glass** (field) | The name of a real glass, in place of `ior` and `dispersion`: its index is then its maker's at every wavelength (`src/core/glass.h`). |
 | **absorption** | Beer-Lambert absorption inside a glass: over a distance of 1 / absorption light falls to 1/e and white light takes on the material's colour (coefficient `absorption * (1 - ln(colour))` at each wavelength). |
 | **reflectance** | The share of the light a mirror or a splitter reflects, or a diffuse surface scatters. |
 | **roughness** | Width (`alpha`) of the GGX distribution of the slopes of a surface's facets: 0 is smooth, 1 very rough. |
@@ -154,7 +155,7 @@ name, three numbers, or nothing for white.
 
 | Term | Definition |
 |------|-----------|
-| **version** | Integer. Current: **14**. Anything else is rejected. |
+| **version** | Integer. Current: **15**. Anything else is rejected. |
 | **Authored format** | Full explicit field sets for all blocks. No sparse keys in committed scenes. |
 | **Named materials** | Top-level `materials` map. Shapes reference via `material_id`. |
 

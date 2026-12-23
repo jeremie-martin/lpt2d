@@ -3,6 +3,7 @@
 #include "app.h"
 
 #include "color.h"
+#include "glass.h"
 #include "widgets.h"
 
 #include <imgui.h>
@@ -248,10 +249,24 @@ void edit_material(Material& m) {
     switch (m.kind) {
         case MaterialKind::Glass:
             ImGui::TextDisabled("Bends light at its surface; fades it inside.");
-            ImGui::SliderFloat("Index of refraction", &m.ior, 1.0f, 3.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("Dispersion", &m.dispersion, 0.0f, 50000.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp);
-            hint("Cauchy's B, in nm^2: the index is this much over the wavelength squared higher. 20000 is a strong "
-                 "flint glass.");
+            // One of the catalogue, or a glass of its own two numbers.
+            if (ImGui::BeginCombo("Glass", m.glass.empty() ? "Of its own" : m.glass.c_str())) {
+                if (ImGui::Selectable("Of its own", m.glass.empty())) m.glass.clear();
+                for (const Glass& glass : glasses()) {
+                    if (ImGui::Selectable(glass.name, m.glass == glass.name)) set_glass(m, glass.name);
+                    if (glass.what[0] != '\0' && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", glass.what);
+                }
+                ImGui::EndCombo();
+            }
+            hint("A real glass has its maker's index at every wavelength. Moving a number below makes it a glass of "
+                 "its own again.");
+            if (ImGui::SliderFloat("Index of refraction", &m.ior, 1.0f, 3.0f, "%.4f", ImGuiSliderFlags_AlwaysClamp))
+                m.glass.clear();
+            hint("For yellow light, at 587.6 nm.");
+            if (ImGui::SliderFloat("Dispersion", &m.dispersion, 0.0f, 0.1f, "%.4f", ImGuiSliderFlags_AlwaysClamp))
+                m.glass.clear();
+            hint("How much higher the index is for blue (486.1 nm) than for red (656.3 nm): 0.008 is crown glass, "
+                 "0.03 a dense flint.");
             ImGui::SliderFloat("Absorption", &m.absorption, 0.0f, 5.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
             hint("Per unit of distance inside: over 1 / absorption light falls to 1/e and white light takes on the colour.");
             colour("What white light becomes inside, with absorption above 0.");
@@ -320,7 +335,7 @@ void draw_materials(App& app) {
 
     if (ImGui::Button("New")) {
         app.material = next_scene_material_id(scene, "material");
-        scene.materials[app.material] = mat_glass(1.5f, 20000.0f, 0.3f);
+        scene.materials[app.material] = mat_glass(1.56f, 0.038f, 0.3f);
     }
     Material* material = find_material(scene, app.material);
     if (!material) return;

@@ -162,7 +162,7 @@ TEST(document_saves_every_kind_of_field) {
     shot.look.background[1] = 0.25f;
     shot.trace = {5'000'000, 123'456, 9, 0.5f, SeedMode::Decorrelated};
     Scene& scene = shot.scene;
-    scene.materials["glass"] = mat_glass(1.6f, 12000.0f, 0.2f);
+    scene.materials["glass"] = mat_glass(1.63f, 0.02f, 0.2f);
     scene.materials["lamp"] = mat_emissive(2.0f);
     Path poly = regular_polygon(5, 0.4f);
     poly.vertices[1].radius = 0.05f;

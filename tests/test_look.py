@@ -12,7 +12,7 @@ import _lpt2d
 from anim import Circle, Ellipse, Look, PointLight, diffuse, glass
 from anim import Path as PathShape
 
-GLASS = {"glass": glass(1.45, dispersion=5_000, absorption=0.1)}
+GLASS = {"glass": glass(1.4645, dispersion=0.0095, absorption=0.1)}
 LENS = Circle(id="lens", center=[0.0, 0.0], radius=0.3, material_id="glass")
 LAMP = PointLight(id="lamp", position=[-0.6, 0.2])
 

@@ -251,7 +251,7 @@ void next_corner_kind(App& app) {
 std::string current_material(App& app) {
     if (!find_material(app.scene(), app.material))
         app.material = app.scene().materials.empty()
-            ? material_named(app.scene(), "glass", mat_glass(1.5f, 20000.0f, 0.3f))
+            ? material_named(app.scene(), "glass", mat_glass(1.56f, 0.038f, 0.3f))
             : app.scene().materials.begin()->first;
     return app.material;
 }

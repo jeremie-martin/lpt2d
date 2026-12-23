@@ -11,6 +11,7 @@
 #include "geometry.h"
 #include "outline.h"
 #include "image_analysis.h"
+#include "glass.h"
 #include "scene.h"
 #include "serialize.h"
 #include "session.h"
@@ -372,15 +373,22 @@ NB_MODULE(_lpt2d, m) {
 
 
     // ── Material ─────────────────────────────────────────────────
+    static const auto name_glass = [](Material& mat, const std::string& name) {
+        if (set_glass(mat, name)) return;
+        throw nb::value_error(material_fault(Material{.kind = MaterialKind::Glass, .glass = name}).c_str());
+    };
     nb::class_<Material>(m, "Material")
         .def("__init__", [](Material* mat, const std::string& kind, float ior, float dispersion, float absorption,
-                            float reflectance, float roughness, Vec3 color, float emission, float fill) {
+                            float reflectance, float roughness, Vec3 color, float emission, float fill,
+                            const std::string& glass) {
             const auto parsed = parse_material_kind(kind);
             if (!parsed) throw nb::value_error(("invalid material kind: " + kind).c_str());
-            new (mat) Material{*parsed, ior, dispersion, absorption, reflectance, roughness, color, emission, fill};
+            Material made{*parsed, ior, dispersion, absorption, reflectance, roughness, color, emission, fill};
+            if (!glass.empty()) name_glass(made, glass);
+            new (mat) Material(std::move(made));
         }, "kind"_a = "diffuse", "ior"_a = 1.5f, "dispersion"_a = 0.0f, "absorption"_a = 0.0f,
            "reflectance"_a = 1.0f, "roughness"_a = 0.0f, "color"_a = Vec3{1.0f, 1.0f, 1.0f}, "emission"_a = 0.0f,
-           "fill"_a = 0.0f)
+           "fill"_a = 0.0f, "glass"_a = "")
         .def_prop_rw("kind",
             [](const Material& mat) { return material_kind_to_string(mat.kind); },
             [](Material& mat, const std::string& kind) {
@@ -388,8 +396,18 @@ NB_MODULE(_lpt2d, m) {
                 if (!parsed) throw nb::value_error(("invalid material kind: " + kind).c_str());
                 mat.kind = *parsed;
             })
-        .def_rw("ior", &Material::ior)
-        .def_rw("dispersion", &Material::dispersion)
+        // A glass's two numbers and its name say one thing: giving a number names no glass any
+        // more, and giving a name gives its numbers.
+        .def_prop_rw("ior", [](const Material& mat) { return mat.ior; },
+                     [](Material& mat, float ior) { mat.ior = ior; mat.glass.clear(); })
+        .def_prop_rw("dispersion", [](const Material& mat) { return mat.dispersion; },
+                     [](Material& mat, float dispersion) { mat.dispersion = dispersion; mat.glass.clear(); })
+        .def_prop_rw("glass", [](const Material& mat) { return mat.glass; },
+                     [](Material& mat, const std::string& name) {
+                         if (name.empty()) mat.glass.clear();
+                         else name_glass(mat, name);
+                     })
+        .def("index", [](const Material& mat, double nm) { return index_of(mat, nm); }, "nm"_a)
         .def_rw("absorption", &Material::absorption)
         .def_rw("reflectance", &Material::reflectance)
         .def_rw("roughness", &Material::roughness)
@@ -403,9 +421,17 @@ NB_MODULE(_lpt2d, m) {
                << ", dispersion=" << mat.dispersion << ", absorption=" << mat.absorption
                << ", reflectance=" << mat.reflectance << ", roughness=" << mat.roughness << ", color=("
                << mat.color.r << ", " << mat.color.g << ", " << mat.color.b << "), emission=" << mat.emission
-               << ", fill=" << mat.fill << ")";
+               << ", fill=" << mat.fill;
+            if (!mat.glass.empty()) os << ", glass='" << mat.glass << "'";
+            os << ")";
             return os.str();
         });
+
+    m.def("glasses", [] {
+        nb::dict out; // name -> a few words about it
+        for (const Glass& glass : glasses()) out[glass.name] = glass.what;
+        return out;
+    });
 
     // ── Colour ───────────────────────────────────────────────────
     m.def("named_color", [](const std::string& name) -> Vec3 {

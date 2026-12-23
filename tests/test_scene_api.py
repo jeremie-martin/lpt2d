@@ -22,6 +22,8 @@ from anim import (
     SegmentLight,
     Shot,
     TraceDefaults,
+    emissive,
+    glass,
 )
 
 
@@ -136,6 +138,32 @@ def test_the_stub_declares_what_is_bound():
         operators = {member for member in vars(bound[name]) if member.startswith("__")}
         operators -= {"__module__", "__doc__", "__qualname__", "__hash__", "__new__"}
         assert {member for member in members_of(name) if member.startswith("__")} == operators, name
+
+
+def test_a_glass_is_a_real_one_by_name_or_one_of_its_own_by_two_numbers():
+    crown = glass("N-BK7", absorption=0.5)
+    assert (crown.glass, crown.absorption) == ("N-BK7", 0.5)
+    assert crown.ior == pytest.approx(1.5168, abs=1e-5)
+    assert crown.dispersion == pytest.approx(0.5168 / 64.17, abs=1e-6)
+    assert "N-BK7" in _lpt2d.glasses() and "water" in _lpt2d.glasses()
+    # Its numbers and its name say one thing: a number given names no glass any more ...
+    crown.ior = 1.6
+    assert (crown.glass, crown.ior) == ("", pytest.approx(1.6))
+    assert crown.index(587.5618) == pytest.approx(1.6, abs=1e-6)
+    # ... and a name given brings the numbers of that glass.
+    crown.glass = "diamond"
+    assert crown.ior == pytest.approx(2.4175, abs=1e-4)
+    crown.dispersion = 0.02
+    assert crown.glass == ""
+    assert crown.index(486.1327) - crown.index(656.2725) == pytest.approx(0.02, abs=1e-6)
+    with pytest.raises(ValueError, match="is not one of N-BK7"):
+        crown.glass = "unobtainium"
+    assert crown.glass == ""
+    with pytest.raises(ValueError, match="is not one of"):
+        Material(kind="glass", glass="unobtainium")
+    with pytest.raises(ValueError, match="has its own dispersion"):
+        glass("N-BK7", dispersion=0.01)
+    assert emissive(1.0, glass("fused silica")).glass == "fused silica"
 
 
 def test_a_path_is_edited_vertex_by_vertex():

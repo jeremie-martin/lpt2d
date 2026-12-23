@@ -1,5 +1,5 @@
 {
-  "version": 14,
+  "version": 15,
   "name": "prism",
   "camera": {
     "bounds": [-1.2, -0.675, 1.2, 0.675]
@@ -41,8 +41,8 @@
   "materials": {
     "prism_glass": {
       "type": "glass",
-      "ior": 1.5,
-      "dispersion": 30000.0,
+      "ior": 1.5869,
+      "dispersion": 0.057289,
       "absorption": 0.3,
       "color": [1.0, 1.0, 1.0],
       "roughness": 0.0,

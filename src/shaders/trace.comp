@@ -109,11 +109,13 @@ struct GPUEllipse {
 };
 
 struct GPUMaterial {
-    float ior, roughness, metallic, transmission;
+    float cauchy_a, roughness, metallic, transmission; // the index is cauchy_a + cauchy_b / nm^2 ...
     float absorption, cauchy_b, albedo;
     float medium; // 1 when crossing its boundary changes the medium a ray is in
     float spectral_c0, spectral_c1, spectral_c2;
     float spectral; // 1 when anything about it depends on wavelength
+    // ... or, with the first b not 0, the Sellmeier formula of a real glass, c in um^2
+    float sellmeier_b0, sellmeier_b1, sellmeier_b2, sellmeier_c0, sellmeier_c1, sellmeier_c2;
 };
 
 struct GPULight {
@@ -770,7 +772,9 @@ float exit_distance(vec2 ro, vec2 rd) {
 // noting what it enters and leaves: a ray through the very point where two
 // outlines cross meets one of them and, by rounding, has the other behind it
 // already or still ahead, and a set kept up crossing by crossing would be
-// wrong about that region for the rest of the path.
+// wrong about that region for the rest of the path. As it is, such a ray is
+// turned at that point by the one outline it met, as if the other were not
+// there, and knows where it is again as it leaves.
 uint in_region[REGION_WORDS];
 // The `medium` word of that region's primitives; -1 stands for empty space.
 int medium_now;
@@ -783,7 +787,11 @@ float ior_at(int m, float nm) {
     if (m < 0)
         return 1.0;
     GPUMaterial mat = materials[material_of(uint(m))];
-    return mat.ior + mat.cauchy_b / (nm * nm);
+    if (mat.sellmeier_b0 == 0.0)
+        return mat.cauchy_a + mat.cauchy_b / (nm * nm);
+    float um2 = nm * nm * 1e-6;
+    return sqrt(1.0 + um2 * (mat.sellmeier_b0 / (um2 - mat.sellmeier_c0) + mat.sellmeier_b1 / (um2 - mat.sellmeier_c1) +
+                             mat.sellmeier_b2 / (um2 - mat.sellmeier_c2)));
 }
 
 int innermost() {

@@ -1,5 +1,5 @@
 {
-  "version": 14,
+  "version": 15,
   "name": "mirror_box",
   "camera": {
     "bounds": [-0.9, -0.50625, 0.9, 0.50625]
@@ -41,8 +41,8 @@
   "materials": {
     "glass_150": {
       "type": "glass",
-      "ior": 1.5,
-      "dispersion": 20000.0,
+      "ior": 1.55793,
+      "dispersion": 0.038192,
       "absorption": 0.3,
       "color": [1.0, 1.0, 1.0],
       "roughness": 0.0,
@@ -51,8 +51,8 @@
     },
     "glass_180": {
       "type": "glass",
-      "ior": 1.8,
-      "dispersion": 25000.0,
+      "ior": 1.87242,
+      "dispersion": 0.047741,
       "absorption": 0.4,
       "color": [1.0, 1.0, 1.0],
       "roughness": 0.0,
@@ -61,8 +61,8 @@
     },
     "glass_200": {
       "type": "glass",
-      "ior": 2.0,
-      "dispersion": 30000.0,
+      "ior": 2.0869,
+      "dispersion": 0.057289,
       "absorption": 0.5,
       "color": [1.0, 1.0, 1.0],
       "roughness": 0.0,

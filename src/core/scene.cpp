@@ -1,5 +1,7 @@
 #include "scene.h"
 
+#include "glass.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <initializer_list>
@@ -175,12 +177,54 @@ std::string color_fault(const char* name, Vec3 c) {
 
 } // namespace
 
+std::optional<Material> mat_glass(std::string_view name, float absorption) {
+    Material m{.kind = MaterialKind::Glass, .absorption = absorption};
+    if (!set_glass(m, name)) return std::nullopt;
+    return m;
+}
+
+bool set_glass(Material& m, std::string_view name) {
+    const Glass* glass = find_glass(name);
+    if (!glass) return false;
+    m.glass = glass->name;
+    m.ior = static_cast<float>(glass->ior);
+    m.dispersion = static_cast<float>(glass->dispersion);
+    return true;
+}
+
+namespace {
+
+// A glass that is one of the catalogue is that glass and has its numbers; one that is not
+// has an index of at least 1 for every light there is.
+std::string index_fault(const Material& m) {
+    if (!m.glass.empty()) {
+        const Glass* glass = find_glass(m.glass);
+        if (!glass) {
+            std::string known;
+            for (const Glass& g : glasses()) known += std::string(known.empty() ? "" : ", ") + g.name;
+            return "glass '" + m.glass + "' is not one of " + known;
+        }
+        if (m.ior != static_cast<float>(glass->ior) || m.dispersion != static_cast<float>(glass->dispersion))
+            return "ior and dispersion are not those of glass '" + m.glass + "': name no glass to give your own";
+        return {};
+    }
+    if (std::string fault = first_of({out_of("ior", m.ior, 1.0f, kMost, ">= 1"),
+                                      out_of("dispersion", m.dispersion, 0.0f, kMost, ">= 0")});
+        !fault.empty())
+        return fault;
+    if (cauchy_of(m.ior, m.dispersion).index(780.0) < 1.0)
+        return "dispersion is too much for this ior: the index of red light would be under 1";
+    return {};
+}
+
+} // namespace
+
 std::string material_fault(const Material& m) {
     std::string kind;
     switch (m.kind) {
         case MaterialKind::Glass:
-            kind = first_of({out_of("ior", m.ior, 1.0f, kMost, ">= 1"), out_of("dispersion", m.dispersion, 0.0f, kMost, ">= 0"),
-                             out_of("absorption", m.absorption, 0.0f, kMost, ">= 0"), color_fault("color", m.color),
+            kind = first_of({index_fault(m), out_of("absorption", m.absorption, 0.0f, kMost, ">= 0"),
+                             color_fault("color", m.color),
                              out_of("roughness", m.roughness, 0.0f, 1.0f, "between 0 and 1")});
             break;
         case MaterialKind::Mirror:

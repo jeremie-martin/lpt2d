@@ -58,11 +58,13 @@ struct Vec3 {
 // something for it; the others are ignored and kept at their defaults.
 //
 //   Glass     A transparent medium. At its surface a ray is reflected or
-//             refracted as Fresnel's and Snell's laws say for `ior`, which
-//             grows towards the blue by `dispersion` (Cauchy's B, in nm^2:
-//             the index at a wavelength is ior + dispersion / wavelength^2).
-//             Inside, light fades with distance: over 1 / `absorption` it
-//             falls to 1/e and white light takes on `color`.
+//             refracted as Fresnel's and Snell's laws say for its index:
+//             `ior` for yellow light (587.6 nm), and higher for blue (486.1
+//             nm) than for red (656.3 nm) by `dispersion`. Or the index of
+//             a real glass, named in `glass`, whose two numbers `ior` and
+//             `dispersion` then are (glass.h). Inside, light fades with
+//             distance: over 1 / `absorption` it falls to 1/e and white
+//             light takes on `color`.
 //   Mirror    Reflects the share `reflectance` of what reaches it, tinted
 //             by `color`, and absorbs the rest.
 //   Splitter  A half-silvered mirror: reflects the share `reflectance`,
@@ -112,6 +114,7 @@ struct Material {
     Vec3 color{1.0f, 1.0f, 1.0f}; // linear sRGB, each channel in [0, 1]
     float emission = 0.0f;
     float fill = 0.0f;
+    std::string glass; // glass: a name from the catalogue (glass.h), or none
 
     bool operator==(const Material&) const = default;
 };
@@ -119,6 +122,10 @@ struct Material {
 inline Material mat_glass(float ior, float dispersion = 0.0f, float absorption = 0.0f) {
     return {.kind = MaterialKind::Glass, .ior = ior, .dispersion = dispersion, .absorption = absorption};
 }
+// A glass of the catalogue, or nothing if the name is not in it.
+std::optional<Material> mat_glass(std::string_view name, float absorption = 0.0f);
+// Make a glass material the glass of that name: its name and its two numbers.
+bool set_glass(Material& m, std::string_view name);
 inline Material mat_mirror(float reflectance, float roughness = 0.0f) {
     return {.kind = MaterialKind::Mirror, .reflectance = reflectance, .roughness = roughness};
 }

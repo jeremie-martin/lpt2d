@@ -1,5 +1,5 @@
 {
-  "version": 14,
+  "version": 15,
   "name": "fiber",
   "camera": {
     "bounds": [-1.65, -0.27, 1.65, 0.27]
@@ -41,8 +41,8 @@
   "materials": {
     "fiber_glass": {
       "type": "glass",
-      "ior": 1.5,
-      "dispersion": 15000.0,
+      "ior": 1.54345,
+      "dispersion": 0.028644,
       "absorption": 0.5,
       "color": [1.0, 1.0, 1.0],
       "roughness": 0.0,

@@ -39,6 +39,13 @@ def glass(ior: float = 1.5, **fields) -> dict:
 
 
 WHITE = (380.0, 780.0)
+D_LINE, F_LINE, C_LINE = 587.5618, 486.1327, 656.2725  # yellow, blue and red, in nm
+
+
+def index(ior: float, dispersion: float, nm: float) -> float:
+    """The index of a glass known by its two numbers: `ior` at the d line, `dispersion` more at
+    the F line than at the C line, and Cauchy's A + B / nm^2 through them."""
+    return ior + dispersion * (nm**-2 - D_LINE**-2) / (F_LINE**-2 - C_LINE**-2)
 
 
 def beam(position, direction, radius: float = 0.0, nm=WHITE, spread: float = 0.0) -> dict:
@@ -215,14 +222,67 @@ def test_a_coloured_surface_returns_each_wavelength_by_its_reflectance_and_its_c
     assert flux(returned).sum() == pytest.approx(expected * flux(arriving).sum(), rel=0.03)
 
 
+# What the makers' data sheets give for a few of the glasses a material can be by name: the
+# index at the d line, the Abbe number (index - 1) / (n_F - n_C), and for N-BK7 the index at
+# the mercury h and g lines and the helium r line.
+SHEETS = {
+    "N-BK7": (1.51680, 64.17),
+    "N-BAK4": (1.56883, 55.98),
+    "F2": (1.62004, 36.37),
+    "SF10": (1.72825, 28.41),
+    "N-SF11": (1.78472, 25.68),
+    "fused silica": (1.45846, 67.82),
+    "fluorite": (1.43384, 95.0),
+    "diamond": (2.4175, 55.3),
+    "water": (1.3334, 55.76),
+}
+BK7_LINES = {404.6561: 1.53024, 435.8343: 1.52668, 706.5188: 1.51289}
+
+
+@pytest.mark.parametrize("name", list(SHEETS))
+def test_a_named_glass_has_the_index_and_dispersion_of_its_data_sheet(name):
+    ior, abbe = SHEETS[name]
+    m = _lpt2d.Material(kind="glass", glass=name)
+    assert m.index(D_LINE) == pytest.approx(ior, abs=2e-5)
+    assert (m.index(D_LINE) - 1.0) / (m.index(F_LINE) - m.index(C_LINE)) == pytest.approx(
+        abbe, abs=0.02
+    )
+    # Its two numbers are those, for whoever reads them.
+    assert m.ior == pytest.approx(m.index(D_LINE), abs=1e-6)
+    assert m.dispersion == pytest.approx(m.index(F_LINE) - m.index(C_LINE), abs=1e-6)
+
+
+def test_a_named_glass_follows_its_maker_between_the_lines_too():
+    """A glass known by two numbers is a line through them in 1 / wavelength^2; a real one
+    climbs faster towards the violet, by 0.008 for a dense flint at 380 nm."""
+    bk7 = _lpt2d.Material(kind="glass", glass="N-BK7")
+    for nm, n in BK7_LINES.items():
+        assert bk7.index(nm) == pytest.approx(n, abs=1e-5)
+    flint = _lpt2d.Material(kind="glass", glass="SF10")
+    assert flint.index(380.0) - index(flint.ior, flint.dispersion, 380.0) == pytest.approx(
+        0.0081, abs=3e-4
+    )
+
+
+def named(name: str) -> dict:
+    """A glass of the catalogue as authored JSON: its name in place of its two numbers."""
+    m = material("glass", glass=name)
+    del m["ior"], m["dispersion"]
+    return m
+
+
 @pytest.mark.parametrize("nm", [400.0, 550.0, 700.0])
 @pytest.mark.parametrize("incidence", [0.0, 0.5, 1.2])
-def test_refraction_follows_snell_with_dispersion(nm, incidence):
-    ior, dispersion = 1.5, 12_000.0
-    n = ior + dispersion / nm**2
+@pytest.mark.parametrize("which", ["two numbers", "N-SF11", "water"])
+def test_refraction_follows_snell_with_dispersion(nm, incidence, which):
+    ior, dispersion = 1.52, 0.02
+    if which == "two numbers":
+        medium, n = glass(ior, dispersion=dispersion), index(ior, dispersion, nm)
+    else:
+        medium, n = named(which), _lpt2d.Material(kind="glass", glass=which).index(nm)
     d = downwards(incidence)  # onto the top of the block
     origin = np.array([0.0, 0.0]) - 0.8 * d
-    s = paths({"glass": glass(ior, dispersion=dispersion)}, [box(-1.5, -1.0, 1.5, 0.0)],
+    s = paths({"glass": medium}, [box(-1.5, -1.0, 1.5, 0.0)],
               [beam(origin, d, radius=0.05, nm=nm)], depth=2)  # fmt: skip
     inside = starting_on(s, lambda x, y: y)
     inside = inside[headings(inside)[:, 1] < 0.0]
@@ -234,8 +294,8 @@ def test_refraction_follows_snell_with_dispersion(nm, incidence):
 @pytest.mark.parametrize("nm", [420.0, 550.0, 680.0])
 def test_prism_at_minimum_deviation(nm):
     """An equilateral prism crossed symmetrically deviates by 2 asin(n sin(A/2)) - A."""
-    ior, dispersion, apex = 1.5, 15_000.0, math.radians(60.0)
-    n = ior + dispersion / nm**2
+    ior, dispersion, apex = 1.54, 0.03, math.radians(60.0)
+    n = index(ior, dispersion, nm)
     deviation = 2.0 * math.asin(n * math.sin(apex / 2.0)) - apex
     side = 0.8
     top = (0.0, side * math.sqrt(3.0) / 3.0)

@@ -61,7 +61,10 @@ def random_materials(rng) -> dict:
             if rng.random() < 0.5:
                 m["color"] = [float(c) for c in rng.uniform(0.2, 1.0, 3)]
         if rng.random() < 0.3:
-            m["dispersion"] = float(rng.uniform(3000.0, 20000.0))
+            m["dispersion"] = float(rng.uniform(0.006, 0.04))
+        elif rng.random() < 0.3:  # a real glass, by its name in place of its two numbers
+            del m["ior"], m["dispersion"]
+            m["glass"] = str(rng.choice(list(_lpt2d.glasses())))
         out[f"glass{i}"] = m
     mirror = {"type": "mirror", "color": WHITE, **also}
     out["mirror"] = dict(mirror, reflectance=float(rng.uniform(0.85, 1.0)), roughness=0.0)
@@ -333,6 +336,15 @@ class Primitive:
         return tuple(out_t), tuple(out_s)
 
 
+def index_of(material: dict, nm: float) -> float:
+    """The index of a glass as authored: a real one by name, or one of its own, whose `ior` is
+    the index at 587.6 nm and `dispersion` how much more it is at 486.1 than at 656.3 nm."""
+    if "glass" in material:
+        return _lpt2d.Material(kind="glass", glass=material["glass"]).index(nm)
+    through = (nm**-2 - 587.5618**-2) / (486.1327**-2 - 656.2725**-2)
+    return material["ior"] + material["dispersion"] * through
+
+
 @dataclass
 class Model:
     primitives: list = field(default_factory=list)
@@ -352,8 +364,9 @@ class Model:
                 count += np.nan_to_num(t, nan=-1.0) > 0.0
         return count % 2 == 1
 
-    def index_at(self, x, wavelength_factor: float = 0.0):
-        """The refractive index of the medium each point is in: that of the smallest glass shape around it."""
+    def index_at(self, x, nm: float = 587.5618):
+        """The refractive index of the medium each point is in, for light of a wavelength: that
+        of the smallest glass shape around it."""
         best_area = np.full(len(x), np.inf)
         ior = np.ones(len(x))
         for shape, material in enumerate(self.materials):
@@ -361,7 +374,7 @@ class Model:
                 continue
             inside = self.contains(shape, x) & (self.area[shape] < best_area)
             best_area = np.where(inside, self.area[shape], best_area)
-            ior = np.where(inside, material["ior"] + material["dispersion"] * wavelength_factor, ior)
+            ior = np.where(inside, index_of(material, nm), ior)
         return ior
 
 
@@ -493,6 +506,15 @@ def check_paths(doc: dict, shot, pieces: np.ndarray) -> dict:
         _, ahead = prim.nearest(end[b][at] + along[at])
         _, behind = prim.nearest(end[b][at] - along[at])
         sharp[at] = np.abs(cross(ahead, behind)) > 0.25 * TURN
+    # Where the outlines of two shapes cross, the ray meets one of them and has the other, by
+    # rounding, just behind it or just ahead: it is turned by the one as if the other were not
+    # there, and which is right at a point both pass through is not for this check to say.
+    shape_met = np.array([model.primitives[o].shape for o in owner[b]])
+    for prim in model.primitives:
+        other = prim.shape != shape_met
+        if other.any():
+            dist, _ = prim.nearest(end[b][other])
+            sharp[np.nonzero(other)[0][dist < ON]] = True
     result["sharp"] = int(sharp.sum())
     b, a = b[~sharp], a[~sharp]
     n, d_in, d_out = normal[b], heading[b], heading[a]
@@ -525,9 +547,9 @@ def check_paths(doc: dict, shot, pieces: np.ndarray) -> dict:
         r = np.nonzero(refracted)[0]
         mid_in, mid_out = 0.5 * (start[b[r]] + end[b[r]]), 0.5 * (start[a[r]] + end[a[r]])
         sin_in, sin_out = cross(n[r], d_in[r]), cross(n[r], d_out[r])
-        # Between the reddest and the bluest light, the index is ior + dispersion / wavelength^2.
-        lo = model.index_at(mid_in, 1.0 / 780.0**2) * sin_in - model.index_at(mid_out, 1.0 / 780.0**2) * sin_out
-        hi = model.index_at(mid_in, 1.0 / 380.0**2) * sin_in - model.index_at(mid_out, 1.0 / 380.0**2) * sin_out
+        # Between the reddest and the bluest light.
+        lo = model.index_at(mid_in, 780.0) * sin_in - model.index_at(mid_out, 780.0) * sin_out
+        hi = model.index_at(mid_in, 380.0) * sin_in - model.index_at(mid_out, 380.0) * sin_out
         count("refraction off Snell's law", (np.minimum(lo, hi) > TURN) | (np.maximum(lo, hi) < -TURN), r)
         result["refractions"] = int(len(r))
     result["events"] = int(len(b))
@@ -660,7 +682,7 @@ def main() -> int:
     print(f"\n{args.scenes} scenes, {totals['pieces']:,} pieces, {totals['events']:,} turns checked "
           f"({totals['refractions']:,} refractions), in {time.time() - began:.0f} s")  # fmt: skip
     print(f"farthest end from its surface: {worst_end:.1e}; pieces of no length: {totals['zero length']}; "
-          f"turns left unjudged, the surface too sharply curved there: {totals['sharp']}")  # fmt: skip
+          f"turns left unjudged, at a sharp bend or where two shapes cross: {totals['sharp']}")  # fmt: skip
     if balance:
         print(f"light given back by the {len(balance)} scenes that absorb nothing: "
               f"{min(balance):.4f} to {max(balance):.4f}")  # fmt: skip

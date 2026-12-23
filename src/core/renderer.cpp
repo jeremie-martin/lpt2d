@@ -1,5 +1,7 @@
 #include "renderer.h"
 
+#include "glass.h"
+
 #include "color.h"
 #include "geometry.h"
 #include "outline.h"
@@ -142,13 +144,14 @@ constexpr uint32_t kMaxRegions = 1024; // trace.comp keeps one bit for each
 enum PrimitiveKind : uint32_t { kCircle = 0, kSegment = 1, kConic = 2, kEllipse = 3 };
 
 struct GPUMaterial {
-    float ior, roughness, metallic, transmission;
+    float cauchy_a, roughness, metallic, transmission; // the index is cauchy_a + cauchy_b / nm^2 ...
     float absorption, cauchy_b, albedo;
     float medium; // 1 when crossing its boundary changes the medium a ray is in
     float spectral_c0, spectral_c1, spectral_c2;
     float spectral; // 1 when anything about it depends on wavelength
+    float sellmeier_b[3], sellmeier_c[3]; // ... or, with b[0] not 0, a Sellmeier formula (glass.h)
 };
-static_assert(sizeof(GPUMaterial) == 48);
+static_assert(sizeof(GPUMaterial) == 72);
 
 struct GPULight {
     uint32_t type;    // 0=point, 1=segment, 2=projector, 3=the surface of a primitive
@@ -180,14 +183,20 @@ static GPUMaterial gpu_material(const Material& m) {
     const SpectralCoeffs c = rgb_to_spectral(m.color);
     const bool coloured = c.c1 != 0.0f || c.c2 != 0.0f;
     GPUMaterial g{};
-    g.ior = 1.0f;
+    g.cauchy_a = 1.0f;
     g.spectral_c0 = c.c0;
     g.spectral_c1 = c.c1;
     g.spectral_c2 = c.c2;
     switch (m.kind) {
-        case MaterialKind::Glass:
-            g.ior = m.ior;
-            g.cauchy_b = m.dispersion;
+        case MaterialKind::Glass: {
+            const Cauchy index = cauchy_of(m.ior, m.dispersion);
+            g.cauchy_a = static_cast<float>(index.a);
+            g.cauchy_b = static_cast<float>(index.b);
+            if (const Glass* glass = find_glass(m.glass); glass && glass->sellmeier())
+                for (int i = 0; i < 3; i++) {
+                    g.sellmeier_b[i] = static_cast<float>(glass->b[i]);
+                    g.sellmeier_c[i] = static_cast<float>(glass->c[i]);
+                }
             g.absorption = m.absorption;
             g.roughness = m.roughness;
             g.transmission = 1.0f;
@@ -196,6 +205,7 @@ static GPUMaterial gpu_material(const Material& m) {
             g.medium = bounds_medium(m) ? 1.0f : 0.0f;
             g.spectral = m.dispersion != 0.0f || (coloured && m.absorption > 0.0f) ? 1.0f : 0.0f;
             break;
+        }
         case MaterialKind::Mirror:
         case MaterialKind::Splitter:
             g.metallic = 1.0f;

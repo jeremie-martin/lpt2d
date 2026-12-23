@@ -35,8 +35,8 @@ DURATION = 12.0
 CAMERA = Camera2D(bounds=[-1.35, -0.82, 1.35, 0.82])
 
 WALL = mirror(0.95, roughness=0.02)
-PRIMARY_GLASS = glass(1.48, dispersion=16_000, absorption=0.08)
-SECONDARY_GLASS = glass(1.6, dispersion=28_000, absorption=0.15)
+PRIMARY_GLASS = glass(1.5263, dispersion=0.0306, absorption=0.08)
+SECONDARY_GLASS = glass(1.6811, dispersion=0.0535, absorption=0.15)
 SPLITTER = splitter(0.42, roughness=0.01)
 
 BEAM_ANGLE = Track(

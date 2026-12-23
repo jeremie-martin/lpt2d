@@ -1,5 +1,5 @@
 {
-  "version": 14,
+  "version": 15,
   "name": "double_slit",
   "camera": {
     "bounds": [-1.2, -0.675, 1.2, 0.675]

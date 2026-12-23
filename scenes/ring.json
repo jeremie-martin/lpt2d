@@ -1,5 +1,5 @@
 {
-  "version": 14,
+  "version": 15,
   "name": "ring",
   "camera": {
     "bounds": [-1.0666667, -0.6, 1.0666667, 0.6]
@@ -41,8 +41,8 @@
   "materials": {
     "ring_glass": {
       "type": "glass",
-      "ior": 1.5,
-      "dispersion": 20000.0,
+      "ior": 1.55793,
+      "dispersion": 0.038192,
       "absorption": 0.4,
       "color": [1.0, 1.0, 1.0],
       "roughness": 0.0,

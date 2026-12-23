@@ -28,7 +28,7 @@
 namespace {
 
 using Json = nlohmann::ordered_json;
-constexpr int SHOT_JSON_VERSION = 14;
+constexpr int SHOT_JSON_VERSION = 15;
 
 [[noreturn]] void fail(std::string message) { throw std::runtime_error(std::move(message)); }
 
@@ -219,10 +219,20 @@ Material read_material(const Json& json, std::string_view context) {
     const auto color = [&] { m.color = read_color(require_key(json, "color", context), std::string(context) + ".color"); };
     switch (m.kind) {
         case MaterialKind::Glass:
-            reject_unknown_keys(json, {"type", "ior", "dispersion", "absorption", "color", "roughness", "emission", "fill"},
-                                context);
-            m.ior = read_required_float(json, "ior", context);
-            m.dispersion = read_required_float(json, "dispersion", context);
+            // A glass of the catalogue by its name, or any other by its two numbers.
+            if (json.contains("glass")) {
+                reject_unknown_keys(json, {"type", "glass", "absorption", "color", "roughness", "emission", "fill"}, context);
+                const std::string name = read_required_string(json, "glass", context);
+                if (!set_glass(m, name)) {
+                    m.glass = name;
+                    fail(std::string(context) + ": " + material_fault(m));
+                }
+            } else {
+                reject_unknown_keys(json, {"type", "ior", "dispersion", "absorption", "color", "roughness", "emission", "fill"},
+                                    context);
+                m.ior = read_required_float(json, "ior", context);
+                m.dispersion = read_required_float(json, "dispersion", context);
+            }
             m.absorption = read_required_float(json, "absorption", context);
             color();
             m.roughness = read_required_float(json, "roughness", context);
@@ -253,8 +263,12 @@ Json write_material(const Material& m) {
     json["type"] = material_kind_to_string(m.kind);
     switch (m.kind) {
         case MaterialKind::Glass:
-            json["ior"] = m.ior;
-            json["dispersion"] = m.dispersion;
+            if (!m.glass.empty()) {
+                json["glass"] = m.glass;
+            } else {
+                json["ior"] = m.ior;
+                json["dispersion"] = m.dispersion;
+            }
             json["absorption"] = m.absorption;
             json["color"] = color_json(m.color);
             json["roughness"] = m.roughness;
