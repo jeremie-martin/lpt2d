@@ -200,8 +200,14 @@ void bind_list(nb::module_& m, const char* name, nb::rv_policy items) {
     nb::class_<List>(m, name)
         .def(nb::init<>())
         .def("__init__", [](List* list, nb::typed<nb::iterable, Item> from) {
-            new (list) List();
-            for (nb::handle item : from) list->push_back(nb::cast<Item>(item));
+            List made; // an item that is not one throws before anything is constructed
+            for (nb::handle item : from) {
+                Item one;
+                if (!nb::try_cast<Item>(item, one))
+                    throw nb::type_error((std::string(nb::type_name(item.type()).c_str()) + " is no item of this list").c_str());
+                made.push_back(std::move(one));
+            }
+            new (list) List(std::move(made));
         })
         .def("__len__", [](const List& list) { return list.size(); })
         .def("__bool__", [](const List& list) { return !list.empty(); })
@@ -254,11 +260,23 @@ void bind_materials(nb::module_& m) {
         for (const auto& [name, material] : all) out.append(name);
         return out;
     };
+    // The materials of a dict or of anything else with `items()`.
+    static const auto read = [](nb::handle from) {
+        Materials made;
+        for (nb::handle item : from.attr("items")()) {
+            const auto pair = nb::borrow<nb::tuple>(item);
+            std::string name;
+            Material material;
+            if (!nb::try_cast<std::string>(pair[0], name) || !nb::try_cast<Material>(pair[1], material))
+                throw nb::type_error("materials are Material objects by name");
+            made.insert_or_assign(std::move(name), std::move(material));
+        }
+        return made;
+    };
     nb::class_<Materials>(m, "MaterialMap")
         .def(nb::init<>())
         .def("__init__", [](Materials* all, nb::typed<nb::dict, std::string, Material> from) {
-            new (all) Materials();
-            for (auto [name, material] : from) all->insert_or_assign(nb::cast<std::string>(name), nb::cast<Material>(material));
+            new (all) Materials(read(from));
         })
         .def("__len__", [](const Materials& all) { return all.size(); })
         .def("__bool__", [](const Materials& all) { return !all.empty(); })
@@ -285,8 +303,8 @@ void bind_materials(nb::module_& m) {
             all.erase(found);
             return material;
         })
-        .def("update", [](Materials& all, Materials more) {
-            for (auto& [name, material] : more) all.insert_or_assign(name, material);
+        .def("update", [](Materials& all, nb::handle more) {
+            for (auto& [name, material] : read(more)) all.insert_or_assign(name, material);
         })
         .def("clear", [](Materials& all) { all.clear(); })
         .def("keys", [](const Materials& all) { return names(all); })
@@ -301,8 +319,14 @@ void bind_materials(nb::module_& m) {
             for (nb::handle name : names(nb::cast<const Materials&>(self))) out.append(nb::make_tuple(name, self[name]));
             return out;
         })
-        .def("__eq__", [](const Materials& a, nb::handle b) {
-            return nb::isinstance<Materials>(b) && a == nb::cast<const Materials&>(b);
+        .def("__eq__", [](nb::object self, nb::object other) { // equal to a Python dict of equal materials too
+            const Materials& all = nb::cast<const Materials&>(self);
+            if (nb::isinstance<Materials>(other)) return all == nb::cast<const Materials&>(other);
+            if (!nb::isinstance<nb::dict>(other) || all.size() != nb::len(other)) return false;
+            const auto theirs = nb::borrow<nb::dict>(other);
+            for (nb::handle name : names(all))
+                if (!theirs.contains(name) || !self[name].equal(theirs[name])) return false;
+            return true;
         })
         .def("__repr__", [](nb::object self) {
             nb::dict shown;

@@ -202,6 +202,25 @@ every ray:
 - Media nest as deep as shapes do; a scene can hold 1024 separate bodies of
   them.
 
+## Editing A Scene In Python
+
+What a `Scene` holds is the scene's own, not a copy of it:
+
+```python
+scene.shapes.append(Circle(id="ball", radius=0.2, material_id="glass"))
+scene.materials["glass"] = glass(1.5)
+scene.materials["glass"].ior = 1.7
+scene.require_shape("ball").radius = 0.3
+path.vertices[0] = (0.0, 0.5, "smooth")
+```
+
+`shapes`, `lights`, `groups` (and a group's own) behave as Python lists,
+`materials` as a dict, `vertices` as a list of tuples. A shape, light or
+material taken from one is that place in it: once the list has grown or
+shrunk, the place has been given something else or the name removed, take it
+again and do not use what was taken before. `_lpt2d.scene_fault(scene)` says
+what a session would refuse to render, `''` when nothing.
+
 ## Surface Alignment
 
 The same authored concepts should mean the same thing in:

@@ -98,11 +98,14 @@ def test_the_rays_traced_do_not_depend_on_how_many_are_asked_for_at_once():
     """A batch traces the rays of its numbers, each once, in an order of its own (`ray_of` in
     trace.comp): the first 50 000 rays are the same rays alone or among 130 000."""
     lamp = make_shot([], [ABOVE])
-    few, many = angles(paths(lamp, 50_000)), angles(paths(lamp, 130_000))
-    assert (len(few), len(many)) == (50_000, 130_000)
+    counts = [1, 2, 3, 1000, 1001, 4096, 50_000, 50_001, 130_000]
+    traced = [angles(paths(lamp, count)) for count in counts]
+    assert [len(rays) for rays in traced] == counts
     # All different, but for the few that the 32-bit floats of a piece's ends bring together.
-    assert len(np.unique(many)) > 0.9999 * len(many)
-    assert np.isin(few, many).all()
+    assert len(np.unique(traced[-1])) > 0.9999 * counts[-1]
+    # One ray more is the same rays and one more.
+    for fewer, more in zip(traced, traced[1:], strict=False):
+        assert np.isin(fewer, more).all()
 
 
 def test_each_light_gets_its_share_of_the_rays_as_an_even_fan():
@@ -122,6 +125,18 @@ def test_each_light_gets_its_share_of_the_rays_as_an_even_fan():
         assert len(np.unique(own)) > 0.9999 * len(own)
         gaps = np.diff(np.sort(own), append=np.sort(own)[0] + 2.0 * math.pi)
         assert gaps.max() < 2.0 * (2.0 * math.pi / len(own))
+
+
+def test_a_light_that_is_off_sends_nothing():
+    on = PointLight(id="on", position=[-0.5, 0.0])
+    off = PointLight(id="off", position=[0.5, 0.0], intensity=0.0)
+    for lamps in ([on, off], [off, on], [off, on, off]):
+        s = paths(make_shot([], lamps), 100_000)
+        assert len(s) == 100_000
+        assert (s[:, 0] == -0.5).all()
+    dark = make_shot([], [off], rays=10_000, size=(32, 32))
+    assert len(paths(dark, 10_000)) == 0
+    assert not light(dark).any()
 
 
 # ── Spectra ─────────────────────────────────────────────────────────────

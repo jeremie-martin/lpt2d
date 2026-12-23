@@ -587,7 +587,7 @@ def check_images(doc, shot) -> dict:
     # to its last, every channel alike: what is left on average over the part inside the frame.
     first, last = pieces[:, 4:7].sum(axis=1), pieces[:, 7:10].sum(axis=1)
     fades = (last < first) & (first > 0.0)
-    rate = np.where(fades, np.log(np.maximum(last, 1e-300) / np.where(fades, first, 1.0)), 0.0)
+    rate = np.where(fades, np.log(np.maximum(last, 1e-30 * first) / np.where(fades, first, 1.0)), 0.0)
     with np.errstate(divide="ignore", invalid="ignore"):
         left = np.exp(rate * low) * np.where(np.abs(rate * part) > 1e-12, np.expm1(rate * part) / (rate * part), 1.0)
     xyz = (pieces[:, 4:7] * (left * part * np.linalg.norm(step, axis=1))[:, None]).sum(axis=0)

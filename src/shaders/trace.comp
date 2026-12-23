@@ -825,6 +825,17 @@ bool start_inside() {
 
 // ── Main ────────────────────────────────────────────────────────────────
 
+// Where the share of the first coordinate that chooses light i ends, out of 2^32. Every light
+// here shines (the renderer leaves out those that are off), so the last one's share ends where
+// the coordinate does.
+uint light_share_end(uint i) {
+    float all = light_cum_weights[uNumLights - 1u];
+    if (i + 1u >= uNumLights || light_cum_weights[i] >= all)
+        return 0xffffffffu;
+    // The ratio is under 1; held there, as a division need not be exact and 2^32 is no uint.
+    return uint(min(light_cum_weights[i] / all, 0.99999994) * 4294967296.0);
+}
+
 // The number of the ray that invocation `gid` traces. A batch traces the rays numbered
 // uRayBase to uRayBase + uRayCount - 1, each once, and in which order is free. Neighbouring
 // invocations are given rays that set out next to each other, so that what they write lies
@@ -837,18 +848,11 @@ bool start_inside() {
 // the low k bits of the number reversed, the block is gone through in the order of that
 // coordinate before scrambling, and scrambling, which swaps the halves of every interval,
 // keeps neighbours together. The batch is cut into the largest such blocks that fit in it.
-// Where the share of the first coordinate that chooses light i ends, out of 2^32.
-uint light_share_end(uint i) {
-    if (i + 1u >= uNumLights)
-        return 0xffffffffu;
-    return uint(min(light_cum_weights[i] / light_cum_weights[uNumLights - 1u], 0.99999994) * 4294967296.0);
-}
-
 uint ray_of(uint gid) {
     uint ray = uRayBase + gid, end = uRayBase + uRayCount;
     for (int k = 24; k > 0; k--) {
         uint size = 1u << k, first = ray & ~(size - 1u);
-        if (first >= uRayBase && first + size <= end)
+        if (first >= uRayBase && size <= end - first)
             return first | (bitfieldReverse(ray - first) >> (32 - k));
     }
     return ray;

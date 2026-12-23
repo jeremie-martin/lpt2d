@@ -89,6 +89,10 @@ def test_a_list_of_the_scene_is_gone_through_as_a_python_list_is():
     for name in scene.materials:
         scene.materials[name + "'"] = scene.materials[name]
     assert sorted(scene.materials) == ["m", "m'", "n", "n'"]
+    assert scene.materials == {name: Material(kind="mirror") for name in ("m", "m'", "n", "n'")}
+    assert scene.materials != {name: Material(kind="mirror") for name in ("m", "m'", "n", "x")}
+    with pytest.raises(TypeError):
+        _lpt2d.ShapeList([Circle(id="a", radius=1.0, material_id="m"), "not a shape"])
     with pytest.raises(IndexError):
         scene.shapes[len(scene.shapes)]
     with pytest.raises(KeyError):
@@ -127,6 +131,11 @@ def test_the_stub_declares_what_is_bound():
     for name, cls in bound.items():
         public = {member for member in vars(cls) if not member.startswith("_")}
         assert {member for member in members_of(name) if not member.startswith("_")} == public, name
+    # The lists and the materials are bound by hand, operator by operator.
+    for name in ("ShapeList", "LightList", "GroupList", "VertexList", "MaterialMap"):
+        operators = {member for member in vars(bound[name]) if member.startswith("__")}
+        operators -= {"__module__", "__doc__", "__qualname__", "__hash__", "__new__"}
+        assert {member for member in members_of(name) if member.startswith("__")} == operators, name
 
 
 def test_a_path_is_edited_vertex_by_vertex():

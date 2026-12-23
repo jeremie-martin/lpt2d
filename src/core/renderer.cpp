@@ -268,8 +268,11 @@ bool Renderer::hold(int width, int height) {
     height_ = height;
     // Line space first: it is what a GPU refuses, and it says so before anything is allocated.
     auto linespace = std::make_unique<LineSpace>();
-    if (!linespace->init(width, height) || !create_framebuffers())
+    if (!linespace->init(width, height) || !create_framebuffers()) {
+        delete_framebuffers();
+        width_ = height_ = 0; // holds nothing: any size asked for next is a new one
         return false;
+    }
     linespace_ = std::move(linespace);
     clear();
     return true;
@@ -681,8 +684,11 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
     light_refs_.clear();
     last_upload_bounds_ = bounds;
 
-    // What every kind of light shares: its spectrum and its share of the rays.
+    // What every kind of light shares: its spectrum and its share of the rays. A light that is
+    // off has none and is left out: the tracer chooses among lights that shine.
     const auto add_light = [&](GPULight gl, const LightSpectrum& spectrum, float intensity) {
+        if (!(intensity > 0.0f))
+            return;
         gl.wavelength_min = spectrum.type == LightSpectrumType::Range ? spectrum.wavelength_min : 380.0f;
         gl.wavelength_max = spectrum.type == LightSpectrumType::Range ? spectrum.wavelength_max : 780.0f;
         gl.spectrum_type = static_cast<uint32_t>(spectrum.type);

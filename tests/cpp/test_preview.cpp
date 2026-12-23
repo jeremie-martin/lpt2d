@@ -114,7 +114,7 @@ TEST(preview_refuses_a_canvas_the_gpu_cannot_hold_and_goes_on) {
 
     Shot huge = shot;
     huge.canvas.width = huge.canvas.height = 30000; // over a hundred gigabytes of line space
-    for (int attempt = 0; attempt < 2; ++attempt) {  // the second is refused from memory
+    for (int attempt = 0; attempt < 2; ++attempt) { // refused each time it is asked
         bool refused = false;
         try {
             ctx.preview->update(huge, huge.scene, 0, {.coarse_while_changing = false});

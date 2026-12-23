@@ -73,6 +73,7 @@ bool LineSpace::init(int width, int height, int lmax) {
     height_ = height;
     lmax_ = lmax;
     trace_ms_ = deposit_ms_ = resolve_ms_ = 0.0;
+    segments_counted_ = puts_counted_ = 0;
     resolves_ = 0;
     headroom_ = 1.0;
     overflows_seen_ = 0;
@@ -142,12 +143,8 @@ bool LineSpace::init(int width, int height, int lmax) {
 
 void LineSpace::shutdown() {
     if (profile_ && resolves_ > 0) {
-        if (counting_) {
-            uint32_t st[4] = {0, 0, 0, 0};
-            glBindBuffer(GL_SHADER_STORAGE_BUFFER, stats_);
-            glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof(st), st);
-            std::cerr << "LineSpace: " << st[1] << " segments, " << st[2] << " puts\n";
-        }
+        if (counting_)
+            std::cerr << "LineSpace: " << segments_counted_ << " segments, " << puts_counted_ << " puts\n";
         std::cerr << "LineSpace: trace " << trace_ms_ << " ms, deposit " << deposit_ms_ << " ms, resolve "
                   << resolve_ms_ << " ms in " << resolves_ << " resolves, " << overflows() << " overflows, "
                   << bytes_ / (1024 * 1024) << " MB\n";
@@ -260,6 +257,17 @@ void LineSpace::deposit(GLuint segments, GLuint traced_count, size_t capacity, c
     if (profile_) {
         glFinish();
         deposit_ms_ += now_ms() - t0;
+    }
+    if (counting_) {
+        // Read and set back to nothing after every batch: a frame's deposits pass 32 bits.
+        uint32_t counted[2] = {0, 0};
+        const uint32_t nothing[2] = {0, 0};
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, stats_);
+        glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, sizeof(uint32_t), sizeof(counted), counted);
+        glBufferSubData(GL_SHADER_STORAGE_BUFFER, sizeof(uint32_t), sizeof(nothing), nothing);
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+        segments_counted_ += counted[0];
+        puts_counted_ += counted[1];
     }
 }
 

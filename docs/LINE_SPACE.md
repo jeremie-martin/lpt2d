@@ -168,8 +168,9 @@ twin_prisms at 40 000 rays.
   then lies together too, and deposits take 1.4 to 2 times less than with the
   same rays in no order. A narrow beam gains nothing: all its rays are
   neighbours already.
-- At 3840x2160 on the Iris Xe each deposit is several times slower than at
-  1080p and timings vary between runs; the cause is not established.
+- At 3840x2160 on the Iris Xe each deposit takes four to five times as long
+  as at 1080p (prism: 1.6 billion deposits in 6.2 s, against 0.86 billion in
+  0.95 s; mirrors 33 s); the cause is not established.
 - `LPT2D_LINESPACE_PROFILE=1` prints the time spent tracing, depositing and
   gathering when the session closes. `LPT2D_LINESPACE_PROFILE=count` also
   counts the pieces and the deposits, with a deposit shader that is slower

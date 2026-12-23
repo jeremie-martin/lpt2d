@@ -16,6 +16,7 @@
 #include <iostream>
 #include <optional>
 #include <stdexcept>
+#include <utility>
 
 namespace {
 
@@ -33,11 +34,11 @@ void set_title(App& app) {
 // Write the frame that has just been rendered for export.
 void finish_export(App& app) {
     const std::vector<uint8_t> pixels = app.preview.take_final();
-    if (app.export_path.empty() || pixels.empty()) return;
+    const std::string path = std::exchange(app.export_path, {});
+    if (path.empty() || pixels.empty()) return;
     const Canvas& canvas = app.doc.shot.canvas;
-    const bool written = export_png(app.export_path, pixels.data(), canvas.width, canvas.height);
-    say(app, (written ? "Exported " : "Cannot write ") + app.export_path, !written);
-    app.export_path.clear();
+    const bool written = export_png(path, pixels.data(), canvas.width, canvas.height);
+    say(app, (written ? "Exported " : "Cannot write ") + path, !written);
 }
 
 void frame(App& app) {
@@ -87,7 +88,6 @@ void frame(App& app) {
     }
 
     // Render a step of the frame, then draw it under the interface.
-    const bool was_final = app.preview.rendering_final();
     try {
         if (app.visibility.solo) filtered = visible_scene(app.scene(), app.visibility);
         const Scene& rendered = app.visibility.solo ? filtered : *outlined;
@@ -101,7 +101,8 @@ void frame(App& app) {
         app.export_path.clear();
         say(app, std::string("Render failed: ") + e.what(), true);
     }
-    if (was_final && !app.preview.rendering_final()) finish_export(app);
+    // Also a frame with nothing to trace, which was whole the moment it was asked for.
+    if (!app.export_path.empty() && !app.preview.rendering_final()) finish_export(app);
 
     draw_viewport(app, *outlined);
     ImGui::Render();

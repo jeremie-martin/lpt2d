@@ -84,6 +84,7 @@ private:
     bool counting_ = false;
     double trace_ms_ = 0.0, deposit_ms_ = 0.0, resolve_ms_ = 0.0;
     int resolves_ = 0;
+    long long segments_counted_ = 0, puts_counted_ = 0; // with LPT2D_LINESPACE_PROFILE=count
 
     GLuint deposit_ = 0, count_ = 0, level_ = 0, pixels_ = 0, clear_ = 0, resolve_ = 0;
     GLuint slots_[2] = {0, 0}; // one buffer per orientation, which keeps each under the GPU's limit

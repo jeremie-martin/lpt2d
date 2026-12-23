@@ -151,7 +151,10 @@ def faded(pieces: np.ndarray, start: np.ndarray, part: np.ndarray) -> np.ndarray
     falls along a piece as exp(rate t) from its first colour to its last, every channel alike."""
     first, last = pieces[:, 4:7].sum(axis=1), pieces[:, 7:10].sum(axis=1)
     fades = (last < first) & (first > 0.0)
-    rate = np.where(fades, np.log(np.maximum(last, 1e-300) / np.where(fades, first, 1.0)), 0.0)
+    # Light that is gone at the far end is drawn as falling to 1e-30 of itself (linespace_deposit.comp).
+    rate = np.where(
+        fades, np.log(np.maximum(last, 1e-30 * first) / np.where(fades, first, 1.0)), 0.0
+    )
     over = rate[:, None] * part
     with np.errstate(divide="ignore", invalid="ignore"):
         mean = np.where(np.abs(over) > 1e-12, np.expm1(over) / over, 1.0)
