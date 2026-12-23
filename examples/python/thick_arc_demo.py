@@ -54,7 +54,7 @@ def frame(_ctx: FrameContext) -> Frame:
 
     return Frame(scene=Scene(
         materials=materials,
-        shapes=[*walls, *arc],
+        shapes=[*walls, arc],
         lights=[ProjectorLight(
             id="beam", position=[0.9, 0.0], direction=[-1.0, 0.0],
             source_radius=0.05, spread=0.0, intensity=1.0,

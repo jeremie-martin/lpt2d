@@ -1,4 +1,7 @@
-"""Shape composition helpers — common geometry from primitives."""
+"""Shape composition helpers — common geometry from primitives.
+
+A builder of one shape returns that shape; a builder of several returns a list of them.
+"""
 
 from __future__ import annotations
 
@@ -177,7 +180,7 @@ def thick_arc(
     *,
     end_cap_radii: float | tuple[float, float] = 0.0,
     id_prefix: str | None = None,
-) -> list[Shape]:
+) -> Path:
     """An arc with thickness: the part of a ring between two angles.
 
     *radius* is that of the mid-line; the shape spans ``radius - thickness/2``
@@ -224,21 +227,15 @@ def thick_arc(
         0: end_cap_radius,
         count - 1: end_cap_radius,
     }
-    return [
-        Path(
-            id=_shape_id(id_prefix, "sector"),
-            vertices=[
-                (x, y, caps[i])
-                if caps.get(i, 0.0) > 0
-                else (x, y)
-                if i in caps
-                else (x, y, "smooth")
-                for i, (x, y) in enumerate(outer + inner)
-            ],
-            material_id=material_id,
-            closed=True,
-        )
-    ]
+    return Path(
+        id=_shape_id(id_prefix, "body"),
+        vertices=[
+            (x, y, caps[i]) if caps.get(i, 0.0) > 0 else (x, y) if i in caps else (x, y, "smooth")
+            for i, (x, y) in enumerate(outer + inner)
+        ],
+        material_id=material_id,
+        closed=True,
+    )
 
 
 def _arc_corners(
@@ -288,7 +285,7 @@ def _build_lens(
     material_id: str,
     *,
     id_prefix: str | None = None,
-) -> list[Shape]:
+) -> Path:
     """A lens as one closed path. A face with a radius is convex, an exact circular arc; without, flat.
 
     The outline runs up the left face, along the top edge if the faces do not
@@ -327,16 +324,12 @@ def _build_lens(
     if not pointed:
         vertices.append([right_x, cy - half])
         sharp.append(len(vertices) - 1)
-    return [
-        Path(
-            id=_shape_id(id_prefix, "body"),
-            vertices=[
-                (x, y) if i in sharp else (x, y, "smooth") for i, (x, y) in enumerate(vertices)
-            ],
-            material_id=material_id,
-            closed=True,
-        )
-    ]
+    return Path(
+        id=_shape_id(id_prefix, "body"),
+        vertices=[(x, y) if i in sharp else (x, y, "smooth") for i, (x, y) in enumerate(vertices)],
+        material_id=material_id,
+        closed=True,
+    )
 
 
 def biconvex_lens(
@@ -348,7 +341,7 @@ def biconvex_lens(
     material_id: str,
     *,
     id_prefix: str | None = None,
-) -> list[Shape]:
+) -> Path:
     """Biconvex lens: one closed shape with two convex circular faces.
 
     *aperture* is the full clear aperture (height in this 2D cross-section).
@@ -369,7 +362,7 @@ def plano_convex_lens(
     curved_side: Literal["left", "right"] = "right",
     *,
     id_prefix: str | None = None,
-) -> list[Shape]:
+) -> Path:
     """Plano-convex lens: one closed shape with a flat face and a convex circular one."""
     if curved_side not in ("left", "right"):
         raise ValueError("curved_side must be 'left' or 'right'")
@@ -391,7 +384,7 @@ def hemispherical_lens(
     curved_side: Literal["left", "right"] = "right",
     *,
     id_prefix: str | None = None,
-) -> list[Shape]:
+) -> Path:
     """Hemispherical lens: a plano-convex lens whose curved face is a semicircle."""
     return plano_convex_lens(
         center=center,
@@ -410,14 +403,11 @@ def ball_lens(
     material_id: str,
     *,
     id_prefix: str | None = None,
-) -> list[Circle]:
-    """Ball lens represented by its actual circular boundary."""
-    cx, cy = center
-    return [
-        Circle(
-            id=_shape_id(id_prefix, "body"), center=[cx, cy], radius=radius, material_id=material_id
-        )
-    ]
+) -> Circle:
+    """Ball lens: a circle."""
+    return Circle(
+        id=_shape_id(id_prefix, "body"), center=center, radius=radius, material_id=material_id
+    )
 
 
 # ─── Thick shapes ───────────────────────────────────────────────────────
@@ -529,19 +519,16 @@ def elliptical_lens(
     rotation: float = 0.0,
     *,
     id_prefix: str | None = None,
-) -> list[Ellipse]:
-    """Elliptical lens — single Ellipse shape."""
-    cx, cy = center
-    return [
-        Ellipse(
-            id=_shape_id(id_prefix, "body"),
-            center=[cx, cy],
-            semi_a=semi_a,
-            semi_b=semi_b,
-            rotation=rotation,
-            material_id=material_id,
-        )
-    ]
+) -> Ellipse:
+    """Elliptical lens: an ellipse."""
+    return Ellipse(
+        id=_shape_id(id_prefix, "body"),
+        center=center,
+        semi_a=semi_a,
+        semi_b=semi_b,
+        rotation=rotation,
+        material_id=material_id,
+    )
 
 
 def slit(
@@ -653,7 +640,7 @@ def waveguide(
     *,
     corner_radius: float = 0.0,
     id_prefix: str | None = None,
-) -> list[Shape]:
+) -> Path:
     """A band of *width* along the line through *points*: one closed path.
 
     Its two sides run parallel to the line, half the width away, and meet at
@@ -692,11 +679,9 @@ def waveguide(
             at = (x + sign * ox, y + sign * oy)
             side.append((*at, radius) if radius > 0 else at)
     outline = left + right[::-1]
-    return [
-        Path(
-            id=_shape_id(id_prefix, "body"), vertices=outline, material_id=material_id, closed=True
-        )
-    ]
+    return Path(
+        id=_shape_id(id_prefix, "body"), vertices=outline, material_id=material_id, closed=True
+    )
 
 
 # ─── Curves ──────────────────────────────────────────────────────

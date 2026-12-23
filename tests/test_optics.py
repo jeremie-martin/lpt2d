@@ -413,7 +413,7 @@ def test_lenses_from_the_builders_focus_where_the_lensmaker_says(lens, last_surf
     """The lenses of `anim.builders` are single closed polygons whose faces are smooth corners;
     a beam along the axis meets it at the thick lens's back focus, measured from the last face."""
     n = 1.5
-    (body,) = lens()
+    body = lens()
     shape = polygon(body.vertices)
     s = paths({"glass": glass(n)}, [shape], [beam((-1.5, 0.0), (1, 0), radius=0.04)], depth=3)
     out = s[(s[:, 0] > 0.0) & (length(s) > 1.0) & (np.abs(s[:, 1]) > 2e-3)]
@@ -984,7 +984,7 @@ def reflected_by_thick_arc(side: str, sharp: bool = False) -> tuple[np.ndarray, 
     """Directions a beam leaves a mirror in that is half a ring, and those a true circle would give
     at the same points. The ring is a polygon (`anim.thick_arc`) whose curved sides are smooth
     corners; with `sharp` the same vertices are joined by straight edges."""
-    (arc,) = thick_arc((0.0, 0.0), RING, THICKNESS, math.pi / 2, math.pi, "mirror")
+    arc = thick_arc((0.0, 0.0), RING, THICKNESS, math.pi / 2, math.pi, "mirror")
     if sharp:
         arc.vertices = [v[:2] for v in arc.vertices]
     x, dx, r = {

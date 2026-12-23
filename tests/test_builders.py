@@ -8,9 +8,11 @@ import pytest
 
 import _lpt2d
 from anim import (
+    ball_lens,
     biconvex_lens,
     curve,
     double_slit,
+    elliptical_lens,
     function_curve,
     grating,
     hemispherical_lens,
@@ -29,7 +31,7 @@ from anim import (
 
 
 def test_thick_arc_is_a_ring_sector_with_rounded_caps():
-    (arc,) = thick_arc((1.0, -0.5), 2.0, 0.4, 0.25, 1.5, "glass", end_cap_radii=(0.05, 0.08))
+    arc = thick_arc((1.0, -0.5), 2.0, 0.4, 0.25, 1.5, "glass", end_cap_radii=(0.05, 0.08))
     last = len(arc.vertices) - 1
     end = last // 2  # outer side first, from the end cap, then back along the inner one
     caps = {end: 0.05, end + 1: 0.05, 0: 0.08, last: 0.08}
@@ -46,7 +48,7 @@ def test_thick_arc_is_a_ring_sector_with_rounded_caps():
 
 def test_thick_arc_sides_are_circles():
     """Without rounded caps, every curved piece of its outline lies on one of the two circles."""
-    (arc,) = thick_arc((1.0, -0.5), 2.0, 0.4, 0.25, 4.0, "glass")
+    arc = thick_arc((1.0, -0.5), 2.0, 0.4, 0.25, 4.0, "glass")
     pieces, closed = _lpt2d.trace_outline(arc)
     curved = [p for p in pieces if p[6] != 0.0]
     assert closed and len(pieces) == len(curved) + 2  # the two caps are the only straight pieces
@@ -124,7 +126,7 @@ def test_a_curve_touches_the_middle_of_every_line_between_its_points():
 
 def test_a_waveguide_is_one_band_of_its_width_along_its_line():
     line = [(-1.0, 0.0), (0.0, 0.5), (1.0, 0.0), (1.5, -1.0)]
-    (band,) = waveguide(line, 0.2, "glass")
+    band = waveguide(line, 0.2, "glass")
     assert band.closed and len(band.vertices) == 2 * len(line)
 
     def distance_to_line(x, y):
@@ -163,15 +165,15 @@ def test_mirror_block_outlines_the_box_with_a_material_per_face():
     ("shapes", "ids"),
     [
         (mirror_box(1.0, 0.5, "m", id_prefix="x"), "bottom top left right"),
-        (
-            biconvex_lens((0.0, 0.0), 0.4, 0.1, 0.8, 0.8, "m", id_prefix="x"),
-            "body",
-        ),
+        ([biconvex_lens((0.0, 0.0), 0.4, 0.1, 0.8, 0.8, "m", id_prefix="x")], "body"),
         (double_slit((0.0, 0.0), 4.0, 0.3, 1.0, "m", id_prefix="x"), "barrier_0 barrier_1 barrier_2"),
-        (waveguide([(-1.0, 0.0), (0.0, 0.5), (1.0, 0.0)], 0.2, "m", id_prefix="x"), "body"),
+        ([waveguide([(-1.0, 0.0), (0.0, 0.5), (1.0, 0.0)], 0.2, "m", id_prefix="x")], "body"),
         ([curve([[0, 0], [0.5, 1], [1, 0]], "m", id_prefix="x")], "body"),
+        ([ball_lens((0.0, 0.0), 0.3, "m", id_prefix="x")], "body"),
+        ([elliptical_lens((0.0, 0.0), 0.3, 0.2, "m", id_prefix="x")], "body"),
+        ([thick_arc((0.0, 0.0), 1.0, 0.2, 0.0, 1.0, "m", id_prefix="x")], "body"),
     ],
-    ids=["mirror_box", "biconvex_lens", "double_slit", "waveguide", "curve"],
+    ids=["mirror_box", "biconvex_lens", "double_slit", "waveguide", "curve", "ball", "ellipse", "arc"],
 )  # fmt: skip
 def test_builders_name_their_parts(shapes, ids):
     assert [s.id for s in shapes] == [f"x_{part}" for part in ids.split()]
@@ -225,8 +227,7 @@ def test_a_lens_is_one_closed_shape_whose_curved_faces_are_circles(
     (0.2, -0.1): every curved piece lies on the circle of the face on its side, flat pieces are the
     edges and the flat face, the faces stand at the thickness asked for on the axis, and the lens
     is as high as its aperture."""
-    (body,) = lens
-    pieces, closed = _lpt2d.trace_outline(body)
+    pieces, closed = _lpt2d.trace_outline(lens)
     assert closed
     assert sum(1 for _, curved in on_outline(pieces, 0.5) if not curved) == straight
     faces = [face for face in (left, right) if face is not None]
@@ -281,7 +282,7 @@ def test_barriers_cover_their_width_but_for_their_openings(barrier, openings, th
 def test_a_rounded_waveguide_keeps_its_width_through_a_bend():
     """The two sides turn about one centre: the inner on a circle half a width smaller than the
     line's, the outer on one half a width larger."""
-    (band,) = waveguide([(0, 0), (2, 0), (2, 2)], 0.2, "glass", corner_radius=0.5)
+    band = waveguide([(0, 0), (2, 0), (2, 2)], 0.2, "glass", corner_radius=0.5)
     corners = sorted(v[2] for v in band.vertices if len(v) == 3)
     assert corners == pytest.approx([0.4, 0.6])
     pieces, closed = _lpt2d.trace_outline(band)
@@ -295,7 +296,7 @@ def test_a_rounded_waveguide_keeps_its_width_through_a_bend():
         [0.4, 0.6], abs=1e-6
     )
     # A bend tighter than half the width leaves the inner side its sharp corner.
-    (tight,) = waveguide([(0, 0), (2, 0), (2, 2)], 0.2, "glass", corner_radius=0.05)
+    tight = waveguide([(0, 0), (2, 0), (2, 2)], 0.2, "glass", corner_radius=0.05)
     assert [v[2] for v in tight.vertices if len(v) == 3] == pytest.approx([0.15])
 
 

@@ -169,7 +169,8 @@ JSON:
 }
 ```
 
-The builders make paths: `polygon(vertices, ...)` and `polyline(vertices,
+A builder of one shape returns that shape, a builder of several (`mirror_box`,
+`double_slit`, `grating`, ...) a list. The builders make paths: `polygon(vertices, ...)` and `polyline(vertices,
 ...)` take `corner_radius=` or `smooth=True` for every vertex that does not
 carry its own corner; `curve(points)` is the smooth curve past its points;
 `rectangle`, `regular_polygon`, `prism`, `thick_segment` and `waveguide` (one

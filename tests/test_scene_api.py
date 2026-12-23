@@ -11,6 +11,7 @@ from anim import (
     LightSpectrum,
     Look,
     Material,
+    Path,
     PointLight,
     ProjectorLight,
     Scene,
@@ -39,6 +40,37 @@ def test_lookup_returns_the_object_in_the_scene():
         assert getattr(scene, f"find_{kind}")("missing") is None
         with pytest.raises(ValueError, match=f"{kind} not found: missing"):
             getattr(scene, f"require_{kind}")("missing")
+
+
+def test_what_a_scene_holds_is_changed_in_place():
+    """Its lists and its materials are the scene's own, not copies of them."""
+    scene = make_scene()
+    scene.shapes.append(Circle(id="added", radius=0.1, material_id="glass"))
+    scene.lights.insert(0, PointLight(id="first"))
+    scene.materials["steel"] = Material(kind="mirror")
+    scene.materials["glass"].ior = 1.7
+    scene.groups[0].shapes.append(Circle(id="second member", radius=0.2, material_id="steel"))
+    del scene.shapes[0]
+
+    assert [shape.id for shape in scene.shapes] == ["added"]
+    assert [light.id for light in scene.lights] == ["first", "lamp"]
+    assert sorted(scene.materials) == ["glass", "steel"]
+    assert scene.materials["glass"].ior == pytest.approx(1.7)
+    assert scene.materials.get("missing") is None
+    assert scene.require_shape("second member").material_id == "steel"
+    # What a render gets is what was written.
+    assert _lpt2d.scene_fault(scene) == ""
+    scene.shapes[0].material_id = "missing"
+    assert "unknown material_id: missing" in _lpt2d.scene_fault(scene)
+
+
+def test_a_path_is_edited_vertex_by_vertex():
+    path = Path(material_id="glass", vertices=[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)], closed=True)
+    path.vertices[1] = (1.0, 0.0, "smooth")
+    path.vertices.append((0.0, 1.0, 0.25))
+    assert list(path.vertices) == [(0.0, 0.0), (1.0, 0.0, "smooth"), (1.0, 1.0), (0.0, 1.0, 0.25)]
+    with pytest.raises(TypeError):
+        path.vertices.append((0.0, 1.0, "rounded"))
 
 
 def test_clone_shares_nothing():

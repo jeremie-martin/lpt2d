@@ -1,6 +1,8 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/array.h>
+#include <nanobind/stl/bind_map.h>
+#include <nanobind/stl/bind_vector.h>
 #include <nanobind/stl/map.h>
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/string.h>
@@ -170,6 +172,19 @@ static void set_shape_material_id(ShapeT& shape, std::string material_id) {
     shape.material_id = require_non_empty_material_id(std::move(material_id));
 }
 
+// What a scene holds is seen from Python as it is, not as a copy: `scene.shapes.append(x)`
+// and `scene.materials["glass"] = m` change the scene.
+using Shapes = std::vector<Shape>;
+using Lights = std::vector<Light>;
+using Groups = std::vector<Group>;
+using Vertices = std::vector<PathVertex>;
+using Materials = std::map<std::string, Material>;
+NB_MAKE_OPAQUE(Shapes)
+NB_MAKE_OPAQUE(Lights)
+NB_MAKE_OPAQUE(Groups)
+NB_MAKE_OPAQUE(Vertices)
+NB_MAKE_OPAQUE(Materials)
+
 // ─── Module ──────────────────────────────────────────────────────
 
 NB_MODULE(_lpt2d, m) {
@@ -315,6 +330,7 @@ NB_MODULE(_lpt2d, m) {
         .def_rw("rotation", &Ellipse::rotation)
         .def_prop_rw("material_id", &shape_material_id<Ellipse>, &set_shape_material_id<Ellipse>);
 
+    nb::bind_vector<Vertices>(m, "VertexList");
     nb::class_<Path>(m, "Path")
         .def("__init__", [](Path* p, std::string material_id, std::string id, std::vector<PathVertex> vertices,
                             bool closed) {
@@ -414,6 +430,15 @@ NB_MODULE(_lpt2d, m) {
         .def_rw("rotate", &Transform2D::rotate)
         .def_rw("scale", &Transform2D::scale);
 
+    // An item of these lists is the scene's own, so that `scene.shapes[0].radius = 2` changes the
+    // scene. It is that place in the list: after the list has grown or shrunk, take it again.
+    nb::bind_vector<Shapes, nb::rv_policy::reference_internal>(m, "ShapeList");
+    nb::bind_vector<Lights, nb::rv_policy::reference_internal>(m, "LightList");
+    nb::bind_map<Materials, nb::rv_policy::reference_internal>(m, "MaterialMap")
+        .def("get", [](Materials& all, const std::string& name) -> Material* {
+            auto found = all.find(name);
+            return found == all.end() ? nullptr : &found->second;
+        }, nb::rv_policy::reference_internal, "The material of that name, or None.");
     nb::class_<Group>(m, "Group")
         .def("__init__", [](Group* g, std::string id, Transform2D transform,
                             std::vector<Shape> shapes, std::vector<Light> lights) {
@@ -426,6 +451,7 @@ NB_MODULE(_lpt2d, m) {
         .def_rw("lights", &Group::lights);
 
     // ── Scene ────────────────────────────────────────────────────
+    nb::bind_vector<Groups, nb::rv_policy::reference_internal>(m, "GroupList");
     nb::class_<Scene>(m, "Scene")
         .def("__init__", [](Scene* s, std::vector<Shape> shapes, std::vector<Light> lights,
                             std::vector<Group> groups, std::map<std::string, Material> materials) {
@@ -635,6 +661,10 @@ NB_MODULE(_lpt2d, m) {
         if (!validate_scene(scene, &error))
             throw std::runtime_error(error);
     }, "scene"_a);
+
+    m.def("scene_fault", &scene_fault, "scene"_a,
+          "What is wrong with what the scene means, or '' when nothing is: what a session refuses "
+          "to render. Ids are not looked at; `validate_scene` adds them.");
 
     m.def("trace_outline", [](const Shape& shape, const Transform2D& placed) {
         const Traced traced = trace_shape(shape, placed);
