@@ -191,6 +191,7 @@ if(LPT2D_BUILD_PYTHON)
         lpt2d_enable_warnings(_lpt2d)
         lpt2d_register_analysis_sources(_lpt2d)
         install(TARGETS _lpt2d LIBRARY DESTINATION .)
+        install(FILES _lpt2d.pyi DESTINATION .) # its types, written by hand
     else()
         message(STATUS "Python3 development components not found; skipping _lpt2d module")
     endif()
