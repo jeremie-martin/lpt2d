@@ -128,16 +128,16 @@ Against the exact image of the same rays (`exact_light`). 200 000 rays at
 
 | Scene | Against the exact image | Time |
 | --- | --- | --- |
-| crystal_field | 43.8 dB | 16.9 s |
-| diamond | 48.7 dB | 16.4 s |
-| double_slit | 46.0 dB | 3.6 s |
-| fiber | 40.1 dB | 3.6 s |
-| lens | 38.2 dB | 9.6 s |
-| mirror_box | 49.0 dB | 15.0 s |
-| mirrors | 48.8 dB | 9.6 s |
-| prism | 39.0 dB | 3.2 s |
-| ring | 46.0 dB | 14.1 s |
-| three_spheres | 47.9 dB | 16.4 s |
+| crystal_field | 43.8 dB | 9.4 s |
+| diamond | 48.7 dB | 11.2 s |
+| double_slit | 46.1 dB | 2.5 s |
+| fiber | 40.1 dB | 2.2 s |
+| lens | 38.2 dB | 8.8 s |
+| mirror_box | 49.1 dB | 10.9 s |
+| mirrors | 48.8 dB | 5.4 s |
+| prism | 39.0 dB | 2.3 s |
+| ring | 46.0 dB | 9.6 s |
+| three_spheres | 47.9 dB | 10.7 s |
 | twin_prisms | 36.0 dB | 7.9 s |
 
 What separates line space from the exact image is that a line is one pixel
@@ -159,9 +159,15 @@ twin_prisms at 40 000 rays.
   per orientation. A session that cannot allocate them raises; the GUI says
   so and waits for a smaller canvas.
 - Time is in the deposits: at 1080p, tracing, depositing and the gather take
-  0.6 s, 1.9 s and 0.08 s on prism, and 1.1 s, 7.6 s and 0.09 s on mirrors,
-  where 97 million pieces of ray make 2.5 billion deposits. A white ray writes
-  three channels per deposit.
+  0.45 s, 0.95 s and 0.07 s on prism, and 1.3 s, 3.4 s and 0.08 s on mirrors,
+  where 97 million pieces of ray make 2.5 billion deposits.
+- What a deposit costs is its cache miss: the slots are 600 MB and a ray's
+  blocks are far apart in them. Writing one channel instead of three saves
+  under a tenth. So the tracer goes through the rays of a batch in an order
+  that keeps neighbours together (`ray_of` in `trace.comp`): what they write
+  then lies together too, and deposits take 1.4 to 2 times less than with the
+  same rays in no order. A narrow beam gains nothing: all its rays are
+  neighbours already.
 - At 3840x2160 on the Iris Xe each deposit is several times slower than at
   1080p and timings vary between runs; the cause is not established.
 - `LPT2D_LINESPACE_PROFILE=1` prints the time spent tracing, depositing and
@@ -177,8 +183,10 @@ twin_prisms at 40 000 rays.
 Measured on the Iris Xe; see `OPTIMIZATION_LOG.md` for the numbers.
 
 - Deposits are bound by memory access, not arithmetic. Top-level rays of 16
-  rows are the best compromise between 8 and 32, and storing the offsets of one
-  start cell next to each other beats storing one offset per plane.
+  rows are the best compromise between 8 and 32 (measured again with rays in
+  order: 32 rows take 1.7 times as long, 8 rows 1.2 times), and storing the
+  offsets of one start cell next to each other beats storing one offset per
+  plane.
 - Grouping every level of an image tile together was about five times slower.
   Ordering start cells by column instead of by row was 0 to 30% slower.
 - Lines are not widened. An earlier version widened them towards the three

@@ -62,13 +62,15 @@
 // Colour is written in white-normalised CIE XYZ (see spectrum.cpp): every
 // channel is non-negative and equal-energy white is (1, 1, 1).
 //
-// Sampling: the first four decisions of a ray (direction, wavelengths, which
-// light and where on it, first surface event) come from an
+// Sampling: the first decisions of a ray (which light and its direction,
+// wavelengths, where on the light, first surface event) come from an
 // Owen-scrambled Sobol sequence indexed by the ray's number in the frame;
 // later decisions from a hash-seeded PCG stream. A fifth coordinate of the
 // same point goes with the ray as its number: rays whose number is under any
-// given value are as evenly spread as all of them are. Nothing is cut off at a
-// brightness threshold: faint rays end by Russian roulette.
+// given value are as evenly spread as all of them are. A batch traces its
+// rays in an order that keeps neighbours together in memory (ray_of).
+// Nothing is cut off at a brightness threshold: faint rays end by Russian
+// roulette.
 
 layout(local_size_x = 64) in;
 
@@ -224,9 +226,10 @@ uint laine_karras(uint x, uint seed) {
 
 uint owen(uint x, uint seed) { return bitfieldReverse(laine_karras(bitfieldReverse(x), seed)); }
 
-// Five scrambled Sobol coordinates of point `index`: four, and the fifth.
-vec4 sobol(uint index, uint seed, out float fifth) {
-    index = owen(index, seed); // shuffles the order, so that seeds give different sets
+// Five scrambled Sobol coordinates of point `index`: the first in all its 32 bits, three more,
+// and the fifth. The scrambling is Owen's, by seed: another seed is another set of points, as
+// evenly spread.
+vec3 sobol(uint index, uint seed, out uint first, out float fifth) {
     uvec4 x = uvec4(bitfieldReverse(index), 0u, 0u, 0u);
     uint x5 = 0u;
     for (uint i = index; i != 0u; i &= i - 1u) {
@@ -237,8 +240,9 @@ vec4 sobol(uint index, uint seed, out float fifth) {
         x5 ^= uSobol[96 + b];
     }
     fifth = to_unit(owen(x5, hash_u32(seed + 5u)));
-    return vec4(to_unit(owen(x.x, hash_u32(seed + 1u))), to_unit(owen(x.y, hash_u32(seed + 2u))),
-                to_unit(owen(x.z, hash_u32(seed + 3u))), to_unit(owen(x.w, hash_u32(seed + 4u))));
+    first = owen(x.x, hash_u32(seed + 1u));
+    return vec3(to_unit(owen(x.y, hash_u32(seed + 2u))), to_unit(owen(x.z, hash_u32(seed + 3u))),
+                to_unit(owen(x.w, hash_u32(seed + 4u))));
 }
 
 // ── Spectrum ────────────────────────────────────────────────────────────
@@ -821,30 +825,60 @@ bool start_inside() {
 
 // ── Main ────────────────────────────────────────────────────────────────
 
+// The number of the ray that invocation `gid` traces. A batch traces the rays numbered
+// uRayBase to uRayBase + uRayCount - 1, each once, and in which order is free. Neighbouring
+// invocations are given rays that set out next to each other, so that what they write lies
+// together in memory: in line space above all, where a deposit costs what its cache miss
+// does and rays in no order miss every time.
+//
+// The Sobol points of 2^k numbers in a row, the first a multiple of 2^k, are spread evenly
+// along every coordinate, one to each 2^k-th of it. Their first coordinate, which the
+// direction of a ray comes from, is the number with its bits reversed, scrambled; so with
+// the low k bits of the number reversed, the block is gone through in the order of that
+// coordinate before scrambling, and scrambling, which swaps the halves of every interval,
+// keeps neighbours together. The batch is cut into the largest such blocks that fit in it.
+// Where the share of the first coordinate that chooses light i ends, out of 2^32.
+uint light_share_end(uint i) {
+    if (i + 1u >= uNumLights)
+        return 0xffffffffu;
+    return uint(min(light_cum_weights[i] / light_cum_weights[uNumLights - 1u], 0.99999994) * 4294967296.0);
+}
+
+uint ray_of(uint gid) {
+    uint ray = uRayBase + gid, end = uRayBase + uRayCount;
+    for (int k = 24; k > 0; k--) {
+        uint size = 1u << k, first = ray & ~(size - 1u);
+        if (first >= uRayBase && first + size <= end)
+            return first | (bitfieldReverse(ray - first) >> (32 - k));
+    }
+    return ray;
+}
+
 void main() {
     uint gid = gl_GlobalInvocationID.x;
     if (uNumLights == 0u || gid >= uRayCount)
         return;
-    uint index = uRayBase + gid;
+    uint index = ray_of(gid);
     rng_state = hash_u32(index ^ hash_u32(uSeed + 0x9e3779b9u));
-    vec4 qmc = sobol(index, hash_u32(uSeed), ray_number);
+    uint u_light;
+    vec3 qmc = sobol(index, hash_u32(uSeed), u_light, ray_number);
+    float u_wavelength = qmc.x, u_place = qmc.y, u_event = qmc.z;
 
-    // Choose a light in proportion to its intensity. What is left of the
-    // number that chose it is uniform again and places the ray on an extended
-    // light; directions come from another coordinate of the same point, so
-    // each light gets an evenly spread fan of rays.
-    float total_w = light_cum_weights[uNumLights - 1u];
-    float r = qmc.z * total_w;
+    // The first coordinate chooses a light, in proportion to its intensity, and what is left
+    // of it, which is uniform again, the ray's direction: each light gets its share of the
+    // rays as an evenly spread fan, and rays next to each other in that coordinate (ray_of)
+    // leave the same light next to each other. In whole numbers, so that a light with a
+    // small share has as many directions to choose from as one alone.
     uint lo = 0u, hi = uNumLights - 1u;
     while (lo < hi) {
         uint mid = (lo + hi) / 2u;
-        if (light_cum_weights[mid] <= r)
+        if (light_share_end(mid) <= u_light)
             lo = mid + 1u;
         else
             hi = mid;
     }
-    float below = lo > 0u ? light_cum_weights[lo - 1u] : 0.0;
-    float u_light = clamp((r - below) / max(light_cum_weights[lo] - below, 1e-30), 0.0, 0.99999994);
+    uint below = lo > 0u ? light_share_end(lo - 1u) : 0u;
+    float u_heading = min(float(u_light - below) / float(max(light_share_end(lo) - below, 1u)), 0.99999994);
     GPULight lt = lights[lo];
 
     vec2 ro, rd;
@@ -859,33 +893,33 @@ void main() {
         float speed;
         if (kind == SEGMENT) {
             GPUSeg s = segments[index];
-            ro = mix(s.a, s.b, u_light);
+            ro = mix(s.a, s.b, u_place);
             normal = normalize(vec2(s.a.y - s.b.y, s.b.x - s.a.x));
             speed = lt.length;
         } else if (kind == CONIC) {
             GPUConic k = conics[index];
-            vec3 weights = conic_weights(k.w, u_light);
+            vec3 weights = conic_weights(k.w, u_place);
             float sum = weights.x + weights.y + weights.z;
             ro = (k.p0 * weights.x + k.p1 * weights.y + k.p2 * weights.z) / sum;
-            vec2 tangent = conic_tangent(k, u_light);
+            vec2 tangent = conic_tangent(k, u_place);
             normal = normalize(vec2(-tangent.y, tangent.x));
             speed = 2.0 * length(tangent) / (sum * sum);
         } else if (kind == CIRCLE) {
             GPUCircle c = circles[index];
-            normal = direction(u_light * TWO_PI);
+            normal = direction(u_place * TWO_PI);
             ro = c.center + c.radius * normal;
             speed = lt.length;
         } else {
             GPUEllipse e = ellipses[index];
             vec2 axes = inversesqrt(vec2(e.inv_a2, e.inv_b2));
-            vec2 on = direction(u_light * TWO_PI);
+            vec2 on = direction(u_place * TWO_PI);
             mat2 turn = mat2(e.rot_cos, e.rot_sin, -e.rot_sin, e.rot_cos);
             ro = e.center + turn * (axes * on);
             normal = turn * normalize(on / axes);
             speed = TWO_PI * length(axes * vec2(-on.y, on.x));
         }
         density = speed / lt.length;
-        float x = qmc.x;
+        float x = u_heading;
         float side = float(-lt.interior);
         if (lt.interior == 0) {
             side = x < 0.5 ? 1.0 : -1.0;
@@ -895,22 +929,22 @@ void main() {
         rd = normalize(side * sqrt(max(1.0 - sine * sine, 0.0)) * normal + sine * vec2(-normal.y, normal.x));
     } else if (lt.type == 0u) {
         ro = lt.pos_a;
-        rd = direction(qmc.x * TWO_PI);
+        rd = direction(u_heading * TWO_PI);
     } else if (lt.type == 1u) {
-        ro = mix(lt.pos_a, lt.pos_b, u_light);
-        rd = direction(qmc.x * TWO_PI);
+        ro = mix(lt.pos_a, lt.pos_b, u_place);
+        rd = direction(u_heading * TWO_PI);
     } else {
         ro = lt.pos_a;
         if (lt.source_radius > 0.0) {
             if (lt.around != 0u) {
-                ro += lt.source_radius * direction(u_light * TWO_PI);
+                ro += lt.source_radius * direction(u_place * TWO_PI);
             } else {
-                ro += vec2(-lt.dir.y, lt.dir.x) * ((2.0 * u_light - 1.0) * lt.source_radius);
+                ro += vec2(-lt.dir.y, lt.dir.x) * ((2.0 * u_place - 1.0) * lt.source_radius);
             }
         }
         float theta = 0.0;
         if (lt.spread > 0.0) {
-            theta = beam_angle(qmc.x, lt.spread, lt.softness);
+            theta = beam_angle(u_heading, lt.spread, lt.softness);
         }
         rd = rotate_2d(lt.dir, theta);
     }
@@ -919,7 +953,7 @@ void main() {
     // start, and what the light emits at each.
     vec3 light_coeffs = vec3(lt.spectral_c0, lt.spectral_c1, lt.spectral_c2);
     vec2 range = vec2(lt.wavelength_min, lt.wavelength_max);
-    vec4 sampled = range.x + fract(qmc.y + vec4(0.0, 0.25, 0.5, 0.75)) * (range.y - range.x);
+    vec4 sampled = range.x + fract(u_wavelength + vec4(0.0, 0.25, 0.5, 0.75)) * (range.y - range.x);
     vec4 emission = vec4(lt.level);
     if (lt.spectrum_type == 1u) {
         emission *= spectral_response(sampled, light_coeffs);
@@ -931,7 +965,7 @@ void main() {
 
     // The first search, which also tells what the ray starts inside.
     int from_prim = lt.type == 3u ? lt.from : NO_PRIM;
-    float from_u = u_light;
+    float from_u = u_place;
     for (uint word = 0u; word * 32u < uNumRegions; word++)
         crossed_odd[word] = 0u;
     counting = true;
@@ -951,7 +985,7 @@ void main() {
     // How much each slot matters to the image; averages 1 over the visible range.
     vec4 visibility = vec3(1.0 / 3.0) * colour;
     float share = 0.25; // 1 / number of slots still travelling
-    float power = uIntensity * total_w;
+    float power = uIntensity * light_cum_weights[uNumLights - 1u];
 
     float emitted = dot(carried, visibility) * share;
     // A point is where its rays meet; those of a beam meet nowhere, but are
@@ -1091,7 +1125,7 @@ void main() {
             // the four as computed, so that an outcome of probability zero is
             // never chosen through rounding: clear glass loses no ray.
             float pa = dot(weight, max(1.0 - p_reflect - p_transmit - p_diffuse, 0.0)) / total;
-            float u = (first_event ? qmc.w : rand01()) * (pr + pt + pd + pa);
+            float u = (first_event ? u_event : rand01()) * (pr + pt + pd + pa);
             first_event = false;
 
             if (u < pr) {

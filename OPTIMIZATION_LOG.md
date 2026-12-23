@@ -378,3 +378,42 @@ display RGB against a 40x reference: 3.4 to 4.5 times fewer rays needed where
 nothing disperses (mirrors, double_slit), 2.3 times on prism, no change where
 almost every path goes through dispersive glass (three_spheres,
 crystal_field).
+
+## Rays traced in an order that keeps neighbours together (2026-12)
+
+Deposits into line space were 75 to 93 % of a frame. Two experiments said why:
+writing one channel per deposit instead of three saved 3 to 9 %, and tracing
+the rays of a batch in order of direction, which changes nothing else, halved
+the deposit time. A deposit costs its cache miss, and rays in the shuffled
+order of the Sobol sequence miss every time.
+
+Kept: `ray_of` in `trace.comp`. A batch still traces the rays numbered base to
+base + count, each once, so the image does not depend on the batch size; it is
+cut into aligned blocks of 2^k numbers, and within a block the low k bits are
+reversed, which goes through the block in the order of the first Sobol
+coordinate. Owen scrambling of the value keeps neighbours together (it swaps
+the halves of every interval). The first coordinate chooses the light and,
+with what is left of it, the direction, so neighbours leave the same light
+side by side. The shuffle of the index that came before the Sobol point is
+gone: it existed to give seeds different sets, which the scrambling does.
+
+| Scene (authored settings, 1080p, whole CLI run) | Before | After |
+| --- | --- | --- |
+| crystal_field | 16.9 s | 9.4 s |
+| diamond | 16.4 s | 11.2 s |
+| double_slit | 3.6 s | 2.5 s |
+| fiber | 3.6 s | 2.2 s |
+| lens | 9.6 s | 8.8 s |
+| mirror_box | 15.0 s | 10.9 s |
+| mirrors | 9.6 s | 5.4 s |
+| prism | 3.2 s | 2.3 s |
+| ring | 14.1 s | 9.6 s |
+| three_spheres | 16.4 s | 10.7 s |
+| twin_prisms | 7.9 s | 7.9 s |
+
+The image is the same one: against the exact image of its rays, PSNR is
+unchanged to 0.1 dB on every scene, and old and new differ as two seeds do.
+
+Not kept: top-level blocks of 32 rows (deposits 1.7 times slower although
+there are half as many) or 8 rows (1.2 times slower); batch sizes that are
+powers of two (no difference).

@@ -90,6 +90,40 @@ def test_point_light_shines_evenly_in_all_directions():
     assert counts == pytest.approx(np.full(36, len(s) / 36), rel=0.02)
 
 
+def angles(pieces: np.ndarray) -> np.ndarray:
+    return np.arctan2(*headings(pieces).T[::-1])
+
+
+def test_the_rays_traced_do_not_depend_on_how_many_are_asked_for_at_once():
+    """A batch traces the rays of its numbers, each once, in an order of its own (`ray_of` in
+    trace.comp): the first 50 000 rays are the same rays alone or among 130 000."""
+    lamp = make_shot([], [ABOVE])
+    few, many = angles(paths(lamp, 50_000)), angles(paths(lamp, 130_000))
+    assert (len(few), len(many)) == (50_000, 130_000)
+    # All different, but for the few that the 32-bit floats of a piece's ends bring together.
+    assert len(np.unique(many)) > 0.9999 * len(many)
+    assert np.isin(few, many).all()
+
+
+def test_each_light_gets_its_share_of_the_rays_as_an_even_fan():
+    """Also the one with a small share: its rays are as many as its share, all in different
+    directions, and no direction is left out."""
+    lamps = [
+        PointLight(id=f"lamp {i}", position=[x, 0.0], intensity=intensity)
+        for i, (x, intensity) in enumerate([(-0.5, 1.0), (0.0, 0.01), (0.5, 3.0)])
+    ]
+    rays = 1 << 17
+    s = paths(make_shot([], lamps), rays)
+    assert len(s) == rays
+    for lamp in lamps:
+        own = angles(s[s[:, 0] == lamp.position[0]])
+        expected = rays * lamp.intensity / 4.01
+        assert abs(len(own) - expected) <= 1.0
+        assert len(np.unique(own)) > 0.9999 * len(own)
+        gaps = np.diff(np.sort(own), append=np.sort(own)[0] + 2.0 * math.pi)
+        assert gaps.max() < 2.0 * (2.0 * math.pi / len(own))
+
+
 # ── Spectra ─────────────────────────────────────────────────────────────
 
 WAVELENGTHS = np.arange(380.5, 780.0, 1.0)
