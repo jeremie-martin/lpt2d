@@ -114,7 +114,7 @@ struct Material {
     Vec3 color{1.0f, 1.0f, 1.0f}; // linear sRGB, each channel in [0, 1]
     float emission = 0.0f;
     float fill = 0.0f;
-    std::string glass; // glass: a name from the catalogue (glass.h), or none
+    std::string glass{}; // glass: a name from the catalogue (glass.h), or none
 
     bool operator==(const Material&) const = default;
 };

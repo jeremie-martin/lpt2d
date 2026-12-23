@@ -949,8 +949,9 @@ NB_MODULE(_lpt2d, m) {
         };
         name_all(given.shapes, scene.shapes, given.lights, scene.lights);
         for (size_t i = 0; i < scene.groups.size(); ++i) {
-            const PyGroup& group = nb::cast<const PyGroup&>(given.groups[i]);
-            name(given.groups[i], scene.groups[i].id);
+            const nb::object held = given.groups[i];
+            const PyGroup& group = nb::cast<const PyGroup&>(held);
+            name(held, scene.groups[i].id);
             name_all(group.shapes, scene.groups[i].shapes, group.lights, scene.groups[i].lights);
         }
         std::string error;

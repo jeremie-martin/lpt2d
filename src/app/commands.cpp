@@ -34,11 +34,10 @@ const ToolInfo kTools[kToolCount] = {
     {"Measure", "M", "Drag to measure a distance and an angle"},
     {"Circle", "", "Drag from its centre"},
     {"Ellipse", "", "Drag from its centre to a corner of its box"},
-    {"Polygon", "", "Click its corners; Enter or a double click finishes, Backspace takes one back"},
     {"Segment", "", "Drag from one end to the other"},
     {"Arc", "", "Drag from its centre; it bulges towards the pointer"},
-    {"Curve", "", "Drag from one end to the other, then shape it with its control point"},
-    {"Path", "", "Click the points a smooth curve is drawn past; Enter or a double click finishes, Backspace takes one back"},
+    {"Path", "", "Click its corners, and drag at one for the outline to curve past it. Click the first to close it; "
+                 "Enter or a double click leaves it open. Backspace takes one back"},
     {"Point light", "", "Click where it goes"},
     {"Segment light", "", "Drag from one end to the other"},
     {"Projector", "", "Drag from where it stands towards where it points"},

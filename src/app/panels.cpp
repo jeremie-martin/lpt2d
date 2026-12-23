@@ -45,7 +45,6 @@ void tool_icon(ImDrawList* dl, Tool tool, ImVec2 c, float s, ImU32 col) {
         break;
     case Tool::Circle: dl->AddCircle(c, 7.5f * s, col, 0, t); break;
     case Tool::Ellipse: dl->AddEllipse(c, {8.5f * s, 5.0f * s}, col, 0.0f, 0, t); break;
-    case Tool::Polygon: dl->AddNgon(at(0, 0.5f), 8.0f * s, col, 5, t); break;
     case Tool::Segment:
         dl->AddLine(at(-7, 6), at(7, -6), col, t);
         dot(-7, 6);
@@ -55,12 +54,13 @@ void tool_icon(ImDrawList* dl, Tool tool, ImVec2 c, float s, ImU32 col) {
         dl->PathArcTo(at(0, 4), 8.0f * s, PI, TWO_PI);
         dl->PathStroke(col, ImDrawFlags_None, t);
         break;
-    case Tool::Curve:
-        dl->AddBezierQuadratic(at(-8, 6), at(0, -12), at(8, 6), col, t);
-        dot(-8, 6);
-        dot(8, 6);
+    case Tool::Path: // a corner, then a curve
+        dl->AddLine(at(-8, 7), at(-3, -7), col, t);
+        dl->AddBezierQuadratic(at(-3, -7), at(9, -6), at(7, 7), col, t);
+        dot(-8, 7);
+        dot(-3, -7);
+        dot(7, 7);
         break;
-    case Tool::Path: dl->AddBezierCubic(at(-8, 5), at(-2, -14), at(2, 14), at(8, -5), col, t); break;
     case Tool::PointLight:
         dl->AddCircleFilled(c, 3.0f * s, col);
         for (int i = 0; i < 8; ++i) {

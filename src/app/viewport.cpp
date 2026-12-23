@@ -145,8 +145,8 @@ GestureValue snapped_move(App& app, Vec2 world) {
     return value;
 }
 
-void place(App& app, std::span<const Vec2> points) {
-    Candidate c = candidate(app, points);
+void place(App& app, std::span<const Vec2> points, bool closed = false) {
+    Candidate c = candidate(app, points, closed);
     ObjectRef added;
     if (c.shape) {
         shape_material_id(*c.shape) = current_material(app);
@@ -157,6 +157,7 @@ void place(App& app, std::span<const Vec2> points) {
     if (added) app.selection.set(added);
     app.pointer.action = Pointer::Idle;
     app.pointer.points.clear();
+    app.pointer.smooth.clear();
     if (added && !ImGui::GetIO().KeyShift) app.tool = Tool::Select;
 }
 
@@ -213,7 +214,13 @@ void frame_label_rect(const App& app, Vec2& min, Vec2& max) {
     max = {corner.x + size.x + 12.0f * app.dpi, corner.y};
 }
 
-Candidate candidate(const App& app, std::span<const Vec2> world_points) {
+bool closes_path(const App& app, Vec2 world) {
+    const Pointer& p = app.pointer;
+    return p.action == Pointer::Place && placed_by_clicks(app.tool) && p.points.size() >= 3 &&
+           (world - p.points.front()).length() <= world_length(app, kPickPixels);
+}
+
+Candidate candidate(const App& app, std::span<const Vec2> world_points, bool closed) {
     Candidate c;
     if (world_points.empty()) return c;
     if (const Group* group = find_group(app.doc.shot.scene, app.editing_group)) c.placement = group->transform;
@@ -226,24 +233,17 @@ Candidate candidate(const App& app, std::span<const Vec2> world_points) {
     case Tool::Segment: c.shape = Segment{{}, p, q, {}}; break;
     // A half turn, bulging towards the pointer.
     case Tool::Arc: c.shape = Arc{{}, p, std::max(length, 1e-3f), normalize_angle(std::atan2(d.y, d.x) - 0.5f * PI), PI, {}}; break;
-    // One curve: past a smooth vertex, from one end to the other.
-    case Tool::Curve: c.shape = Path{{}, {{p}, {(p + q) * 0.5f + d.perp() * 0.25f, 0.0f, true}, {q}}, {}, false}; break;
     case Tool::Ellipse: c.shape = Ellipse{{}, p, std::max(std::abs(d.x), 1e-3f), std::max(std::abs(d.y), 1e-3f), 0.0f, {}}; break;
-    case Tool::Polygon:
-        if (pts.size() >= 3) {
-            Path polygon;
-            polygon.closed = true;
-            for (Vec2 at : pts) polygon.vertices.push_back({at});
-            c.shape = polygon;
-        } else if (pts.size() == 2) {
-            c.shape = Segment{{}, p, q, {}}; // shown while there is no area yet; never added
-        }
-        break;
     case Tool::Path:
-        // A smooth curve from the first point to the last, past those between.
+        // Through its points in turn: a corner at each, or a curve past those marked smooth.
         if (pts.size() >= 2) {
+            const std::vector<char>& smooth = app.pointer.smooth;
             Path path;
-            for (size_t i = 0; i < pts.size(); ++i) path.vertices.push_back({pts[i], 0.0f, i > 0 && i + 1 < pts.size()});
+            path.closed = closed && pts.size() >= 3;
+            for (size_t i = 0; i < pts.size(); ++i) {
+                const bool end = !path.closed && (i == 0 || i + 1 == pts.size()); // an open path ends where it ends
+                path.vertices.push_back({pts[i], 0.0f, !end && i < smooth.size() && smooth[i] != 0});
+            }
             c.shape = path;
         }
         break;
@@ -345,6 +345,7 @@ void update_viewport(App& app, const Scene& outlined) {
             if (p.hovered) erase(app, {p.hovered});
         } else if (app.tool != Tool::Select) {
             p.points.assign(1, snapped(app, world));
+            p.smooth.assign(1, 0);
             if (app.tool == Tool::PointLight) place(app, p.points);
             else p.action = Pointer::Place;
         } else if (p.hovered_handle >= 0) {
@@ -410,15 +411,22 @@ void update_viewport(App& app, const Scene& outlined) {
         break;
     case Pointer::Place:
         if (placed_by_clicks(app.tool)) {
-            const size_t needed = app.tool == Tool::Polygon ? 3 : 2;
             const bool enter = keys && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
-            if (enter || (left && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))) {
-                if (p.points.size() >= needed) place(app, p.points);
+            if (left && closes_path(app, world)) {
+                place(app, p.points, true);
+            } else if (enter || (left && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))) {
+                if (p.points.size() >= 2) place(app, p.points);
             } else if (left) {
                 p.points.push_back(snapped(app, world));
+                p.smooth.push_back(0);
+                p.pressed_at = mouse;
             } else if (keys && ImGui::IsKeyPressed(ImGuiKey_Backspace)) {
                 p.points.pop_back();
+                p.smooth.pop_back();
+                p.pressed_at = mouse; // the point now last was not dragged at just now
                 if (p.points.empty()) p.action = Pointer::Idle;
+            } else if (!released && travelled) {
+                p.smooth.back() = 1; // dragged at the point just placed: the outline curves past it
             }
         } else if (released) {
             // Dragged out, or clicked: then it gets a size that can be seen.

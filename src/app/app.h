@@ -29,15 +29,15 @@
 
 struct GLFWwindow;
 
-enum class Tool { Select, Erase, Measure, Circle, Ellipse, Polygon, Segment, Arc, Curve, Path, PointLight, SegmentLight, ProjectorLight };
+enum class Tool { Select, Erase, Measure, Circle, Ellipse, Segment, Arc, Path, PointLight, SegmentLight, ProjectorLight };
 inline constexpr int kToolCount = (int)Tool::ProjectorLight + 1;
 
 const char* tool_name(Tool tool);
 const char* tool_keys(Tool tool); // its shortcut, or ""
 const char* tool_hint(Tool tool); // how it is used, in a line
 inline bool adds_object(Tool tool) { return tool >= Tool::Circle; }
-// Tools whose object is placed with several clicks and finished with Enter.
-inline bool placed_by_clicks(Tool tool) { return tool == Tool::Polygon || tool == Tool::Path; }
+// The tool whose object is placed a click at a time: every outline that is not one of the others'.
+inline bool placed_by_clicks(Tool tool) { return tool == Tool::Path; }
 
 // The handles of the shot's frame, shown when it can be seen.
 enum class FrameHandle { None, BottomLeft, BottomRight, TopRight, TopLeft, Label }; // dragging its label moves it
@@ -68,6 +68,7 @@ struct Pointer {
     std::optional<Bounds> moving;   // Move: bounds of the selection before it, and
     std::vector<Bounds> anchors;    // of what it can be lined up with
     std::vector<Vec2> points;   // of the object being placed, in world space
+    std::vector<char> smooth;   // Path: which of them the outline curves past, the others being corners
     Vec2 stroke_from;           // Erase: where the stroke had got to, in world space
     int erased = 0;             // Erase: objects the stroke has taken
     bool context_press = false; // the right button went down and has not travelled: a menu if it comes up so
@@ -228,7 +229,9 @@ struct Candidate {
     std::optional<Light> light;
     Transform2D placement;
 };
-Candidate candidate(const App& app, std::span<const Vec2> points);
+Candidate candidate(const App& app, std::span<const Vec2> points, bool closed = false);
+// Whether a click there ends the path being placed by closing it: on its first point.
+bool closes_path(const App& app, Vec2 world);
 float grid_spacing(const App& app);
 Vec2 snapped(const App& app, Vec2 world);
 Vec2 pointer_world(const App& app);

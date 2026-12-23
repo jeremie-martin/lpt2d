@@ -229,12 +229,19 @@ void draw_pointer(const Painter& paint, const App& app) {
     }
 
     if (p.action == Pointer::Place) {
+        // As a click here would leave it: closed, on the first point of a path.
+        const bool closing = closes_path(app, world);
         std::vector<Vec2> points = p.points;
-        points.push_back(snapped(app, world));
-        const Candidate c = candidate(app, points);
+        if (!closing) points.push_back(snapped(app, world));
+        const Candidate c = candidate(app, points, closing);
         if (c.shape) paint.curve(shape_curve(trace_shape(*c.shape, c.placement)), color::placing, 1.5f);
         if (c.light) paint.light(transform_light(*c.light, c.placement), color::placing, 1.5f);
-        for (Vec2 point : p.points) paint.dl->AddCircleFilled(paint.at(point), 3.0f * paint.dpi, color::placing);
+        for (size_t i = 0; i < p.points.size(); ++i) {
+            const bool smooth = i < p.smooth.size() && p.smooth[i] != 0;
+            if (smooth) paint.dl->AddCircle(paint.at(p.points[i]), 4.0f * paint.dpi, color::placing, 0, 1.5f * paint.dpi);
+            else paint.dl->AddCircleFilled(paint.at(p.points[i]), 3.0f * paint.dpi, color::placing);
+        }
+        if (closing) paint.dl->AddCircle(paint.at(p.points.front()), 7.0f * paint.dpi, color::placing, 0, 1.5f * paint.dpi);
     }
 
     if (p.action == Pointer::Transform || p.action == Pointer::Move) {
