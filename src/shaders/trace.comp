@@ -1065,10 +1065,6 @@ void main() {
     bool first_event = true;
     for (uint depth = 0u; depth < uMaxDepth; depth++) {
         Hit h = depth == 0u ? first : search(ro, rd, from_prim, from_u);
-        // A ray finds itself in a medium by where it is, not by having met its surface: at a
-        // point two outlines share it enters one through the other's.
-        if (whole && medium_now >= 0 && materials[material_of(uint(medium_now))].spectral > 0.5)
-            SPLIT
 
         // Beer-Lambert absorption in the medium the ray is in. Over a distance
         // of 1 / absorption light falls to 1/e and white light takes on the
@@ -1078,6 +1074,10 @@ void main() {
         vec4 sigma = vec4(0.0);
         if (inside >= 0) {
             GPUMaterial m = materials[material_of(uint(inside))];
+            // A ray is in a medium by where it is, not by having met its surface: at a point
+            // two outlines share it enters one through the other's.
+            if (whole && m.spectral > 0.5)
+                SPLIT
             vec3 mc = vec3(m.spectral_c0, m.spectral_c1, m.spectral_c2);
             sigma = m.absorption * (1.0 - log(max(spectral_response(lambda, mc), 1e-6)));
         }
