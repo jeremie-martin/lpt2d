@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ast
+import copy
+import gc
 import inspect
 import pathlib
 
@@ -71,34 +73,110 @@ def test_what_a_scene_holds_is_changed_in_place():
     assert "unknown material_id: missing" in _lpt2d.scene_fault(scene)
 
 
-def test_a_list_of_the_scene_is_gone_through_as_a_python_list_is():
-    """By index, so that changing it meanwhile is no more than that."""
-    scene = Scene(shapes=[Circle(id=str(i), radius=1.0, material_id="m") for i in range(4)])
-    seen = []
-    for shape in scene.shapes:
-        seen.append(shape.id)
-        if shape.id == "1":
-            del scene.shapes[0]
-            scene.shapes.append(Circle(id="new", radius=1.0, material_id="m"))
-    assert seen == ["0", "1", "3", "new"]
-    scene.shapes += [Circle(id="more", radius=1.0, material_id="m")]
-    assert [shape.id for shape in scene.shapes[-2:]] == ["new", "more"]
-    assert [shape.id for shape in reversed(scene.shapes)][-1] == "1"
-    assert scene.shapes.pop().id == "more"
-    for name in scene.materials:  # a scene without materials: nothing to go through
-        raise AssertionError(name)
-    scene.materials.update({"m": Material(kind="mirror"), "n": Material(kind="mirror")})
-    for name in scene.materials:
-        scene.materials[name + "'"] = scene.materials[name]
-    assert sorted(scene.materials) == ["m", "m'", "n", "n'"]
-    assert scene.materials == {name: Material(kind="mirror") for name in ("m", "m'", "n", "n'")}
-    assert scene.materials != {name: Material(kind="mirror") for name in ("m", "m'", "n", "x")}
-    with pytest.raises(TypeError):
-        _lpt2d.ShapeList([Circle(id="a", radius=1.0, material_id="m"), "not a shape"])
-    with pytest.raises(IndexError):
-        scene.shapes[len(scene.shapes)]
-    with pytest.raises(KeyError):
-        scene.materials["missing"]
+def test_what_is_taken_from_a_scene_is_that_object_whatever_the_scene_does_after():
+    """A scene's lists are Python lists and its materials a dict, of objects Python owns."""
+    scene = make_scene()
+    assert (type(scene.shapes), type(scene.groups[0].lights), type(scene.materials)) == (
+        list,
+        list,
+        dict,
+    )
+    lens, lamp, member = scene.shapes[0], scene.lights[0], scene.groups[0].shapes[0]
+    material, group = scene.materials["glass"], scene.groups[0]
+    for i in range(3000):  # more than once what the lists had room for
+        scene.shapes.insert(0, Circle(id=f"c{i}", radius=0.1, material_id="glass"))
+        scene.lights.append(PointLight(id=f"l{i}"))
+        group.shapes.append(Circle(id=f"m{i}", radius=0.1, material_id="glass"))
+        scene.materials[f"g{i}"] = Material(kind="glass", ior=1.4)
+    assert scene.shapes[-1] is lens and scene.find_shape("member") is member
+    lens.radius = 0.75  # still the one in the scene
+    assert scene.shapes[-1].radius == 0.75
+    scene.shapes.clear(), scene.lights.clear(), scene.groups.clear(), scene.materials.clear()
+    del scene
+    gc.collect()
+    assert (lens.id, lens.radius, lamp.id, member.id, group.id) == (
+        "lens",
+        0.75,
+        "lamp",
+        "member",
+        "group",
+    )
+    assert (material.kind, material.ior) == ("glass", 1.5)
+
+
+def test_a_scene_copies_the_lists_it_is_given_and_not_what_is_in_them():
+    ball = Circle(id="ball", radius=0.2, material_id="glass")
+    given = [ball]
+    one = Scene(shapes=given, materials={"glass": Material(kind="glass")})
+    other = Scene(shapes=(shape for shape in given))  # anything that can be gone through
+    given.clear()
+    assert one.shapes == [ball] and other.shapes[0] is one.shapes[0] is ball
+    ball.radius = 0.5  # one shape in two scenes
+    assert (one.shapes[0].radius, other.shapes[0].radius) == (0.5, 0.5)
+    one.lights = (PointLight(id="lamp"),)
+    assert type(one.lights) is list and one.lights[0].id == "lamp"
+    # Scenes are equal that hold equal things.
+    assert one != other and other == Scene(
+        shapes=[Circle(id="ball", radius=0.5, material_id="glass")]
+    )
+
+
+@pytest.mark.parametrize(
+    ("spoil", "fault"),
+    [
+        (lambda scene: scene.shapes.append("ball"), r"shapes\[1\] is a str, not a shape"),
+        (
+            lambda scene: scene.lights.insert(0, scene.shapes[0]),
+            r"lights\[0\] is a .*Circle, not a light",
+        ),
+        (
+            lambda scene: scene.groups.append(scene.shapes[0]),
+            r"groups\[1\] is a .*Circle, not a Group",
+        ),
+        (
+            lambda scene: scene.groups[0].lights.append(3),
+            r"groups\[0\].lights\[0\] is a int, not a light",
+        ),
+        (
+            lambda scene: scene.materials.update(steel="mirror"),
+            "materials are Material objects by name",
+        ),
+        (lambda scene: scene.shapes.append(scene), r"shapes\[1\] is a .*Scene, not a shape"),
+    ],
+    ids=["shape", "light", "group", "light of a group", "material", "itself"],
+)
+def test_what_does_not_belong_in_a_scene_is_named_where_the_scene_is_used(spoil, fault):
+    scene = make_scene()
+    spoil(scene)
+    shot = _lpt2d.Shot(scene=scene)
+    session = _lpt2d.RenderSession(32, 32)
+    for use in (
+        lambda: _lpt2d.scene_fault(scene),
+        lambda: _lpt2d.normalize_scene(scene),
+        lambda: _lpt2d.save_shot(shot, "/nowhere/shot.json"),
+        lambda: session.render_shot(shot),
+        lambda: session.trace_paths(shot, 10),
+        scene.clone,
+    ):
+        with pytest.raises(TypeError, match=fault):
+            use()
+    session.close()
+    with pytest.raises(TypeError, match="a shot's scene is a Scene, not a list"):
+        _lpt2d.Shot(scene=[])
+    with pytest.raises(TypeError, match="a shot's scene is a Scene, not a str"):
+        shot.scene = "prism"
+
+
+def test_a_scene_that_holds_itself_is_collected():
+    gc.collect()
+    scene = Scene()
+    scene.shapes.append(scene)
+    group = Group(id="g")
+    group.lights.append(group)
+    shot = _lpt2d.Shot()
+    shot.scene.materials["back"] = shot
+    del scene, group, shot
+    assert gc.collect() >= 7  # each of them, and each list or dict the cycle went through
 
 
 def test_the_stub_declares_what_is_bound():
@@ -133,8 +211,8 @@ def test_the_stub_declares_what_is_bound():
     for name, cls in bound.items():
         public = {member for member in vars(cls) if not member.startswith("_")}
         assert {member for member in members_of(name) if not member.startswith("_")} == public, name
-    # The lists and the materials are bound by hand, operator by operator.
-    for name in ("ShapeList", "LightList", "GroupList", "VertexList", "MaterialMap"):
+    # A path's vertices are bound by hand, operator by operator.
+    for name in ("VertexList",):
         operators = {member for member in vars(bound[name]) if member.startswith("__")}
         operators -= {"__module__", "__doc__", "__qualname__", "__hash__", "__new__"}
         assert {member for member in members_of(name) if member.startswith("__")} == operators, name
@@ -194,11 +272,19 @@ def test_a_path_is_edited_vertex_by_vertex():
         path.vertices.append((0.0, 1.0, "rounded"))
 
 
-def test_clone_shares_nothing():
+@pytest.mark.parametrize(
+    "copy", [Scene.clone, copy.copy, copy.deepcopy], ids=["clone", "copy", "deepcopy"]
+)
+def test_a_copy_of_a_scene_shares_nothing_with_it(copy):
     scene = make_scene()
-    copy = scene.clone()
-    copy.shapes[0].radius = 9.0
-    assert scene.shapes[0].radius == 0.25
+    copied = copy(scene)
+    assert copied == scene
+    copied.shapes[0].radius = 9.0
+    copied.groups[0].shapes[0].radius = 9.0
+    copied.groups[0].transform.rotate = 1.0
+    copied.materials["glass"].ior = 2.0
+    copied.lights.clear()
+    assert scene == make_scene()
 
 
 @pytest.mark.parametrize(

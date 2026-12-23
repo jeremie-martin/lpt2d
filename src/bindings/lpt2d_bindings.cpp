@@ -178,23 +178,148 @@ static void set_shape_material_id(ShapeT& shape, std::string material_id) {
     shape.material_id = require_non_empty_material_id(std::move(material_id));
 }
 
-// What a scene holds is seen from Python as it is, not as a copy: `scene.shapes.append(x)`
-// and `scene.materials["glass"] = m` change the scene.
-using Shapes = std::vector<Shape>;
-using Lights = std::vector<Light>;
-using Groups = std::vector<Group>;
 using Vertices = std::vector<PathVertex>;
-using Materials = std::map<std::string, Material>;
-NB_MAKE_OPAQUE(Shapes)
-NB_MAKE_OPAQUE(Lights)
-NB_MAKE_OPAQUE(Groups)
 NB_MAKE_OPAQUE(Vertices)
-NB_MAKE_OPAQUE(Materials)
 
 namespace {
 
-// A std::vector as the Python list it is. An item is the vector's own (`items` is
-// reference_internal) or a copy of it. There is no __iter__: Python then goes through a list
+// A scene in Python is held as Python holds things: its shapes, lights and groups in lists and
+// its materials in a dict, each of them an object Python owns. What is taken from a scene is
+// therefore that shape for as long as anyone holds it, whatever the scene's lists do
+// meanwhile, and a shape put in two scenes is one shape. The C++ scene is made from them
+// each time one is needed, and is small next to anything done with it.
+struct PyGroup {
+    std::string id;
+    Transform2D transform;
+    nb::list shapes, lights;
+};
+struct PyScene {
+    nb::list shapes, lights, groups;
+    nb::dict materials;
+};
+struct PyShot {
+    std::string name;
+    nb::object scene; // a PyScene
+    Camera2D camera;
+    Canvas canvas;
+    Look look;
+    TraceDefaults trace;
+};
+
+// A list of their own from anything that can be gone through; none gives an empty one.
+nb::list own_list(nb::handle from) {
+    if (from.is_none()) return nb::list();
+    PyObject* made = PySequence_List(from.ptr());
+    if (!made) throw nb::python_error();
+    return nb::steal<nb::list>(made);
+}
+nb::dict own_dict(nb::handle from) {
+    if (from.is_none()) return nb::dict();
+    return nb::borrow<nb::dict>(nb::handle((PyObject*)&PyDict_Type)(from));
+}
+
+std::string kind_of(nb::handle item) { return nb::type_name(item.type()).c_str(); }
+
+// The items of a list as C++ has them; `what` names the list for whoever put something else in it.
+template <typename Item>
+std::vector<Item> items_of(const nb::list& list, const std::string& what, const char* an_item) {
+    std::vector<Item> out;
+    out.reserve(nb::len(list));
+    for (size_t i = 0; i < nb::len(list); ++i) {
+        Item one;
+        if (!nb::try_cast<Item>(list[i], one))
+            throw nb::type_error((what + "[" + std::to_string(i) + "] is a " + kind_of(list[i]) + ", not " + an_item).c_str());
+        out.push_back(std::move(one));
+    }
+    return out;
+}
+
+Group group_of(const PyGroup& g, const std::string& what) {
+    return Group{g.id, g.transform, items_of<Shape>(g.shapes, what + ".shapes", "a shape"),
+                 items_of<Light>(g.lights, what + ".lights", "a light")};
+}
+
+Scene scene_of(const PyScene& s) {
+    Scene scene;
+    scene.shapes = items_of<Shape>(s.shapes, "shapes", "a shape");
+    scene.lights = items_of<Light>(s.lights, "lights", "a light");
+    for (size_t i = 0; i < nb::len(s.groups); ++i) {
+        const std::string what = "groups[" + std::to_string(i) + "]";
+        if (!nb::isinstance<PyGroup>(s.groups[i]))
+            throw nb::type_error((what + " is a " + kind_of(s.groups[i]) + ", not a Group").c_str());
+        scene.groups.push_back(group_of(nb::cast<const PyGroup&>(s.groups[i]), what));
+    }
+    for (auto [name, material] : s.materials) {
+        std::string key;
+        Material value;
+        if (!nb::try_cast<std::string>(name, key) || !nb::try_cast<Material>(material, value))
+            throw nb::type_error("materials are Material objects by name");
+        scene.materials.insert_or_assign(std::move(key), std::move(value));
+    }
+    return scene;
+}
+
+nb::object a_scene(nb::object scene) {
+    if (!nb::isinstance<PyScene>(scene))
+        throw nb::type_error(("a shot's scene is a Scene, not a " + kind_of(scene)).c_str());
+    return scene;
+}
+
+Shot shot_of(const PyShot& s) {
+    return Shot{scene_of(nb::cast<const PyScene&>(s.scene)), s.camera, s.canvas, s.look, s.trace, s.name};
+}
+
+template <typename Item>
+nb::list as_list(const std::vector<Item>& items) {
+    nb::list out;
+    for (const Item& item : items) out.append(nb::cast(item));
+    return out;
+}
+
+PyGroup as_python(const Group& g) { return PyGroup{g.id, g.transform, as_list(g.shapes), as_list(g.lights)}; }
+
+PyScene as_python(const Scene& scene) {
+    PyScene out{as_list(scene.shapes), as_list(scene.lights), nb::list(), nb::dict()};
+    for (const Group& g : scene.groups) out.groups.append(nb::cast(as_python(g)));
+    for (const auto& [name, material] : scene.materials) out.materials[nb::str(name.c_str())] = nb::cast(material);
+    return out;
+}
+
+PyShot as_python(const Shot& shot) {
+    return PyShot{shot.name, nb::cast(as_python(shot.scene)), shot.camera, shot.canvas, shot.look, shot.trace};
+}
+
+// What the garbage collector is told these hold. A cycle through one of them goes through a
+// list or a dict, which is what the collector then empties.
+int visit_group(PyObject* self, visitproc visit, void* arg) {
+    Py_VISIT(Py_TYPE(self));
+    if (!nb::inst_ready(self)) return 0;
+    const PyGroup* g = nb::inst_ptr<PyGroup>(self);
+    Py_VISIT(g->shapes.ptr());
+    Py_VISIT(g->lights.ptr());
+    return 0;
+}
+int visit_scene(PyObject* self, visitproc visit, void* arg) {
+    Py_VISIT(Py_TYPE(self));
+    if (!nb::inst_ready(self)) return 0;
+    const PyScene* s = nb::inst_ptr<PyScene>(self);
+    Py_VISIT(s->shapes.ptr());
+    Py_VISIT(s->lights.ptr());
+    Py_VISIT(s->groups.ptr());
+    Py_VISIT(s->materials.ptr());
+    return 0;
+}
+int visit_shot(PyObject* self, visitproc visit, void* arg) {
+    Py_VISIT(Py_TYPE(self));
+    if (!nb::inst_ready(self)) return 0;
+    Py_VISIT(nb::inst_ptr<PyShot>(self)->scene.ptr());
+    return 0;
+}
+PyType_Slot group_slots[] = {{Py_tp_traverse, (void*)visit_group}, {0, nullptr}};
+PyType_Slot scene_slots[] = {{Py_tp_traverse, (void*)visit_scene}, {0, nullptr}};
+PyType_Slot shot_slots[] = {{Py_tp_traverse, (void*)visit_shot}, {0, nullptr}};
+
+// A path's vertices as the Python list they are. An item is a copy. There is no __iter__: Python then goes through a list
 // by index, checking its length each time, so that one changed while it is gone through is
 // gone through as a Python list would be.
 template <typename List>
@@ -258,90 +383,6 @@ void bind_list(nb::module_& m, const char* name, nb::rv_policy items) {
             return nb::str("{}({})").format(name, nb::repr(nb::list(self)));
         });
     nb::implicitly_convertible<nb::iterable, List>();
-}
-
-// The materials of a scene by name, as a Python dict. `keys`, `values`, `items` and going
-// through it give what it held when asked, so it may be changed meanwhile.
-void bind_materials(nb::module_& m) {
-    static const auto names = [](const Materials& all) {
-        nb::list out;
-        for (const auto& [name, material] : all) out.append(name);
-        return out;
-    };
-    // The materials of a dict or of anything else with `items()`.
-    static const auto read = [](nb::handle from) {
-        Materials made;
-        for (nb::handle item : from.attr("items")()) {
-            const auto pair = nb::borrow<nb::tuple>(item);
-            std::string name;
-            Material material;
-            if (!nb::try_cast<std::string>(pair[0], name) || !nb::try_cast<Material>(pair[1], material))
-                throw nb::type_error("materials are Material objects by name");
-            made.insert_or_assign(std::move(name), std::move(material));
-        }
-        return made;
-    };
-    nb::class_<Materials>(m, "MaterialMap")
-        .def(nb::init<>())
-        .def("__init__", [](Materials* all, nb::typed<nb::dict, std::string, Material> from) {
-            new (all) Materials(read(from));
-        })
-        .def("__len__", [](const Materials& all) { return all.size(); })
-        .def("__bool__", [](const Materials& all) { return !all.empty(); })
-        .def("__contains__", [](const Materials& all, const std::string& name) { return all.count(name) != 0; })
-        .def("__contains__", [](const Materials&, nb::handle) { return false; })
-        .def("__getitem__", [](Materials& all, const std::string& name) -> Material& {
-            auto found = all.find(name);
-            if (found == all.end()) throw nb::key_error(name.c_str());
-            return found->second;
-        }, nb::rv_policy::reference_internal)
-        .def("__setitem__", [](Materials& all, const std::string& name, const Material& material) {
-            all.insert_or_assign(name, material);
-        })
-        .def("__delitem__", [](Materials& all, const std::string& name) {
-            if (all.erase(name) == 0) throw nb::key_error(name.c_str());
-        })
-        .def("get", [](nb::object self, const std::string& name, nb::object otherwise) {
-            return nb::cast<const Materials&>(self).count(name) ? nb::object(self[nb::str(name.c_str())]) : otherwise;
-        }, "name"_a, "default"_a = nb::none(), "The material of that name, or `default`.")
-        .def("pop", [](Materials& all, const std::string& name) {
-            auto found = all.find(name);
-            if (found == all.end()) throw nb::key_error(name.c_str());
-            Material material = found->second;
-            all.erase(found);
-            return material;
-        })
-        .def("update", [](Materials& all, nb::handle more) {
-            for (auto& [name, material] : read(more)) all.insert_or_assign(name, material);
-        })
-        .def("clear", [](Materials& all) { all.clear(); })
-        .def("keys", [](const Materials& all) { return names(all); })
-        .def("__iter__", [](const Materials& all) { return nb::iter(names(all)); })
-        .def("values", [](nb::object self) {
-            nb::list out;
-            for (nb::handle name : names(nb::cast<const Materials&>(self))) out.append(self[name]);
-            return out;
-        })
-        .def("items", [](nb::object self) {
-            nb::list out;
-            for (nb::handle name : names(nb::cast<const Materials&>(self))) out.append(nb::make_tuple(name, self[name]));
-            return out;
-        })
-        .def("__eq__", [](nb::object self, nb::object other) { // equal to a Python dict of equal materials too
-            const Materials& all = nb::cast<const Materials&>(self);
-            if (nb::isinstance<Materials>(other)) return all == nb::cast<const Materials&>(other);
-            if (!nb::isinstance<nb::dict>(other) || all.size() != nb::len(other)) return false;
-            const auto theirs = nb::borrow<nb::dict>(other);
-            for (nb::handle name : names(all))
-                if (!theirs.contains(name) || !self[name].equal(theirs[name])) return false;
-            return true;
-        })
-        .def("__repr__", [](nb::object self) {
-            nb::dict shown;
-            for (nb::handle name : names(nb::cast<const Materials&>(self))) shown[name] = self[name];
-            return nb::str("MaterialMap({})").format(nb::repr(shown));
-        });
-    nb::implicitly_convertible<nb::dict, Materials>();
 }
 
 } // namespace
@@ -639,35 +680,40 @@ NB_MODULE(_lpt2d, m) {
         .def_rw("rotate", &Transform2D::rotate)
         .def_rw("scale", &Transform2D::scale);
 
-    // An item of these is the scene's own, so that `scene.shapes[0].radius = 2` changes the
-    // scene. It is that place in the list, or that name's material: once the list has grown or
-    // shrunk, the place been given another shape or the name removed, it is to be taken again.
-    bind_list<Shapes>(m, "ShapeList", nb::rv_policy::reference_internal);
-    bind_list<Lights>(m, "LightList", nb::rv_policy::reference_internal);
-    bind_materials(m);
-    nb::class_<Group>(m, "Group")
-        .def("__init__", [](Group* g, std::string id, Transform2D transform,
-                            std::vector<Shape> shapes, std::vector<Light> lights) {
-            new (g) Group{std::move(id), transform, std::move(shapes), std::move(lights)};
-        }, "id"_a = "", "transform"_a = Transform2D{},
-           "shapes"_a = std::vector<Shape>{}, "lights"_a = std::vector<Light>{})
-        .def_rw("id", &Group::id)
-        .def_rw("transform", &Group::transform)
-        .def_rw("shapes", &Group::shapes)
-        .def_rw("lights", &Group::lights);
+    nb::class_<PyGroup>(m, "Group", nb::type_slots(group_slots))
+        .def("__init__", [](PyGroup* g, std::string id, Transform2D transform, nb::object shapes, nb::object lights) {
+            new (g) PyGroup{std::move(id), transform, own_list(shapes), own_list(lights)};
+        }, "id"_a = "", "transform"_a = Transform2D{}, "shapes"_a = nb::none(), "lights"_a = nb::none())
+        .def_rw("id", &PyGroup::id)
+        .def_rw("transform", &PyGroup::transform)
+        .def_prop_rw("shapes", [](const PyGroup& g) { return g.shapes; },
+                     [](PyGroup& g, nb::object shapes) { g.shapes = own_list(shapes); })
+        .def_prop_rw("lights", [](const PyGroup& g) { return g.lights; },
+                     [](PyGroup& g, nb::object lights) { g.lights = own_list(lights); })
+        .def("__eq__", [](const PyGroup& g, nb::object other) {
+            return nb::isinstance<PyGroup>(other) && group_of(g, "group") == group_of(nb::cast<const PyGroup&>(other), "group");
+        });
 
     // ── Scene ────────────────────────────────────────────────────
-    bind_list<Groups>(m, "GroupList", nb::rv_policy::reference_internal);
-    nb::class_<Scene>(m, "Scene")
-        .def("__init__", [](Scene* s, std::vector<Shape> shapes, std::vector<Light> lights,
-                            std::vector<Group> groups, std::map<std::string, Material> materials) {
-            new (s) Scene{std::move(shapes), std::move(lights), std::move(groups), std::move(materials)};
-        }, "shapes"_a = std::vector<Shape>{}, "lights"_a = std::vector<Light>{},
-           "groups"_a = std::vector<Group>{}, "materials"_a = std::map<std::string, Material>{})
-        .def_rw("shapes", &Scene::shapes)
-        .def_rw("lights", &Scene::lights)
-        .def_rw("groups", &Scene::groups)
-        .def_rw("materials", &Scene::materials);
+    nb::class_<PyScene>(m, "Scene", nb::type_slots(scene_slots))
+        .def("__init__", [](PyScene* s, nb::object shapes, nb::object lights, nb::object groups, nb::object materials) {
+            new (s) PyScene{own_list(shapes), own_list(lights), own_list(groups), own_dict(materials)};
+        }, "shapes"_a = nb::none(), "lights"_a = nb::none(), "groups"_a = nb::none(), "materials"_a = nb::none())
+        .def_prop_rw("shapes", [](const PyScene& s) { return s.shapes; },
+                     [](PyScene& s, nb::object shapes) { s.shapes = own_list(shapes); })
+        .def_prop_rw("lights", [](const PyScene& s) { return s.lights; },
+                     [](PyScene& s, nb::object lights) { s.lights = own_list(lights); })
+        .def_prop_rw("groups", [](const PyScene& s) { return s.groups; },
+                     [](PyScene& s, nb::object groups) { s.groups = own_list(groups); })
+        .def_prop_rw("materials", [](const PyScene& s) { return s.materials; },
+                     [](PyScene& s, nb::object materials) { s.materials = own_dict(materials); })
+        .def("clone", [](const PyScene& s) { return as_python(scene_of(s)); },
+             "A scene of its own with copies of everything this one holds.")
+        .def("__copy__", [](const PyScene& s) { return as_python(scene_of(s)); })
+        .def("__deepcopy__", [](const PyScene& s, nb::handle) { return as_python(scene_of(s)); }, "memo"_a)
+        .def("__eq__", [](const PyScene& s, nb::object other) {
+            return nb::isinstance<PyScene>(other) && scene_of(s) == scene_of(nb::cast<const PyScene&>(other));
+        });
 
     // ── Camera2D ─────────────────────────────────────────────────
     nb::class_<Bounds>(m, "Bounds")
@@ -826,49 +872,52 @@ NB_MODULE(_lpt2d, m) {
             [](PostProcess& pp, std::array<float, 3> bg) { pp.background[0] = bg[0]; pp.background[1] = bg[1]; pp.background[2] = bg[2]; });
 
     // ── Shot ─────────────────────────────────────────────────────
-    nb::class_<Shot>(m, "Shot")
-        .def("__init__", [](Shot* s, std::string name, Scene scene, Camera2D camera,
+    nb::class_<PyShot>(m, "Shot", nb::type_slots(shot_slots))
+        .def("__init__", [](PyShot* s, std::string name, nb::object scene, Camera2D camera,
                             Canvas canvas, Look look, TraceDefaults trace) {
-            new (s) Shot{std::move(scene), camera, canvas, look, trace, std::move(name)};
-        }, "name"_a = "", "scene"_a = Scene{}, "camera"_a = Camera2D{},
+            if (scene.is_none()) scene = nb::cast(PyScene{});
+            new (s) PyShot{std::move(name), a_scene(std::move(scene)), camera, canvas, look, trace};
+        }, "name"_a = "", "scene"_a = nb::none(), "camera"_a = Camera2D{},
            "canvas"_a = Canvas{}, "look"_a = Look{}, "trace"_a = TraceDefaults{})
-        .def_rw("name", &Shot::name)
-        .def_rw("scene", &Shot::scene)
-        .def_rw("camera", &Shot::camera)
-        .def_rw("canvas", &Shot::canvas)
-        .def_rw("look", &Shot::look)
-        .def_rw("trace", &Shot::trace);
+        .def_rw("name", &PyShot::name)
+        .def_prop_rw("scene", [](const PyShot& s) { return s.scene; },
+                     [](PyShot& s, nb::object scene) { s.scene = a_scene(std::move(scene)); })
+        .def_rw("camera", &PyShot::camera)
+        .def_rw("canvas", &PyShot::canvas)
+        .def_rw("look", &PyShot::look)
+        .def_rw("trace", &PyShot::trace);
 
     // ── File I/O ─────────────────────────────────────────────────
-    m.def("load_shot", [](const std::string& path) -> Shot {
+    m.def("load_shot", [](const std::string& path) {
         std::string error;
         auto shot = try_load_shot_json(path, &error);
         if (!shot) throw std::runtime_error(error.empty() ? "Failed to load shot" : error);
-        return *shot;
+        return as_python(*shot);
     }, "path"_a);
 
-    m.def("load_shot_json_string", [](const std::string& json_content) -> Shot {
+    m.def("load_shot_json_string", [](const std::string& json_content) {
         std::string error;
         auto shot = try_load_shot_json_string(json_content, &error);
         if (!shot) throw std::runtime_error(error.empty() ? "Failed to parse shot JSON" : error);
-        return *shot;
+        return as_python(*shot);
     }, "json_content"_a);
 
-    m.def("save_shot", [](const Shot& shot, const std::string& path) {
+    m.def("save_shot", [](const PyShot& shot, const std::string& path) {
         std::string error;
-        if (!save_shot_json(shot, path, &error))
+        if (!save_shot_json(shot_of(shot), path, &error))
             throw std::runtime_error(error);
     }, "shot"_a, "path"_a);
 
     // ── Geometry utilities ───────────────────────────────────────
-    m.def("compute_bounds", &compute_bounds, "scene"_a, "padding"_a = 0.05f);
-    m.def("validate_scene", [](const Scene& scene) {
+    m.def("compute_bounds", [](const PyScene& scene, float padding) { return compute_bounds(scene_of(scene), padding); },
+          "scene"_a, "padding"_a = 0.05f);
+    m.def("validate_scene", [](const PyScene& scene) {
         std::string error;
-        if (!validate_scene(scene, &error))
+        if (!validate_scene(scene_of(scene), &error))
             throw std::runtime_error(error);
     }, "scene"_a);
 
-    m.def("scene_fault", &scene_fault, "scene"_a,
+    m.def("scene_fault", [](const PyScene& scene) { return scene_fault(scene_of(scene)); }, "scene"_a,
           "What is wrong with what the scene means, or '' when nothing is: what a session refuses "
           "to render. Ids are not looked at; `validate_scene` adds them.");
 
@@ -886,9 +935,26 @@ NB_MODULE(_lpt2d, m) {
     "close; `placed` is the transform of the group the shape is in. Empty for a circle and an ellipse, "
     "which are traced as themselves.");
 
-    m.def("normalize_scene", [](Scene& scene) {
+    m.def("normalize_scene", [](PyScene& given) {
+        // Ids are all it gives: each goes to the object that had none.
+        Scene scene = scene_of(given);
+        ensure_scene_entity_ids(scene);
+        const auto name = [](nb::handle object, const std::string& id) {
+            if (nb::cast<std::string>(object.attr("id")) != id) object.attr("id") = id;
+        };
+        const auto name_all = [&](const nb::list& shapes, const std::vector<Shape>& named_shapes,
+                                  const nb::list& lights, const std::vector<Light>& named_lights) {
+            for (size_t i = 0; i < named_shapes.size(); ++i) name(shapes[i], shape_id(named_shapes[i]));
+            for (size_t i = 0; i < named_lights.size(); ++i) name(lights[i], light_id(named_lights[i]));
+        };
+        name_all(given.shapes, scene.shapes, given.lights, scene.lights);
+        for (size_t i = 0; i < scene.groups.size(); ++i) {
+            const PyGroup& group = nb::cast<const PyGroup&>(given.groups[i]);
+            name(given.groups[i], scene.groups[i].id);
+            name_all(group.shapes, scene.groups[i].shapes, group.lights, scene.groups[i].lights);
+        }
         std::string error;
-        if (!normalize_scene(scene, &error))
+        if (!validate_scene(scene, &error))
             throw std::runtime_error(error);
     }, "scene"_a);
     // ── ImageStats / ImageDebugStats ────────────────────────────
@@ -1041,10 +1107,13 @@ NB_MODULE(_lpt2d, m) {
             return out;
         })
         .def("close", &RenderSession::close)
-        .def("render_shot", &RenderSession::render_shot,
-             "shot"_a, "frame"_a = 0, "analyze"_a = false)
-        .def("render_frame", &RenderSession::render_frame,
-             "scene"_a, "bounds"_a, "trace_cfg"_a, "pp"_a, "total_rays"_a,
+        .def("render_shot", [](RenderSession& s, const PyShot& shot, int frame, bool analyze) {
+            return s.render_shot(shot_of(shot), frame, analyze);
+        }, "shot"_a, "frame"_a = 0, "analyze"_a = false)
+        .def("render_frame", [](RenderSession& s, const PyScene& scene, const Bounds& bounds, const TraceConfig& trace_cfg,
+                                const PostProcess& pp, int64_t total_rays, bool analyze) {
+            return s.render_frame(scene_of(scene), bounds, trace_cfg, pp, total_rays, analyze);
+        }, "scene"_a, "bounds"_a, "trace_cfg"_a, "pp"_a, "total_rays"_a,
              "analyze"_a = false)
         .def("postprocess", &RenderSession::postprocess,
              "pp"_a, "analyze"_a = false)
@@ -1056,9 +1125,9 @@ NB_MODULE(_lpt2d, m) {
             return nb::ndarray<nb::numpy, float, nb::ndim<3>>(light->data(), 3, shape, owner);
         })
         .def("max_light", &RenderSession::max_light)
-        .def("trace_paths", [](RenderSession& s, const Shot& shot, int rays, int frame) {
+        .def("trace_paths", [](RenderSession& s, const PyShot& shot, int rays, int frame) {
             // Owned by the returned array: float32, shape (segments, 12).
-            auto* segments = new std::vector<float>(s.trace_paths(shot, rays, frame));
+            auto* segments = new std::vector<float>(s.trace_paths(shot_of(shot), rays, frame));
             const size_t shape[2] = {segments->size() / 12, 12};
             nb::capsule owner(segments, [](void* p) noexcept { delete static_cast<std::vector<float>*>(p); });
             return nb::ndarray<nb::numpy, float, nb::ndim<2>>(segments->data(), 2, shape, owner);

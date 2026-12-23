@@ -179,21 +179,10 @@ def scene_find_group(scene: Scene, entity_id: str):
     return None
 
 
-def scene_clone(scene: Scene) -> Scene:
-    """Create a copy of a scene."""
-    return Scene(
-        shapes=list(scene.shapes),
-        lights=list(scene.lights),
-        groups=list(scene.groups),
-        materials=dict(scene.materials),
-    )
-
-
 # Patch convenience methods onto the C++ Scene class
 Scene.find_shape = scene_find_shape  # type: ignore[attr-defined]
 Scene.find_light = scene_find_light  # type: ignore[attr-defined]
 Scene.find_group = scene_find_group  # type: ignore[attr-defined]
-Scene.clone = scene_clone  # type: ignore[attr-defined]
 
 
 def _require(result, kind: str, entity_id: str):

@@ -230,22 +230,28 @@ every ray:
 
 ## Editing A Scene In Python
 
-What a `Scene` holds is the scene's own, not a copy of it:
+A scene is held as Python holds things: `shapes`, `lights` and `groups` (and a
+group's own) are Python lists and `materials` a dict, of objects Python owns.
 
 ```python
 scene.shapes.append(Circle(id="ball", radius=0.2, material_id="glass"))
-scene.materials["glass"] = glass(1.5)
-scene.materials["glass"].ior = 1.7
-scene.require_shape("ball").radius = 0.3
+scene.materials["glass"] = glass("N-BK7")
+scene.materials["glass"].absorption = 0.5
+ball = scene.require_shape("ball")
+ball.radius = 0.3                       # the ball in the scene
 path.vertices[0] = (0.0, 0.5, "smooth")
 ```
 
-`shapes`, `lights`, `groups` (and a group's own) behave as Python lists,
-`materials` as a dict, `vertices` as a list of tuples. A shape, light or
-material taken from one is that place in it: once the list has grown or
-shrunk, the place has been given something else or the name removed, take it
-again and do not use what was taken before. `_lpt2d.scene_fault(scene)` says
-what a session would refuse to render, `''` when nothing.
+A shape, light, group or material taken from a scene is that object for as
+long as it is held, whatever the scene's lists do meanwhile. A list or a dict
+given to a scene is copied; what is in it is not, so a shape put in two scenes
+is one shape, changed in both. `scene.clone()`, `copy.copy` and
+`copy.deepcopy` give a scene that shares nothing.
+
+The lists take anything, as lists do. What does not belong is named when the
+scene is used (rendered, saved, checked): `shapes[3] is a str, not a shape`.
+`_lpt2d.scene_fault(scene)` says what a session would refuse to render, `''`
+when nothing.
 
 ## Surface Alignment
 
