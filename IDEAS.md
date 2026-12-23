@@ -17,12 +17,10 @@ one place instead of spreading across multiple planning docs.
   position. Doubling the column resolution was measured to halve the error at
   four times the memory. Untried: carrying each slot's mean sub-pixel offset
   and spread.
-- At 3840x2160 on the Iris Xe a deposit into line space takes four to five
-  times as long as at 1080p (it was eight before rays were traced in order,
-  `docs/LINE_SPACE.md`), and neither longer top-level rays nor a column-first
-  layout help. Untested guess: the buffers are backed by 4 KB pages
-  (`transparent_hugepage/shmem_enabled` is `never` on the machine measured),
-  and 2.4 GB of them is past what the GPU's address translation caches.
+- Deposits are written a band of rows at a time because the GPU reaches only
+  a few hundred megabytes of slots at once (`docs/LINE_SPACE.md`, Cost). Each
+  band is a pass over all the segments; sorting segments by band first would
+  spare a narrow beam the passes it has nothing in.
 - Rays are ordered by the coordinate their direction comes from. A light with
   an extent (a segment light, a shape that shines, a beam with a radius) also
   spreads its rays by where they start, which the order does not follow.

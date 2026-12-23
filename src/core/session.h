@@ -51,7 +51,8 @@ class RenderSession {
 public:
     // Throws when the GPU cannot hold an image of this size in line space
     // (docs/LINE_SPACE.md), where traced segments are accumulated.
-    explicit RenderSession(int width, int height);
+    // `profiling` measures what the frames' time goes to: see profile().
+    explicit RenderSession(int width, int height, Profiling profiling = Profiling::Off);
     ~RenderSession();
 
     RenderSession(const RenderSession&) = delete;
@@ -84,6 +85,9 @@ public:
     // The most light in any pixel of the last traced frame, in the unit of read_light() and of
     // Look::normalize_ref: the reference at which NormalizeMode::Fixed shows the frame as Max does.
     float max_light();
+    // What the time of the frames rendered since the session last changed size went to, if the
+    // session measures it.
+    RenderProfile profile();
 
     // Trace `rays` rays of a shot and return the straight pieces of their
     // paths without drawing anything: ten floats each (start x, y, end x, y,

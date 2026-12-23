@@ -68,7 +68,7 @@ struct RenderSession::Impl {
     bool has_current_frame = false;
 };
 
-RenderSession::RenderSession(int width, int height) : impl_(std::make_unique<Impl>()) {
+RenderSession::RenderSession(int width, int height, Profiling profiling) : impl_(std::make_unique<Impl>()) {
     if (width < 1 || height < 1)
         throw std::runtime_error("RenderSession: width and height must be >= 1");
 
@@ -81,6 +81,7 @@ RenderSession::RenderSession(int width, int height) : impl_(std::make_unique<Imp
     if (!impl_->renderer.init())
         throw std::runtime_error("RenderSession: the renderer could not be set up: OpenGL 4.3 is required");
     impl_->renderer.set_clip_to_view(true);
+    impl_->renderer.set_profiling(profiling);
     impl_->renderer.resize(width, height);
 }
 
@@ -178,6 +179,12 @@ std::vector<float> RenderSession::read_light() {
     std::vector<float> light;
     impl_->renderer.read_light(light);
     return light;
+}
+
+RenderProfile RenderSession::profile() {
+    use();
+    impl_->renderer.finish();
+    return impl_->renderer.profile();
 }
 
 float RenderSession::max_light() {

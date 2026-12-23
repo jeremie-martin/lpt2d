@@ -417,3 +417,36 @@ unchanged to 0.1 dB on every scene, and old and new differ as two seeds do.
 Not kept: top-level blocks of 32 rows (deposits 1.7 times slower although
 there are half as many) or 8 rows (1.2 times slower); batch sizes that are
 powers of two (no difference).
+
+## Deposits a band of rows at a time (2026-12)
+
+At 3840x2160 a deposit took 5 to 10 ns against 1.2 ns at 1920x1080, with the
+memory in 2 MB pages and whatever the batch size. What a segment writes lies
+all along it, at 3840x2160 one block to a page, over 2.4 GB of slots; at
+1920x1080 scenes whose rays go every way (crystal_field) showed the same in
+smaller. Restricting each pass over the segments to the blocks in one band of
+rows brought the cost of a deposit back to 1.3 to 1.8 ns at any size.
+
+Kept: `kBandCells` in `linespace.cpp`, bands of at most 1.5 million start
+cells (rows times columns), the same size within an orientation. 1.1 and 1.6
+million measure the same; 2.2 million (one band at 1920x1080) is twice as slow
+on crystal_field and three_spheres; 0.6 million a tenth slower everywhere for
+the passes it adds.
+
+| Frame, authored settings | 1920x1080 before | after | 3840x2160 before | after |
+| --- | --- | --- | --- | --- |
+| crystal_field | 8.8 s | 4.9 s | | 10.0 s |
+| diamond | 10.5 s | 8.3 s | | 16.3 s |
+| fiber | 1.6 s | 1.7 s | | 2.9 s |
+| lens | 8.4 s | 8.4 s | | 15.4 s |
+| mirrors | 5.2 s | 5.0 s | 46.0 s | 9.5 s |
+| prism | 1.6 s | 1.7 s | 8.9 s | 3.1 s |
+| ring | 9.0 s | 6.7 s | | 12.7 s |
+| three_spheres | 10.1 s | 7.7 s | | 14.7 s |
+
+The total of a banded image is that of its rays to 5e-5
+(`test_an_image_deposited_in_bands_holds_the_light_of_its_rays`).
+
+`tools/bench.py` made these tables; the `LPT2D_LINESPACE_PROFILE` environment
+variable is gone, replaced by `RenderSession(..., profile=)` and
+`lpt2d-cli --profile`.

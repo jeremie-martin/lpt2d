@@ -32,6 +32,9 @@ public:
     // A cleared image of that size. Throws when the GPU cannot hold it in line space
     // (linespace.h); the renderer is then left with an image of one pixel.
     void resize(int width, int height);
+    // Measure what a frame's time goes to (linespace.h). Changing it empties the image.
+    void set_profiling(Profiling profiling);
+    RenderProfile profile() const { return linespace_ ? linespace_->profile() : RenderProfile{}; }
     void shutdown();
     void clear();
 
@@ -235,6 +238,7 @@ private:
     bool hold(int width, int height);
     void flush_linespace();
     std::unique_ptr<LineSpace> linespace_;
+    Profiling profiling_ = Profiling::Off;
     float last_trace_intensity_ = 1.0f;
     void create_wavelength_lut();
     float compute_max_gpu(float percentile = 1.0f);

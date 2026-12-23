@@ -5,10 +5,8 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cstdlib>
 #include <iostream>
 #include <string>
-#include <string_view>
 
 namespace {
 
@@ -21,6 +19,10 @@ constexpr float kColourBound = 8.0f;
 // Rays deposited between resolves. Resolving is the fixed cost, so this
 // covers a typical frame.
 constexpr int64_t kFlushRays = 16'000'000;
+// The most start cells (rows times columns) whose slots are written in one pass over the
+// segments: some 200 MB of them. From 1.1 to 1.6 million measure the same; 2.2 million is
+// up to twice as slow at 1920x1080, and 0.6 million a tenth slower for the passes it adds.
+constexpr long long kBandCells = 1'500'000;
 
 GLuint build_compute(const char* define, const char* body, const char* label) {
     std::string src = "#version 430 core\n";
@@ -62,7 +64,7 @@ double now_ms() {
 
 LineSpace::~LineSpace() { shutdown(); }
 
-bool LineSpace::init(int width, int height, int lmax) {
+bool LineSpace::init(int width, int height, Profiling profiling, int lmax) {
     shutdown();
     if (width < 1 || height < 1 || lmax < 2 || lmax > 128 || (lmax & (lmax - 1)) != 0) {
         std::cerr << "LineSpace: lmax must be a power of two from 2 to 128\n";
@@ -74,7 +76,6 @@ bool LineSpace::init(int width, int height, int lmax) {
     lmax_ = lmax;
     trace_ms_ = deposit_ms_ = resolve_ms_ = 0.0;
     segments_counted_ = puts_counted_ = 0;
-    resolves_ = 0;
     headroom_ = 1.0;
     overflows_seen_ = 0;
     const int gw = width + 2 * kMargin, gh = height + 2 * kMargin;
@@ -95,10 +96,9 @@ bool LineSpace::init(int width, int height, int lmax) {
             return false;
         }
     }
-    const char* profile = std::getenv("LPT2D_LINESPACE_PROFILE");
-    profile_ = profile && profile[0] != '\0' && profile[0] != '0';
+    profile_ = profiling != Profiling::Off;
     // Counting is a shared counter written by every deposit, which slows them: not what is timed.
-    counting_ = profile_ && std::string_view(profile) == "count";
+    counting_ = profiling == Profiling::Counts;
     deposit_ = build_compute(counting_ ? "COUNT" : nullptr, linespace_deposit_comp, "linespace_deposit.comp");
     count_ = build_compute("PASS_COUNT", linespace_deposit_comp, "linespace_deposit.comp (count)");
     level_ = build_compute("PASS_LEVEL", linespace_gather_comp, "linespace_gather.comp (level)");
@@ -142,14 +142,6 @@ bool LineSpace::init(int width, int height, int lmax) {
 }
 
 void LineSpace::shutdown() {
-    if (profile_ && resolves_ > 0) {
-        if (counting_)
-            std::cerr << "LineSpace: " << segments_counted_ << " segments, " << puts_counted_ << " puts\n";
-        std::cerr << "LineSpace: trace " << trace_ms_ << " ms, deposit " << deposit_ms_ << " ms, resolve "
-                  << resolve_ms_ << " ms in " << resolves_ << " resolves, " << overflows() << " overflows, "
-                  << bytes_ / (1024 * 1024) << " MB\n";
-    }
-    profile_ = false;
     for (GLuint p : {deposit_, count_, level_, pixels_, clear_, resolve_})
         if (p)
             glDeleteProgram(p);
@@ -249,7 +241,23 @@ void LineSpace::deposit(GLuint segments, GLuint traced_count, size_t capacity, c
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 13, slots_[1]);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 11, stats_);
     glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, groups_);
-    glDispatchComputeIndirect(0);
+    // Once for each band of rows (linespace_deposit.comp): as many rows as keep the slots of
+    // a band within what the GPU reaches at once. Measured on an Iris Xe, where random writes
+    // over more than a few hundred megabytes take several times as long each.
+    int band_rows[2], bands = 1;
+    for (int o = 0; o < 2; o++) {
+        // Bands of one size, a multiple of the longest block.
+        const long long cells = static_cast<long long>(rows_[o]) * cols_[o];
+        const int count = static_cast<int>((cells + kBandCells - 1) / kBandCells);
+        band_rows[o] = (rows_[o] / count + lmax_ - 1) / lmax_ * lmax_;
+        band_rows[o] = std::max(band_rows[o], lmax_);
+        bands = std::max(bands, (rows_[o] + band_rows[o] - 1) / band_rows[o]);
+    }
+    glUniform2i(loc(deposit_, "uBandRows"), band_rows[0], band_rows[1]);
+    for (int band = 0; band < bands; band++) {
+        glUniform1i(loc(deposit_, "uBand"), band);
+        glDispatchComputeIndirect(0);
+    }
     glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, 0);
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, 0);
@@ -335,6 +343,5 @@ void LineSpace::resolve(GLuint target_fbo) {
     if (profile_) {
         glFinish();
         resolve_ms_ += now_ms() - t0;
-        resolves_++;
     }
 }

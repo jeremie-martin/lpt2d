@@ -16,9 +16,19 @@ import math
 
 import numpy as np
 import pytest
-from _render import exact_light, json_shot, light, load_json, material, scene_json, scene_shot
+from _render import (
+    exact_light,
+    json_shot,
+    light,
+    load_json,
+    make_shot,
+    material,
+    scene_json,
+    scene_shot,
+)
 
 import _lpt2d
+from anim import PointLight
 
 W, H = 480, 270  # what scene_shot renders at unless told otherwise
 BOUNDS = (-1.2, -0.675, 1.2, 0.675)
@@ -204,6 +214,18 @@ def test_line_space_draws_the_exact_image_of_its_rays(scene, least):
     # Observed (2026-12, Iris Xe): prism 35.0 dB, lens 36.4, twin_prisms 33.7, and a few dB more
     # with more rays: so few leave single lines, which a line one pixel wide blurs the most.
     assert psnr(drawn, exact) >= least
+
+
+def test_an_image_deposited_in_bands_holds_the_light_of_its_rays():
+    """An image of more than a million and a half pixels is deposited a band of rows at a time
+    (docs/LINE_SPACE.md, Cost): each piece of a ray in the bands it crosses, nothing of it left
+    out or drawn twice where two bands meet. A lamp off the middle of an empty image crosses
+    every band, upright and lying; one row of the image is a thousandth of its light."""
+    lamp = make_shot(lights=[PointLight(position=[0.3, -0.2])], rays=4_000, size=(1920, 1440))
+    drawn, exact = light(lamp), exact_light(lamp)
+    assert drawn.sum() == pytest.approx(exact.sum(), rel=2e-4)
+    for half in (np.s_[:720], np.s_[720:], np.s_[:, :960], np.s_[:, 960:]):
+        assert drawn[half].sum() == pytest.approx(exact[half].sum(), rel=1e-3)
 
 
 def test_fan_through_a_lens_stays_whole():

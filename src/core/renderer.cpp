@@ -268,7 +268,7 @@ bool Renderer::hold(int width, int height) {
     height_ = height;
     // Line space first: it is what a GPU refuses, and it says so before anything is allocated.
     auto linespace = std::make_unique<LineSpace>();
-    if (!linespace->init(width, height) || !create_framebuffers()) {
+    if (!linespace->init(width, height, profiling_) || !create_framebuffers()) {
         delete_framebuffers();
         width_ = height_ = 0; // holds nothing: any size asked for next is a new one
         return false;
@@ -276,6 +276,14 @@ bool Renderer::hold(int width, int height) {
     linespace_ = std::move(linespace);
     clear();
     return true;
+}
+
+void Renderer::set_profiling(Profiling profiling) {
+    if (profiling == profiling_) return;
+    profiling_ = profiling;
+    const int width = width_, height = height_;
+    width_ = height_ = 0; // held again, with the deposit that counts or the one that does not
+    if (width > 0 && height > 0) resize(width, height);
 }
 
 void Renderer::resize(int width, int height) {

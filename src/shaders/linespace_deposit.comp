@@ -63,6 +63,14 @@ uniform ivec2 uCols;      // per orientation: columns across
 uniform uint uLevelBase[16];
 uniform float uScale;     // fixed-point units per unit of weight
 uniform uint uSeed;
+// The slots are far more memory than the GPU reaches at once, and a segment's blocks lie all
+// along it: so the segments are gone through once for every band of rows, each time writing
+// only the blocks in that band, whose slots are together. uBandRows is how many rows a band
+// has in each orientation, a multiple of the longest block, and uBand the band being written.
+uniform ivec2 uBandRows;
+uniform int uBand;
+
+int band_from, band_to; // the rows being written, in the orientation of the segment
 
 uint rng;
 float rand() {
@@ -108,6 +116,8 @@ void add(int o, int k, int r, int a, int b, vec3 w) {
 // One row: only the sum of the two ends shows, and rounding that at random is
 // exact. Rows drawn one by one are the segment, with no spread at all.
 void put_row(int o, int r, float xs, float xe, vec3 w) {
+    if (r < band_from || r >= band_to)
+        return;
     int sum = int(floor(xs + xe + rand()));
     add(o, 0, r, sum >> 1, sum - (sum >> 1), w);
 }
@@ -261,7 +271,9 @@ void draw(float ya, float yb, vec3 w) {
         stop = clamp(int(ceil((seg_focus - reach) / float(longest))) * longest, ra, rb);
         resume = clamp(int(floor((seg_focus + reach) / float(longest))) * longest, stop, rb);
     }
-    for (int r = ra; r < rb;) {
+    // Of these, the ones in the band: a band starts and ends where a longest block does.
+    int last = min(rb, band_to);
+    for (int r = max(ra, band_from); r < last;) {
         if (r >= stop && r < resume) {
             r = resume;
             continue;
@@ -314,7 +326,13 @@ void main() {
     if (abs(dy) < 1e-6)
         return;
     float slope = (p1.x - p0.x) / dy;
+    band_from = uBand * uBandRows[o];
+    band_to = band_from + uBandRows[o];
+    float y_kept0 = p0.y + kept.x * dy, y_kept1 = p0.y + kept.y * dy;
+    if (max(y_kept0, y_kept1) < float(band_from) || min(y_kept0, y_kept1) >= float(band_to))
+        return;
 #ifdef COUNT
+    if (band_from <= max(int(floor(min(y_kept0, y_kept1))), 0))
     atomicAdd(segment_count, 1u);
 #endif
     seg_o = o;
@@ -326,6 +344,10 @@ void main() {
     seg_focus = p0.y - behind * dy;
     seg_number = s.v[11];
     seg_steep_bound = 16.0 + 32.0 * rand();
+    float jitter = rand();
+    // What is drawn for the segment as a whole is drawn by now, the same in every band; what
+    // each block draws is its band's own.
+    rng += uint(uBand) * 0x9E3779B9u;
     seg_kmax = findMSB(uLmax);
     // Light a row the segment crosses whole receives per unit of its colour:
     // its length within the row, times the line's cross-section. A block's
@@ -350,7 +372,6 @@ void main() {
         return;
     }
     const int FADE_STEPS = 8;
-    float jitter = rand();
     // Share j stops where exp(rate * t) = (j + jitter) / FADE_STEPS, so the last share stops first.
     float from = kept.x;
     for (int alive = FADE_STEPS; alive > 0 && from < kept.y; alive--) {

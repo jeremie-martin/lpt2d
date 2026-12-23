@@ -42,6 +42,16 @@ after a change to the tracer or to outlines; a scene that fails is saved under
 python tools/stress.py --scenes 200 --seed 1
 ```
 
+`tools/bench.py` times a frame of every built-in scene and says what the time
+went to (tracing, depositing into line space, gathering); `--save` and
+`--against` compare two runs. Run it before and after a change meant to be
+faster, one after the other, with nothing else on the GPU.
+
+```bash
+python tools/bench.py --save .scratch/before.json
+python tools/bench.py --against .scratch/before.json
+```
+
 ## Run
 
 ```bash
@@ -101,9 +111,11 @@ the creation of the session.
   `validate_scene` refuses. The GUI, the CLI and `Shot.save` name what has no
   id first and never rename an id that is there.
 - Glass fills what a closed shape encloses (a circle, an ellipse, a closed
-  `Path`); on an open shape it is refused. A ray holds the media it is inside
-  as a set of regions and is in the smallest (`trace.comp`, "Media"): media
-  nest as deep as shapes do. A scene holds at most 1024 separate bodies of them.
+  `Path`); on an open shape it is refused. A ray is in the smallest of the
+  regions around it, found from what lies ahead of it each time it sets out
+  and not carried from one piece of its path to the next (`trace.comp`,
+  "Media"): media nest as deep as shapes do. A scene holds at most 1024
+  separate bodies of them.
 - `scene_fault` says what is wrong with what a scene means; `RenderSession`
   refuses such a scene, and `validate_scene` (load and save) adds the ids.
 - `RenderSession.trace_paths()` returns the tracer's ray paths undrawn: per

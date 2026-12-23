@@ -32,6 +32,17 @@
 #include <cstddef>
 #include <cstdint>
 
+// What a frame's time goes to. Measuring it means waiting for the GPU after each step, which
+// costs a little; counting segments and deposits also slows the deposits themselves, so the
+// times of a counted frame are not those of a render.
+enum class Profiling { Off, Times, Counts };
+
+struct RenderProfile {
+    double trace_ms = 0.0, deposit_ms = 0.0, gather_ms = 0.0; // since the image was last sized
+    long long segments = 0, deposits = 0;                     // with Profiling::Counts
+    long long bytes = 0;                                      // of GPU memory held by line space
+};
+
 class LineSpace {
 public:
     struct View {
@@ -46,7 +57,7 @@ public:
     LineSpace& operator=(const LineSpace&) = delete;
 
     // `lmax` is the longest hierarchy ray in rows, a power of two from 2 to 128.
-    bool init(int width, int height, int lmax = 16);
+    bool init(int width, int height, Profiling profiling = Profiling::Off, int lmax = 16);
     void shutdown();
 
     // True when the hierarchy has to be resolved before depositing `rays`
@@ -63,7 +74,9 @@ public:
 
     // Slots that wrapped around since init: non-zero means lost light.
     uint32_t overflows() const;
-    long long bytes() const { return bytes_; }
+    RenderProfile profile() const {
+        return {trace_ms_, deposit_ms_, resolve_ms_, segments_counted_, puts_counted_, bytes_};
+    }
 
 private:
     void clear_slots();
@@ -78,13 +91,10 @@ private:
     uint32_t seed_ = 1;
     double headroom_ = 1.0; // grows when a slot overflows
     uint32_t overflows_seen_ = 0;
-    // LPT2D_LINESPACE_PROFILE=1: wait for the GPU around each step and print the time of each on
-    // shutdown. =count: count segments and deposits instead, which changes the times.
-    bool profile_ = false;
+    bool profile_ = false; // Profiling::Times or Counts
     bool counting_ = false;
     double trace_ms_ = 0.0, deposit_ms_ = 0.0, resolve_ms_ = 0.0;
-    int resolves_ = 0;
-    long long segments_counted_ = 0, puts_counted_ = 0; // with LPT2D_LINESPACE_PROFILE=count
+    long long segments_counted_ = 0, puts_counted_ = 0;
 
     GLuint deposit_ = 0, count_ = 0, level_ = 0, pixels_ = 0, clear_ = 0, resolve_ = 0;
     GLuint slots_[2] = {0, 0}; // one buffer per orientation, which keeps each under the GPU's limit

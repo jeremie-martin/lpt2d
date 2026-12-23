@@ -966,7 +966,24 @@ NB_MODULE(_lpt2d, m) {
 
     // ── RenderSession ────────────────────────────────────────────
     nb::class_<RenderSession>(m, "RenderSession")
-        .def(nb::init<int, int>(), "width"_a, "height"_a)
+        .def("__init__", [](RenderSession* session, int width, int height, const std::string& profile) {
+            Profiling profiling = Profiling::Off;
+            if (profile == "times") profiling = Profiling::Times;
+            else if (profile == "counts") profiling = Profiling::Counts;
+            else if (profile != "off") throw std::invalid_argument("profile is 'off', 'times' or 'counts'");
+            new (session) RenderSession(width, height, profiling);
+        }, "width"_a, "height"_a, "profile"_a = "off")
+        .def("profile", [](RenderSession& session) {
+            const RenderProfile p = session.profile();
+            nb::dict out;
+            out["trace_ms"] = p.trace_ms;
+            out["deposit_ms"] = p.deposit_ms;
+            out["gather_ms"] = p.gather_ms;
+            out["segments"] = p.segments;
+            out["deposits"] = p.deposits;
+            out["bytes"] = p.bytes;
+            return out;
+        })
         .def("close", &RenderSession::close)
         .def("render_shot", &RenderSession::render_shot,
              "shot"_a, "frame"_a = 0, "analyze"_a = false)

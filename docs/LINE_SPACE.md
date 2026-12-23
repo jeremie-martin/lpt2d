@@ -121,24 +121,25 @@ both.
 
 ## Accuracy And Speed
 
-Against the exact image of the same rays (`exact_light`). 200 000 rays at
-480x270 for the accuracy column; authored settings at 1920x1080 for the times
-(whole CLI run, Intel Iris Xe). PSNR is taken on the light itself
-(`read_light`) after a fixed display curve.
+Against the exact image of the same rays (`exact_light`), 200 000 rays at
+480x270, for the accuracy column. The times are a frame at authored settings
+(10 million rays, depth 12) at 1920x1080 and 3840x2160 on an Intel Iris Xe,
+from `tools/bench.py`. PSNR is taken on the light itself (`read_light`) after
+a fixed display curve.
 
-| Scene | Against the exact image | Time |
-| --- | --- | --- |
-| crystal_field | 43.8 dB | 9.4 s |
-| diamond | 48.7 dB | 11.2 s |
-| double_slit | 46.1 dB | 2.5 s |
-| fiber | 40.1 dB | 2.2 s |
-| lens | 38.2 dB | 8.8 s |
-| mirror_box | 49.1 dB | 10.9 s |
-| mirrors | 48.8 dB | 5.4 s |
-| prism | 39.0 dB | 2.3 s |
-| ring | 46.0 dB | 9.6 s |
-| three_spheres | 47.9 dB | 10.7 s |
-| twin_prisms | 36.0 dB | 7.9 s |
+| Scene | Against the exact image | 1920x1080 | 3840x2160 |
+| --- | --- | --- | --- |
+| crystal_field | 43.8 dB | 4.9 s | 10.0 s |
+| diamond | 48.7 dB | 8.3 s | 16.3 s |
+| double_slit | 46.1 dB | 2.2 s | 4.1 s |
+| fiber | 40.1 dB | 1.7 s | 2.9 s |
+| lens | 38.2 dB | 8.4 s | 15.4 s |
+| mirror_box | 49.1 dB | 8.0 s | 15.4 s |
+| mirrors | 48.8 dB | 5.0 s | 9.5 s |
+| prism | 39.0 dB | 1.7 s | 3.1 s |
+| ring | 46.0 dB | 6.7 s | 12.7 s |
+| three_spheres | 47.9 dB | 7.7 s | 14.7 s |
+| twin_prisms | 36.0 dB | 6.7 s | 13.0 s |
 
 What separates line space from the exact image is that a line is one pixel
 wide wherever it falls across the pixels, and that its position across its
@@ -159,7 +160,7 @@ twin_prisms at 40 000 rays.
   per orientation. A session that cannot allocate them raises; the GUI says
   so and waits for a smaller canvas.
 - Time is in the deposits: at 1080p, tracing, depositing and the gather take
-  0.45 s, 0.95 s and 0.07 s on prism, and 1.3 s, 3.4 s and 0.08 s on mirrors,
+  0.45 s, 1.1 s and 0.08 s on prism, and 1.4 s, 3.5 s and 0.09 s on mirrors,
   where 97 million pieces of ray make 2.5 billion deposits.
 - What a deposit costs is its cache miss: the slots are 600 MB and a ray's
   blocks are far apart in them. Writing one channel instead of three saves
@@ -168,13 +169,23 @@ twin_prisms at 40 000 rays.
   then lies together too, and deposits take 1.4 to 2 times less than with the
   same rays in no order. A narrow beam gains nothing: all its rays are
   neighbours already.
-- At 3840x2160 on the Iris Xe each deposit takes four to five times as long
-  as at 1080p (prism: 1.6 billion deposits in 6.2 s, against 0.86 billion in
-  0.95 s; mirrors 33 s); the cause is not established.
-- `LPT2D_LINESPACE_PROFILE=1` prints the time spent tracing, depositing and
-  gathering when the session closes. `LPT2D_LINESPACE_PROFILE=count` also
-  counts the pieces and the deposits, with a deposit shader that is slower
-  for it: its times are not those of a render.
+- The slots are also far more memory than the GPU reaches at once: writes at
+  random over more than a few hundred megabytes take several times as long
+  each (measured: 1.2 ns a deposit within 300 MB, 5 to 10 ns over the 2.4 GB
+  of a 3840x2160 image, where every block of a ray lies in a memory page of
+  its own). So the segments are gone through once for every band of rows,
+  each time writing only the blocks in that band (`kBandCells` in
+  `linespace.cpp`: 1.5 million start cells, about 200 MB of slots; two bands
+  at 1920x1080, six or eight at 3840x2160). The image is the same. At
+  3840x2160 a frame takes 3 to 5 times less for it (mirrors: 46 s to 9.5 s),
+  and twice what it does at 1920x1080, as the number of deposits says it
+  should. At 1920x1080 scenes whose rays go every way take up to 1.8 times
+  less; a single narrow beam pays for the second pass (fiber: a tenth more).
+- `tools/bench.py` times every scene and says what the time went to;
+  `lpt2d-cli --profile times` and `RenderSession(w, h, profile="times")`
+  with `profile()` give the same split for one render. `counts` also counts
+  the pieces and the deposits, with a deposit shader that is slower for it:
+  its times are not those of a render.
 - A GPU submission that runs for many seconds can be cancelled by the driver,
   which used to leave a near-empty frame with no error. The session bounds
   each submission, waits for it, and raises if the GPU reports a reset.

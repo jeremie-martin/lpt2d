@@ -66,6 +66,9 @@ This builds:
 # Also save the light before the look is applied, as a linear float image
 ./build/lpt2d-cli --scene scenes/prism.json --output render.png --hdr render.pfm
 
+# Print what the frame's time went to
+./build/lpt2d-cli --scene scenes/prism.json --output render.png --profile times
+
 # Save a resolved shot without rendering
 ./build/lpt2d-cli --scene prism --save-shot /tmp/prism.json
 
