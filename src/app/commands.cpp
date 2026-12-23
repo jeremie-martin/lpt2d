@@ -119,8 +119,13 @@ std::string default_export_path(const App& app) {
 }
 
 void export_frame(App& app, const std::string& path) {
-    app.export_path = path;
-    app.preview.render_final(app.doc.shot, app.frame);
+    try {
+        app.preview.render_final(app.doc.shot, app.frame);
+        app.export_path = path;
+    } catch (const std::runtime_error& e) { // the GPU cannot hold the canvas at its full size
+        app.preview.cancel_final();
+        say(app, std::string("Export failed: ") + e.what(), true);
+    }
 }
 
 void unless_modified(App& app, std::function<void()> action) {

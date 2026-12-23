@@ -405,8 +405,9 @@ def ball_lens(
     id_prefix: str | None = None,
 ) -> Circle:
     """Ball lens: a circle."""
+    cx, cy = center
     return Circle(
-        id=_shape_id(id_prefix, "body"), center=center, radius=radius, material_id=material_id
+        id=_shape_id(id_prefix, "body"), center=(cx, cy), radius=radius, material_id=material_id
     )
 
 
@@ -521,9 +522,10 @@ def elliptical_lens(
     id_prefix: str | None = None,
 ) -> Ellipse:
     """Elliptical lens: an ellipse."""
+    cx, cy = center
     return Ellipse(
         id=_shape_id(id_prefix, "body"),
-        center=center,
+        center=(cx, cy),
         semi_a=semi_a,
         semi_b=semi_b,
         rotation=rotation,

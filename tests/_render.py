@@ -103,9 +103,9 @@ def make_shot(
     )
 
 
-def render(shot, *, frame: int = 0, analyze: bool = False, **options) -> _lpt2d.RenderResult:
+def render(shot, *, frame: int = 0, analyze: bool = False) -> _lpt2d.RenderResult:
     shot = _cpp(shot)
-    session = _lpt2d.RenderSession(shot.canvas.width, shot.canvas.height, **options)
+    session = _lpt2d.RenderSession(shot.canvas.width, shot.canvas.height)
     try:
         return session.render_shot(shot, frame, analyze)
     finally:
@@ -145,13 +145,27 @@ def paths(shot, rays: int) -> np.ndarray:
     return np.array(_paths_session.trace_paths(_cpp(shot), rays), dtype=np.float64)
 
 
+def faded(pieces: np.ndarray, start: np.ndarray, part: np.ndarray) -> np.ndarray:
+    """What is left of each piece's first colour, on average over the stretch that begins at
+    `start` and is `part` long (both as shares of the piece). In a medium that absorbs, light
+    falls along a piece as exp(rate t) from its first colour to its last, every channel alike."""
+    first, last = pieces[:, 4:7].sum(axis=1), pieces[:, 7:10].sum(axis=1)
+    fades = (last < first) & (first > 0.0)
+    rate = np.where(fades, np.log(np.maximum(last, 1e-300) / np.where(fades, first, 1.0)), 0.0)
+    over = rate[:, None] * part
+    with np.errstate(divide="ignore", invalid="ignore"):
+        mean = np.where(np.abs(over) > 1e-12, np.expm1(over) / over, 1.0)
+    return np.exp(rate[:, None] * start) * mean
+
+
 def exact_light(shot, rays: int | None = None) -> np.ndarray:
     """What `light(shot)` tends to, with nothing between the rays and the pixels: every piece
     of every path gives each pixel its colour times the length of it inside that pixel, over
     the pixel's area and the number of rays. The same rays as a render of the shot traces, or
     the first `rays` of them.
 
-    The colour runs evenly from one end of a piece to the other, as it is drawn.
+    Along a piece the colour is its first, falling to its last as light does in a medium that
+    absorbs (`faded`).
     """
     shot = _cpp(shot)
     width, height = shot.canvas.width, shot.canvas.height
@@ -197,12 +211,9 @@ def exact_light(shot, rays: int | None = None) -> np.ndarray:
         x = np.clip((s0[:, 0, None] + d[:, 0, None] * middle).astype(np.int64), 0, width - 1)
         y = np.clip((s0[:, 1, None] + d[:, 1, None] * middle).astype(np.int64), 0, height - 1)
         index = ((height - 1 - y) * width + x).ravel()  # the top row first
-        weight = part * length[chunk][:, None]
+        weight = part * length[chunk][:, None] * faded(pieces[chunk], t[:, :-1], part)
         for c in range(3):
-            colour = (
-                pieces[chunk, 4 + c, None]
-                + (pieces[chunk, 7 + c] - pieces[chunk, 4 + c])[:, None] * middle
-            )
+            colour = pieces[chunk, 4 + c, None]
             image[:, c] += np.bincount(index, (weight * colour).ravel(), minlength=height * width)
     # Each ray carries the intensity of all the lights between them, and a length in pixels over
     # a pixel's area is a length in the world times the scale.

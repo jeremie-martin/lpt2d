@@ -583,15 +583,21 @@ def check_images(doc, shot) -> dict:
             low = np.maximum(low, np.where(still, np.where(inside, 0.0, 2.0), np.minimum(a, b)))
             high = np.minimum(high, np.where(still, 1.0, np.maximum(a, b)))
     part = np.clip(high - low, 0.0, None)
-    middle = 0.5 * (low + high)[:, None]
-    colour = pieces[:, 4:7] + (pieces[:, 7:10] - pieces[:, 4:7]) * middle
-    xyz = (colour * (part * np.linalg.norm(step, axis=1))[:, None]).sum(axis=0)
+    # In a medium that absorbs, light falls along a piece as exp(rate t) from its first colour
+    # to its last, every channel alike: what is left on average over the part inside the frame.
+    first, last = pieces[:, 4:7].sum(axis=1), pieces[:, 7:10].sum(axis=1)
+    fades = (last < first) & (first > 0.0)
+    rate = np.where(fades, np.log(np.maximum(last, 1e-300) / np.where(fades, first, 1.0)), 0.0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        left = np.exp(rate * low) * np.where(np.abs(rate * part) > 1e-12, np.expm1(rate * part) / (rate * part), 1.0)
+    xyz = (pieces[:, 4:7] * (left * part * np.linalg.norm(step, axis=1))[:, None]).sum(axis=0)
     scale = shot.canvas.width / (2.0 * VIEW)
     lamps = sum(light["intensity"] for light in doc["lights"])
     exact = float((np.array(_lpt2d.wxyz_to_rgb()) @ xyz).sum()) * scale * scale * lamps / shot.trace.rays
     if exact > 0.0:
         out["image / pieces"] = float(np.nan_to_num(light).sum()) / exact
-        if abs(out["image / pieces"] - 1.0) > 0.02:
+        # A line is a pixel wide, so a little of what lies along the frame's edge falls outside.
+        if abs(out["image / pieces"] - 1.0) > 0.005:
             out["bad"]["the image does not hold the light of its pieces"] = round(out["image / pieces"], 4)
     return out
 

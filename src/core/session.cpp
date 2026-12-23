@@ -78,10 +78,10 @@ RenderSession::RenderSession(int width, int height) : impl_(std::make_unique<Imp
     if (!impl_->gl.init())
         throw std::runtime_error("RenderSession: failed to initialize EGL context");
 
-    if (!impl_->renderer.init(width, height))
-        throw std::runtime_error("RenderSession: the renderer could not be set up: OpenGL 4.3 is required, and "
-                                 "a GPU that can hold an image of this size in line space (docs/LINE_SPACE.md)");
+    if (!impl_->renderer.init())
+        throw std::runtime_error("RenderSession: the renderer could not be set up: OpenGL 4.3 is required");
     impl_->renderer.set_clip_to_view(true);
+    impl_->renderer.resize(width, height);
 }
 
 RenderSession::~RenderSession() { close(); }
@@ -234,9 +234,11 @@ void RenderSession::close() {
 void RenderSession::resize(int width, int height) {
     use();
 
-    const bool dimensions_changed = (width != impl_->width || height != impl_->height);
-    if (dimensions_changed)
-        impl_->has_current_frame = false;
+    if (width == impl_->width && height == impl_->height)
+        return;
+    impl_->has_current_frame = false;
+    // If the GPU refuses the size, the renderer is left with one pixel, and so is the session.
+    impl_->width = impl_->height = 1;
     impl_->renderer.resize(width, height);
     impl_->width = width;
     impl_->height = height;

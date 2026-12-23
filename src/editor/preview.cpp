@@ -45,13 +45,23 @@ void Preview::restart(const Shot& shot, const Scene& scene, int frame, const std
     full_height_ = view ? view->height : shot.canvas.height;
     const int width = std::max(1, full_width_ / divisor), height = std::max(1, full_height_ / divisor);
     if (!ready_) {
-        if (!renderer_.init(width, height))
+        if (!renderer_.init())
             throw std::runtime_error("Preview: the renderer could not be set up (OpenGL 4.3 is required)");
         renderer_.set_clip_to_view(true);
         ready_ = true;
-    } else {
-        renderer_.resize(width, height);
     }
+    // A size the GPU cannot hold is refused once, and then from memory: asking again is an
+    // allocation of gigabytes that fails, every time the window is drawn.
+    if (refused_ && refused_->width == width && refused_->height == height)
+        throw std::runtime_error(refused_->why);
+    try {
+        renderer_.resize(width, height);
+    } catch (const std::runtime_error& e) {
+        refused_ = Refused{width, height, e.what()};
+        width_ = height_ = 1; // what the renderer is left with
+        throw;
+    }
+    refused_.reset();
     width_ = width;
     height_ = height;
     scene_ = scene;

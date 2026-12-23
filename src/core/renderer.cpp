@@ -222,10 +222,7 @@ static constexpr size_t kLineSegBytes = kLineSegFloats * sizeof(float);
 
 Renderer::~Renderer() { shutdown(); }
 
-bool Renderer::init(int width, int height) {
-    width_ = width;
-    height_ = height;
-
+bool Renderer::init() {
     glewExperimental = GL_TRUE;
     if (glewContextInit() != GLEW_OK) {
         std::cerr << "Failed to initialize GLEW\n";
@@ -241,8 +238,6 @@ bool Renderer::init(int width, int height) {
         return false;
     }
 
-    if (!create_framebuffers())
-        return false;
     if (!create_trace_shader())
         return false;
     if (!create_fill_shader())
@@ -263,20 +258,32 @@ bool Renderer::init(int width, int height) {
         std::cerr << "Renderer: GpuImageAnalyzer init failed (analysis disabled)\n";
     }
 
-    return create_linespace();
+    return hold(1, 1);
 }
 
-void Renderer::resize(int width, int height) {
-    if (width == width_ && height == height_ && linespace_) return;
-    glFinish();
+bool Renderer::hold(int width, int height) {
+    linespace_.reset();
     delete_framebuffers();
     width_ = width;
     height_ = height;
-    if (!create_framebuffers())
-        std::cerr << "Renderer: framebuffer recreation failed on resize\n";
-    if (!create_linespace())
-        throw std::runtime_error("Renderer: this GPU cannot hold an image of " + std::to_string(width) + " x " +
-                                 std::to_string(height) + " in line space");
+    // Line space first: it is what a GPU refuses, and it says so before anything is allocated.
+    auto linespace = std::make_unique<LineSpace>();
+    if (!linespace->init(width, height) || !create_framebuffers())
+        return false;
+    linespace_ = std::move(linespace);
+    clear();
+    return true;
+}
+
+void Renderer::resize(int width, int height) {
+    if (width == width_ && height == height_) return;
+    glFinish();
+    if (hold(width, height)) return;
+    // Left with the smallest image, so that everything else goes on working.
+    if (!hold(1, 1))
+        throw std::runtime_error("Renderer: the GPU holds no image at all any more");
+    throw std::runtime_error("Renderer: this GPU cannot hold an image of " + std::to_string(width) + " x " +
+                             std::to_string(height) + " in line space");
 }
 
 void Renderer::shutdown() {
@@ -303,7 +310,7 @@ void Renderer::shutdown() {
     del_buf(light_ssbo_);
     del_buf(light_weights_ssbo_);
     del_buf(output_ssbo_);
-    del_buf(draw_cmd_buffer_);
+    del_buf(traced_count_buffer_);
     del_buf(fill_vbo_);
 
     auto del_vao = [](GLuint& v) {
@@ -992,18 +999,18 @@ void Renderer::trace_and_draw(const TraceConfig& cfg) {
 
 void Renderer::trace_and_draw_multi(const TraceConfig& cfg, int num_dispatches) {
     trace(cfg, num_dispatches);
-    draw_trace_output(output_ssbo_, draw_cmd_buffer_, last_trace_capacity_, last_trace_rays_, cfg.intensity);
+    draw_trace_output(output_ssbo_, traced_count_buffer_, last_trace_capacity_, last_trace_rays_, cfg.intensity);
 }
 
 void Renderer::read_segments(std::vector<float>& out) {
     out.clear();
-    if (!output_ssbo_ || !draw_cmd_buffer_ || last_trace_rays_ <= 0)
+    if (!output_ssbo_ || !traced_count_buffer_ || last_trace_rays_ <= 0)
         return;
     finish();
-    uint32_t cmd[4] = {};
-    glBindBuffer(GL_SHADER_STORAGE_BUFFER, draw_cmd_buffer_);
-    glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof(cmd), cmd);
-    const size_t count = std::min<size_t>(cmd[1], last_trace_capacity_);
+    uint32_t traced = 0;
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, traced_count_buffer_);
+    glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof(traced), &traced);
+    const size_t count = std::min<size_t>(traced, last_trace_capacity_);
     out.resize(count * kLineSegFloats);
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, output_ssbo_);
     if (count > 0)
@@ -1038,19 +1045,15 @@ void Renderer::trace(const TraceConfig& cfg, int num_dispatches) {
             throw std::runtime_error("Renderer: trace output buffer allocation failed");
     }
 
-    // Initialize draw indirect command buffer
-    if (!draw_cmd_buffer_) {
-        glGenBuffers(1, &draw_cmd_buffer_);
-        glBindBuffer(GL_DRAW_INDIRECT_BUFFER, draw_cmd_buffer_);
-        uint32_t cmd[4] = {6, 0, 0, 0};
-        glBufferData(GL_DRAW_INDIRECT_BUFFER, sizeof(cmd), cmd, GL_DYNAMIC_DRAW);
-        glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
+    // The tracer counts the segments it writes, from none.
+    const uint32_t none = 0;
+    if (!traced_count_buffer_) {
+        glGenBuffers(1, &traced_count_buffer_);
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, traced_count_buffer_);
+        glBufferData(GL_SHADER_STORAGE_BUFFER, sizeof(none), nullptr, GL_DYNAMIC_COPY);
     }
-
-    // Reset instance count to 0
-    uint32_t zero = 0;
-    glBindBuffer(GL_SHADER_STORAGE_BUFFER, draw_cmd_buffer_);
-    glBufferSubData(GL_SHADER_STORAGE_BUFFER, sizeof(uint32_t), sizeof(uint32_t), &zero);
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, traced_count_buffer_);
+    glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof(none), &none);
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
 
     // Nothing outside this world rectangle is recorded: the visible part of
@@ -1098,7 +1101,7 @@ void Renderer::trace(const TraceConfig& cfg, int num_dispatches) {
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, segment_ssbo_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, light_ssbo_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, output_ssbo_);
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, draw_cmd_buffer_);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, traced_count_buffer_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, light_weights_ssbo_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, conic_ssbo_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 8, ellipse_ssbo_);
@@ -1111,8 +1114,8 @@ void Renderer::trace(const TraceConfig& cfg, int num_dispatches) {
     total_rays_ += last_trace_rays_;
     accumulated_max_ = -1.0f;
 
-    // Final barrier before draw (need command barrier for indirect draw)
-    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_COMMAND_BARRIER_BIT);
+    // What was traced is read next, by the deposit or by read_segments.
+    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
 
     last_trace_intensity_ = cfg.intensity;
     last_trace_capacity_ = max_segs;
@@ -1124,21 +1127,14 @@ void Renderer::finish() {
         throw std::runtime_error("Renderer: the GPU reset the rendering context; the frame is lost");
 }
 
-bool Renderer::create_linespace() {
-    linespace_ = std::make_unique<LineSpace>();
-    if (!linespace_->init(width_, height_))
-        linespace_.reset();
-    return linespace_ != nullptr;
-}
-
 void Renderer::flush_linespace() {
     if (linespace_ && linespace_->pending())
         linespace_->resolve(fbo_);
 }
 
-void Renderer::draw_trace_output(GLuint output_ssbo, GLuint draw_cmd_buffer, size_t capacity, int64_t rays,
+void Renderer::draw_trace_output(GLuint output_ssbo, GLuint traced_count, size_t capacity, int64_t rays,
                                  float intensity) {
-    if (output_ssbo == 0 || draw_cmd_buffer == 0)
+    if (output_ssbo == 0 || traced_count == 0)
         return;
 
     if (!linespace_)
@@ -1148,7 +1144,7 @@ void Renderer::draw_trace_output(GLuint output_ssbo, GLuint draw_cmd_buffer, siz
         linespace_->resolve(fbo_);
     const LineSpace::View view{last_upload_bounds_.min.x, last_upload_bounds_.min.y, viewport_scale_,
                                viewport_offset_x_, viewport_offset_y_};
-    linespace_->deposit(output_ssbo, draw_cmd_buffer, capacity, view, intensity, rays);
+    linespace_->deposit(output_ssbo, traced_count, capacity, view, intensity, rays);
 }
 
 // ─── Post-processing (unchanged logic) ───────────────────────────────

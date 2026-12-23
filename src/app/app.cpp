@@ -95,7 +95,8 @@ void frame(App& app) {
                            app.free_view ? std::optional<FreeView>(free_view_of(app)) : std::nullopt);
     } catch (const std::runtime_error& e) {
         if (!app.preview.ready()) throw; // no renderer: nothing can be shown
-        // The driver lost the context's work (a GPU reset): say so and start the frame again.
+        // The GPU cannot hold an image of this size, or the driver lost the context's work (a
+        // GPU reset): say so, and the frame starts again when it can.
         app.preview.cancel_final();
         app.export_path.clear();
         say(app, std::string("Render failed: ") + e.what(), true);

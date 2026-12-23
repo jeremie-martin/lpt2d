@@ -68,23 +68,7 @@ bool LineSpace::init(int width, int height, int lmax) {
         std::cerr << "LineSpace: lmax must be a power of two from 2 to 128\n";
         return false;
     }
-    const char* profile = std::getenv("LPT2D_LINESPACE_PROFILE");
-    profile_ = profile && profile[0] != '\0' && profile[0] != '0';
-    // Counting is a shared counter written by every deposit, which slows them: not what is timed.
-    counting_ = profile_ && std::string_view(profile) == "count";
-    deposit_ = build_compute(counting_ ? "COUNT" : nullptr, linespace_deposit_comp, "linespace_deposit.comp");
-    count_ = build_compute("PASS_COUNT", linespace_deposit_comp, "linespace_deposit.comp (count)");
-    level_ = build_compute("PASS_LEVEL", linespace_gather_comp, "linespace_gather.comp (level)");
-    pixels_ = build_compute("PASS_PIXELS", linespace_gather_comp, "linespace_gather.comp (pixels)");
-    clear_ = build_compute("PASS_CLEAR", linespace_gather_comp, "linespace_gather.comp (clear)");
-    GLuint vs = compile_gl_shader(GL_VERTEX_SHADER, postprocess_vert, "postprocess.vert");
-    GLuint fs = compile_gl_shader(GL_FRAGMENT_SHADER, linespace_resolve_frag, "linespace_resolve.frag");
-    resolve_ = vs && fs ? link_gl_program(vs, fs, "linespace_resolve") : 0;
-    if (!deposit_ || !count_ || !level_ || !pixels_ || !clear_ || !resolve_) {
-        shutdown();
-        return false;
-    }
-
+    // What it takes is worked out, and refused if the GPU has no buffer that large, before anything is made.
     width_ = width;
     height_ = height;
     lmax_ = lmax;
@@ -110,6 +94,23 @@ bool LineSpace::init(int width, int height, int lmax) {
             return false;
         }
     }
+    const char* profile = std::getenv("LPT2D_LINESPACE_PROFILE");
+    profile_ = profile && profile[0] != '\0' && profile[0] != '0';
+    // Counting is a shared counter written by every deposit, which slows them: not what is timed.
+    counting_ = profile_ && std::string_view(profile) == "count";
+    deposit_ = build_compute(counting_ ? "COUNT" : nullptr, linespace_deposit_comp, "linespace_deposit.comp");
+    count_ = build_compute("PASS_COUNT", linespace_deposit_comp, "linespace_deposit.comp (count)");
+    level_ = build_compute("PASS_LEVEL", linespace_gather_comp, "linespace_gather.comp (level)");
+    pixels_ = build_compute("PASS_PIXELS", linespace_gather_comp, "linespace_gather.comp (pixels)");
+    clear_ = build_compute("PASS_CLEAR", linespace_gather_comp, "linespace_gather.comp (clear)");
+    GLuint vs = compile_gl_shader(GL_VERTEX_SHADER, postprocess_vert, "postprocess.vert");
+    GLuint fs = compile_gl_shader(GL_FRAGMENT_SHADER, linespace_resolve_frag, "linespace_resolve.frag");
+    resolve_ = vs && fs ? link_gl_program(vs, fs, "linespace_resolve") : 0;
+    if (!deposit_ || !count_ || !level_ || !pixels_ || !clear_ || !resolve_) {
+        shutdown();
+        return false;
+    }
+
     const long long slot_bytes = (words_[0] + words_[1]) * word_bytes;
     while (glGetError() != GL_NO_ERROR) {
     } // so that the check below sees only these allocations
@@ -203,7 +204,7 @@ bool LineSpace::must_resolve_before(int64_t rays, float intensity) const {
     return pending_rays_ > 0 && (pending_rays_ + rays > kFlushRays || intensity != intensity_);
 }
 
-void LineSpace::deposit(GLuint segments, GLuint draw_cmd, size_t capacity, const View& view, float intensity,
+void LineSpace::deposit(GLuint segments, GLuint traced_count, size_t capacity, const View& view, float intensity,
                         int64_t rays) {
     if (pending_rays_ == 0) {
         // Sized so that every ray of a flush could cross one slot at full brightness.
@@ -222,7 +223,7 @@ void LineSpace::deposit(GLuint segments, GLuint draw_cmd, size_t capacity, const
         t0 = now_ms();
     }
     // Dispatch over the segments traced, not over the buffer's capacity.
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, draw_cmd);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, traced_count);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 12, groups_);
     glUseProgram(count_);
     glUniform1ui(loc(count_, "uCapacity"), static_cast<GLuint>(capacity));

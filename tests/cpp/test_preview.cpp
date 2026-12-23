@@ -106,6 +106,37 @@ TEST(preview_progressive_frame_matches_the_headless_frame) {
     ASSERT_TRUE(db > 45.0);
 }
 
+TEST(preview_refuses_a_canvas_the_gpu_cannot_hold_and_goes_on) {
+    Shot shot = small_shot("prism", 50'000);
+    PreviewContext ctx;
+    REQUIRE_TRUE(ctx.preview.has_value());
+    const std::vector<uint8_t> before = ctx.final_frame(shot);
+
+    Shot huge = shot;
+    huge.canvas.width = huge.canvas.height = 30000; // over a hundred gigabytes of line space
+    for (int attempt = 0; attempt < 2; ++attempt) {  // the second is refused from memory
+        bool refused = false;
+        try {
+            ctx.preview->update(huge, huge.scene, 0, {.coarse_while_changing = false});
+        } catch (const std::runtime_error& e) {
+            refused = std::string(e.what()).find("cannot hold an image of 30000 x 30000") != std::string::npos;
+        }
+        ASSERT_TRUE(refused);
+        ASSERT_TRUE(ctx.preview->ready());
+    }
+    bool export_refused = false;
+    try {
+        ctx.preview->render_final(huge, 0);
+    } catch (const std::runtime_error&) {
+        export_refused = true;
+    }
+    ASSERT_TRUE(export_refused);
+    ASSERT_TRUE(!ctx.preview->rendering_final());
+
+    // The shot it can hold is rendered as before.
+    ASSERT_TRUE(ctx.final_frame(shot) == before);
+}
+
 TEST(preview_restarts_for_the_scene_but_not_for_the_look) {
     Shot shot = small_shot("prism", 50'000'000);
     PreviewContext ctx;

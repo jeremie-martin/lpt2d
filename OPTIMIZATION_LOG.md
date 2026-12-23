@@ -1,6 +1,9 @@
 # lpt2d Optimization Log
 
-This is the canonical retained optimization history for the repo.
+This is the canonical retained optimization history for the repo. It is history: each entry
+describes the code of its day. The blended-quad renderer the early attempts tune, and the
+`line_space` / `--line-space` / `--quads` switch of the later ones, are gone; line space is
+the only way segments are drawn.
 
 Keep durable wins, durable failures, and still-relevant profiling lessons here.
 Do not spin up separate dated markdown reports once the important conclusions

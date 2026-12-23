@@ -22,13 +22,21 @@ def averaged(image: np.ndarray, size: int = 9) -> np.ndarray:
 
 @pytest.mark.parametrize("size", SIZES, ids=lambda size: f"{size[0]}x{size[1]}")
 def test_light_is_where_the_rays_are_whatever_the_size(size):
-    shot = scene_shot("prism", rays=40_000, size=size)
+    # The part of the scene that fills the image, so that there is light along all four edges.
+    half = min(1.2, 0.675 * size[0] / size[1])
+
+    def crop(doc):
+        doc["camera"] = {"bounds": [-half, -0.675, half, 0.675]}
+
+    shot = scene_shot("prism", crop, rays=160_000, size=size)
     drawn, exact = light(shot), exact_light(shot)
     assert drawn.sum() == pytest.approx(exact.sum(), rel=5e-3)
     # Light drawn one pixel aside would make this about 2 %, half a pixel 1 %.
-    assert np.abs(averaged(drawn) - averaged(exact)).sum() < 7e-3 * averaged(exact).sum()
+    # Observed: 0.17 % and 0.40 %, noise that falls as the rays grow (0.13 % and 0.22 % at 640 000).
+    assert np.abs(averaged(drawn) - averaged(exact)).sum() < 6e-3 * averaged(exact).sum()
     # The rows and columns past the last whole block of the hierarchy get theirs too.
     for edge in (np.s_[:8], np.s_[-8:], np.s_[:, :8], np.s_[:, -8:]):
+        assert exact[edge].sum() > 1e-3 * exact.sum()
         assert drawn[edge].sum() == pytest.approx(exact[edge].sum(), rel=0.03)
 
 

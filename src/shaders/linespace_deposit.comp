@@ -11,12 +11,7 @@
 // that sizes the dispatch to the segments actually traced; COUNT to count
 // segments and deposits when profiling.
 
-layout(std430, binding = 4) readonly buffer DrawCmd {
-    uint vertex_count;
-    uint instance_count;
-    uint first_vertex;
-    uint base_instance;
-};
+layout(std430, binding = 4) readonly buffer Traced { uint traced_segments; };
 uniform uint uCapacity; // segments the tracer's buffer can hold
 
 #define GROUP 64u  // invocations per work group of the deposit pass
@@ -28,7 +23,7 @@ layout(local_size_x = 1) in;
 layout(std430, binding = 12) writeonly buffer Groups { uint groups[3]; };
 
 void main() {
-    uint n = (min(instance_count, uCapacity) + GROUP - 1u) / GROUP;
+    uint n = (min(traced_segments, uCapacity) + GROUP - 1u) / GROUP;
     groups[0] = min(n, WIDE);
     groups[1] = (n + WIDE - 1u) / WIDE;
     groups[2] = 1u;
@@ -286,7 +281,7 @@ void draw(float ya, float yb, vec3 w) {
 
 void main() {
     uint id = gl_GlobalInvocationID.y * (WIDE * GROUP) + gl_GlobalInvocationID.x;
-    if (id >= min(instance_count, uCapacity))
+    if (id >= min(traced_segments, uCapacity))
         return;
     LineSeg s = segs[id];
     vec2 w0 = vec2(s.v[0], s.v[1]), w1 = vec2(s.v[2], s.v[3]);

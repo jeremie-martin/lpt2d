@@ -30,6 +30,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <vector>
 
 struct PreviewOptions {
@@ -137,6 +138,11 @@ private:
     Renderer renderer_;
     bool ready_ = false;
     int width_ = 0, height_ = 0;
+    struct Refused {
+        int width, height;
+        std::string why;
+    };
+    std::optional<Refused> refused_; // the size the GPU last refused
 
     // What is being rendered.
     Scene scene_;

@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import ast
+import inspect
+import pathlib
+
 import pytest
 
 import _lpt2d
@@ -57,11 +61,72 @@ def test_what_a_scene_holds_is_changed_in_place():
     assert sorted(scene.materials) == ["glass", "steel"]
     assert scene.materials["glass"].ior == pytest.approx(1.7)
     assert scene.materials.get("missing") is None
+    assert [name for name, _ in scene.materials.items()] == list(scene.materials.keys())
     assert scene.require_shape("second member").material_id == "steel"
     # What a render gets is what was written.
     assert _lpt2d.scene_fault(scene) == ""
     scene.shapes[0].material_id = "missing"
     assert "unknown material_id: missing" in _lpt2d.scene_fault(scene)
+
+
+def test_a_list_of_the_scene_is_gone_through_as_a_python_list_is():
+    """By index, so that changing it meanwhile is no more than that."""
+    scene = Scene(shapes=[Circle(id=str(i), radius=1.0, material_id="m") for i in range(4)])
+    seen = []
+    for shape in scene.shapes:
+        seen.append(shape.id)
+        if shape.id == "1":
+            del scene.shapes[0]
+            scene.shapes.append(Circle(id="new", radius=1.0, material_id="m"))
+    assert seen == ["0", "1", "3", "new"]
+    scene.shapes += [Circle(id="more", radius=1.0, material_id="m")]
+    assert [shape.id for shape in scene.shapes[-2:]] == ["new", "more"]
+    assert [shape.id for shape in reversed(scene.shapes)][-1] == "1"
+    assert scene.shapes.pop().id == "more"
+    for name in scene.materials:  # a scene without materials: nothing to go through
+        raise AssertionError(name)
+    scene.materials.update({"m": Material(kind="mirror"), "n": Material(kind="mirror")})
+    for name in scene.materials:
+        scene.materials[name + "'"] = scene.materials[name]
+    assert sorted(scene.materials) == ["m", "m'", "n", "n'"]
+    with pytest.raises(IndexError):
+        scene.shapes[len(scene.shapes)]
+    with pytest.raises(KeyError):
+        scene.materials["missing"]
+
+
+def test_the_stub_declares_what_is_bound():
+    """`_lpt2d.pyi` is written by hand: every class, function and public member the extension
+    has is in it, and nothing else."""
+    tree = ast.parse((pathlib.Path(__file__).parents[1] / "_lpt2d.pyi").read_text())
+    declared = {}
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            members = {item.name for item in node.body if isinstance(item, ast.FunctionDef)}
+            members |= {item.target.id for item in node.body if isinstance(item, ast.AnnAssign)}
+            members |= {
+                t.id for item in node.body if isinstance(item, ast.Assign) for t in item.targets
+            }
+            declared[node.name] = (
+                members,
+                [ast.unparse(base).split("[")[0] for base in node.bases],
+            )
+
+    def members_of(name):
+        own, bases = declared[name]
+        return own.union(*(members_of(base) for base in bases if base in declared))
+
+    functions = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
+    bound = {name: value for name, value in vars(_lpt2d).items() if inspect.isclass(value)}
+    assert {name for name in declared if not name.startswith("_")} == set(bound)
+    assert functions == {
+        name
+        for name, value in vars(_lpt2d).items()
+        if callable(value) and not inspect.isclass(value)
+    }
+    for name, cls in bound.items():
+        public = {member for member in vars(cls) if not member.startswith("_")}
+        assert {member for member in members_of(name) if not member.startswith("_")} == public, name
 
 
 def test_a_path_is_edited_vertex_by_vertex():

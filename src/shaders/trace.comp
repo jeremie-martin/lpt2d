@@ -161,12 +161,7 @@ struct LineSeg {
 };
 
 layout(std430, binding = 3) writeonly buffer OutputBuf { LineSeg output_segs[]; };
-layout(std430, binding = 4) buffer DrawCmd {
-    uint vertex_count;
-    uint instance_count;
-    uint first_vertex;
-    uint base_instance;
-};
+layout(std430, binding = 4) buffer Traced { uint traced_segments; }; // how many are in output_segs
 
 uniform sampler1D uSpectrumLUT; // colour of each wavelength, 380..780 nm in 1 nm steps
 
@@ -728,7 +723,7 @@ void record(vec2 p0, vec2 p1, vec3 c0, vec3 c1) {
     }
     if (max(ca.x, max(ca.y, ca.z)) <= 0.0)
         return;
-    uint idx = atomicAdd(instance_count, 1u);
+    uint idx = atomicAdd(traced_segments, 1u);
     if (idx >= uMaxSegments)
         return;
     vec2 a = t0 > 0.0 ? p0 + d * t0 : p0, b = t1 < 1.0 ? p0 + d * t1 : p1; // an end that is not clipped is itself

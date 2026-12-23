@@ -26,10 +26,11 @@ class Renderer {
 public:
     ~Renderer();
 
-    // False when the GPU cannot do it: OpenGL 4.3 is missing, or line space (linespace.h)
-    // cannot be held at this size.
-    bool init(int width, int height);
-    // Throws when line space cannot be held at the new size.
+    // Set up in the current context, holding an image of one pixel. False when the GPU cannot
+    // do it: OpenGL 4.3 is missing.
+    bool init();
+    // A cleared image of that size. Throws when the GPU cannot hold it in line space
+    // (linespace.h); the renderer is then left with an image of one pixel.
     void resize(int width, int height);
     void shutdown();
     void clear();
@@ -150,9 +151,9 @@ private:
     // Wavelength LUT texture
     GLuint wavelength_lut_ = 0;
 
-    // Output segment SSBO + draw indirect buffer
+    // The segments the tracer wrote, and how many
     GLuint output_ssbo_ = 0;
-    GLuint draw_cmd_buffer_ = 0;
+    GLuint traced_count_buffer_ = 0;
     size_t max_output_segments_ = 0;
 
     uint32_t batch_counter_ = 0;
@@ -228,10 +229,10 @@ private:
     bool create_trace_shader();
     bool create_fill_shader();
     bool create_pp_shader();
-    void draw_trace_output(GLuint output_ssbo, GLuint draw_cmd_buffer, size_t capacity, int64_t rays, float intensity);
+    void draw_trace_output(GLuint output_ssbo, GLuint traced_count, size_t capacity, int64_t rays, float intensity);
     // Traced segments are accumulated in line space (linespace.h): deposited as they are
     // traced, and resolved into the accumulation buffer before anything reads it.
-    bool create_linespace();
+    bool hold(int width, int height);
     void flush_linespace();
     std::unique_ptr<LineSpace> linespace_;
     float last_trace_intensity_ = 1.0f;

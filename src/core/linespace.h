@@ -53,8 +53,8 @@ public:
     // more rays traced at `intensity`.
     bool must_resolve_before(int64_t rays, float intensity) const;
     // Deposit the segments the tracer wrote: `segments` holds LineSeg records
-    // and `draw_cmd` their count.
-    void deposit(GLuint segments, GLuint draw_cmd, size_t capacity, const View& view, float intensity, int64_t rays);
+    // and `traced_count` their number.
+    void deposit(GLuint segments, GLuint traced_count, size_t capacity, const View& view, float intensity, int64_t rays);
     bool pending() const { return pending_rays_ > 0; }
     // Gather everything deposited, add it to `target_fbo` and empty the
     // hierarchy.

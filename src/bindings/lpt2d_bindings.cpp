@@ -1,8 +1,6 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/array.h>
-#include <nanobind/stl/bind_map.h>
-#include <nanobind/stl/bind_vector.h>
 #include <nanobind/stl/map.h>
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/string.h>
@@ -185,6 +183,137 @@ NB_MAKE_OPAQUE(Groups)
 NB_MAKE_OPAQUE(Vertices)
 NB_MAKE_OPAQUE(Materials)
 
+namespace {
+
+// A std::vector as the Python list it is. An item is the vector's own (`items` is
+// reference_internal) or a copy of it. There is no __iter__: Python then goes through a list
+// by index, checking its length each time, so that one changed while it is gone through is
+// gone through as a Python list would be.
+template <typename List>
+void bind_list(nb::module_& m, const char* name, nb::rv_policy items) {
+    using Item = typename List::value_type;
+    static const auto at = [](const List& list, Py_ssize_t i) {
+        if (i < 0) i += (Py_ssize_t)list.size();
+        if (i < 0 || (size_t)i >= list.size()) throw nb::index_error();
+        return (size_t)i;
+    };
+    nb::class_<List>(m, name)
+        .def(nb::init<>())
+        .def("__init__", [](List* list, nb::typed<nb::iterable, Item> from) {
+            new (list) List();
+            for (nb::handle item : from) list->push_back(nb::cast<Item>(item));
+        })
+        .def("__len__", [](const List& list) { return list.size(); })
+        .def("__bool__", [](const List& list) { return !list.empty(); })
+        .def("__getitem__", [](List& list, Py_ssize_t i) -> Item& { return list[at(list, i)]; }, items)
+        .def("__getitem__", [](nb::object self, nb::slice range) {
+            const auto [start, stop, step, count] = range.compute(nb::len(self));
+            nb::list out;
+            for (size_t k = 0; k < count; ++k) out.append(self[start + (Py_ssize_t)k * step]);
+            return out;
+        })
+        .def("__setitem__", [](List& list, Py_ssize_t i, const Item& item) { list[at(list, i)] = item; })
+        .def("__delitem__", [](List& list, Py_ssize_t i) { list.erase(list.begin() + (Py_ssize_t)at(list, i)); })
+        .def("append", [](List& list, const Item& item) { list.push_back(item); })
+        .def("insert", [](List& list, Py_ssize_t i, const Item& item) {
+            const auto size = (Py_ssize_t)list.size();
+            if (i < 0) i += size;
+            list.insert(list.begin() + std::clamp<Py_ssize_t>(i, 0, size), item);
+        })
+        .def("extend", [](List& list, List more) { list.insert(list.end(), more.begin(), more.end()); })
+        .def("__iadd__", [](nb::object self, List more) {
+            List& list = nb::cast<List&>(self);
+            list.insert(list.end(), more.begin(), more.end());
+            return self;
+        })
+        .def("pop", [](List& list, Py_ssize_t i) {
+            const size_t index = at(list, i);
+            Item item = std::move(list[index]);
+            list.erase(list.begin() + (Py_ssize_t)index);
+            return item;
+        }, "index"_a = -1)
+        .def("clear", [](List& list) { list.clear(); })
+        .def("__eq__", [](nb::object self, nb::object other) { // equal to a Python list of equal items too
+            if (nb::isinstance<List>(other)) return nb::cast<const List&>(self) == nb::cast<const List&>(other);
+            if (!nb::isinstance<nb::list>(other) || nb::len(self) != nb::len(other)) return false;
+            for (size_t i = 0; i < nb::len(self); ++i)
+                if (!self[i].equal(other[i])) return false;
+            return true;
+        })
+        .def("__repr__", [name = std::string(name)](nb::object self) {
+            return nb::str("{}({})").format(name, nb::repr(nb::list(self)));
+        });
+    nb::implicitly_convertible<nb::iterable, List>();
+}
+
+// The materials of a scene by name, as a Python dict. `keys`, `values`, `items` and going
+// through it give what it held when asked, so it may be changed meanwhile.
+void bind_materials(nb::module_& m) {
+    static const auto names = [](const Materials& all) {
+        nb::list out;
+        for (const auto& [name, material] : all) out.append(name);
+        return out;
+    };
+    nb::class_<Materials>(m, "MaterialMap")
+        .def(nb::init<>())
+        .def("__init__", [](Materials* all, nb::typed<nb::dict, std::string, Material> from) {
+            new (all) Materials();
+            for (auto [name, material] : from) all->insert_or_assign(nb::cast<std::string>(name), nb::cast<Material>(material));
+        })
+        .def("__len__", [](const Materials& all) { return all.size(); })
+        .def("__bool__", [](const Materials& all) { return !all.empty(); })
+        .def("__contains__", [](const Materials& all, const std::string& name) { return all.count(name) != 0; })
+        .def("__contains__", [](const Materials&, nb::handle) { return false; })
+        .def("__getitem__", [](Materials& all, const std::string& name) -> Material& {
+            auto found = all.find(name);
+            if (found == all.end()) throw nb::key_error(name.c_str());
+            return found->second;
+        }, nb::rv_policy::reference_internal)
+        .def("__setitem__", [](Materials& all, const std::string& name, const Material& material) {
+            all.insert_or_assign(name, material);
+        })
+        .def("__delitem__", [](Materials& all, const std::string& name) {
+            if (all.erase(name) == 0) throw nb::key_error(name.c_str());
+        })
+        .def("get", [](nb::object self, const std::string& name, nb::object otherwise) {
+            return nb::cast<const Materials&>(self).count(name) ? nb::object(self[nb::str(name.c_str())]) : otherwise;
+        }, "name"_a, "default"_a = nb::none(), "The material of that name, or `default`.")
+        .def("pop", [](Materials& all, const std::string& name) {
+            auto found = all.find(name);
+            if (found == all.end()) throw nb::key_error(name.c_str());
+            Material material = found->second;
+            all.erase(found);
+            return material;
+        })
+        .def("update", [](Materials& all, Materials more) {
+            for (auto& [name, material] : more) all.insert_or_assign(name, material);
+        })
+        .def("clear", [](Materials& all) { all.clear(); })
+        .def("keys", [](const Materials& all) { return names(all); })
+        .def("__iter__", [](const Materials& all) { return nb::iter(names(all)); })
+        .def("values", [](nb::object self) {
+            nb::list out;
+            for (nb::handle name : names(nb::cast<const Materials&>(self))) out.append(self[name]);
+            return out;
+        })
+        .def("items", [](nb::object self) {
+            nb::list out;
+            for (nb::handle name : names(nb::cast<const Materials&>(self))) out.append(nb::make_tuple(name, self[name]));
+            return out;
+        })
+        .def("__eq__", [](const Materials& a, nb::handle b) {
+            return nb::isinstance<Materials>(b) && a == nb::cast<const Materials&>(b);
+        })
+        .def("__repr__", [](nb::object self) {
+            nb::dict shown;
+            for (nb::handle name : names(nb::cast<const Materials&>(self))) shown[name] = self[name];
+            return nb::str("MaterialMap({})").format(nb::repr(shown));
+        });
+    nb::implicitly_convertible<nb::dict, Materials>();
+}
+
+} // namespace
+
 // ─── Module ──────────────────────────────────────────────────────
 
 NB_MODULE(_lpt2d, m) {
@@ -330,7 +459,7 @@ NB_MODULE(_lpt2d, m) {
         .def_rw("rotation", &Ellipse::rotation)
         .def_prop_rw("material_id", &shape_material_id<Ellipse>, &set_shape_material_id<Ellipse>);
 
-    nb::bind_vector<Vertices>(m, "VertexList");
+    bind_list<Vertices>(m, "VertexList", nb::rv_policy::copy);
     nb::class_<Path>(m, "Path")
         .def("__init__", [](Path* p, std::string material_id, std::string id, std::vector<PathVertex> vertices,
                             bool closed) {
@@ -430,15 +559,12 @@ NB_MODULE(_lpt2d, m) {
         .def_rw("rotate", &Transform2D::rotate)
         .def_rw("scale", &Transform2D::scale);
 
-    // An item of these lists is the scene's own, so that `scene.shapes[0].radius = 2` changes the
-    // scene. It is that place in the list: after the list has grown or shrunk, take it again.
-    nb::bind_vector<Shapes, nb::rv_policy::reference_internal>(m, "ShapeList");
-    nb::bind_vector<Lights, nb::rv_policy::reference_internal>(m, "LightList");
-    nb::bind_map<Materials, nb::rv_policy::reference_internal>(m, "MaterialMap")
-        .def("get", [](Materials& all, const std::string& name) -> Material* {
-            auto found = all.find(name);
-            return found == all.end() ? nullptr : &found->second;
-        }, nb::rv_policy::reference_internal, "The material of that name, or None.");
+    // An item of these is the scene's own, so that `scene.shapes[0].radius = 2` changes the
+    // scene. It is that place in the list, or that name's material: once the list has grown or
+    // shrunk, the place been given another shape or the name removed, it is to be taken again.
+    bind_list<Shapes>(m, "ShapeList", nb::rv_policy::reference_internal);
+    bind_list<Lights>(m, "LightList", nb::rv_policy::reference_internal);
+    bind_materials(m);
     nb::class_<Group>(m, "Group")
         .def("__init__", [](Group* g, std::string id, Transform2D transform,
                             std::vector<Shape> shapes, std::vector<Light> lights) {
@@ -451,7 +577,7 @@ NB_MODULE(_lpt2d, m) {
         .def_rw("lights", &Group::lights);
 
     // ── Scene ────────────────────────────────────────────────────
-    nb::bind_vector<Groups, nb::rv_policy::reference_internal>(m, "GroupList");
+    bind_list<Groups>(m, "GroupList", nb::rv_policy::reference_internal);
     nb::class_<Scene>(m, "Scene")
         .def("__init__", [](Scene* s, std::vector<Shape> shapes, std::vector<Light> lights,
                             std::vector<Group> groups, std::map<std::string, Material> materials) {

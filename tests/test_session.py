@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 from _render import make_shot
 
 import _lpt2d
@@ -42,3 +43,23 @@ def test_sessions_do_not_disturb_each_other():
     assert np.array_equal(light(third), alone)
     assert len(third.trace_paths(shot(), 1000)) >= 1000
     third.close()
+
+
+def test_a_size_the_gpu_cannot_hold_is_refused_and_the_session_goes_on():
+    """Line space for 30 000 pixels a side is over a hundred gigabytes."""
+    with pytest.raises(RuntimeError, match="cannot hold an image of 30000 x 30000"):
+        _lpt2d.RenderSession(30000, 30000)
+
+    shot = make_shot([], [PointLight(id="lamp")], size=(48, 32), rays=20_000).to_cpp()
+    huge = make_shot([], [PointLight(id="lamp")], size=(30000, 30000), rays=1000).to_cpp()
+    session = _lpt2d.RenderSession(48, 32)
+    try:
+        before = bytes(session.render_shot(shot).pixels)
+        for _ in range(2):
+            with pytest.raises(RuntimeError, match="cannot hold an image of 30000 x 30000"):
+                session.render_shot(huge)
+        with pytest.raises(RuntimeError, match="no frame"):
+            session.read_light()
+        assert bytes(session.render_shot(shot).pixels) == before
+    finally:
+        session.close()
