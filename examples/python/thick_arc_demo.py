@@ -36,7 +36,7 @@ def make_settings(mode: str = "preview") -> Shot:
     shot.name = NAME
     shot.camera = CAMERA
     shot.look = shot.look.with_overrides(
-        exposure=-4.5, contrast=1.2, gamma=2.0,
+        exposure=-3.33, contrast=1.2, gamma=2.0,
         tonemap="reinhardx", white_point=0.5, normalize="rays", ambient=0.01,
     )
     return shot

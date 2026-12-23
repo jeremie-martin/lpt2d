@@ -47,7 +47,7 @@ def make_settings(mode: str = "preview") -> a.Shot:
     shot.name = NAME
     shot.camera = CAMERA
     shot.look = shot.look.with_overrides(
-        exposure=-3.1,
+        exposure=-1.93,
         gamma=1.8,
         contrast=1.05,
         tonemap="reinhardx",
@@ -80,7 +80,7 @@ def frame(ctx: a.FrameContext) -> a.Frame:
             )
         ],
     )
-    return a.Frame(scene=scene, look={"exposure": -3.1 + 0.15 * math.sin(math.tau * ctx.progress)})
+    return a.Frame(scene=scene, look={"exposure": -1.93 + 0.15 * math.sin(math.tau * ctx.progress)})
 
 
 def main(argv: list[str] | None = None) -> None:

@@ -84,11 +84,12 @@ public:
     void read_pixels(std::vector<uint8_t>& out_rgb, const PostProcess& pp, float display_aspect = 0.0f,
                      const VignetteFrame* vignette_frame = nullptr, ImageStats* out_metrics = nullptr,
                      FrameAnalysis* out_analysis = nullptr);
-    // The accumulated light itself, before the look is applied: linear sRGB
-    // floats, three per pixel, top row first, per traced ray (the scale
-    // NormalizeMode::Rays displays at exposure 0), so it does not depend on
-    // the ray count or the resolution. Out-of-gamut colours keep their
-    // negative components.
+    // The light itself, before the look is applied: linear sRGB floats, three
+    // per pixel, top row first. A pixel holds the length of ray inside it
+    // times the ray's colour, over its area in world units, per ray traced
+    // and times the lights' intensity (what NormalizeMode::Rays displays at
+    // exposure 0), so it does not depend on the ray count, the resolution or
+    // the zoom. Out-of-gamut colours keep their negative components.
     void read_light(std::vector<float>& out_rgb);
 
     GLuint display_texture() const { return display_texture_; }

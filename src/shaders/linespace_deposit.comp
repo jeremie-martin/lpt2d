@@ -67,7 +67,6 @@ uniform ivec2 uCols;      // per orientation: columns across
 // start cell together is what makes deposits fast.
 uniform uint uLevelBase[16];
 uniform float uScale;     // fixed-point units per unit of weight
-uniform float uLineArea;  // the unit of light: what a pixel holds per unit length of ray in it
 uniform uint uSeed;
 
 uint rng;
@@ -336,7 +335,7 @@ void main() {
     // Light a row the segment crosses whole receives per unit of its colour:
     // its length within the row, times the line's cross-section. A block's
     // deposit is handed to each of its rows, so it is this and not a total.
-    vec3 w = c0 * (sqrt(1.0 + slope * slope) * uLineArea);
+    vec3 w = c0 * sqrt(1.0 + slope * slope);
     #define HEIGHT(T) (p0.y + (T) * dy)
     #define DRAW(TA, TB, W) draw(min(HEIGHT(TA), HEIGHT(TB)), max(HEIGHT(TA), HEIGHT(TB)), W)
 

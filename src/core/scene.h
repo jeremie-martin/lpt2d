@@ -546,7 +546,7 @@ struct TraceConfig {
 };
 
 struct PostProcess {
-    float exposure = -5.0f;
+    float exposure = -3.83f;
     float contrast = 1.0f;
     float gamma = 2.0f;
     ToneMap tonemap = ToneMap::ReinhardExtended;
@@ -597,7 +597,7 @@ struct Canvas {
 // PostProcess: runtime GPU uniform state (what the shader consumes).
 // Identical fields, distinct types — use to_post_process() to convert.
 struct Look {
-    float exposure = -5.0f;
+    float exposure = -3.83f;
     float contrast = 1.0f;
     float gamma = 2.0f;
     ToneMap tonemap = ToneMap::ReinhardExtended;

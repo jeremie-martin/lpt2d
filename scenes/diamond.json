@@ -9,7 +9,7 @@
     "height": 1080
   },
   "look": {
-    "exposure": -5.0,
+    "exposure": -3.83,
     "contrast": 1.0,
     "gamma": 2.0,
     "tonemap": "reinhardx",

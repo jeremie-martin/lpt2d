@@ -110,7 +110,8 @@ name, three numbers, or nothing for white.
 
 | Term | Definition |
 |------|-----------|
-| **exposure** | Exposure in stops. |
+| **light** | What a pixel holds before the look (`RenderSession.read_light()`, `--hdr`): the length of ray inside the pixel, times the ray's colour, over the pixel's area in world units, per ray traced and times the lights' intensity. A lamp of intensity 1 alone in empty space gives 1 / (2 pi r) at distance r, at any ray count, image size and zoom. |
+| **exposure** | Exposure in stops: light times 2^exposure is what the tone map is given. |
 | **tonemap** | Tone mapping operator: `none`, `reinhard`, `reinhardx`, `aces`, `log`. |
 | **white_point** | White point for reinhardx/log tonemaps. |
 | **normalize** | What the light is divided by before exposure: `max` the brightest pixel (or the `normalize_pct` percentile), `rays` nothing, `fixed` `normalize_ref`, `off` shows what has accumulated, which grows with the ray count. |

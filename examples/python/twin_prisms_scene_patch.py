@@ -40,7 +40,7 @@ def _require_primary_beam(scene: Scene) -> ProjectorLight:
 
 def make_settings(mode: str = "preview") -> Shot:
     shot = _base_shot().with_look(
-        exposure=2.25,
+        exposure=3.42,
         gamma=2.1,
         tonemap="reinhardx",
         white_point=0.5,
@@ -82,7 +82,7 @@ def frame(ctx: FrameContext) -> Frame:
     beam.position = [beam.position[0], 0.1 * swing]
     beam.direction = _normalize(1.0, 0.12 * math.cos(math.tau * ctx.progress))
 
-    return Frame(scene=scene, look={"exposure": 2.2 + 0.18 * max(0.0, swing)})
+    return Frame(scene=scene, look={"exposure": 3.37 + 0.18 * max(0.0, swing)})
 
 
 def main(argv: list[str] | None = None) -> None:

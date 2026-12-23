@@ -18,10 +18,6 @@ from anim import Camera2D, Canvas, Look, Scene, Shot, TraceDefaults
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# What `read_light` holds per unit of ray length in a pixel, over the pixel's area, per ray and
-# per unit of the lights' intensity (kLineArea in src/core/linespace.cpp).
-LIGHT_UNIT = 2.25
-
 WHITE_COLOUR = [1.0, 1.0, 1.0]
 # Every field of each kind of material (docs/AUTHORED.md), at the value that does the least.
 MATERIALS = {
@@ -213,7 +209,7 @@ def exact_light(shot, rays: int | None = None) -> np.ndarray:
     scene = shot.scene
     assert all(m.emission == 0.0 for m in scene.materials.values()), "lights only"
     lights = [*scene.lights, *(light for group in scene.groups for light in group.lights)]
-    xyz = LIGHT_UNIT * image * scale * sum(light.intensity for light in lights) / rays
+    xyz = image * scale * sum(light.intensity for light in lights) / rays
     return (xyz @ np.array(_lpt2d.wxyz_to_rgb()).T).reshape(height, width, 3)
 
 

@@ -541,7 +541,7 @@ class Canvas:
 class Look:
     def __init__(
         self,
-        exposure: float = -5.0,
+        exposure: float = -3.83,
         contrast: float = 1.0,
         gamma: float = 2.0,
         tonemap: object = "reinhardx",
@@ -1022,7 +1022,12 @@ class RenderSession:
         analyze: bool = False,
     ) -> RenderResult: ...
     def read_light(self) -> numpy.ndarray:
-        """Light of the last traced frame before the look: float32 linear sRGB, shape (height, width, 3), per traced ray."""
+        """Light of the last traced frame before the look: float32 linear sRGB, shape (height, width, 3).
+
+        A pixel holds the length of ray inside it times the ray's colour, over its area in world
+        units, per ray traced and times the lights' intensity: a lamp of intensity 1 alone gives
+        1 / (2 pi r) at distance r, whatever the ray count, the image size and the zoom.
+        """
         ...
     def max_light(self) -> float:
         """The most light in any pixel of the last traced frame, in the unit of read_light().

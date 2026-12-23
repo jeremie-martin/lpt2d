@@ -67,9 +67,9 @@ PANEL_SWAY = Track(
 )
 EXPOSURE = Track(
     [
-        Key(0.0, 2.75),
-        Key(5.5, 3.0, ease="ease_in_out_sine"),
-        Key(DURATION, 2.82, ease="ease_in_out_sine"),
+        Key(0.0, 3.92),
+        Key(5.5, 4.17, ease="ease_in_out_sine"),
+        Key(DURATION, 3.99, ease="ease_in_out_sine"),
     ],
     wrap=Wrap.PINGPONG,
 )
@@ -87,7 +87,7 @@ def make_settings(mode: str = "preview") -> Shot:
     shot.name = NAME
     shot.camera = CAMERA
     shot.look = shot.look.with_overrides(
-        exposure=2.85,
+        exposure=4.02,
         gamma=2.1,
         tonemap="reinhardx",
         white_point=0.55,

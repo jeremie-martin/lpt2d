@@ -94,7 +94,9 @@ the creation of the session.
   same authored shot meaning.
 - Light is accumulated in white-normalised CIE XYZ and converted to sRGB at
   display; `RenderSession.read_light()` and `--hdr` return it before the look
-  as linear sRGB floats. Measure renders on that, not on 8-bit output.
+  as linear sRGB floats. Measure renders on that, not on 8-bit output. Its
+  unit is physical: ray length in the pixel over the pixel's area, per ray and
+  per unit of lamp intensity (a lamp of 1 gives 1 / (2 pi r)).
 - A saved shot is one the loader accepts: `save_shot_json` refuses a scene
   `validate_scene` refuses. The GUI, the CLI and `Shot.save` name what has no
   id first and never rename an id that is there.

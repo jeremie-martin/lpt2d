@@ -238,3 +238,21 @@ def test_polygon_winding_does_not_matter():
         make_shot([polygon(corners, "glass", id_prefix="p")], [BEAM], GLASS),
         make_shot([polygon(corners[::-1], "glass", id_prefix="p")], [BEAM], GLASS),
     )
+
+
+def test_a_lamp_alone_gives_one_over_two_pi_r():
+    """The unit of light: a point lamp of intensity 1 in empty space, at distance r, in every
+    channel (white is 1, 1, 1), at two image sizes."""
+    for size in (64, 128):
+        shot = make_shot(
+            [], [PointLight(id="lamp", position=[0.0, 0.0])], {}, rays=400_000, size=(size, size)
+        )
+        image = light(shot)
+        bounds = shot.camera.bounds
+        xs = np.linspace(bounds.min[0], bounds.max[0], 2 * size + 1)[1::2]
+        ys = np.linspace(bounds.max[1], bounds.min[1], 2 * size + 1)[1::2]
+        r = np.hypot(*np.meshgrid(xs, ys))
+        ring = (r > 0.3 * xs.max()) & (r < 0.9 * xs.max())
+        assert (image * (2.0 * np.pi * r)[..., None])[ring].mean(axis=0) == pytest.approx(
+            [1.0] * 3, rel=5e-3
+        )

@@ -588,8 +588,7 @@ def check_images(doc, shot) -> dict:
     xyz = (colour * (part * np.linalg.norm(step, axis=1))[:, None]).sum(axis=0)
     scale = shot.canvas.width / (2.0 * VIEW)
     lamps = sum(light["intensity"] for light in doc["lights"])
-    unit = 2.25  # kLineArea in src/core/linespace.cpp
-    exact = float((np.array(_lpt2d.wxyz_to_rgb()) @ xyz).sum()) * unit * scale * scale * lamps / shot.trace.rays
+    exact = float((np.array(_lpt2d.wxyz_to_rgb()) @ xyz).sum()) * scale * scale * lamps / shot.trace.rays
     if exact > 0.0:
         out["image / pieces"] = float(np.nan_to_num(light).sum()) / exact
         if abs(out["image / pieces"] - 1.0) > 0.02:

@@ -34,7 +34,7 @@ def assert_same_pixels(a, b, *, max_diff: int = 1, max_changed: float = 1e-3):
 
 @pytest.mark.parametrize("normalize", ["rays", "max"])
 def test_brightness_does_not_depend_on_the_ray_count(normalize):
-    exposure = {"rays": -5.0, "max": 4.0}[normalize]
+    exposure = {"rays": -3.83, "max": 4.0}[normalize]
     few, many = (
         render(lens_shot(rays=n, normalize=normalize, exposure=exposure)).metrics.mean_luma
         for n in (100_000, 1_000_000)

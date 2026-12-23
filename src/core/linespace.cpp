@@ -15,10 +15,6 @@ namespace {
 // Border kept around the image so that light just outside still reaches the
 // pixels at its edge.
 constexpr int kMargin = 2;
-// The unit of light: a pixel holds this many times the length of ray inside it. It is 2.25
-// and not 1 because every exposure ever authored was set against the renderer that came
-// before line space, whose lines had a profile of that area.
-constexpr float kLineArea = 2.25f;
 // Largest colour expected of a ray at unit intensity: the wavelength table's
 // peak with headroom. Brighter light can overflow a slot, which is detected.
 constexpr float kColourBound = 8.0f;
@@ -212,7 +208,7 @@ void LineSpace::deposit(GLuint segments, GLuint draw_cmd, size_t capacity, const
     if (pending_rays_ == 0) {
         // Sized so that every ray of a flush could cross one slot at full brightness.
         intensity_ = intensity;
-        const double worst = static_cast<double>(std::max(rays, kFlushRays)) * kColourBound * kLineArea * 1.4143 *
+        const double worst = static_cast<double>(std::max(rays, kFlushRays)) * kColourBound * 1.4143 *
                              std::max(intensity, 1e-6f) * headroom_;
         scale_ = static_cast<float>(4294967295.0 / worst);
     }
@@ -249,7 +245,6 @@ void LineSpace::deposit(GLuint segments, GLuint draw_cmd, size_t capacity, const
             level_base[8 * o + k] = static_cast<GLuint>(lines_below(rows_[o], 1 << k) * cols_[o]);
     glUniform1uiv(loc(deposit_, "uLevelBase"), 16, level_base);
     glUniform1f(loc(deposit_, "uScale"), scale_);
-    glUniform1f(loc(deposit_, "uLineArea"), kLineArea);
     glUniform1ui(loc(deposit_, "uSeed"), seed_++ * 0x9E3779B9u);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, segments);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 10, slots_[0]);

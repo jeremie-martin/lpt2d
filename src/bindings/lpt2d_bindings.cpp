@@ -522,7 +522,7 @@ NB_MODULE(_lpt2d, m) {
                          opacity, saturation, vignette, vignette_radius,
                          temperature, highlights, shadows, hue_shift,
                          grain, grain_seed, chromatic_aberration};
-        }, "exposure"_a = -5.0f, "contrast"_a = 1.0f, "gamma"_a = 2.0f,
+        }, "exposure"_a = -3.83f, "contrast"_a = 1.0f, "gamma"_a = 2.0f,
            "tonemap"_a = nb::cast("reinhardx"), "white_point"_a = 0.5f,
            "normalize"_a = nb::cast("rays"),
            "normalize_ref"_a = 0.0f, "normalize_pct"_a = 1.0f,
