@@ -2,6 +2,7 @@
 
 #include "color.h"
 #include "geometry.h"
+#include "glass.h"
 #include "scene.h"
 
 #include <nlohmann/json.hpp>
@@ -223,10 +224,7 @@ Material read_material(const Json& json, std::string_view context) {
             if (json.contains("glass")) {
                 reject_unknown_keys(json, {"type", "glass", "absorption", "color", "roughness", "emission", "fill"}, context);
                 const std::string name = read_required_string(json, "glass", context);
-                if (!set_glass(m, name)) {
-                    m.glass = name;
-                    fail(std::string(context) + ": " + material_fault(m));
-                }
+                if (!set_glass(m, name)) fail(std::string(context) + ": " + unknown_glass(name));
             } else {
                 reject_unknown_keys(json, {"type", "ior", "dispersion", "absorption", "color", "roughness", "emission", "fill"},
                                     context);

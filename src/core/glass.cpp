@@ -75,6 +75,12 @@ const Glass* find_glass(std::string_view name) {
     return nullptr;
 }
 
+std::string unknown_glass(std::string_view name) {
+    std::string known;
+    for (const Glass& glass : glasses()) known += std::string(known.empty() ? "" : ", ") + glass.name;
+    return "glass '" + std::string(name) + "' is not one of " + known;
+}
+
 Cauchy cauchy_of(double ior, double dispersion) {
     const double b = dispersion / kBlueLessRed;
     return {ior - b / (fraunhofer::d * fraunhofer::d), b};

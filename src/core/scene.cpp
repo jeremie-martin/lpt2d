@@ -199,11 +199,7 @@ namespace {
 std::string index_fault(const Material& m) {
     if (!m.glass.empty()) {
         const Glass* glass = find_glass(m.glass);
-        if (!glass) {
-            std::string known;
-            for (const Glass& g : glasses()) known += std::string(known.empty() ? "" : ", ") + g.name;
-            return "glass '" + m.glass + "' is not one of " + known;
-        }
+        if (!glass) return unknown_glass(m.glass);
         if (m.ior != static_cast<float>(glass->ior) || m.dispersion != static_cast<float>(glass->dispersion))
             return "ior and dispersion are not those of glass '" + m.glass + "': name no glass to give your own";
         return {};

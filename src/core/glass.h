@@ -21,6 +21,7 @@
 // good to the fifth decimal; its `ior` and `dispersion` are that glass's.
 
 #include <span>
+#include <string>
 #include <string_view>
 
 struct Material;
@@ -43,6 +44,8 @@ struct Glass {
 
 std::span<const Glass> glasses();
 const Glass* find_glass(std::string_view name);
+// What is wrong with a name that is not in the catalogue: it, and the names that are.
+std::string unknown_glass(std::string_view name);
 
 // Cauchy's A and B (nm^2) of the glass with these two numbers.
 struct Cauchy {

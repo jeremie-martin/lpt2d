@@ -76,12 +76,14 @@ def main() -> int:
     parser.add_argument("scenes", nargs="*", help="built-in scenes by name (default: all)")
     parser.add_argument("--size", help="WIDTHxHEIGHT instead of each scene's own")
     parser.add_argument("--rays", type=int, help="rays instead of each scene's own")
-    parser.add_argument("--repeat", type=int, default=2, help="frames timed per scene (default 2)")
+    parser.add_argument("--repeat", type=int, default=2, help="frames timed per scene, at least 1 (default 2)")
     parser.add_argument("--counts", action="store_true", help="also count segments and deposits")
     parser.add_argument("--save", type=Path, help="write the measurements as JSON")
     parser.add_argument("--against", type=Path, help="a file written by --save, to compare frame times with")
     args = parser.parse_args()
 
+    if args.repeat < 1:
+        parser.error("--repeat must be at least 1")
     names = args.scenes or sorted(path.stem for path in (ROOT / "scenes").glob("*.json"))
     size = tuple(int(side) for side in args.size.lower().split("x")) if args.size else None
     before = json.loads(args.against.read_text()) if args.against else {}

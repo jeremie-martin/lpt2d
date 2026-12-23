@@ -382,7 +382,7 @@ NB_MODULE(_lpt2d, m) {
     // ── Material ─────────────────────────────────────────────────
     static const auto name_glass = [](Material& mat, const std::string& name) {
         if (set_glass(mat, name)) return;
-        throw nb::value_error(material_fault(Material{.kind = MaterialKind::Glass, .glass = name}).c_str());
+        throw nb::value_error(unknown_glass(name).c_str());
     };
     nb::class_<Material>(m, "Material")
         .def("__init__", [](Material* mat, const std::string& kind, float ior, float dispersion, float absorption,

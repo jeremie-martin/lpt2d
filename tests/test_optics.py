@@ -836,6 +836,37 @@ def test_a_ray_through_the_point_where_two_outlines_cross_still_knows_what_it_is
     assert np.abs(n * sine_in - sine_out).max() < 2e-5
 
 
+def test_a_ray_that_enters_coloured_glass_through_such_a_point_fades_by_wavelength():
+    """White light is followed as one ray until wavelength matters. It matters inside coloured
+    glass, and a ray can be inside it without having met its surface: through the point where
+    its outline crosses that of clear glass, by the clear one's."""
+    centres, radius = ((-0.15, 0.0), (0.15, 0.0)), 0.4
+    crossing = np.array([0.0, math.sqrt(radius**2 - 0.15**2)])
+    lights = []
+    for k in range(96):
+        towards = unit(math.pi * (0.03 + 0.94 * k / 95))
+        lights.append({**beam(crossing + 1.2 * towards, -towards), "id": f"beam{k}"})
+    materials = {"clear": glass(1.5), "red": glass(1.5, absorption=3.0, color=[0.9, 0.2, 0.1])}
+    discs = [circle(centres[0], radius, "clear"), circle(centres[1], radius, "red")]
+    s = paths(materials, discs, lights, rays=96 * 40)
+    middle = 0.5 * (start(s) + end(s))
+    inside = s[
+        (np.hypot(*(start(s) - crossing).T) < 1e-4)
+        & (np.hypot(*(middle - centres[1]).T) < radius)
+        & (length(s) > 0.2)
+    ]
+    assert len(inside) > 500
+    # Each piece in there is one wavelength's, which is of no white: white has its three
+    # channels equal, and no single wavelength has them within a third of one another.
+    channels = inside[:, 4:7]
+    assert (channels.min(axis=1) / channels.max(axis=1)).max() < 0.35
+    # And each fades as the glass's colour says for its wavelength: least for the reddest.
+    fading = -np.log(inside[:, 7:10].mean(axis=1) / flux(inside)) / length(inside)
+    least = 3.0 * (1.0 - math.log(_lpt2d.color_response([0.9, 0.2, 0.1], 780.0)))
+    assert fading.min() == pytest.approx(least, rel=0.01)
+    assert fading.max() > 2.5 * least
+
+
 def test_glass_inside_water_refracts_by_the_ratio_of_the_two():
     water, crown = 1.33, 1.6
     incidence = 0.6

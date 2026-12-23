@@ -1036,6 +1036,17 @@ void main() {
     // each is one of the sampled wavelengths.
     vec3 whole_colour = vec3(lt.whole_x, lt.whole_y, lt.whole_z);
     vec4 lambda = whole ? vec4(550.0) : sampled; // unused by anything a whole ray meets
+    // From where wavelength matters, a whole ray is its four sampled wavelengths, each with the
+    // light's emission there and the losses so far.
+    #define SPLIT                                                                                        \
+        {                                                                                                \
+            whole = false;                                                                               \
+            lambda = sampled;                                                                            \
+            carried *= emission;                                                                         \
+            colour = mat4x3(wavelength_colour(lambda.x), wavelength_colour(lambda.y),                    \
+                            wavelength_colour(lambda.z), wavelength_colour(lambda.w));                   \
+            visibility = vec3(1.0 / 3.0) * colour;                                                       \
+        }
     vec4 carried = density * (whole ? vec4(1.0) : emission); // relative to the light's emission
     mat4x3 colour = whole ? mat4x3(whole_colour, whole_colour, whole_colour, whole_colour)
                           : mat4x3(wavelength_colour(lambda.x), wavelength_colour(lambda.y),
@@ -1054,6 +1065,10 @@ void main() {
     bool first_event = true;
     for (uint depth = 0u; depth < uMaxDepth; depth++) {
         Hit h = depth == 0u ? first : search(ro, rd, from_prim, from_u);
+        // A ray finds itself in a medium by where it is, not by having met its surface: at a
+        // point two outlines share it enters one through the other's.
+        if (whole && medium_now >= 0 && materials[material_of(uint(medium_now))].spectral > 0.5)
+            SPLIT
 
         // Beer-Lambert absorption in the medium the ray is in. Over a distance
         // of 1 / absorption light falls to 1/e and white light takes on the
@@ -1107,14 +1122,7 @@ void main() {
         // ── Surface ──
         GPUMaterial mat = materials[material_of(h.medium)];
         if (whole && mat.spectral > 0.5) {
-            // From here on wavelength matters: split into the four sampled
-            // ones, each with the light's emission there and the losses so far.
-            whole = false;
-            lambda = sampled;
-            carried *= emission;
-            colour = mat4x3(wavelength_colour(lambda.x), wavelength_colour(lambda.y), wavelength_colour(lambda.z),
-                            wavelength_colour(lambda.w));
-            visibility = vec3(1.0 / 3.0) * colour;
+            SPLIT
             weight = carried * visibility;
             if (!(weight.x + weight.y + weight.z + weight.w > 0.0))
                 return;
