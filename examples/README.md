@@ -19,16 +19,16 @@ is meant to be used now.
   Load, patch, and animate an authored shot.
 - [three_spheres_center_zoom.py](python/three_spheres_center_zoom.py)
   Camera-only animation on a saved authored shot.
-- [dusk_pebbles.py](python/dusk_pebbles.py)
-  Soft bodies under a sky: frosted pebbles, a warm lamp that goes over them.
-- [amber_drop.py](python/amber_drop.py)
-  One body of clear glass and the caustic it throws as a lamp goes round it.
-- [prism_spectrum.py](python/prism_spectrum.py)
-  A thin beam of white light through a prism near least deviation.
+- [pebble_room.py](python/pebble_room.py)
+  Frosted pebbles in a room of earth colours; a lamp goes over them.
+- [jade_drop.py](python/jade_drop.py)
+  One body of green glass and the caustic it throws, in a pale room.
+- [shafts.py](python/shafts.py)
+  A lamp passes behind a wall with gaps; shafts swing through a dark chamber.
 - [lighthouse.py](python/lighthouse.py)
-  A turning beam; each frosted body it meets lights up.
-- [snow_lamp.py](python/snow_lamp.py)
-  A lamp carried along ground that takes its light in: one smooth outline.
+  Two coloured beams turn opposite ways; each frosted body they meet lights up.
+- [prism_spectrum.py](python/prism_spectrum.py)
+  A thin white beam through a prism; its colours fall on a white floor.
 
 What these five rest on is in [docs/PICTURES.md](../docs/PICTURES.md).
 

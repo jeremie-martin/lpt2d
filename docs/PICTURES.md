@@ -35,7 +35,7 @@ length of the order of its radius, and makes the caustic a lens makes.
 What takes them away, when they are not wanted, is to take away one of the
 causes:
 
-- light from every side (a `sky`, below): there is then no set of rays with an
+- light from every side (a `sky`): there is then no set of rays with an
   edge. A prism with rounded corners under a sky alone is a slightly brighter
   body and nothing else: the light outside it is the sky's to 0.2 %;
 - a narrow beam in place of a broad lamp: there are then only the beam and
@@ -47,14 +47,36 @@ no sharp mirror at all: its surfaces scatter, its lamps are wide and white,
 and its curves are many short lines whose normals are blended so that they
 reflect as curves.
 
-## A sky
+## Where the light in the shadows comes from
 
-`Scene.sky` ([AUTHORED.md](AUTHORED.md), "Sky") is light the same from every
-side. It is the floor of light of a picture: with it a shadow is the colour of
-the sky and not black, and a body of clear glass is seen even where no lamp
-reaches it. A cold sky under a warm lamp separates what the lamp lights from
-what it does not by colour as well as by brightness
-(`examples/python/dusk_pebbles.py`).
+A scene is black where no ray goes, and a ray that leaves the scene is lost.
+Three things put light into what a lamp does not reach, and they do not look
+alike. The same pebbles under the same lamp, each way:
+
+- **Nothing.** Black shadows, the lamp's glow and what it lights. Stark, and
+  right for a beam in the dark.
+- **Walls** (diffuse segments about the frame, `room` in the examples). The
+  lamp's own light comes back from them: more of it near a lit wall, in the
+  wall's colour, from the wall's side. Shadows are then filled unevenly and
+  in colour, a dark wall keeps one side of the picture deep, and the whole
+  holds together because all its light has one origin. This is what lights
+  the five pieces in `examples/python/`.
+- **A sky** (`Scene.sky`, [AUTHORED.md](AUTHORED.md)). The same amount
+  everywhere, from nowhere. As a fill under a lamp it was tried first and
+  looked grey and flat: it lifts every shadow alike, so nothing is deep any
+  more, and a cold sky under a warm lamp adds up to grey where they mix. What
+  it is good at is what nothing else does: a trace of it shows a body of clear
+  glass that no lamp reaches, it leaves no line at any corner, and alone it is
+  the light of an overcast day.
+
+## The curve
+
+With `tonemap="aces"` the darks stay dark and what is brighter than white
+rolls off into it; the pieces use it with a contrast of 1.1. The exposure is
+then chosen for what the picture is about, by eye, on a frame in the middle
+of the motion: an exposure found from the median of the lit pixels follows
+the lamp when the lamp is in the frame, and left the chamber of `shafts.py`
+black.
 
 ## Four ways a body shows
 
@@ -67,7 +89,7 @@ The same four shapes under the same lamp and sky:
   ([FILL_SEMANTICS.md](FILL_SEMANTICS.md));
 - **clear glass that takes light back** (`absorption`, a `color`): seen by
   the light it keeps, and it gathers what it lets out into bright lines
-  (`examples/python/amber_drop.py`);
+  (`examples/python/jade_drop.py`);
 - **frosted glass** (`roughness=1.0`, a little `absorption`): light goes in
   every way at its surface, and the body shows as a soft volume, brighter
   towards the lamp, with nothing sharp in or behind it.
