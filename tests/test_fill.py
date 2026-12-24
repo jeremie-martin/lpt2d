@@ -1,31 +1,15 @@
-"""The triangles that fill a closed path (docs/FILL_SEMANTICS.md), against the area of its outline."""
+"""The fill of a closed path as it is drawn (docs/FILL_SEMANTICS.md), against its outline."""
 
 from __future__ import annotations
 
 import math
 
+import numpy as np
 import pytest
+from _render import make_shot, pixels, render
 
 import _lpt2d
-
-
-def _polygon_area(vertices: list[tuple[float, float]]) -> float:
-    area2 = 0.0
-    for i, a in enumerate(vertices):
-        b = vertices[(i + 1) % len(vertices)]
-        area2 += a[0] * b[1] - b[0] * a[1]
-    return abs(area2) * 0.5
-
-
-def _triangles_area(vertices: list[tuple[float, float]], indices: list[int]) -> float:
-    total = 0.0
-    for i in range(0, len(indices), 3):
-        a = vertices[indices[i]]
-        b = vertices[indices[i + 1]]
-        c = vertices[indices[i + 2]]
-        total += abs(a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1])) * 0.5
-    return total
-
+from anim import Camera2D, Path, curve, diffuse
 
 L_SHAPE = [
     (0.0, 0.0),
@@ -39,6 +23,21 @@ CUT = 1.0 - math.pi / 4.0  # what a quarter circle of radius 1 leaves of its uni
 
 
 RECTANGLE = [(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (0.0, 1.0)]
+# Seven teeth 0.2 wide and 2.2 high on a bar 3 by 0.4: no point of it sees all the others.
+COMB = [(0.0, 0.0), (3.0, 0.0), (3.0, 0.4)] + [
+    point
+    for i in reversed(range(7))
+    for x in [0.1 + 0.4 * i]
+    for point in [(x + 0.2, 0.4), (x + 0.2, 2.6), (x, 2.6), (x, 0.4)]
+] + [(0.0, 0.4)]  # fmt: skip
+# Ground under a wavy line, as a smooth curve past forty points: thousands of short sides.
+WAVE = curve(
+    [(3.0 * i / 40, 1.6 + 0.6 * math.sin(7.0 * i / 40) + 0.3 * math.sin(31.0 * i / 40)) for i in range(41)]
+    + [(3.0, 0.0), (0.0, 0.0)],
+    "fill",
+    closed=True,
+    id="wave",
+)  # fmt: skip
 
 
 def rounded(vertices, radii):
@@ -57,15 +56,37 @@ def rounded(vertices, radii):
             5.0 - CUT * (0.3**2 + 0.2**2 + 0.1**2) + CUT * 0.3**2,
         ),
         (rounded(L_SHAPE, [0.3] * 6)[::-1], 5.0 - 4.0 * CUT * 0.3**2),
+        (COMB, 3.0 * 0.4 + 7 * 0.2 * 2.2),
+        (WAVE, None),
     ],
-    ids=["sharp", "rounded", "reflex corner", "a radius per corner", "clockwise"],
+    ids=["sharp", "rounded", "reflex corner", "a radius per corner", "clockwise", "comb", "wave"],
 )
-def test_fill_covers_the_path_as_it_is_traced(vertices, expected) -> None:
-    """The triangles a closed path is filled with cover its outline, rounded corners and all, once."""
-    path = _lpt2d.Path(vertices=vertices, closed=True, material_id="fill")
+def test_a_closed_path_is_filled_inside_its_outline_once_and_nowhere_else(
+    vertices, expected
+) -> None:
+    """Every pixel inside the outline that is traced shows the fill, none more than it, and every
+    pixel outside shows nothing; what the pixels hold in all is the area of the outline."""
+    path = (
+        vertices
+        if isinstance(vertices, Path)
+        else Path(id="p", vertices=vertices, closed=True, material_id="fill")
+    )
+    shot = make_shot(
+        [path],
+        [],
+        {"fill": diffuse(0.5, fill=0.4)},
+        rays=0,
+        size=(200, 200),
+        tonemap="none",
+        gamma=1.0,
+    )
+    shot.camera = Camera2D(bounds=[-0.5, -0.5, 3.5, 3.5])
+    drawn = pixels(render(shot))[..., 0].astype(int)
+    full = 102  # 0.4 of 255
+
+    # The outline as it is traced, its curved pieces as 48 straight ones.
     pieces, closed = _lpt2d.trace_outline(path)
     assert closed
-    # The outline as the renderer cuts it for the fill: 48 points to a curved piece.
     boundary = []
     for x0, y0, x1, y1, x2, y2, w in pieces:
         for i in range(48 if w else 1):
@@ -77,10 +98,33 @@ def test_fill_covers_the_path_as_it_is_traced(vertices, expected) -> None:
                     (b[0] * y0 + b[1] * y1 + b[2] * y2) / sum(b),
                 )
             )
-    indices = _lpt2d._triangulate_simple_polygon(boundary)
+    boundary = np.array(boundary)
+    after = np.roll(boundary, -1, axis=0)
+    area = 0.5 * abs(np.sum(boundary[:, 0] * after[:, 1] - after[:, 0] * boundary[:, 1]))
+    if expected is not None:
+        assert area == pytest.approx(expected, rel=2e-4)
 
-    if len(vertices) == 6 and len(vertices[3]) == 3:
-        assert (1.0, 1.0) not in boundary  # the reflex corner is rounded like the others
-    assert len(indices) % 3 == 0
-    assert _polygon_area(boundary) == pytest.approx(expected, rel=2e-4)
-    assert _triangles_area(boundary, indices) == pytest.approx(expected, rel=2e-4)
+    # Which pixel centres the outline holds: those a line to the right leaves through an odd number of sides.
+    centres = -0.5 + 4.0 * (np.arange(200) + 0.5) / 200
+    x, y = np.meshgrid(centres, centres[::-1])
+    inside = np.zeros(x.shape, bool)
+    for (ax, ay), (bx, by) in zip(boundary, after, strict=True):
+        if ay != by:
+            inside ^= ((ay > y) != (by > y)) & (x < ax + (y - ay) * (bx - ax) / (by - ay))
+
+    # The pixels the outline passes through, and their neighbours: there a pixel is part filled.
+    edge = np.zeros(x.shape, bool)
+    for a, b in zip(boundary, after, strict=True):
+        steps = np.linspace(0.0, 1.0, 2 + int(np.hypot(*(b - a)) / 0.005))[:, None]
+        column, row = ((a + steps * (b - a) + [0.5, -3.5]) * [50.0, -50.0]).astype(int).T
+        edge[np.clip(row, 0, 199), np.clip(column, 0, 199)] = True
+    grown = np.pad(edge, 1, constant_values=False)
+    edge = np.logical_or.reduce(
+        [grown[1 + dy : 201 + dy, 1 + dx : 201 + dx] for dy in (-1, 0, 1) for dx in (-1, 0, 1)]
+    )
+
+    assert drawn.max() <= full + 1  # the display rounds to a level of 255, either way
+    assert (np.abs(drawn[inside & ~edge] - full) <= 1).all()
+    assert (drawn[~inside & ~edge] == 0).all()
+    assert (inside & ~edge).sum() > 0.3 * inside.sum()  # enough of it is judged
+    assert drawn.sum() / full * (4.0 / 200) ** 2 == pytest.approx(area, rel=3e-3)

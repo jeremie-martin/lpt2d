@@ -81,23 +81,6 @@ Bounds arc_bounds(const Arc& arc) {
     return {lo, hi};
 }
 
-namespace {
-
-float cross(Vec2 a, Vec2 b) {
-    return a.x * b.y - a.y * b.x;
-}
-
-bool point_in_triangle(Vec2 p, Vec2 a, Vec2 b, Vec2 c, float eps) {
-    float c0 = cross(b - a, p - a);
-    float c1 = cross(c - b, p - b);
-    float c2 = cross(a - c, p - c);
-    bool has_neg = (c0 < -eps) || (c1 < -eps) || (c2 < -eps);
-    bool has_pos = (c0 > eps) || (c1 > eps) || (c2 > eps);
-    return !(has_neg && has_pos);
-}
-
-} // namespace
-
 // ─── Ellipse affine transform ─────────────────────────────────────
 
 static Ellipse transform_ellipse_affine(const Ellipse& ellipse, const Transform2D& t) {
@@ -254,99 +237,6 @@ Bounds compute_bounds(const Scene& scene, float padding) {
     Vec2 size = hi - lo;
     float pad = std::max(size.x, size.y) * padding;
     return {lo - Vec2{pad, pad}, hi + Vec2{pad, pad}};
-}
-
-// ─── Fill ───────────────────────────────────────────────────────
-
-std::vector<uint32_t> triangulate_simple_polygon(const std::vector<Vec2>& vertices) {
-    constexpr float TRI_EPS = 1e-8f;
-    int n = (int)vertices.size();
-    if (n < 3) return {};
-
-    float area2 = 0.0f;
-    for (int i = 0; i < n; ++i) {
-        const Vec2& a = vertices[i];
-        const Vec2& b = vertices[(i + 1) % n];
-        area2 += a.x * b.y - b.x * a.y;
-    }
-    if (std::abs(area2) <= TRI_EPS) return {};
-
-    bool ccw = area2 > 0.0f;
-    std::vector<uint32_t> remaining;
-    remaining.reserve(vertices.size());
-    for (uint32_t i = 0; i < vertices.size(); ++i)
-        remaining.push_back(i);
-
-    std::vector<uint32_t> indices;
-    indices.reserve((vertices.size() - 2) * 3);
-
-    bool failed = false;
-    size_t guard = 0;
-    size_t guard_limit = vertices.size() * vertices.size();
-    while (remaining.size() > 3 && guard++ < guard_limit) {
-        bool found_ear = false;
-        size_t flattest = remaining.size();
-        float flattest_turn = std::numeric_limits<float>::max();
-
-        for (size_t i = 0; i < remaining.size(); ++i) {
-            uint32_t ia = remaining[(i + remaining.size() - 1) % remaining.size()];
-            uint32_t ib = remaining[i];
-            uint32_t ic = remaining[(i + 1) % remaining.size()];
-            const Vec2& a = vertices[ia];
-            const Vec2& b = vertices[ib];
-            const Vec2& c = vertices[ic];
-
-            float turn = cross(b - a, c - a);
-            if (std::abs(turn) < flattest_turn) {
-                flattest_turn = std::abs(turn);
-                flattest = i;
-            }
-
-            bool convex = ccw ? (turn > TRI_EPS) : (turn < -TRI_EPS);
-            if (!convex) continue;
-
-            bool contains_vertex = false;
-            for (uint32_t idx : remaining) {
-                if (idx == ia || idx == ib || idx == ic) continue;
-                if (point_in_triangle(vertices[idx], a, b, c, TRI_EPS)) {
-                    contains_vertex = true;
-                    break;
-                }
-            }
-            if (contains_vertex) continue;
-
-            indices.push_back(ia);
-            indices.push_back(ib);
-            indices.push_back(ic);
-            remaining.erase(remaining.begin() + (ptrdiff_t)i);
-            found_ear = true;
-            break;
-        }
-
-        if (found_ear) continue;
-
-        if (flattest < remaining.size() && flattest_turn <= TRI_EPS) {
-            remaining.erase(remaining.begin() + (ptrdiff_t)flattest);
-            continue;
-        }
-
-        failed = true;
-        break;
-    }
-
-    if (failed || remaining.size() != 3)
-        return {};
-
-    const Vec2& a = vertices[remaining[0]];
-    const Vec2& b = vertices[remaining[1]];
-    const Vec2& c = vertices[remaining[2]];
-    if (std::abs(cross(b - a, c - a)) <= TRI_EPS)
-        return {};
-
-    indices.push_back(remaining[0]);
-    indices.push_back(remaining[1]);
-    indices.push_back(remaining[2]);
-    return indices;
 }
 
 // ─── Transform helpers ───────────────────────────────────────────

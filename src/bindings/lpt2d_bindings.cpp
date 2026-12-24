@@ -548,9 +548,6 @@ NB_MODULE(_lpt2d, m) {
         .def_rw("sweep", &Arc::sweep)
         .def_prop_rw("material_id", &shape_material_id<Arc>, &set_shape_material_id<Arc>);
 
-    m.def("_triangulate_simple_polygon", &triangulate_simple_polygon,
-          "vertices"_a);
-
     nb::class_<Ellipse>(m, "Ellipse")
         .def("__init__", [](Ellipse* e, std::string material_id, std::string id, Vec2 center,
                             float semi_a, float semi_b, float rotation) {

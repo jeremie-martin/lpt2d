@@ -36,8 +36,16 @@ no longer share a tone curve.
 
 Every closed shape is filled: a circle, an ellipse, a closed path with
 whatever corners. What is filled is the outline that is traced
-([OUTLINES.md](OUTLINES.md)), with 4x multisampling at its edge; an outline
-that crosses itself is not supported. Open shapes have no inside.
+([OUTLINES.md](OUTLINES.md)), with 4x multisampling at its edge. Open shapes
+have no inside.
+
+No outline is cut into triangles. A fan of triangles from one of its points
+counts, in a stencil and sample by sample, the turns the outline makes about
+each sample; the fill goes where that count is not 0, once. The count is a
+whole number, so a pixel inside holds the fill exactly and a pixel outside
+nothing, whatever the shape and however many sides it has
+(`tests/test_fill.py`). An outline that crosses itself is filled wherever it
+turns about a point at all.
 
 ## Material interaction
 

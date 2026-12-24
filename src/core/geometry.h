@@ -19,11 +19,6 @@ Vec2 arc_mid_point(const Arc& arc);
 bool angle_in_arc(float angle, const Arc& arc);
 Bounds arc_bounds(const Arc& arc);
 
-// ─── Fill ────────────────────────────────────────────────────────
-
-// Triangles covering a simple polygon, as indices into its vertices; none if it is not simple.
-std::vector<uint32_t> triangulate_simple_polygon(const std::vector<Vec2>& vertices);
-
 // ─── Primitive bounds ─────────────────────────────────────────────
 
 Bounds shape_bounds(const Shape& s);

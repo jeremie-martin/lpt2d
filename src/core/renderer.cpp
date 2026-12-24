@@ -419,6 +419,10 @@ bool Renderer::create_framebuffers() {
     glGenFramebuffers(1, &fill_ms_fbo_);
     glBindFramebuffer(GL_FRAMEBUFFER, fill_ms_fbo_);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, fill_ms_rbo_);
+    glGenRenderbuffers(1, &fill_ms_stencil_);
+    glBindRenderbuffer(GL_RENDERBUFFER, fill_ms_stencil_);
+    glRenderbufferStorageMultisample(GL_RENDERBUFFER, 4, GL_STENCIL_INDEX8, width_, height_);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, fill_ms_stencil_);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
         std::cerr << "Fill MSAA FBO incomplete\n";
         return false;
@@ -434,6 +438,7 @@ void Renderer::delete_framebuffers() {
     if (fill_fbo_) { glDeleteFramebuffers(1, &fill_fbo_); fill_fbo_ = 0; }
     if (fill_ms_fbo_) { glDeleteFramebuffers(1, &fill_ms_fbo_); fill_ms_fbo_ = 0; }
     if (fill_ms_rbo_) { glDeleteRenderbuffers(1, &fill_ms_rbo_); fill_ms_rbo_ = 0; }
+    if (fill_ms_stencil_) { glDeleteRenderbuffers(1, &fill_ms_stencil_); fill_ms_stencil_ = 0; }
     if (float_texture_) { glDeleteTextures(1, &float_texture_); float_texture_ = 0; }
     if (display_texture_) { glDeleteTextures(1, &display_texture_); display_texture_ = 0; }
     if (fill_texture_) { glDeleteTextures(1, &fill_texture_); fill_texture_ = 0; }
@@ -973,12 +978,17 @@ void Renderer::upload_fills(const Scene& scene, const Bounds& bounds) {
     };
 
 
-    // The inside of every closed shape, as triangles: a fan for a circle and an
-    // ellipse, and for the others the outline that is traced, cut into
-    // triangles. A curve is drawn as straight pieces far shorter than a pixel
-    // of any image a shape fits in.
+    // The inside of every closed shape, as a fan of triangles from one point of it:
+    // about the centre of a circle or an ellipse, which covers it once, and for the
+    // others from the first point of the outline that is traced to each of its
+    // sides in turn. Such a fan of an outline that is not convex covers some places
+    // more than once and some outside it; `redraw_fills` counts, sample by sample,
+    // the turns the outline makes about each, and fills where there is one. No
+    // outline is cut into triangles that fit. A curve is drawn as straight pieces
+    // far shorter than a pixel of any image a shape fits in.
     constexpr int kAround = 512;
     constexpr int kPerCurve = 64;
+    std::vector<std::vector<FillVertex>> outlines;
     const auto triangle = [&](Vec2 a, Vec2 b, Vec2 c, const FillColor& fc) {
         for (Vec2 v : {a, b, c})
             vertices.push_back({{v.x, v.y}, {fc.r, fc.g, fc.b}});
@@ -1003,9 +1013,11 @@ void Renderer::upload_fills(const Scene& scene, const Bounds& bounds) {
             [&](const Outline& outline) {
                 if (!outline.closed) return;
                 const std::vector<Vec2> boundary = outline.flatten(kPerCurve);
-                const std::vector<uint32_t> tris = triangulate_simple_polygon(boundary);
-                for (size_t i = 0; i + 2 < tris.size(); i += 3)
-                    triangle(boundary[tris[i]], boundary[tris[i + 1]], boundary[tris[i + 2]], *fc);
+                if (boundary.size() < 3) return;
+                outlines.emplace_back();
+                for (size_t i = 1; i + 1 < boundary.size(); ++i)
+                    for (Vec2 v : {boundary[0], boundary[i], boundary[i + 1]})
+                        outlines.back().push_back({{v.x, v.y}, {fc->r, fc->g, fc->b}});
             },
         }, trace_shape(shape, transform));
     };
@@ -1015,6 +1027,12 @@ void Renderer::upload_fills(const Scene& scene, const Bounds& bounds) {
         for (const Shape& shape : group.shapes)
             fill(shape, group.transform);
 
+    fill_convex_count_ = (int)vertices.size();
+    fill_outlines_.clear();
+    for (const auto& fan : outlines) {
+        fill_outlines_.push_back({(int)vertices.size(), (int)fan.size()});
+        vertices.insert(vertices.end(), fan.begin(), fan.end());
+    }
     fill_vertex_count_ = (int)vertices.size();
 
     // Upload VBO
@@ -1068,7 +1086,29 @@ void Renderer::redraw_fills(const Bounds& bounds) {
     glUniform2f(fill_loc_resolution_, (float)width_, (float)height_);
 
     glBindVertexArray(fill_vao_);
-    glDrawArrays(GL_TRIANGLES, 0, fill_vertex_count_);
+    glDrawArrays(GL_TRIANGLES, 0, fill_convex_count_);
+
+    // An outline: its fan first adds to the stencil where a triangle turns one way and takes
+    // from it where it turns the other, and leaves there the turns the outline makes about each
+    // sample, a whole number and so exact. The fan drawn again then colours the samples where
+    // that is not 0, and puts each back to 0 as it does: once, however many triangles cover it.
+    if (!fill_outlines_.empty()) {
+        glEnable(GL_STENCIL_TEST);
+        glClearStencil(0);
+        glClear(GL_STENCIL_BUFFER_BIT);
+        for (const auto& [first, count] : fill_outlines_) {
+            glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+            glStencilFunc(GL_ALWAYS, 0, 0xFF);
+            glStencilOpSeparate(GL_FRONT, GL_KEEP, GL_KEEP, GL_INCR_WRAP);
+            glStencilOpSeparate(GL_BACK, GL_KEEP, GL_KEEP, GL_DECR_WRAP);
+            glDrawArrays(GL_TRIANGLES, first, count);
+            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+            glStencilFunc(GL_NOTEQUAL, 0, 0xFF);
+            glStencilOp(GL_KEEP, GL_KEEP, GL_ZERO);
+            glDrawArrays(GL_TRIANGLES, first, count);
+        }
+        glDisable(GL_STENCIL_TEST);
+    }
     glBindVertexArray(0);
 
     glDisable(GL_BLEND);
