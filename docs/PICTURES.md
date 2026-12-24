@@ -1,0 +1,95 @@
+# Pictures
+
+What was found when making pictures with the renderer, each with how it was
+checked. These are observations and not rules: every one of them describes
+something that can be wanted as well as avoided.
+
+## What an image shows
+
+The light at each point of the plane: how much ray passes through it. A point
+is bright because many rays cross it, whatever they are on their way to. So a
+lamp shows as a glow that fades with distance, a shadow as the absence of one
+lamp's rays, and a body only by what it does to the rays: nothing in the
+image is a surface seen from a side.
+
+## Lines that meet at a corner
+
+Under a broad lamp on one side, every corner of a prism and every end of a
+thin mirror is the start of straight lines along which the light changes
+abruptly, and a rounded corner of glass throws a small curl of bright light.
+
+They are the light's own and not the renderer's:
+
+- rendered eight times closer with 120 million rays, each line stays where it
+  was and stays smooth;
+- the same rays drawn exactly (`exact_light` in `tests/_render.py`) show the
+  same lines, and the two images agree in their mean to 0.07 %.
+
+The cause is in the geometry. Close to a corner the scene looks the same at
+every scale, so the light there depends on the direction from the corner
+alone: whatever changes, changes along a line through it. Each line is the
+edge of a set of rays: those the face reflects, those it lets through, those
+that leave by the next face. A rounded corner of glass is a lens with a focal
+length of the order of its radius, and makes the caustic a lens makes.
+
+What takes them away, when they are not wanted, is to take away one of the
+causes:
+
+- light from every side (a `sky`, below): there is then no set of rays with an
+  edge. A prism with rounded corners under a sky alone is a slightly brighter
+  body and nothing else: the light outside it is the sky's to 0.2 %;
+- a narrow beam in place of a broad lamp: there are then only the beam and
+  what becomes of it (`examples/python/prism_spectrum.py`);
+- a rough surface: light leaves it every way, and nothing behind it is sharp.
+
+High Quality Zen has none of these lines because it has no smooth glass and
+no sharp mirror at all: its surfaces scatter, its lamps are wide and white,
+and its curves are many short lines whose normals are blended so that they
+reflect as curves.
+
+## A sky
+
+`Scene.sky` ([AUTHORED.md](AUTHORED.md), "Sky") is light the same from every
+side. It is the floor of light of a picture: with it a shadow is the colour of
+the sky and not black, and a body of clear glass is seen even where no lamp
+reaches it. A cold sky under a warm lamp separates what the lamp lights from
+what it does not by colour as well as by brightness
+(`examples/python/dusk_pebbles.py`).
+
+## Four ways a body shows
+
+The same four shapes under the same lamp and sky:
+
+- **opaque** (diffuse, mirror, absorber): black inside, since no ray is
+  there. A clear silhouette, and the lit air about its bright side;
+- **filled** (`fill` on any material): a flat colour laid over the inside. It
+  is not light: it does not change with the lamp or the exposure
+  ([FILL_SEMANTICS.md](FILL_SEMANTICS.md));
+- **clear glass that takes light back** (`absorption`, a `color`): seen by
+  the light it keeps, and it gathers what it lets out into bright lines
+  (`examples/python/amber_drop.py`);
+- **frosted glass** (`roughness=1.0`, a little `absorption`): light goes in
+  every way at its surface, and the body shows as a soft volume, brighter
+  towards the lamp, with nothing sharp in or behind it.
+
+## Exposure, and a spectrum
+
+A thin beam is far brighter per pixel than what it spreads into: the beam of
+the prism example is eight times brighter than its fan of colours is where
+that leaves the frame, and the fan is a tenth of the frame wide by then. One
+exposure shows one of the two well. Set for the beam, the fan is dark; set for
+the fan, the beam is white, which is how a beam looks.
+
+A single wavelength is a colour no screen can show. Its linear sRGB has a
+negative part, which is kept while light adds up and brought in at display by
+moving the colour towards the grey of its own luminance. A spectrum on a
+screen therefore runs along the edge of what the screen can show, from one
+primary to the next, and where it passes a primary the eye sees a band. The
+light under it is smooth (`read_light()` across the fan of the prism).
+
+## When judging a render
+
+- Look at the image the renderer wrote. A contact sheet made by another tool
+  may reduce its colours and show bands that are not there.
+- Measure on `read_light()`, in the unit of [GLOSSARY.md](GLOSSARY.md): the
+  display rounds, clips and maps colours.

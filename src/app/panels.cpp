@@ -146,7 +146,7 @@ void scene_tab(App& app) {
     ImGui::BeginChild("objects", {0, 240 * app.dpi}, ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeY);
     object_list(app);
     ImGui::EndChild();
-    const bool has_light = !app.scene().lights.empty() || std::any_of(app.scene().groups.begin(), app.scene().groups.end(),
+    const bool has_light = !app.scene().lights.empty() || app.scene().sky.intensity > 0.0f || std::any_of(app.scene().groups.begin(), app.scene().groups.end(),
                                                                       [](const Group& g) { return !g.lights.empty(); });
     ImGui::BeginDisabled(!has_light);
     if (ImGui::Button(app.shares.empty() ? "Measure light shares" : "Measure again")) measure_light_shares(app);

@@ -513,9 +513,11 @@ TEST(solo_leaves_one_light_and_no_shining_surface) {
     const ObjectRef second = add_light(scene, PointLight{});
     const ObjectRef hidden = add_shape(scene, Circle{{}, {5, 0}, 1.0f, "lamp"});
 
+    scene.sky.intensity = 0.5f;
     Visibility visibility;
     visibility.toggle(hidden.id);
     Scene shown = visible_scene(scene, visibility);
+    ASSERT_NEAR(shown.sky.intensity, 0.5f, 1e-9f); // hiding a thing does not put the sky out
     ASSERT_EQ(shown.shapes.size(), (size_t)1);
     ASSERT_EQ(shown.lights.size(), (size_t)2);
     ASSERT_NEAR(shown.materials.at("lamp").emission, 3.0f, 1e-9f);
@@ -525,6 +527,7 @@ TEST(solo_leaves_one_light_and_no_shining_surface) {
     REQUIRE_TRUE(shown.lights.size() == 1);
     ASSERT_EQ(light_id(shown.lights[0]), second.id);
     ASSERT_NEAR(shown.materials.at("lamp").emission, 0.0f, 1e-9f);
+    ASSERT_NEAR(shown.sky.intensity, 0.0f, 1e-9f); // one light alone: nothing else shines
     ASSERT_NEAR(scene.materials.at("lamp").emission, 3.0f, 1e-9f); // the document is untouched
 
     remove_objects(scene, {{second, hidden}});

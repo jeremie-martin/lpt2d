@@ -395,3 +395,13 @@ def test_a_sky_and_a_lamp_add_up():
     together, a, b = light(both), light(alone), light(sky)
     assert together.mean(axis=(0, 1)) == pytest.approx((a + b).mean(axis=(0, 1)), rel=5e-3)
     assert b.mean(axis=(0, 1))[2] > 1.2 * b.mean(axis=(0, 1))[0]  # a cold sky is blue
+
+
+def test_a_sky_reaches_all_an_image_shows():
+    """An image wider than its camera's bounds shows more than them, and the sky is there too."""
+    shot = make_shot(
+        [], [], {}, rays=1_500_000, size=(200, 50)
+    )  # the square, and as much again thrice
+    shot.scene.sky = Sky(0.25)
+    level = light(shot).mean(axis=2)
+    assert level.reshape(5, 10, 10, 20).mean(axis=(1, 3)) == pytest.approx(0.25, rel=0.03)

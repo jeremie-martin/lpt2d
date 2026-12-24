@@ -22,6 +22,9 @@ useful over time.
 - [LINE_SPACE.md](LINE_SPACE.md)
   Line-space accumulation, the default way traced rays become pixels: how it
   works, how exact it is, and what it costs.
+- [PICTURES.md](PICTURES.md)
+  What was found when making pictures: where lines at corners come from, what a
+  sky gives, the ways a body shows, exposure and the colours of a spectrum.
 - [IDEAS.md](../IDEAS.md)
   Centralized unscheduled ideas and follow-up work.
 

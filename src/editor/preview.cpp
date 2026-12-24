@@ -263,9 +263,7 @@ std::vector<LightShare> Preview::light_shares(const Shot& shot, int frame) {
     float lights = 0.0f;
     for_each_placed(shot.scene, [](const ObjectRef&, const Traced&) {}, [&](const ObjectRef& ref, const Light&) {
         only.solo = ref;
-        Scene alone = visible_scene(shot.scene, only);
-        alone.sky.intensity = 0.0f;
-        shares.push_back({ref, mean_light(shot, alone, frame)});
+        shares.push_back({ref, mean_light(shot, visible_scene(shot.scene, only), frame)});
         lights += shares.back().share;
     });
     // Light adds up: what the lights do not account for comes from the sky and the surfaces that shine.

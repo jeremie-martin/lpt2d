@@ -19,6 +19,18 @@ is meant to be used now.
   Load, patch, and animate an authored shot.
 - [three_spheres_center_zoom.py](python/three_spheres_center_zoom.py)
   Camera-only animation on a saved authored shot.
+- [dusk_pebbles.py](python/dusk_pebbles.py)
+  Soft bodies under a sky: frosted pebbles, a warm lamp that goes over them.
+- [amber_drop.py](python/amber_drop.py)
+  One body of clear glass and the caustic it throws as a lamp goes round it.
+- [prism_spectrum.py](python/prism_spectrum.py)
+  A thin beam of white light through a prism near least deviation.
+- [lighthouse.py](python/lighthouse.py)
+  A turning beam; each frosted body it meets lights up.
+- [snow_lamp.py](python/snow_lamp.py)
+  A lamp carried along ground that takes its light in: one smooth outline.
+
+What these five rest on is in [docs/PICTURES.md](../docs/PICTURES.md).
 
 Run examples from the repo root:
 

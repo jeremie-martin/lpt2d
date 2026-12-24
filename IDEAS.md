@@ -40,13 +40,24 @@ belong here; one that is done or disproved is deleted.
   made.
 - **Waves.** There is no interference or diffraction: two slits make two
   beams.
+- **A sky is the same from every side.** One brighter towards a side, as a
+  sky is towards the sun or a room towards its window, cannot be made: it
+  would be a function of the direction.
+- **Light is scattered at surfaces only.** A body that scatters within
+  (wax, milk, fog) is approached by frosted glass, which scatters where light
+  goes in and out and not between.
 
 ## Authoring
 
 - **Motion exists only in Python.** The GUI shows one frame and has no
   timeline.
 - **Exposure is a number.** There is no "expose for this region".
-- **`scripts/`** (untracked) predate versions 14 and 15 of the format and the
+- **Every frame traces every light again.** Light adds
+  (`test_lights_add_up`), so where only the lamps' intensities or colours
+  change from frame to frame, each lamp could be traced once and the frames
+  be sums of those images. A frame of the pieces in `examples/python/` costs
+  about a second at 720p; a sum of images costs milliseconds.
+- **`scripts/`** (untracked) predate versions 14 to 16 of the format and the
   current Python API.
 - **Type checking is not clean.** `pyright` reports about 60 errors, nearly
   all in tests that pass a wrong type on purpose or read a field of one shape

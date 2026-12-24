@@ -841,10 +841,13 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
         // law, which is what light the same from every side does. The circle holds the shapes,
         // since any of them changes the light that reaches a point, and what the frame shows.
         // The light inside is the power that comes in over twice the radius.
-        Bounds all = bounds;
+        // The image shows more than `bounds` where its shape is not theirs.
+        const ViewportXform view = compute_viewport_xform(bounds, width_, height_);
+        const Vec2 shown_min = bounds.min - Vec2{view.offset_x, view.offset_y} / view.scale;
+        Bounds all{shown_min, shown_min + Vec2{(float)width_, (float)height_} / view.scale};
         if (const Bounds held = compute_bounds(scene, 0.0f); held.min.x <= held.max.x && held.min.y <= held.max.y) {
-            all.min = {std::min(held.min.x, bounds.min.x), std::min(held.min.y, bounds.min.y)};
-            all.max = {std::max(held.max.x, bounds.max.x), std::max(held.max.y, bounds.max.y)};
+            all.min = {std::min(held.min.x, all.min.x), std::min(held.min.y, all.min.y)};
+            all.max = {std::max(held.max.x, all.max.x), std::max(held.max.y, all.max.y)};
         }
         const Vec2 centre = (all.min + all.max) * 0.5f;
         const float radius = (all.max - centre).length() * 1.001f;

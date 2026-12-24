@@ -224,8 +224,11 @@ void Visibility::prune(const Scene& scene) {
 Scene visible_scene(const Scene& scene, const Visibility& v) {
     Scene out;
     out.materials = scene.materials;
+    // One light alone is that light and nothing else that shines: no surface, no sky.
     if (v.solo)
         for (auto& [id, material] : out.materials) material.emission = 0.0f;
+    else
+        out.sky = scene.sky;
     const auto keep_shapes = [&](const std::vector<Shape>& from, std::vector<Shape>& to) {
         for (const Shape& s : from)
             if (v.shows(shape_id(s))) to.push_back(s);

@@ -9,7 +9,7 @@ import pytest
 from _render import make_shot, pixels, render
 
 import _lpt2d
-from anim import Camera2D, Path, curve, diffuse
+from anim import Camera2D, Circle, Path, curve, diffuse
 
 L_SHAPE = [
     (0.0, 0.0),
@@ -128,3 +128,28 @@ def test_a_closed_path_is_filled_inside_its_outline_once_and_nowhere_else(
     assert (drawn[~inside & ~edge] == 0).all()
     assert (inside & ~edge).sum() > 0.3 * inside.sum()  # enough of it is judged
     assert drawn.sum() / full * (4.0 / 200) ** 2 == pytest.approx(area, rel=3e-3)
+
+
+def test_fills_of_shapes_that_overlap_add_up() -> None:
+    """Two outlines and a circle, each over part of the others: every pixel holds the fill of
+    each shape it is in, once. One outline's count of turns is not left for the next."""
+    shapes = [
+        Path(id="l", vertices=rounded(L_SHAPE, [0.3] * 6), closed=True, material_id="fill"),
+        Path(id="comb", vertices=COMB, closed=True, material_id="fill"),
+        Circle(id="disc", center=[1.2, 1.2], radius=1.0, material_id="fill"),
+    ]
+    one = diffuse(0.5, fill=0.2)
+    together = make_shot(
+        shapes, [], {"fill": one}, rays=0, size=(200, 200), tonemap="none", gamma=1.0
+    )
+    together.camera = Camera2D(bounds=[-0.5, -0.5, 3.5, 3.5])
+    drawn = pixels(render(together))[..., 0].astype(int)
+    alone = np.zeros_like(drawn)
+    for shape in shapes:
+        shot = make_shot(
+            [shape], [], {"fill": one}, rays=0, size=(200, 200), tonemap="none", gamma=1.0
+        )
+        shot.camera = Camera2D(bounds=[-0.5, -0.5, 3.5, 3.5])
+        alone += pixels(render(shot))[..., 0].astype(int)
+    assert drawn.max() >= 3 * 51 - 1  # somewhere all three
+    assert np.abs(drawn - alone).max() <= 3  # the display rounds each of the three images
