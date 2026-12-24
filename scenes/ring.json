@@ -1,5 +1,5 @@
 {
-  "version": 15,
+  "version": 16,
   "name": "ring",
   "camera": {
     "bounds": [-1.0666667, -0.6, 1.0666667, 0.6]
@@ -157,5 +157,13 @@
       }
     }
   ],
+  "sky": {
+    "intensity": 0.0,
+    "spectrum": {
+      "type": "range",
+      "wavelength_min": 380.0,
+      "wavelength_max": 780.0
+    }
+  },
   "groups": []
 }

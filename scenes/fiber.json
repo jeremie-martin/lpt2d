@@ -1,5 +1,5 @@
 {
-  "version": 15,
+  "version": 16,
   "name": "fiber",
   "camera": {
     "bounds": [-1.65, -0.27, 1.65, 0.27]
@@ -121,5 +121,13 @@
       }
     }
   ],
+  "sky": {
+    "intensity": 0.0,
+    "spectrum": {
+      "type": "range",
+      "wavelength_min": 380.0,
+      "wavelength_max": 780.0
+    }
+  },
   "groups": []
 }

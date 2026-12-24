@@ -155,7 +155,7 @@ struct GPUMaterial {
 static_assert(sizeof(GPUMaterial) == 72);
 
 struct GPULight {
-    uint32_t type;    // 0=point, 1=segment, 2=projector, 3=the surface of a primitive
+    uint32_t type;    // 0=point, 1=segment, 2=projector, 3=the surface of a primitive, 4=the sky
     uint32_t around;  // projector: rays start around a circle of its radius, not along its aperture
     float level;      // what its spectrum is multiplied by: 1, but for a black body what brings its mean to 1
     float softness;
@@ -830,6 +830,25 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
             },
         }, light);
         add_light(gl, spectrum, std::visit([](const auto& l) { return l.intensity; }, light));
+    }
+    if (scene.sky.intensity > 0.0f) {
+        // The sky comes in through a circle around everything, evenly along it and by Lambert's
+        // law, which is what light the same from every side does. The circle holds the shapes,
+        // since any of them changes the light that reaches a point, and what the frame shows.
+        // The light inside is the power that comes in over twice the radius.
+        Bounds all = bounds;
+        if (const Bounds held = compute_bounds(scene, 0.0f); held.min.x <= held.max.x && held.min.y <= held.max.y) {
+            all.min = {std::min(held.min.x, bounds.min.x), std::min(held.min.y, bounds.min.y)};
+            all.max = {std::max(held.max.x, bounds.max.x), std::max(held.max.y, bounds.max.y)};
+        }
+        const Vec2 centre = (all.min + all.max) * 0.5f;
+        const float radius = (all.max - centre).length() * 1.001f;
+        GPULight gl{};
+        gl.type = 4;
+        gl.from = -1;
+        gl.pos_a[0] = centre.x; gl.pos_a[1] = centre.y;
+        gl.source_radius = radius;
+        add_light(gl, scene.sky.spectrum, scene.sky.intensity * 2.0f * radius);
     }
     for (const Emitter& e : emitters) {
         GPULight gl{};

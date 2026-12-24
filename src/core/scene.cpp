@@ -236,33 +236,38 @@ std::string material_fault(const Material& m) {
     return first_of({kind, out_of("emission", m.emission, 0.0f, kMost, ">= 0"), out_of("fill", m.fill, 0.0f, kMost, ">= 0")});
 }
 
-std::string light_fault(const Light& light) {
-    const auto spectrum_fault = [](const LightSpectrum& s) -> std::string {
-        switch (s.type) {
-            case LightSpectrumType::Range:
-                if (!(s.wavelength_min >= 380.0f && s.wavelength_min <= s.wavelength_max && s.wavelength_max <= 780.0f))
-                    return "spectrum must have 380 <= wavelength_min <= wavelength_max <= 780";
-                return {};
-            case LightSpectrumType::Color: return color_fault("spectrum.color", s.color);
-            case LightSpectrumType::Blackbody:
-                return out_of("spectrum.temperature", s.temperature, 500.0f, 40000.0f, "between 500 and 40000 kelvin");
-            case LightSpectrumType::Lines: {
-                if (s.lines.empty() || s.lines.size() > kMostSpectralLines) return "spectrum must have from 1 to 16 lines";
-                float all = 0.0f;
-                for (const SpectralLine& line : s.lines) {
-                    if (std::string fault =
-                            first_of({out_of("a line's wavelength", line.wavelength, 380.0f, 780.0f, "between 380 and 780"),
-                                      out_of("a line's width", line.width, 0.0f, 400.0f, "between 0 and 400"),
-                                      out_of("a line's weight", line.weight, 0.0f, kMost, ">= 0")});
-                        !fault.empty())
-                        return "spectrum: " + fault;
-                    all += line.weight;
-                }
-                return all > 0.0f ? std::string() : std::string("spectrum must have a line of some weight");
+namespace {
+
+std::string spectrum_fault(const LightSpectrum& s) {
+    switch (s.type) {
+        case LightSpectrumType::Range:
+            if (!(s.wavelength_min >= 380.0f && s.wavelength_min <= s.wavelength_max && s.wavelength_max <= 780.0f))
+                return "spectrum must have 380 <= wavelength_min <= wavelength_max <= 780";
+            return {};
+        case LightSpectrumType::Color: return color_fault("spectrum.color", s.color);
+        case LightSpectrumType::Blackbody:
+            return out_of("spectrum.temperature", s.temperature, 500.0f, 40000.0f, "between 500 and 40000 kelvin");
+        case LightSpectrumType::Lines: {
+            if (s.lines.empty() || s.lines.size() > kMostSpectralLines) return "spectrum must have from 1 to 16 lines";
+            float all = 0.0f;
+            for (const SpectralLine& line : s.lines) {
+                if (std::string fault =
+                        first_of({out_of("a line's wavelength", line.wavelength, 380.0f, 780.0f, "between 380 and 780"),
+                                  out_of("a line's width", line.width, 0.0f, 400.0f, "between 0 and 400"),
+                                  out_of("a line's weight", line.weight, 0.0f, kMost, ">= 0")});
+                    !fault.empty())
+                    return "spectrum: " + fault;
+                all += line.weight;
             }
+            return all > 0.0f ? std::string() : std::string("spectrum must have a line of some weight");
         }
-        return {};
-    };
+    }
+    return {};
+}
+
+} // namespace
+
+std::string light_fault(const Light& light) {
     return std::visit([&](const auto& l) {
         std::string own;
         if constexpr (std::is_same_v<std::decay_t<decltype(l)>, ProjectorLight>) {
@@ -302,6 +307,11 @@ std::string scene_fault(const Scene& scene) {
             if (const std::string fault = light_fault(light); !fault.empty()) why = named("light", value.id) + fault;
         }, light);
     });
+    if (why.empty())
+        if (const std::string fault = first_of({out_of("intensity", scene.sky.intensity, 0.0f, kMost, ">= 0"),
+                                                spectrum_fault(scene.sky.spectrum)});
+            !fault.empty())
+            why = "sky: " + fault;
     for (const Group& group : scene.groups) {
         if (!why.empty()) break;
         const Transform2D& t = group.transform;

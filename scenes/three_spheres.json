@@ -1,5 +1,5 @@
 {
-  "version": 15,
+  "version": 16,
   "name": "three_spheres",
   "camera": {
     "bounds": [-1.2, -0.675, 1.2, 0.675]
@@ -133,5 +133,13 @@
       }
     }
   ],
+  "sky": {
+    "intensity": 0.0,
+    "spectrum": {
+      "type": "range",
+      "wavelength_min": 380.0,
+      "wavelength_max": 780.0
+    }
+  },
   "groups": []
 }

@@ -6,7 +6,7 @@ surface, strict JSON shot interchange, and a GUI for exploration.
 
 ## Current Baseline
 
-- authored shot JSON is strict `version: 15`: materials are glass, mirror, splitter, diffuse or absorber,
+- authored shot JSON is strict `version: 16`: materials are glass, mirror, splitter, diffuse or absorber,
   with a colour, a glass by its index and dispersion or a real one by name; lights emit a wavelength range,
   a colour, a black body or spectral lines, as real lamps do ([docs/AUTHORED.md](docs/AUTHORED.md))
 - Python and CLI rendering both go through the C++ `RenderSession`

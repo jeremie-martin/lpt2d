@@ -1,10 +1,10 @@
 # Authored Format
 
-This repo treats authored shot JSON as a strict `version: 15` format.
+This repo treats authored shot JSON as a strict `version: 16` format.
 
 ## Policy
 
-- Python and C++ writers always emit authored JSON as `version: 15`, and
+- Python and C++ writers always emit authored JSON as `version: 16`, and
   loaders accept nothing else.
 - A loader refuses what it does not understand: an unknown key, a missing
   one, a number outside its range (an index below 1, a share outside 0 to 1,
@@ -136,6 +136,41 @@ black body or lines, whatever the range, the temperature or the lines: a narrow 
 dimmer light, though the eye is less sensitive to some wavelengths than
 others. A colour is a filter in front of a white light of that intensity, so a
 darker colour is a dimmer light.
+
+## Sky
+
+A scene stands in a `sky`: light the same from every side, as in a room
+evenly lit.
+
+```json
+"sky": {"intensity": 0.1, "spectrum": {"type": "blackbody", "temperature": 9000.0}}
+```
+
+- `intensity` is the light it gives a point of empty space, in the unit an
+  image is read in (a lamp of 1 gives 1 / (2 pi r)). 0 is no sky.
+- `spectrum` is one of a light's.
+
+It has no place and casts no beam, so it is how a picture is given a floor of
+light without the marks a lamp leaves:
+
+- what gives back all the light it takes is not seen under it. A perfect
+  mirror, whatever its shape, leaves the light as it was: every direction it
+  hides it replaces with one that carries as much;
+- glass shows as the light it holds: its index times the sky's where light
+  reaches it from every side, less near a rim that light from outside cannot
+  follow;
+- what takes light in has a soft dark about it. At a distance `d` from the
+  middle of a black disc of radius `R` the sky is hidden over `2 asin(R / d)`
+  of the whole turn.
+
+A broad lamp from one side is another thing. It leaves, at every corner and at
+every end of a thin shape, lines where the light changes that all meet at that
+point, and a rounded corner of glass is a small lens under it. These are the
+light's own and not the renderer's; a sky has none of them.
+
+In Python, `scene.sky = Sky(0.1, LightSpectrum.blackbody(9000.0))`. The sky
+comes in through a circle around every shape and the frame; a shape far from
+the frame makes that circle large and the frame's share of the rays small.
 
 ## Projector
 

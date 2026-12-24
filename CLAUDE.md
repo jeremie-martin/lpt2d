@@ -89,7 +89,7 @@ the creation of the session.
 
 ## Current Repo Truth
 
-- Authored shot JSON is strict `version: 15`. A material is one of five kinds
+- Authored shot JSON is strict `version: 16`. A material is one of five kinds
   (`MaterialKind`) with a colour in linear sRGB; `gpu_material()` in
   `renderer.cpp` is the only place a kind becomes numbers for the tracer.
 - Committed scene JSON uses named materials plus `material_id` bindings.
@@ -116,6 +116,9 @@ the creation of the session.
   and not carried from one piece of its path to the next (`trace.comp`,
   "Media"): media nest as deep as shapes do. A scene holds at most 1024
   separate bodies of them.
+- A scene stands in a `sky`: light the same from every side, its intensity the
+  light at any point of empty space. It is no `Light`: it has no place or id.
+  A perfect mirror is not seen under it (`tests/test_light_sources.py`).
 - `scene_fault` says what is wrong with what a scene means; `RenderSession`
   refuses such a scene, and `validate_scene` (load and save) adds the ids.
 - `RenderSession.trace_paths()` returns the tracer's ray paths undrawn: per

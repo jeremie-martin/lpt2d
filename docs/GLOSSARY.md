@@ -49,6 +49,7 @@ consistently across C++, Python, JSON, shaders, GUI, and documentation.
 | **LightSpectrum** | What a light emits at each wavelength: `range` evenly between two wavelengths, `color` white light through a filter of a colour, `blackbody` Planck's law at a temperature, `lines` bells or sharp lines about a few wavelengths. `LightSpectrum.lamp(name)` gives that of a real lamp (`src/core/lamp.cpp`). |
 | **Light** | Union type of all light variants. |
 | **intensity** | Total emitted power of a light source whose spectrum is a range, a black body or lines; of the white light behind the filter when it is a colour. |
+| **sky** | Scene field: light the same from every side, `intensity` at any point of empty space, with a light's `spectrum`. It has no place; 0 is none. |
 | **emission** | Material field: power per unit length that the surface of a shape gives off, evenly along it and by Lambert's law, outwards from a closed shape and on both sides of an open one. |
 
 ## Materials
@@ -155,7 +156,7 @@ name, three numbers, or nothing for white.
 
 | Term | Definition |
 |------|-----------|
-| **version** | Integer. Current: **15**. Anything else is rejected. |
+| **version** | Integer. Current: **16**. Anything else is rejected. |
 | **Authored format** | Full explicit field sets for all blocks. No sparse keys in committed scenes. |
 | **Named materials** | Top-level `materials` map. Shapes reference via `material_id`. |
 

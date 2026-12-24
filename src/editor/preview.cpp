@@ -263,11 +263,14 @@ std::vector<LightShare> Preview::light_shares(const Shot& shot, int frame) {
     float lights = 0.0f;
     for_each_placed(shot.scene, [](const ObjectRef&, const Traced&) {}, [&](const ObjectRef& ref, const Light&) {
         only.solo = ref;
-        shares.push_back({ref, mean_light(shot, visible_scene(shot.scene, only), frame)});
+        Scene alone = visible_scene(shot.scene, only);
+        alone.sky.intensity = 0.0f;
+        shares.push_back({ref, mean_light(shot, alone, frame)});
         lights += shares.back().share;
     });
-    // Light adds up: what the lights do not account for comes from the surfaces that shine.
-    const bool surfaces = std::any_of(shot.scene.materials.begin(), shot.scene.materials.end(),
+    // Light adds up: what the lights do not account for comes from the sky and the surfaces that shine.
+    const bool surfaces = shot.scene.sky.intensity > 0.0f ||
+                          std::any_of(shot.scene.materials.begin(), shot.scene.materials.end(),
                                       [](const auto& entry) { return entry.second.emission > 0.0f; });
     const float all = surfaces ? std::max(mean_light(shot, shot.scene, frame), lights) : lights;
     if (surfaces) shares.push_back({{}, all - lights});

@@ -25,6 +25,7 @@ from anim import (
     ProjectorLight,
     Segment,
     SegmentLight,
+    Sky,
     Transform2D,
     absorber,
     diffuse,
@@ -330,3 +331,67 @@ def test_a_lamp_alone_gives_one_over_two_pi_r():
         assert (image * (2.0 * np.pi * r)[..., None])[ring].mean(axis=0) == pytest.approx(
             [1.0] * 3, rel=5e-3
         )
+
+
+# ── The sky ──────────────────────────────────────────────────────────────
+
+
+def under_a_sky(shapes=(), materials=None, *, sky=0.25, rays=1_500_000, depth=40):
+    """The light, as one number a pixel, of the square [-1, 1] x [-1, 1] under a sky alone, and
+    how far each pixel is from the middle."""
+    shot = make_shot(shapes, [], materials, rays=rays, size=(100, 100), depth=depth)
+    shot.scene.sky = Sky(sky)
+    xs = np.linspace(-1.0, 1.0, 201)[1::2]
+    return light(shot).mean(axis=2), np.hypot(*np.meshgrid(xs, xs[::-1]))
+
+
+def test_a_sky_gives_empty_space_its_intensity_everywhere():
+    """In the unit a lamp is measured in: a sky of 0.25 is the light 0.25 at every point."""
+    level, _ = under_a_sky()
+    assert level.mean() == pytest.approx(0.25, rel=5e-3)
+    # The same in every tenth of the image each way: all that differs is noise.
+    assert level.reshape(10, 10, 10, 10).mean(axis=(1, 3)) == pytest.approx(0.25, rel=0.02)
+
+
+def test_what_gives_back_all_its_light_is_not_seen_under_a_sky():
+    """Light the same from every side stays so about a perfect mirror, whatever its shape: each
+    direction it hides it replaces with another that carries as much."""
+    foil = Segment(id="foil", a=[-0.6, -0.5], b=[0.5, 0.2], material_id="mirror")
+    bowl = Arc(
+        id="bowl", center=[0.3, 0.5], radius=0.35, angle_start=3.4, sweep=2.6, material_id="mirror"
+    )
+    level, _ = under_a_sky([foil, bowl], {"mirror": mirror(1.0)})
+    assert level.reshape(10, 10, 10, 10).mean(axis=(1, 3)) == pytest.approx(0.25, rel=0.03)
+
+
+def test_glass_holds_its_index_times_the_light_of_the_sky():
+    """Where light reaches it from every side: at the middle of a disc. Nearer its rim are
+    directions no light from outside can take, and the light falls under that of the sky."""
+    disc = Circle(id="disc", center=[0.0, 0.0], radius=0.7, material_id="glass")
+    level, r = under_a_sky([disc], GLASS, rays=3_000_000)
+    assert level[r < 0.12].mean() == pytest.approx(1.5 * 0.25, rel=0.02)
+    assert level[(r > 0.6) & (r < 0.68)].mean() < 0.25
+    assert level[r > 0.75].mean() == pytest.approx(0.25, rel=0.01)
+
+
+def test_a_black_disc_takes_from_the_sky_the_directions_it_hides():
+    """At a distance d from the middle of a disc of radius R that gives nothing back, the sky is
+    hidden over an angle 2 asin(R / d) of the whole turn: the soft dark about what stands in it."""
+    disc = Circle(id="disc", center=[0.0, 0.0], radius=0.2, material_id="black")
+    level, r = under_a_sky([disc], {"black": absorber()}, rays=3_000_000)
+    for d in (0.25, 0.4, 0.7, 0.95):
+        ring = np.abs(r - d) < 0.02
+        hidden = np.arcsin(0.2 / r[ring]) / np.pi
+        assert level[ring].mean() == pytest.approx(0.25 * (1.0 - hidden).mean(), rel=0.015)
+
+
+def test_a_sky_and_a_lamp_add_up():
+    lamp = PointLight(id="lamp", position=[0.2, -0.1], intensity=0.5)
+    both = make_shot([LENS], [lamp], GLASS, rays=1_500_000)
+    both.scene.sky = Sky(0.1, LightSpectrum.blackbody(9000.0))
+    alone = make_shot([LENS], [lamp], GLASS, rays=1_500_000)
+    sky = make_shot([LENS], [], GLASS, rays=1_500_000)
+    sky.scene.sky = both.scene.sky
+    together, a, b = light(both), light(alone), light(sky)
+    assert together.mean(axis=(0, 1)) == pytest.approx((a + b).mean(axis=(0, 1)), rel=5e-3)
+    assert b.mean(axis=(0, 1))[2] > 1.2 * b.mean(axis=(0, 1))[0]  # a cold sky is blue

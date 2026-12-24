@@ -196,6 +196,7 @@ struct PyGroup {
 struct PyScene {
     nb::list shapes, lights, groups;
     nb::dict materials;
+    Sky sky;
 };
 struct PyShot {
     std::string name;
@@ -256,6 +257,7 @@ Scene scene_of(const PyScene& s) {
             throw nb::type_error("materials are Material objects by name");
         scene.materials.insert_or_assign(std::move(key), std::move(value));
     }
+    scene.sky = s.sky;
     return scene;
 }
 
@@ -279,7 +281,7 @@ nb::list as_list(const std::vector<Item>& items) {
 PyGroup as_python(const Group& g) { return PyGroup{g.id, g.transform, as_list(g.shapes), as_list(g.lights)}; }
 
 PyScene as_python(const Scene& scene) {
-    PyScene out{as_list(scene.shapes), as_list(scene.lights), nb::list(), nb::dict()};
+    PyScene out{as_list(scene.shapes), as_list(scene.lights), nb::list(), nb::dict(), scene.sky};
     for (const Group& g : scene.groups) out.groups.append(nb::cast(as_python(g)));
     for (const auto& [name, material] : scene.materials) out.materials[nb::str(name.c_str())] = nb::cast(material);
     return out;
@@ -695,10 +697,24 @@ NB_MODULE(_lpt2d, m) {
         });
 
     // ── Scene ────────────────────────────────────────────────────
+    nb::class_<Sky>(m, "Sky")
+        .def("__init__", [](Sky* sky, float intensity, nb::object spectrum) {
+            new (sky) Sky{intensity, parse_light_spectrum_arg(spectrum)};
+        }, "intensity"_a = 0.0f, "spectrum"_a = nb::none())
+        .def_rw("intensity", &Sky::intensity)
+        .def_prop_rw("spectrum",
+            [](Sky& sky) -> LightSpectrum& { return sky.spectrum; },
+            [](Sky& sky, LightSpectrum s) { sky.spectrum = s; },
+            nb::rv_policy::reference_internal)
+        .def("__eq__", &Sky::operator==);
+
     nb::class_<PyScene>(m, "Scene", nb::type_slots(scene_slots))
-        .def("__init__", [](PyScene* s, nb::object shapes, nb::object lights, nb::object groups, nb::object materials) {
-            new (s) PyScene{own_list(shapes), own_list(lights), own_list(groups), own_dict(materials)};
-        }, "shapes"_a = nb::none(), "lights"_a = nb::none(), "groups"_a = nb::none(), "materials"_a = nb::none())
+        .def("__init__", [](PyScene* s, nb::object shapes, nb::object lights, nb::object groups, nb::object materials,
+                            Sky sky) {
+            new (s) PyScene{own_list(shapes), own_list(lights), own_list(groups), own_dict(materials), std::move(sky)};
+        }, "shapes"_a = nb::none(), "lights"_a = nb::none(), "groups"_a = nb::none(), "materials"_a = nb::none(),
+           "sky"_a = Sky{})
+        .def_rw("sky", &PyScene::sky)
         .def_prop_rw("shapes", [](const PyScene& s) { return s.shapes; },
                      [](PyScene& s, nb::object shapes) { s.shapes = own_list(shapes); })
         .def_prop_rw("lights", [](const PyScene& s) { return s.lights; },

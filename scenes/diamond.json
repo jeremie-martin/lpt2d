@@ -1,5 +1,5 @@
 {
-  "version": 15,
+  "version": 16,
   "name": "diamond",
   "camera": {
     "bounds": [-1.0, -0.5625, 1.0, 0.5625]
@@ -130,5 +130,13 @@
       }
     }
   ],
+  "sky": {
+    "intensity": 0.0,
+    "spectrum": {
+      "type": "range",
+      "wavelength_min": 380.0,
+      "wavelength_max": 780.0
+    }
+  },
   "groups": []
 }

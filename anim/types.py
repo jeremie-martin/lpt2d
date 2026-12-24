@@ -34,6 +34,7 @@ ProjectorSource: TypeAlias = _lpt2d.ProjectorSource
 Transform2D: TypeAlias = _lpt2d.Transform2D
 Group: TypeAlias = _lpt2d.Group
 Scene: TypeAlias = _lpt2d.Scene
+Sky: TypeAlias = _lpt2d.Sky
 Camera2D: TypeAlias = _lpt2d.Camera2D
 Canvas: TypeAlias = _lpt2d.Canvas
 Look: TypeAlias = _lpt2d.Look

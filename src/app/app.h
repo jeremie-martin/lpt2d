@@ -257,3 +257,4 @@ void draw_prompt(App& app);
 
 void draw_properties(App& app);
 void draw_materials(App& app);
+void draw_sky(App& app);

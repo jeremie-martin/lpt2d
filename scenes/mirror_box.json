@@ -1,5 +1,5 @@
 {
-  "version": 15,
+  "version": 16,
   "name": "mirror_box",
   "camera": {
     "bounds": [-0.9, -0.50625, 0.9, 0.50625]
@@ -153,5 +153,13 @@
       }
     }
   ],
+  "sky": {
+    "intensity": 0.0,
+    "spectrum": {
+      "type": "range",
+      "wavelength_min": 380.0,
+      "wavelength_max": 780.0
+    }
+  },
   "groups": []
 }

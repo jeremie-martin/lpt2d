@@ -28,6 +28,7 @@ from anim import (
     Segment,
     SegmentLight,
     Shot,
+    Sky,
     TraceDefaults,
     Transform2D,
 )
@@ -166,10 +167,22 @@ def test_a_spectrum_of_lines_is_saved_line_by_line(tmp_path):
     )
 
 
+def test_a_sky_is_saved_with_its_scene(tmp_path):
+    shot = full_shot()
+    assert saved(shot, tmp_path / "none.json")["sky"]["intensity"] == 0.0  # none is said too
+    shot.scene.sky = Sky(0.125, LightSpectrum.blackbody(9000.0))
+    data = saved(shot, tmp_path / "sky.json")
+    assert data["sky"] == {
+        "intensity": 0.125,
+        "spectrum": {"type": "blackbody", "temperature": 9000.0},
+    }
+    assert Shot.load(tmp_path / "sky.json").scene.sky == shot.scene.sky
+
+
 def test_defaults_are_written_out(tmp_path):
     """A file states every value it relies on, so changing a default cannot change a saved shot."""
     data = saved(Shot(name="empty"), tmp_path / "a.json")
-    assert data["version"] == 15
+    assert data["version"] == 16
     fields = {n for n in dir(_lpt2d.Look()) if not n.startswith("_")}
     assert set(data["look"]) == {n for n in fields if not callable(getattr(_lpt2d.Look(), n))}
     assert set(data["trace"]) == {"rays", "batch", "depth", "intensity", "seed_mode"}
@@ -234,6 +247,11 @@ def test_saving_names_what_has_no_id_and_writes_nothing_the_loader_would_refuse(
             "unknown material_id: gone",
         ),
         (lambda scene: setattr(scene.lights[0], "intensity", -1.0), "intensity must be >= 0"),
+        (lambda scene: setattr(scene.sky, "intensity", -0.1), "sky: intensity must be >= 0"),
+        (
+            lambda scene: setattr(scene.sky, "spectrum", LightSpectrum.blackbody(100.0)),
+            "sky: spectrum.temperature must be between 500 and 40000 kelvin",
+        ),
         (
             lambda scene: setattr(scene.materials["glass"], "ior", 0.5),
             "material glass: ior must be >= 1",
@@ -361,6 +379,10 @@ def test_a_scene_that_means_nothing_is_refused_not_rendered(damage, message):
         (lambda d: d["lights"][2].update(softness=2.0), "softness must be between 0 and 1"),
         (lambda d: d["lights"][2].update(profile="soft"), "profile"),
         (lambda d: d["lights"][2].pop("source"), "requires key: source"),
+        (lambda d: d.pop("sky"), "requires key: sky"),
+        (lambda d: d["sky"].update(intensity=-1.0), "sky: intensity must be >= 0"),
+        (lambda d: d["sky"].update(color=[1, 1, 1]), "unknown key in sky: color"),
+        (lambda d: d["sky"].update(intensity="bright"), "sky.intensity must be a number"),
     ],
     ids=lambda v: v.replace(" ", "_") if isinstance(v, str) else "",
 )
@@ -437,7 +459,7 @@ def test_cli_refuses_bad_input_and_writes_nothing(tmp_path):
     bad, output = tmp_path / "bad.json", tmp_path / "out.png"
     good = json.dumps(saved(full_shot(), tmp_path / "a.json"))
     for text, message in [
-        (good.replace('"version": 15', '"version": 4'), "Unsupported shot version"),
+        (good.replace('"version": 16', '"version": 4'), "Unsupported shot version"),
         (good + " trailing", "Invalid JSON"),
     ]:
         bad.write_text(text)

@@ -222,6 +222,7 @@ def exact_light(shot, rays: int | None = None) -> np.ndarray:
     # a pixel's area is a length in the world times the scale.
     scene = shot.scene
     assert all(m.emission == 0.0 for m in scene.materials.values()), "lights only"
+    assert scene.sky.intensity == 0.0, "lights only"
     lights = [*scene.lights, *(light for group in scene.groups for light in group.lights)]
     xyz = image * scale * sum(light.intensity for light in lights) / rays
     return (xyz @ np.array(_lpt2d.wxyz_to_rgb()).T).reshape(height, width, 3)

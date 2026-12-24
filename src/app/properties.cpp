@@ -410,3 +410,15 @@ void draw_materials(App& app) {
                });
     if (Material* current = find_material(scene, app.material)) edit_material(*current);
 }
+
+void draw_sky(App& app) {
+    section("Sky");
+    Sky& sky = app.scene().sky;
+    ImGui::PushID("sky");
+    ImGui::SliderFloat("Intensity", &sky.intensity, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+    hint("Light the same from every side, as in a room evenly lit: this much at any point of empty space, in the unit a "
+         "lamp of 1 gives 1 / (2 pi r) in. It lifts the dark without a lamp's shadows: a perfect mirror is not seen under "
+         "it, glass shows as the more light it holds, and what takes light in has a soft dark about it.");
+    if (sky.intensity > 0.0f) edit_spectrum(sky.spectrum);
+    ImGui::PopID();
+}

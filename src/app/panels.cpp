@@ -156,10 +156,11 @@ void scene_tab(App& app) {
     if (const auto surfaces = std::find_if(app.shares.begin(), app.shares.end(), [](const LightShare& s) { return !s.light; });
         surfaces != app.shares.end()) {
         ImGui::SameLine();
-        ImGui::TextDisabled("Shining surfaces: %.0f %%", 100.0f * surfaces->share);
+        ImGui::TextDisabled("Sky and shining surfaces: %.0f %%", 100.0f * surfaces->share);
     }
     draw_properties(app);
     draw_materials(app);
+    draw_sky(app);
 }
 
 // ─── Shot tab ───────────────────────────────────────────────────────────

@@ -406,4 +406,17 @@ TEST(light_shares_follow_the_lights_intensities) {
     ASSERT_NEAR(total, 1.0f, 1e-4f);
     ASSERT_TRUE(surface > 0.02f);
     ASSERT_NEAR(pointing_away, 0.0f, 1e-6f);
+
+    // A sky is no lamp's: under one, each lamp's share is of more light, and the sky's is with the surfaces'.
+    shot.scene.sky.intensity = 0.5f;
+    const std::vector<LightShare> under_sky = ctx.preview->light_shares(shot, 0);
+    ASSERT_EQ(under_sky.size(), (size_t)4);
+    float rest = -1.0f, all = 0.0f;
+    for (const LightShare& s : under_sky) {
+        all += s.share;
+        if (!s.light) rest = s.share;
+        if (s.light.id == "away") ASSERT_NEAR(s.share, 0.0f, 1e-6f);
+    }
+    ASSERT_NEAR(all, 1.0f, 1e-4f);
+    ASSERT_TRUE(rest > surface + 0.05f);
 }

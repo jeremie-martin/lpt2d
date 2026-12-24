@@ -1,5 +1,5 @@
 {
-  "version": 15,
+  "version": 16,
   "name": "spectroscope",
   "camera": {
     "bounds": [-0.75, -1.0, 1.85, 0.4625]
@@ -104,5 +104,13 @@
       }
     }
   ],
+  "sky": {
+    "intensity": 0.0,
+    "spectrum": {
+      "type": "range",
+      "wavelength_min": 380.0,
+      "wavelength_max": 780.0
+    }
+  },
   "groups": []
 }

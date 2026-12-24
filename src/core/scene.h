@@ -433,11 +433,23 @@ struct Group {
 
 // --- Scene ---
 
+// The light the scene stands in: the same from every side, as in a room evenly lit. Its
+// intensity is the light it gives a point of empty space, in the unit an image is read in
+// (a lamp of 1 gives 1 / (2 pi r)). It has no place: it comes from beyond everything.
+// What gives back all the light it takes shows nothing new under it: a perfect mirror is not
+// seen, and glass only as the more light it holds, its index times as much.
+struct Sky {
+    float intensity = 0.0f; // none
+    LightSpectrum spectrum;
+    bool operator==(const Sky&) const = default;
+};
+
 struct Scene {
     std::vector<Shape> shapes;   // ungrouped shapes (world coords)
     std::vector<Light> lights;   // ungrouped lights (world coords)
     std::vector<Group> groups;
     std::map<std::string, Material> materials; // named material library
+    Sky sky;
 
     bool operator==(const Scene&) const = default;
 };

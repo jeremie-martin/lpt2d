@@ -29,7 +29,7 @@
 namespace {
 
 using Json = nlohmann::ordered_json;
-constexpr int SHOT_JSON_VERSION = 15;
+constexpr int SHOT_JSON_VERSION = 16;
 
 [[noreturn]] void fail(std::string message) { throw std::runtime_error(std::move(message)); }
 
@@ -690,6 +690,12 @@ Scene read_scene(const Json& root) {
     for (size_t i = 0; i < lights.size(); ++i)
         scene.lights.push_back(read_light(lights[i], "lights[" + std::to_string(i) + "]"));
 
+    const Json& sky = require_key(root, "sky", "shot");
+    expect_object(sky, "sky");
+    reject_unknown_keys(sky, {"intensity", "spectrum"}, "sky");
+    scene.sky.intensity = read_float(require_key(sky, "intensity", "sky"), "sky.intensity");
+    scene.sky.spectrum = read_light_spectrum(require_key(sky, "spectrum", "sky"), "sky.spectrum");
+
     const Json& groups = require_key(root, "groups", "shot");
     expect_array(groups, "groups");
     for (size_t i = 0; i < groups.size(); ++i)
@@ -710,8 +716,9 @@ Json write_scene(const Scene& scene) {
     for (const Light& light : scene.lights) lights.push_back(write_light(light));
     Json groups = Json::array();
     for (const Group& group : scene.groups) groups.push_back(write_group(group));
+    Json sky{{"intensity", scene.sky.intensity}, {"spectrum", write_light_spectrum(scene.sky.spectrum)}};
     return Json{{"materials", std::move(materials)}, {"shapes", std::move(shapes)},
-                {"lights", std::move(lights)}, {"groups", std::move(groups)}};
+                {"lights", std::move(lights)}, {"sky", std::move(sky)}, {"groups", std::move(groups)}};
 }
 
 Json parse_root(std::string_view json_content) {
@@ -732,7 +739,7 @@ int read_version(const Json& root) {
 
 Shot read_authored_shot(const Json& root) {
     reject_unknown_keys(root, {"version", "name", "camera", "canvas", "look", "trace",
-                               "materials", "shapes", "lights", "groups"}, "shot");
+                               "materials", "shapes", "lights", "sky", "groups"}, "shot");
     read_version(root);
     Shot shot;
     shot.name = read_required_string(root, "name", "shot");
@@ -757,6 +764,7 @@ Json write_shot(const Shot& shot) {
     json["materials"] = std::move(scene["materials"]);
     json["shapes"] = std::move(scene["shapes"]);
     json["lights"] = std::move(scene["lights"]);
+    json["sky"] = std::move(scene["sky"]);
     json["groups"] = std::move(scene["groups"]);
     return json;
 }

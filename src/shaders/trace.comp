@@ -119,7 +119,7 @@ struct GPUMaterial {
 };
 
 struct GPULight {
-    uint type;    // 0 = point, 1 = segment, 2 = projector, 3 = the surface of a primitive
+    uint type;    // 0 = point, 1 = segment, 2 = projector, 3 = the surface of a primitive, 4 = the sky
     uint around; // projector: rays start around a circle of its radius, not along its aperture
     float level; // what its spectrum is multiplied by: for a black body, what brings its mean to 1
     float softness;
@@ -983,6 +983,13 @@ void main() {
         }
         float sine = 2.0 * x - 1.0;
         rd = normalize(side * sqrt(max(1.0 - sine * sine, 0.0)) * normal + sine * vec2(-normal.y, normal.x));
+    } else if (lt.type == 4u) {
+        // The sky: in through a circle around everything, from a point anywhere on it and
+        // with the sine of the angle to its radius spread evenly.
+        vec2 outward = direction(u_place * TWO_PI);
+        ro = lt.pos_a + lt.source_radius * outward;
+        float sine = 2.0 * u_heading - 1.0;
+        rd = normalize(-sqrt(max(1.0 - sine * sine, 0.0)) * outward + sine * vec2(-outward.y, outward.x));
     } else if (lt.type == 0u) {
         ro = lt.pos_a;
         rd = direction(u_heading * TWO_PI);
