@@ -1312,3 +1312,22 @@ def test_glowing_line_shines_on_both_sides_by_lamberts_law():
     assert up.mean() == pytest.approx(0.5, abs=0.005)
     assert uniform(headings(s)[up, 0], -1.0, 1.0)
     assert uniform(headings(s)[~up, 0], -1.0, 1.0)
+
+
+def test_a_long_outline_is_met_where_the_same_one_in_short_parts_is():
+    # Pieces of a long outline are tried in runs, by a circle around each (`GPURun`); those of a
+    # short one always. A wave, whole and cut into parts, sends every ray the same way.
+    x = np.linspace(-1.5, 1.5, 121)
+    points = np.column_stack([x, 0.3 * np.sin(5.0 * x) - 0.6]).tolist()
+
+    def wave(first, last):
+        return polygon(points[first : last + 1], "mirror", closed=False) | {"id": f"from {first}"}
+
+    whole, parts = (
+        paths({"mirror": material("mirror")}, shapes, [beam((-0.6, 1.0), (0.4, -1.0), 0.6)])
+        for shapes in ([wave(0, 120)], [wave(i, i + 20) for i in range(0, 120, 20)])
+    )
+    assert len(whole) > 40_000  # rays that meet the wave once or more
+    # The pieces come in no fixed order.
+    whole, parts = (s[np.lexsort(s.T)] for s in (whole, parts))
+    np.testing.assert_array_equal(whole, parts)

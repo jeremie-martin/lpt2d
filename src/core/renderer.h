@@ -143,11 +143,11 @@ private:
     GLuint light_weights_ssbo_ = 0;
     GLuint spectral_lines_ssbo_ = 0;
     GLuint ellipse_ssbo_ = 0;
+    GLuint run_ssbo_ = 0; // circles around runs of outline pieces
     GLuint material_ssbo_ = 0;
     GLuint region_ssbo_ = 0;
     int num_circles_ = 0;
-    int num_segments_ = 0;
-    int num_conics_ = 0;
+    int num_segment_runs_ = 0, num_runs_ = 0;
     int num_regions_ = 0;
     int num_ellipses_ = 0;
     int num_lights_ = 0;

@@ -96,6 +96,13 @@ Ends of pieces of *different* shapes that land within rounding of each other
 (two mirrors that meet in a corner, say) are made the same point when the scene is
 uploaded, and are then treated as a joint like any other.
 
+A ray is tried against every piece of a short outline. One of 32 pieces or more
+is cut into runs of eight, each with a circle around it, and the pieces of a
+run are tried only by a ray that crosses its circle (`GPURun` in
+`trace.comp`). This changes no path; a frame with long curves in it takes a
+fifth to a third less time on an Iris Xe, and down to a quarter of the time on
+an RTX 4090.
+
 `tests/test_optics.py` holds the checks: a lamp inside closed mirrors of every
 kind loses no ray in six million bounces; smooth regular polygons and rounded
 corners, of closed paths and of open ones, are circles to float precision.

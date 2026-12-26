@@ -120,6 +120,19 @@ struct GPUConic {
 };
 static_assert(sizeof(GPUConic) == 32);
 
+// Consecutive pieces, all straight or all curved: some of a long outline and a circle around
+// them, or those of short outlines, always tried (an endless radius).
+struct GPURun {
+    float center[2];
+    float radius;
+    uint32_t pieces; // how many in the low 8 bits, the first in those above
+};
+static_assert(sizeof(GPURun) == 16);
+constexpr size_t kRunPieces = 8;
+constexpr size_t kLongOutline = 32; // pieces; below, a circle costs more than it saves
+constexpr size_t kMostPieces = 255; // what GPURun::pieces can count
+constexpr float kEndless = 1e30f;
+
 struct GPUEllipse {
     float center[2];
     float inv_a2, inv_b2;
@@ -334,6 +347,7 @@ void Renderer::shutdown() {
     del_buf(circle_ssbo_);
     del_buf(segment_ssbo_);
     del_buf(conic_ssbo_);
+    del_buf(run_ssbo_);
     del_buf(ellipse_ssbo_);
     del_buf(material_ssbo_);
     del_buf(region_ssbo_);
@@ -629,6 +643,9 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
     };
     std::vector<Emitter> emitters;
 
+    // Where the pieces of each outline start among all of a kind, for cutting them into runs.
+    std::vector<size_t> outline_segs, outline_conics;
+
     for (const Placed& one : placed) {
         const Shape& shape = *one.shape;
         const Material& authored = resolve_material_id(shape_material_id(shape), scene.materials);
@@ -686,6 +703,8 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
                 shines(kEllipse, gpu_ellipses.size() - 1, shape_perimeter(e), -1);
             },
             [&](const Outline& outline) {
+                outline_segs.push_back(segs.size());
+                outline_conics.push_back(conics.size());
                 for (const OutlinePiece& piece : outline.pieces) {
                     const int interior = outline.closed ? 1 : 0; // on the left of a counter-clockwise outline
                     if (piece.straight()) {
@@ -893,6 +912,49 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
                 }
     }
 
+    // The runs of pieces a ray is tried against before the pieces themselves. A conic arc lies
+    // within the triangle of its three points, its weight being positive.
+    std::vector<GPURun> runs;
+    const auto cut_runs = [&](std::vector<size_t> starts, size_t count, auto&& points_of) {
+        const auto add = [&](Vec2 centre, float radius, size_t first, size_t end) {
+            runs.push_back({{centre.x, centre.y}, radius, (uint32_t)(first << 8 | (end - first))});
+        };
+        size_t tried = 0; // the first piece in no run yet
+        const auto add_short = [&](size_t end) {
+            for (; tried < end; tried = std::min(tried + kMostPieces, end))
+                add({}, kEndless, tried, std::min(tried + kMostPieces, end));
+        };
+        starts.push_back(count);
+        for (size_t o = 0; o + 1 < starts.size(); ++o) {
+            if (starts[o + 1] - starts[o] < kLongOutline) continue;
+            add_short(starts[o]);
+            for (; tried < starts[o + 1]; tried = std::min(tried + kRunPieces, starts[o + 1])) {
+                const size_t end = std::min(tried + kRunPieces, starts[o + 1]);
+                std::vector<Vec2> points;
+                for (size_t i = tried; i < end; ++i) points_of(i, points);
+                Vec2 lo = points[0], hi = points[0];
+                for (const Vec2 p : points) {
+                    lo = {std::min(lo.x, p.x), std::min(lo.y, p.y)};
+                    hi = {std::max(hi.x, p.x), std::max(hi.y, p.y)};
+                }
+                const Vec2 centre = (lo + hi) * 0.5f;
+                float radius = 0.0f;
+                for (const Vec2 p : points) radius = std::max(radius, (p - centre).length());
+                add(centre, radius, tried, end);
+            }
+        }
+        add_short(count);
+    };
+    cut_runs(outline_segs, segs.size(), [&](size_t i, std::vector<Vec2>& points) {
+        points.insert(points.end(), {{segs[i].a[0], segs[i].a[1]}, {segs[i].b[0], segs[i].b[1]}});
+    });
+    num_segment_runs_ = (int)runs.size();
+    cut_runs(outline_conics, conics.size(), [&](size_t i, std::vector<Vec2>& points) {
+        const GPUConic& k = conics[i];
+        points.insert(points.end(), {{k.p0[0], k.p0[1]}, {k.p1[0], k.p1[1]}, {k.p2[0], k.p2[1]}});
+    });
+    num_runs_ = (int)runs.size();
+
     // A ray holds the regions it is inside as bits and is in the lowest one
     // set (trace.comp), so regions are numbered from the innermost out: the
     // smaller inside the larger, and of two of one size, the later in the scene.
@@ -920,8 +982,6 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
     }
 
     num_circles_ = (int)circles.size();
-    num_segments_ = (int)segs.size();
-    num_conics_ = (int)conics.size();
     num_ellipses_ = (int)gpu_ellipses.size();
     num_lights_ = (int)gpu_lights.size();
     records_per_piece_ = 1;
@@ -941,6 +1001,7 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
     upload(circle_ssbo_, circles.data(), circles.size() * sizeof(GPUCircle));
     upload(segment_ssbo_, segs.data(), segs.size() * sizeof(GPUSegment));
     upload(conic_ssbo_, conics.data(), conics.size() * sizeof(GPUConic));
+    upload(run_ssbo_, runs.data(), runs.size() * sizeof(GPURun));
     upload(ellipse_ssbo_, gpu_ellipses.data(), gpu_ellipses.size() * sizeof(GPUEllipse));
     upload(light_ssbo_, gpu_lights.data(), gpu_lights.size() * sizeof(GPULight));
     upload(light_weights_ssbo_, cum_weights.data(), cum_weights.size() * sizeof(float));
@@ -1213,8 +1274,8 @@ void Renderer::trace(const TraceConfig& cfg, int num_dispatches) {
     glUseProgram(trace_program_);
     const auto uniform = [this](const char* name) { return glGetUniformLocation(trace_program_, name); };
     glUniform1ui(uniform("uNumCircles"), num_circles_);
-    glUniform1ui(uniform("uNumSegments"), num_segments_);
-    glUniform1ui(uniform("uNumConics"), num_conics_);
+    glUniform1ui(uniform("uNumSegmentRuns"), num_segment_runs_);
+    glUniform1ui(uniform("uNumRuns"), num_runs_);
     glUniform1ui(uniform("uNumRegions"), num_regions_);
     glUniform1ui(uniform("uNumEllipses"), num_ellipses_);
     glUniform1ui(uniform("uNumLights"), num_lights_);
@@ -1239,6 +1300,7 @@ void Renderer::trace(const TraceConfig& cfg, int num_dispatches) {
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, conic_ssbo_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 8, ellipse_ssbo_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 9, material_ssbo_);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 10, run_ssbo_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, region_ssbo_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 14, spectral_lines_ssbo_);
 

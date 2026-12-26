@@ -108,6 +108,14 @@ struct GPUEllipse {
     float _pad;
 };
 
+// Consecutive pieces, all straight or all curved, and a circle around them: a ray that
+// passes it by crosses none of them. Those of short outlines have an endless circle.
+struct GPURun {
+    vec2 center;
+    float radius;
+    uint pieces; // how many in the low 8 bits, the first in those above
+};
+
 struct GPUMaterial {
     float cauchy_a, roughness, metallic, transmission; // the index is cauchy_a + cauchy_b / nm^2 ...
     float absorption, cauchy_b, albedo;
@@ -153,6 +161,8 @@ layout(std430, binding = 5) readonly buffer WeightBuf { float light_cum_weights[
 layout(std430, binding = 6) readonly buffer ConicBuf { GPUConic conics[]; };
 layout(std430, binding = 7) readonly buffer RegionBuf { GPURegion regions[]; };
 layout(std430, binding = 8) readonly buffer EllipseBuf { GPUEllipse ellipses[]; };
+// The runs of segments, then those of conics.
+layout(std430, binding = 10) readonly buffer RunBuf { GPURun runs[]; };
 layout(std430, binding = 9) readonly buffer MaterialBuf { GPUMaterial materials[]; };
 // A line of a light's spectrum: its wavelength, its width as the standard deviation of a bell,
 // and where its share of the light ends among its spectrum's lines, the last at 1.
@@ -174,8 +184,8 @@ layout(std430, binding = 4) buffer Traced { uint traced_segments; }; // how many
 uniform sampler1D uSpectrumLUT; // colour of each wavelength, 380..780 nm in 1 nm steps
 
 uniform uint uNumCircles;
-uniform uint uNumSegments;
-uniform uint uNumConics;
+uniform uint uNumSegmentRuns;
+uniform uint uNumRuns;
 uniform uint uNumRegions;
 uniform uint uNumEllipses;
 uniform uint uNumLights;
@@ -623,6 +633,14 @@ void hit_ellipse(vec2 ro, vec2 rd, GPUEllipse e, int prim, bool leaving, inout H
                vec2(ln.x * cr - ln.y * sr, ln.x * sr + ln.y * cr), e.medium, prim, 0.0);
 }
 
+// Whether a ray may cross a piece of a run. What rounding can make of the pieces' own
+// tests is allowed for, so that leaving out the others changes nothing.
+bool may_cross(vec2 ro, vec2 rd, GPURun run) {
+    vec2 to = run.center - ro;
+    float reach = run.radius + ROUNDING * (abs(ro.x) + abs(ro.y) + abs(run.center.x) + abs(run.center.y));
+    return abs(cross2(rd, to)) <= reach && dot(rd, to) >= -reach;
+}
+
 // Nearest hit of a ray that has just left primitive `from` (NO_PRIM for a
 // ray from a light).
 Hit hit_scene(vec2 ro, vec2 rd, int from, float from_u) {
@@ -630,11 +648,21 @@ Hit hit_scene(vec2 ro, vec2 rd, int from, float from_u) {
     Hit best = Hit(1e30, vec2(0.0), vec2(0.0), 0u, NO_PRIM, 0.0);
     for (uint i = 0u; i < uNumCircles; i++)
         hit_circle(ro, rd, circles[i], CIRCLE + int(i), from == CIRCLE + int(i), best);
-    for (uint i = 0u; i < uNumSegments; i++)
-        if (from != SEGMENT + int(i))
-            hit_segment(ro, rd, segments[i], SEGMENT + int(i), best);
-    for (uint i = 0u; i < uNumConics; i++)
-        hit_conic(ro, rd, conics[i], CONIC + int(i), from == CONIC + int(i), best);
+    for (uint r = 0u; r < uNumSegmentRuns; r++) {
+        if (!may_cross(ro, rd, runs[r]))
+            continue;
+        uint first = runs[r].pieces >> 8;
+        for (uint i = first; i < first + (runs[r].pieces & 0xffu); i++)
+            if (from != SEGMENT + int(i))
+                hit_segment(ro, rd, segments[i], SEGMENT + int(i), best);
+    }
+    for (uint r = uNumSegmentRuns; r < uNumRuns; r++) {
+        if (!may_cross(ro, rd, runs[r]))
+            continue;
+        uint first = runs[r].pieces >> 8;
+        for (uint i = first; i < first + (runs[r].pieces & 0xffu); i++)
+            hit_conic(ro, rd, conics[i], CONIC + int(i), from == CONIC + int(i), best);
+    }
     for (uint i = 0u; i < uNumEllipses; i++)
         hit_ellipse(ro, rd, ellipses[i], ELLIPSE + int(i), from == ELLIPSE + int(i), best);
     return best;
