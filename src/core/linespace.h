@@ -89,6 +89,7 @@ private:
     float intensity_ = 0.0f;
     float scale_ = 1.0f;
     uint32_t seed_ = 1;
+    long long band_cells_ = 0; // start cells deposited in one pass, chosen for the GPU
     double headroom_ = 1.0; // grows when a slot overflows
     uint32_t overflows_seen_ = 0;
     bool profile_ = false; // Profiling::Times or Counts

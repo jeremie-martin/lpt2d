@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <iostream>
 #include <string>
 
@@ -20,9 +21,16 @@ constexpr float kColourBound = 8.0f;
 // covers a typical frame.
 constexpr int64_t kFlushRays = 16'000'000;
 // The most start cells (rows times columns) whose slots are written in one pass over the
-// segments: some 200 MB of them. From 1.1 to 1.6 million measure the same; 2.2 million is
-// up to twice as slow at 1920x1080, and 0.6 million a tenth slower for the passes it adds.
-constexpr long long kBandCells = 1'500'000;
+// segments: what the GPU's caches and memory pages hold at once against the passes it adds.
+// On an Iris Xe, some 200 MB: from 1.1 to 1.6 million measure the same; 2.2 million is up to
+// twice as slow at 1920x1080, and 0.2 million up to a quarter slower. A card with its own
+// memory goes through the segments so fast that passes cost little, and gains from what fits
+// its cache: on an RTX 4090 a frame takes 3.5 to 4.6 times less with 0.2 million, some 27 MB.
+long long band_cells() {
+    const auto* vendor = reinterpret_cast<const char*>(glGetString(GL_VENDOR));
+    const bool nvidia = vendor && std::strstr(vendor, "NVIDIA");
+    return nvidia ? 200'000 : 1'500'000;
+}
 
 GLuint build_compute(const char* define, const char* body, const char* label) {
     std::string src = "#version 430 core\n";
@@ -96,6 +104,7 @@ bool LineSpace::init(int width, int height, Profiling profiling, int lmax) {
             return false;
         }
     }
+    band_cells_ = band_cells();
     profile_ = profiling != Profiling::Off;
     // Counting is a shared counter written by every deposit, which slows them: not what is timed.
     counting_ = profiling == Profiling::Counts;
@@ -242,13 +251,12 @@ void LineSpace::deposit(GLuint segments, GLuint traced_count, size_t capacity, c
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 11, stats_);
     glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, groups_);
     // Once for each band of rows (linespace_deposit.comp): as many rows as keep the slots of
-    // a band within what the GPU reaches at once. Measured on an Iris Xe, where random writes
-    // over more than a few hundred megabytes take several times as long each.
+    // a band within what the GPU reaches at once.
     int band_rows[2], bands = 1;
     for (int o = 0; o < 2; o++) {
         // Bands of one size, a multiple of the longest block.
         const long long cells = static_cast<long long>(rows_[o]) * cols_[o];
-        const int count = static_cast<int>((cells + kBandCells - 1) / kBandCells);
+        const int count = static_cast<int>((cells + band_cells_ - 1) / band_cells_);
         band_rows[o] = (rows_[o] / count + lmax_ - 1) / lmax_ * lmax_;
         band_rows[o] = std::max(band_rows[o], lmax_);
         bands = std::max(bands, (rows_[o] + band_rows[o] - 1) / band_rows[o]);

@@ -174,9 +174,12 @@ twin_prisms at 40 000 rays.
   each (measured: 1.2 ns a deposit within 300 MB, 5 to 10 ns over the 2.4 GB
   of a 3840x2160 image, where every block of a ray lies in a memory page of
   its own). So the segments are gone through once for every band of rows,
-  each time writing only the blocks in that band (`kBandCells` in
-  `linespace.cpp`: 1.5 million start cells, about 200 MB of slots; two bands
-  at 1920x1080, six or eight at 3840x2160). The image is the same. At
+  each time writing only the blocks in that band (`band_cells` in
+  `linespace.cpp`: on an Iris Xe 1.5 million start cells, about 200 MB of
+  slots; two bands at 1920x1080, six or eight at 3840x2160). The image is the
+  same. An NVIDIA card gets bands of 0.2 million: on an RTX 4090 a frame at
+  1920x1080 takes 3.5 to 4.6 times less than with 1.5 million. What follows
+  was measured on the Iris Xe. At
   3840x2160 a frame takes 3 to 5 times less for it (mirrors: 46 s to 9.5 s),
   and twice what it does at 1920x1080, as the number of deposits says it
   should. At 1920x1080 scenes whose rays go every way take up to 1.8 times
