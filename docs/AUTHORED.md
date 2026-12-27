@@ -1,10 +1,10 @@
 # Authored Format
 
-This repo treats authored shot JSON as a strict `version: 16` format.
+This repo treats authored shot JSON as a strict `version: 17` format.
 
 ## Policy
 
-- Python and C++ writers always emit authored JSON as `version: 16`, and
+- Python and C++ writers always emit authored JSON as `version: 17`, and
   loaders accept nothing else.
 - A loader refuses what it does not understand: an unknown key, a missing
   one, a number outside its range (an index below 1, a share outside 0 to 1,
@@ -77,7 +77,7 @@ Every kind also has `emission` and `fill`.
   not reflect.
 - `emission` is light the surface of the shape sends out, per unit of length,
   in the material's colour (`GLOSSARY.md`).
-- `fill` paints the inside of closed shapes (`FILL_SEMANTICS.md`).
+- `fill` adds light evenly over the inside of closed shapes (`FILL_SEMANTICS.md`).
 
 ```json
 "materials": {
@@ -100,6 +100,25 @@ In Python: `glass()`, `mirror()`, `splitter()`, `diffuse()`, `absorber()` and
 nothing for white. `glass(1.62, dispersion=0.017)` is a glass of its own,
 `glass("N-BK7")` a real one; `glasses()` lists the names and
 `material.index(nm)` is the index at a wavelength.
+
+## Look
+
+How light becomes a picture. Light is what `RenderSession.read_light()`
+returns, per ray traced and per unit of lamp intensity, so a look means the
+same at any ray count and image size.
+
+```json
+"look": {"exposure": -2.5, "depth": 0.04, "color": 1.2, "white": 2.2, "white_softness": 3.0,
+         "glow": 0.0, "glow_spread": 0.3, "background": [0.0, 0.0, 0.0], "opacity": 1.0}
+```
+
+These are the defaults; what each does is in [GLOSSARY.md](GLOSSARY.md).
+`white` and `white_softness` are above 0; `depth`, `color` and `glow` at least
+0; `glow_spread`, `opacity` and each channel of `background` from 0 to 1. A
+look outside that is refused when it is loaded, saved or rendered with.
+
+The exposure belongs to the scene: a lamp of intensity 1 gives 1 / (2 pi r), a
+mirrored room far more. The GUI suggests one from the light in the image.
 
 ## Light Spectra
 

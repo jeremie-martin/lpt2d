@@ -21,6 +21,7 @@ set(SHADER_FILES
     ${SHADER_DIR}/fill.frag
     ${SHADER_DIR}/postprocess.vert
     ${SHADER_DIR}/postprocess.frag
+    ${SHADER_DIR}/glow.frag
     ${SHADER_DIR}/analysis.comp
     ${SHADER_DIR}/linespace_deposit.comp
     ${SHADER_DIR}/linespace_gather.comp
@@ -58,6 +59,7 @@ add_library(lpt2d-core STATIC
     src/core/gpu_image_analysis.cpp
     src/core/gl_shader_utils.cpp
     src/core/linespace.cpp
+    src/core/glow.cpp
 )
 
 target_include_directories(lpt2d-core PUBLIC

@@ -89,7 +89,7 @@ the creation of the session.
 
 ## Current Repo Truth
 
-- Authored shot JSON is strict `version: 16`. A material is one of five kinds
+- Authored shot JSON is strict `version: 17`. A material is one of five kinds
   (`MaterialKind`) with a colour in linear sRGB; `gpu_material()` in
   `renderer.cpp` is the only place a kind becomes numbers for the tracer.
 - Committed scene JSON uses named materials plus `material_id` bindings.
@@ -110,6 +110,11 @@ the creation of the session.
 - A saved shot is one the loader accepts: `save_shot_json` refuses a scene
   `validate_scene` refuses. The GUI, the CLI and `Shot.save` name what has no
   id first and never rename an id that is there.
+- `Look` is nine numbers and the only type of them; `postprocess.frag` is the
+  whole display stage, and `shown()` in `tests/_render.py` is the same formula
+  in NumPy, which the tests hold it to: change both together. A glow's sizes are
+  shares of the frame's height (`src/core/glow.*`). A material's `fill` is
+  exposed like light.
 - Glass fills what a closed shape encloses (a circle, an ellipse, a closed
   `Path`); on an open shape it is refused. A ray is in the smallest of the
   regions around it, found from what lies ahead of it each time it sets out
@@ -119,8 +124,9 @@ the creation of the session.
 - A scene stands in a `sky`: light the same from every side, its intensity the
   light at any point of empty space. It is no `Light`: it has no place or id.
   A perfect mirror is not seen under it (`tests/test_light_sources.py`).
-- `scene_fault` says what is wrong with what a scene means; `RenderSession`
-  refuses such a scene, and `validate_scene` (load and save) adds the ids.
+- `scene_fault` says what is wrong with what a scene means and `look_fault` with
+  a look; `RenderSession` refuses such a scene or look, and `validate_scene`
+  (load and save) adds the ids.
 - `RenderSession.trace_paths()` returns the tracer's ray paths undrawn: per
   piece, both ends, the colour at each, how far behind its start the ray
   meets its neighbours (the radius of its wavefront), and the ray's number.
@@ -135,7 +141,7 @@ The central authored document is `Shot`:
 - `Scene` - shapes, lights, groups, materials
 - `Camera2D` - authored framing
 - `Canvas` - output size
-- `Look` - post-process settings
+- `Look` - how light becomes a picture
 - `TraceDefaults` - ray-tracing defaults
 
 Main runtime layers:
@@ -180,7 +186,7 @@ Main runtime layers:
 
 - Edit GLSL in `src/shaders/`; the build regenerates embedded shader headers.
 - Edit scene JSON under `scenes/`; no rebuild is required.
-- Use `parse_tonemap()` and `parse_normalize_mode()` from `scene.h` instead of
+- Use the `parse_...()` functions of `scene.h` (`parse_seed_mode()`, ...) instead of
   duplicating enum parsing logic.
 - Keep docs aligned with the code. Delete superseded design notes instead of
   leaving them behind as parallel truth.

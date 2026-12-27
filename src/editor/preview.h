@@ -12,10 +12,9 @@
 // A free view is the same rays seen by another camera on another raster: the
 // world rectangle the window looks at, at the window's size. Light is per ray
 // and per world unit, so it is the same light at any zoom, and the look is
-// applied as the frame's is: what is brightness 1 is what it is in the frame,
-// and what the look places in the frame (the vignette, the chromatic
-// aberration) stays on the frame. Inside the frame a free view therefore
-// shows what the frame shows, through its own pixels.
+// applied as the frame's is, a glow as large on the scene as it is there.
+// Inside the frame a free view therefore shows what the frame shows, through
+// its own pixels (but for the glow of light beyond the view's own edges).
 //
 // `render_final` renders the frame once more in exactly the submissions of
 // RenderSession::render_frame; its pixels are those of the CLI, bit for bit.
@@ -63,8 +62,8 @@ public:
 
     // Bring the image up to date with `shot` and trace a step of it. A change
     // to anything but the look starts it again; in a free view the shot's
-    // camera and canvas are part of the look, since they only say where the
-    // frame is. `scene` is what to render of the shot's scene (all of it,
+    // camera and canvas are part of the look, since they only say how large
+    // the frame is. `scene` is what to render of the shot's scene (all of it,
     // unless objects are hidden). Without `view`, the image is the frame.
     void update(const Shot& shot, const Scene& scene, int frame, const PreviewOptions& options = {},
                 const std::optional<FreeView>& view = {});
@@ -93,9 +92,9 @@ public:
 
     // Statistics of the image as shown. Measured when asked for, at most a few times a second.
     const FrameAnalysis& analysis();
-    // The `normalize_ref` that makes NormalizeMode::Fixed show this frame, finished, as NormalizeMode::Max
-    // would. It is the frame's brightest pixel that is measured: zero in a free view.
-    float fixed_reference();
+    // An exposure to start from: the one that shows as nearly white what is brighter than 99% of
+    // the image, by the light in it now. Nothing if there is too little light to go by.
+    std::optional<float> suggested_exposure();
 
     // The share of the light in the shot's frame that each light gives, largest first; the shares
     // add up to 1. Measured on the light itself, before the look, with a short render per light
@@ -130,9 +129,8 @@ private:
     void trace_step(bool first);
     void refresh();
     void copy_display_to(Image& image);
-    PostProcess look_now() const;
-    // Where the shot's frame lies in the image, for a free view; null for the frame itself.
-    const VignetteFrame* frame_in_image();
+    // How high the shot's frame is in pixels of the image, whether or not all of it is seen.
+    float frame_height() const;
     float mean_light(const Shot& shot, const Scene& scene, int frame);
 
     Renderer renderer_;
@@ -155,11 +153,7 @@ private:
     int64_t target_rays_ = 0;
     Look look_{};
     float aspect_ = 1.0f;
-    Bounds frame_{};                // the shot's frame, which a free view places the look on
-    VignetteFrame frame_in_image_{};
-    // What the frame showed as 1 when it was last rendered normalised by its brightest pixel;
-    // zero if it was not. A free view cannot measure it: it does not see the frame's pixels.
-    float frame_reference_ = 0.0f;
+    Bounds frame_{}; // the shot's frame, which a glow is measured by
 
     // Pacing.
     bool changing_ = false;   // the shot changed again soon after it had changed
@@ -168,8 +162,8 @@ private:
     double step_ms_ = 0.0, refresh_ms_ = 0.0;
     double trace_seconds_ = 0.0;
     double refreshed_at_ = 0.0;
-    PostProcess shown_look_{};
-    Bounds shown_frame_{};
+    Look shown_look_{};
+    float shown_frame_height_ = 0.0f;
     int64_t shown_rays_ = -1;
 
     Image shown_, held_;
@@ -178,7 +172,7 @@ private:
 
     FrameAnalysis analysis_{};
     int64_t analysed_rays_ = -1;
-    PostProcess analysed_look_{};
+    Look analysed_look_{};
     double analysed_at_ = 0.0;
 
     struct Final {

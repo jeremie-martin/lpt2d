@@ -1,0 +1,11 @@
+{
+  "exposure": -2.5,
+  "depth": 0.04,
+  "color": 1.2,
+  "white": 3.0,
+  "white_softness": 4.0,
+  "glow": 0.25,
+  "glow_spread": 0.35,
+  "background": [0.0, 0.0, 0.0],
+  "opacity": 1.0
+}

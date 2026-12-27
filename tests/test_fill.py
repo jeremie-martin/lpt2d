@@ -6,10 +6,13 @@ import math
 
 import numpy as np
 import pytest
-from _render import make_shot, pixels, render
+from _render import make_shot, pixels, render, shown, unshown
 
 import _lpt2d
-from anim import Camera2D, Circle, Path, curve, diffuse
+from anim import Camera2D, Circle, Look, Path, curve, diffuse
+
+LOOK = Look(exposure=0.0)  # a fill is then the light it shows as
+DITHER = 1.6  # how far a pixel may be from its level: up to 1 by the dither, a half by rounding
 
 L_SHAPE = [
     (0.0, 0.0),
@@ -77,12 +80,11 @@ def test_a_closed_path_is_filled_inside_its_outline_once_and_nowhere_else(
         {"fill": diffuse(0.5, fill=0.4)},
         rays=0,
         size=(200, 200),
-        tonemap="none",
-        gamma=1.0,
+        exposure=0.0,
     )
     shot.camera = Camera2D(bounds=[-0.5, -0.5, 3.5, 3.5])
-    drawn = pixels(render(shot))[..., 0].astype(int)
-    full = 102  # 0.4 of 255
+    drawn = pixels(render(shot))[..., 0].astype(float)
+    full = shown(np.full(3, 0.4), LOOK)[0]
 
     # The outline as it is traced, its curved pieces as 48 straight ones.
     pieces, closed = _lpt2d.trace_outline(path)
@@ -123,11 +125,11 @@ def test_a_closed_path_is_filled_inside_its_outline_once_and_nowhere_else(
         [grown[1 + dy : 201 + dy, 1 + dx : 201 + dx] for dy in (-1, 0, 1) for dx in (-1, 0, 1)]
     )
 
-    assert drawn.max() <= full + 1  # the display rounds to a level of 255, either way
-    assert (np.abs(drawn[inside & ~edge] - full) <= 1).all()
+    assert drawn.max() <= full + DITHER
+    assert (np.abs(drawn[inside & ~edge] - full) <= DITHER).all()
     assert (drawn[~inside & ~edge] == 0).all()
     assert (inside & ~edge).sum() > 0.3 * inside.sum()  # enough of it is judged
-    assert drawn.sum() / full * (4.0 / 200) ** 2 == pytest.approx(area, rel=3e-3)
+    assert unshown(drawn, LOOK).sum() / 0.4 * (4.0 / 200) ** 2 == pytest.approx(area, rel=3e-3)
 
 
 def test_fills_of_shapes_that_overlap_add_up() -> None:
@@ -139,17 +141,14 @@ def test_fills_of_shapes_that_overlap_add_up() -> None:
         Circle(id="disc", center=[1.2, 1.2], radius=1.0, material_id="fill"),
     ]
     one = diffuse(0.5, fill=0.2)
-    together = make_shot(
-        shapes, [], {"fill": one}, rays=0, size=(200, 200), tonemap="none", gamma=1.0
-    )
+    together = make_shot(shapes, [], {"fill": one}, rays=0, size=(200, 200), exposure=0.0)
     together.camera = Camera2D(bounds=[-0.5, -0.5, 3.5, 3.5])
-    drawn = pixels(render(together))[..., 0].astype(int)
+    drawn = unshown(pixels(render(together))[..., 0], LOOK)
     alone = np.zeros_like(drawn)
     for shape in shapes:
-        shot = make_shot(
-            [shape], [], {"fill": one}, rays=0, size=(200, 200), tonemap="none", gamma=1.0
-        )
+        shot = make_shot([shape], [], {"fill": one}, rays=0, size=(200, 200), exposure=0.0)
         shot.camera = Camera2D(bounds=[-0.5, -0.5, 3.5, 3.5])
-        alone += pixels(render(shot))[..., 0].astype(int)
-    assert drawn.max() >= 3 * 51 - 1  # somewhere all three
-    assert np.abs(drawn - alone).max() <= 3  # the display rounds each of the three images
+        alone += unshown(pixels(render(shot))[..., 0], LOOK)
+    assert drawn.max() > 0.59  # somewhere all three
+    # Near 0.6 a level is 0.004 of light, and the dither moves each of the four images by up to 1.5.
+    assert np.abs(drawn - alone).max() <= 0.02

@@ -71,7 +71,7 @@ def json_shot(
     **trace,
 ) -> _lpt2d.Shot:
     """A shot of `bounds` with the default look. Shapes are given ids, so they need none."""
-    doc = scene_json("prism")  # for its look and trace blocks, which are the defaults
+    doc = scene_json("ring")  # for its look and trace blocks, which are the defaults
     shapes = [{**shape, "id": f"shape_{i}"} for i, shape in enumerate(shapes)]
     doc.update(materials=materials, shapes=shapes, lights=lights, groups=[])
     doc["camera"] = {"bounds": list(bounds)}
@@ -88,7 +88,7 @@ def make_shot(
     groups=(),
     rays=300_000,
     size=(160, 160),
-    depth=12,
+    bounces=12,
     **look,
 ) -> Shot:
     """A shot of the square [-1, 1] x [-1, 1]; extra keywords are fields of the look."""
@@ -99,7 +99,7 @@ def make_shot(
         camera=Camera2D(bounds=[-1.0, -1.0, 1.0, 1.0]),
         canvas=Canvas(*size),
         look=Look(**look),
-        trace=TraceDefaults(rays=rays, depth=depth),
+        trace=TraceDefaults(rays=rays, depth=bounces),
     )
 
 
@@ -230,6 +230,70 @@ def exact_light(shot, rays: int | None = None) -> np.ndarray:
 
 def pixels(result: _lpt2d.RenderResult) -> np.ndarray:
     return np.frombuffer(result.pixels, dtype=np.uint8).reshape(result.height, result.width, 3)
+
+
+LUMINANCE = np.array([0.2126, 0.7152, 0.0722])
+# The gaussians of a glow: standard deviation in heights of the frame, share of the light.
+CLOSE_GLOW = ((0.0056, 0.5), (0.014, 0.3), (0.031, 0.2))
+WIDE_GLOW = ((0.061, 0.6), (0.153, 0.4))
+
+
+def spread(image: np.ndarray, gaussians) -> np.ndarray:
+    """The sum of `image` blurred by each gaussian, exactly; beyond its borders it is mirrored."""
+    height = image.shape[0]
+    tile = np.concatenate([image, image[::-1]], 0)
+    tile = np.concatenate([tile, tile[:, ::-1]], 1)
+    h, w = tile.shape[:2]
+    f2 = np.fft.fftfreq(h)[:, None] ** 2 + np.fft.rfftfreq(w)[None] ** 2
+    kernel = sum(
+        share * np.exp(-2.0 * (np.pi * size * height) ** 2 * f2) for size, share in gaussians
+    )
+    blurred = np.fft.irfft2(
+        np.fft.rfft2(tile, axes=(0, 1)) * kernel[..., None], s=(h, w), axes=(0, 1)
+    )
+    return np.maximum(blurred[:height, : image.shape[1]], 0.0)
+
+
+def shown(light: np.ndarray, look: Look, fill: np.ndarray | float = 0.0) -> np.ndarray:
+    """What the display stage (postprocess.frag) makes of light, in levels of 0 to 255 before they
+    are dithered and rounded. Written from what each step means, in double precision."""
+    # A colour outside the display's gamut goes towards grey until no channel is negative.
+    grey = np.maximum(light @ LUMINANCE, 0.0)[..., None]
+    low = light.min(-1, keepdims=True)
+    inside = grey + (light - grey) * (grey / np.maximum(grey - low, 1e-12))
+    c = np.maximum(np.where(low < 0.0, inside, light), 0.0)
+    c = (c + fill) * 2.0**look.exposure
+    if look.glow > 0.0:
+        most = c.max(-1, keepdims=True)
+        excess = np.maximum(c - 1.0, 0.0) * np.minimum(1.0, 40.0 / np.maximum(most, 1e-6))
+        close, wide = spread(excess, CLOSE_GLOW), spread(excess, WIDE_GLOW)
+        c = c + look.glow * ((1.0 - look.glow_spread) * 1.2 * close + look.glow_spread * 2.0 * wide)
+    # Strong light is driven on to white.
+    stops = np.log2(np.maximum(c @ LUMINANCE, 1e-6)) - np.log2(look.white)
+    x = np.clip(stops / look.white_softness + 0.4, 0.0, 1.0)
+    c = c * 2.0 ** (2.5 * x * x * (3.0 - 2.0 * x))[..., None]
+    # The toe, then the curve of each channel.
+    c = c * c / (c + max(look.depth, 1e-5))
+    c = 0.18 * (c / 0.18) ** 1.05
+    y = c * (1.0 + c / look.white**2) / (1.0 + c)
+    c = y / (1.0 + y**8) ** 0.125
+    # Colour, and into the gamut along the line to grey.
+    grey = np.clip(c @ LUMINANCE, 0.0, 1.0)[..., None]
+    away = (c - grey) * look.color
+    with np.errstate(divide="ignore", invalid="ignore"):
+        room = np.where(away > 0.0, (1.0 - grey) / away, np.where(away < 0.0, -grey / away, np.inf))
+    c = np.clip(grey + away * np.minimum(1.0, room.min(-1, keepdims=True)), 0.0, 1.0)
+    c = c + np.array(look.background) * (1.0 - c)
+    c = np.where(c <= 0.0031308, 12.92 * c, 1.055 * np.maximum(c, 1e-9) ** (1.0 / 2.4) - 0.055)
+    return 255.0 * look.opacity * c
+
+
+def unshown(levels: np.ndarray, look: Look) -> np.ndarray:
+    """The grey light a grey of that level (0 to 255) shows, not exposed: `shown` backwards, a
+    glow being light like any other."""
+    grey = np.concatenate([[0.0], np.geomspace(1e-6, 1e3, 20_000)])
+    ramp = shown(np.repeat(grey[:, None], 3, axis=1), look.with_overrides(glow=0.0))[:, 1]
+    return np.interp(levels, ramp, grey)
 
 
 def headings(pieces: np.ndarray) -> np.ndarray:

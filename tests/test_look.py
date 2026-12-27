@@ -1,4 +1,4 @@
-"""From light to pixels: normalisation, replaying the look, statistics, seeds."""
+"""The display stage: from light to pixels, against the same steps in NumPy (`_render.shown`)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import math
 
 import numpy as np
 import pytest
-from _render import make_shot, pixels, render
+from _render import light, make_shot, pixels, render, scene_shot, shown, unshown
 
 import _lpt2d
 from anim import Circle, Ellipse, Look, PointLight, diffuse, glass
@@ -21,6 +21,12 @@ def lens_shot(lamp=LAMP, **options):
     return make_shot([LENS], [lamp], GLASS, **options)
 
 
+def disc_shot(fill: float, *, radius=0.1, center=(0.0, 0.0), color=(1.0, 1.0, 1.0), **options):
+    """A disc that shows its fill in the dark."""
+    disc = Circle(id="disc", center=list(center), radius=radius, material_id="solid")
+    return make_shot([disc], [], {"solid": diffuse(0.5, color=color, fill=fill)}, **options)
+
+
 def assert_same_pixels(a, b, *, max_diff: int = 1, max_changed: float = 1e-3):
     """Equal, but for a rounding step in the odd channel that some drivers do not repeat."""
     diff = np.abs(pixels(a).astype(int) - pixels(b).astype(int))
@@ -29,87 +35,76 @@ def assert_same_pixels(a, b, *, max_diff: int = 1, max_changed: float = 1e-3):
     assert (diff > 0).mean() <= max_changed
 
 
-# ── Normalisation ───────────────────────────────────────────────────────
+# ── The formula ─────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("normalize", ["rays", "max"])
-def test_brightness_does_not_depend_on_the_ray_count(normalize):
-    exposure = {"rays": -3.83, "max": 4.0}[normalize]
-    few, many = (
-        render(lens_shot(rays=n, normalize=normalize, exposure=exposure)).metrics.mean_luma
-        for n in (100_000, 1_000_000)
-    )
-    assert 0.05 < many < 0.9
-    assert few == pytest.approx(many, rel=0.03)
+@pytest.mark.parametrize(
+    "look",
+    [
+        Look(),
+        Look(exposure=1.0, depth=0.0, color=1.6, white=8.0, white_softness=1.0),
+        Look(exposure=-4.0, depth=0.3, color=0.0, background=[0.05, 0.1, 0.3], opacity=0.6),
+        Look(exposure=0.0, glow=0.5, glow_spread=0.0),
+        Look(exposure=0.0, glow=0.5, glow_spread=0.3),
+        Look(exposure=0.0, glow=1.0, glow_spread=1.0, background=[0.05, 0.1, 0.3]),
+    ],
+    ids=["default", "strong", "grey", "close glow", "glow", "wide glow"],
+)
+def test_pixels_are_what_the_formula_makes_of_the_light(look):
+    """On coloured light with a hundred thousandfold range. The dither moves a level by up to 1 and
+    rounding by up to a half; the formula itself is met within a tenth, and a third with glow."""
+    for name, size in (("prism", (480, 270)), ("twin_prisms", (333, 187))):
+        session = _lpt2d.RenderSession(*size)
+        try:
+            session.render_shot(scene_shot(name, size=size))
+            seen = pixels(session.postprocess(look)).astype(float)
+            wanted = shown(np.array(session.read_light(), dtype=float), look)
+        finally:
+            session.close()
+        assert wanted.max() > 100.0
+        error = seen - wanted
+        assert np.abs(error).max() < (1.5 + 0.33 if look.glow else 1.5 + 0.1)
+        assert abs(error.mean()) < 0.1  # the dither favours neither way
 
 
-def test_brightness_does_not_depend_on_the_resolution():
-    small, large = (
-        render(lens_shot(size=(n, n), rays=1_000_000, normalize="rays")).metrics.mean_luma
-        for n in (120, 480)
-    )
-    assert 0.05 < large < 0.9
-    assert small == pytest.approx(large, rel=0.02)
+def test_a_pixel_shows_its_fill_exposed_like_light():
+    """A coloured fill in the dark, and with a stop more exposure as twice the fill."""
+    color = np.array([1.0, 0.5, 0.25])
+    once = render(disc_shot(0.4, radius=0.5, color=tuple(color), exposure=0.0))
+    twice = render(disc_shot(0.8, radius=0.5, color=tuple(color), exposure=-1.0))
+    assert_same_pixels(once, twice)
+    inside = pixels(once)[60:100, 60:100].reshape(-1, 3)
+    assert np.abs(inside - shown(0.4 * color, Look(exposure=0.0))).max() < 1.6
+    assert pixels(once)[5, 5].max() == 0
 
 
-def test_dividing_by_a_percentile_is_brighter_than_by_the_maximum():
-    session = _lpt2d.RenderSession(160, 160)
-    try:
-        session.render_shot(lens_shot().to_cpp())
-        by_max, by_p99 = (
-            session.postprocess(Look(normalize="max", normalize_pct=p).to_post_process())
-            for p in (1.0, 0.99)
-        )
-    finally:
-        session.close()
-    assert by_p99.metrics.mean_luma > 1.5 * by_max.metrics.mean_luma
+# ── What light means ────────────────────────────────────────────────────
 
 
-def brightest(shot) -> float:
-    """The most light in a pixel of the shot's frame."""
-    session = _lpt2d.RenderSession(shot.canvas.width, shot.canvas.height)
-    try:
-        session.render_shot(shot.to_cpp())
-        return session.max_light()
-    finally:
-        session.close()
+def test_exposure_and_the_lamps_strength_trade_one_for_one():
+    """Twice the light is one stop."""
+    strong = PointLight(id="lamp", position=[-0.6, 0.2], intensity=2.0)
+    for glow in (0.0, 0.5):
+        a = render(lens_shot(exposure=-1.0, glow=glow))
+        # A lamp's strength also moves the random rounding of what is deposited: a step, here and there.
+        b = render(lens_shot(strong, exposure=-2.0, glow=glow))
+        assert_same_pixels(a, b, max_changed=0.05)
 
 
-def test_fixed_reference_and_exposure_trade_one_for_one():
-    """Twice the divisor is one stop less exposure."""
-    reference = brightest(lens_shot())
-    a = render(lens_shot(normalize="fixed", normalize_ref=reference, exposure=-1.0))
-    b = render(lens_shot(normalize="fixed", normalize_ref=2.0 * reference, exposure=0.0))
-    assert pixels(a).mean() > 5.0
-    assert_same_pixels(a, b)
-
-
-def test_a_frames_brightest_light_is_the_reference_that_shows_it_as_max_does():
-    by_max = render(lens_shot(normalize="max"))
-    # The same number whatever look the frame was rendered with.
-    reference = brightest(lens_shot(normalize="rays"))
-    assert reference == brightest(lens_shot(normalize="max"))
-    assert_same_pixels(by_max, render(lens_shot(normalize="fixed", normalize_ref=reference)))
-
-
-def test_the_fixed_reference_holds_at_any_ray_count_and_size():
-    """Light is per ray and per world unit: one reference shows the same picture of the same scene."""
-    reference = 0.5 * brightest(lens_shot(rays=400_000))
-    mean = [
-        pixels(
-            render(lens_shot(normalize="fixed", normalize_ref=reference, rays=rays, **size))
-        ).mean()
-        for rays, size in [(400_000, {}), (1_600_000, {}), (1_600_000, dict(size=(320, 320)))]
+def test_brightness_depends_on_neither_the_rays_nor_the_resolution():
+    looks = [
+        render(lens_shot(rays=rays, size=(n, n), exposure=-1.0)).metrics.mean_luma
+        for rays, n in ((100_000, 160), (1_600_000, 160), (1_600_000, 480))
     ]
-    assert mean[0] > 5.0
-    assert mean[1] == pytest.approx(mean[0], rel=0.02)
-    assert mean[2] == pytest.approx(mean[0], rel=0.05)
+    assert 0.05 < looks[1] < 0.9
+    assert looks[0] == pytest.approx(looks[1], rel=0.02)
+    assert looks[2] == pytest.approx(looks[1], rel=0.02)
 
 
 def test_light_and_pixels_are_the_same_way_up_and_round():
     """A lamp up and to the right is in the upper right of both, rows from the top."""
     shot = make_shot(
-        [], [PointLight(id="lamp", position=[0.5, 0.25])], size=(64, 64), exposure=-6.0
+        [], [PointLight(id="lamp", position=[0.5, 0.25])], size=(64, 64), exposure=-5.0
     )
     session = _lpt2d.RenderSession(64, 64)
     try:
@@ -122,16 +117,115 @@ def test_light_and_pixels_are_the_same_way_up_and_round():
         assert abs(row - 24) <= 1 and abs(col - 48) <= 1
 
 
-def test_fill_is_not_exposed():
-    """A shape's fill is an absolute brightness, whatever the exposure (docs/FILL_SEMANTICS.md)."""
-    disc = Circle(id="disc", center=[0.0, 0.0], radius=0.5, material_id="solid")
-    for exposure in (-3.0, 3.0):
-        shot = make_shot(
-            [disc], [], {"solid": glass(fill=0.25)}, tonemap="none", gamma=1.0, exposure=exposure
+# ── The curve ───────────────────────────────────────────────────────────
+
+
+def test_dim_light_is_never_cut_to_zero():
+    """However dim, more light is more: the depth sinks it and leaves it apart from the dark."""
+    for depth in (0.04, 0.3):
+        levels = [
+            pixels(render(disc_shot(fill, radius=0.5, exposure=0.0, depth=depth)))[
+                40:120, 40:120
+            ].mean()
+            for fill in (0.002, 0.005, 0.01, 0.02, 0.05)
+        ]
+        assert levels[0] > 0.0
+        assert all(b > 1.5 * a for a, b in zip(levels, levels[1:], strict=False)), levels
+
+
+def test_strong_orange_light_passes_yellow_on_its_way_to_white():
+    def shows(fill):
+        shot = disc_shot(fill, radius=0.5, color=(1.0, 0.25, 0.02), exposure=0.0)
+        return pixels(render(shot))[60:100, 60:100].mean(axis=(0, 1))
+
+    red, green, blue = shows(0.5)
+    assert red > 1.6 * green > 3.0 * blue  # orange
+    red, green, blue = shows(4.0)
+    assert red > 250.0 and green > 215.0 and blue < 0.4 * green  # yellow
+    assert shows(200.0).min() > 252.0  # white
+
+
+def test_light_far_past_white_is_white():
+    """The steps square it and raise it to the eighth power: it must not overflow on the way."""
+    for exposure in (10.0, 30.0, 100.0, 500.0):
+        image = pixels(render(disc_shot(1.0, radius=0.5, exposure=exposure)))
+        assert (image[60:100, 60:100] == 255).all()
+        assert (image[:20, :20] == 0).all()
+
+
+def test_the_background_is_all_there_is_where_no_light_arrives_and_gives_way_to_it():
+    look = dict(exposure=0.0, background=[0.05, 0.1, 0.3])
+    dark = 255.0 * (1.055 * np.array(look["background"]) ** (1 / 2.4) - 0.055)
+    corner = {}
+    for fill in (0.0, 0.01, 0.3, 50.0):
+        image = pixels(render(disc_shot(fill, radius=0.5, **look))).astype(float)
+        assert np.abs(image[:20, :20] - dark).max() < 1.6
+        corner[fill] = image[60:100, 60:100].mean(axis=(0, 1))
+    assert corner[0.0] == pytest.approx(dark, abs=0.2)
+    assert (corner[0.01] > corner[0.0] - 0.2).all()  # dim light is no hole in it
+    assert (corner[0.3] > corner[0.01] + 10.0).all()
+    assert corner[50.0].min() > 252.0
+
+
+# ── Glow ────────────────────────────────────────────────────────────────
+
+
+def test_a_glow_is_as_large_at_any_resolution():
+    """The light it adds around a disc, at the same places of the scene, from 90 to 1440 rows."""
+    look = dict(exposure=0.0, glow=1.0, glow_spread=0.5, white=20.0, depth=0.0)
+    away = np.arange(0.2, 0.9, 0.1)  # from the centre of a disc of radius 0.1
+    seen = {}
+    for n in (90, 360, 1440):
+        image = pixels(render(disc_shot(20.0, size=(n, n), **look)))[..., 1].astype(float)
+        across = np.arange(n) * 2.0 / n + 1.0 / n - 1.0
+        x, y = np.meshgrid(across, across)
+        rings = np.abs(np.hypot(x, y)[..., None] - away) < 0.02
+        seen[n] = np.array(
+            [unshown(image[ring], Look(**look)).mean() for ring in np.moveaxis(rings, -1, 0)]
         )
-        image = pixels(render(shot))
-        assert image[80, 80] == pytest.approx(np.full(3, 0.25 * 255), abs=2)
-        assert image[5, 5].max() == 0
+    assert (seen[1440][:-1] > seen[1440][1:]).all() and seen[1440][0] > 0.1
+    assert seen[360] == pytest.approx(seen[1440], rel=0.02)
+    assert seen[90] == pytest.approx(seen[1440], rel=0.06)
+
+
+def test_a_glow_reaches_only_so_far_and_starts_at_white():
+    plain, glowing = (
+        pixels(render(disc_shot(5.0, exposure=0.0, background=[0.1] * 3, glow=g, glow_spread=0.0)))
+        for g in (0.0, 1.0)
+    )
+    changed = (plain != glowing).any(axis=2)
+    across = np.arange(160) / 80.0 + 1.0 / 160.0 - 1.0
+    distance = np.hypot(*np.meshgrid(across, across))
+    assert changed[(distance > 0.12) & (distance < 0.2)].all()
+    assert not changed[distance > 0.1 + 0.6].any()
+    # Light that is nowhere brighter than white has none, whatever the look asks for.
+    dim = light(lens_shot())
+    exposure = -math.log2(dim.max()) - 0.01
+    with_, without = (
+        render(lens_shot(exposure=exposure, glow=g, glow_spread=0.5)) for g in (1.0, 0.0)
+    )
+    assert pixels(without).max() > 100
+    assert with_.pixels == without.pixels
+
+
+def test_a_glow_moves_smoothly_with_its_light():
+    """A lamp moved by parts of a pixel: the glow is the formula's at each step, which has no grid."""
+    look = Look(exposure=0.0, glow=1.0, glow_spread=0.3)
+    session = _lpt2d.RenderSession(480, 270)
+    try:
+        for step in range(5):
+            lamp = PointLight(id="lamp", position=[step * 0.2 / 135.0, 0.0])
+            session.render_shot(make_shot([], [lamp], size=(480, 270)).to_cpp())
+            seen = pixels(session.postprocess(look)).astype(float)
+            error = seen - shown(np.array(session.read_light(), dtype=float), look)
+            # Over blocks, where the dither averages out: no texel of the smaller images shows.
+            blocks = error[:264].reshape(33, 8, 60, 8, 3).mean(axis=(1, 3))
+            assert np.abs(blocks).max() < 0.4
+    finally:
+        session.close()
+
+
+# ── Fill ────────────────────────────────────────────────────────────────
 
 
 def test_every_closed_shape_is_filled_as_it_is_traced():
@@ -147,9 +241,9 @@ def test_every_closed_shape_is_filled_as_it_is_traced():
                                material_id="solid"),
     }  # fmt: skip
     for name, shape in shapes.items():
-        solid = {"solid": diffuse(1.0, color=(1.0, 0.5, 0.25), fill=0.8)}
-        shot = make_shot([shape], [], solid, tonemap="none", gamma=1.0, size=(200, 200))
-        image = pixels(render(shot)) / 255.0
+        solid = {"solid": diffuse(1.0, fill=0.8)}
+        shot = make_shot([shape], [], solid, exposure=0.0, size=(200, 200))
+        image = unshown(pixels(render(shot))[..., 0], shot.look)
         pieces, closed = _lpt2d.trace_outline(shot.to_cpp().scene.shapes[0])
         if name == "ellipse":
             area = math.pi * 0.7 * 0.3
@@ -166,11 +260,9 @@ def test_every_closed_shape_is_filled_as_it_is_traced():
             area = 0.5 * abs(
                 np.sum(fine[:, 0] * np.roll(fine[:, 1], -1) - np.roll(fine[:, 0], -1) * fine[:, 1])
             )
-        # Each pixel is (2 / 200) ** 2 of the world, and a filled one has the material's colour times its fill.
-        filled = image.sum(axis=(0, 1)) * (2.0 / 200) ** 2
-        assert filled == pytest.approx(
-            area * 0.8 * np.array([1.0, 0.5, 0.25]), rel=0.01, abs=1e-6
-        ), name
+        # Each pixel is (2 / 200) ** 2 of the world, and a filled one has the material's fill.
+        filled = image.sum() * (2.0 / 200) ** 2
+        assert filled == pytest.approx(area * 0.8, rel=0.01, abs=1e-6), name
 
 
 def _conic_point(piece, u: float) -> np.ndarray:
@@ -187,20 +279,19 @@ def _conic_point(piece, u: float) -> np.ndarray:
 @pytest.mark.parametrize(
     "look",
     [
-        dict(exposure=-4.0),
-        dict(gamma=0.7, contrast=1.2),
-        dict(tonemap="none", gamma=1.0, normalize="fixed", normalize_ref=0.5),
-        dict(tonemap="aces", temperature=0.2, saturation=0.8),
-        dict(vignette=0.35, vignette_radius=0.4),
-        dict(normalize="max", normalize_pct=0.99),
+        dict(exposure=-1.0),
+        dict(depth=0.2, color=0.5),
+        dict(white=6.0, white_softness=1.0),
+        dict(exposure=0.0, glow=0.5, glow_spread=0.5),
+        dict(background=[0.1, 0.0, 0.2], opacity=0.5),
     ],
     ids=lambda look: ",".join(look),
 )
 def test_postprocess_equals_rendering_with_that_look(look):
     session = _lpt2d.RenderSession(160, 160)
     try:
-        before = session.render_shot(lens_shot(exposure=-6.5).to_cpp())
-        replay = session.postprocess(Look(**look).to_post_process(), analyze=True)
+        before = session.render_shot(lens_shot(exposure=-5.0).to_cpp())
+        replay = session.postprocess(Look(**look), analyze=True)
     finally:
         session.close()
     full = render(lens_shot(**look), analyze=True)
@@ -211,20 +302,52 @@ def test_postprocess_equals_rendering_with_that_look(look):
     assert [l.id for l in replay.analysis.lights] == ["lamp"]  # noqa: E741
 
 
+@pytest.mark.parametrize(
+    ("look", "message"),
+    [
+        (dict(exposure=math.inf), "exposure must be finite"),
+        (dict(depth=-0.1), "depth must be >= 0"),
+        (dict(color=-1.0), "color must be >= 0"),
+        (dict(white=0.0), "white must be > 0"),
+        (dict(white_softness=0.0), "white_softness must be > 0"),
+        (dict(glow=-1.0), "glow must be >= 0"),
+        (dict(glow_spread=1.5), "glow_spread must be between 0 and 1"),
+        (dict(background=[0.0, 2.0, 0.0]), "background"),
+        (dict(opacity=math.nan), "opacity must be between 0 and 1"),
+    ],
+    ids=lambda v: ",".join(v) if isinstance(v, dict) else "",
+)
+def test_a_look_that_means_nothing_is_refused(tmp_path, look, message):
+    """By a session, rendering or replaying, and by a file (test_shot_format.py has the loader)."""
+    shot = lens_shot(rays=1000, **look)
+    session = _lpt2d.RenderSession(160, 160)
+    try:
+        with pytest.raises(ValueError, match=message):
+            session.render_shot(shot.to_cpp())
+        session.render_shot(lens_shot(rays=1000).to_cpp())
+        with pytest.raises(ValueError, match=message):
+            session.postprocess(Look(**look))
+    finally:
+        session.close()
+    with pytest.raises(RuntimeError, match=message):
+        shot.save(tmp_path / "a.json")
+    assert not (tmp_path / "a.json").exists()
+
+
 def test_postprocess_uses_the_latest_frame():
     other = PointLight(id="lamp", position=[0.6, -0.4])
     session = _lpt2d.RenderSession(160, 160)
     try:
         session.render_shot(lens_shot().to_cpp())
         session.render_shot(lens_shot(other).to_cpp())
-        replay = session.postprocess(Look(gamma=1.1).to_post_process())
+        replay = session.postprocess(Look(exposure=-2.0))
     finally:
         session.close()
-    assert_same_pixels(replay, render(lens_shot(other, gamma=1.1)))
+    assert_same_pixels(replay, render(lens_shot(other, exposure=-2.0)))
 
 
 def test_postprocess_needs_a_frame_of_the_current_size():
-    look = Look().to_post_process()
+    look = Look()
     session = _lpt2d.RenderSession(160, 160)
     try:
         with pytest.raises(RuntimeError, match="no frame"):

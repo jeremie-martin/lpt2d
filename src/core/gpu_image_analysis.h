@@ -4,8 +4,8 @@
 //
 // Runs `src/shaders/analysis.comp` on an RGB8 texture (typically
 // `Renderer::display_texture_`) and produces the public FrameAnalysis via
-// compact SSBO readback. The source texture is the final post-processed RGB8
-// image, so exposure/white point/contrast/gamma/tonemap are already baked in.
+// compact SSBO readback. The source texture is the final RGB8 image, with the
+// look applied.
 //
 // Lifetime is tied to the owning Renderer / RenderSession: one instance per
 // GL context, created during `init()` after a current context is ready,

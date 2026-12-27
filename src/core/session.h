@@ -8,7 +8,7 @@
 #include <vector>
 
 struct Bounds;
-struct PostProcess;
+struct Look;
 struct Scene;
 struct Shot;
 struct TraceConfig;
@@ -61,7 +61,7 @@ public:
     RenderSession& operator=(RenderSession&&) noexcept;
 
     // Render a complete frame from a Shot.
-    // Resolves camera bounds, converts Look → PostProcess, traces rays, post-processes.
+    // Resolves camera bounds, traces rays, applies the look.
     //
     // `analyze` controls whether the result carries full FrameAnalysis
     // (debug image statistics + per-light appearance). When false, only compact
@@ -70,21 +70,17 @@ public:
 
     // Render with pre-resolved parameters (for animation loops).
     RenderResult render_frame(const Scene& scene, const Bounds& bounds,
-                              const TraceConfig& trace_cfg, const PostProcess& pp,
+                              const TraceConfig& trace_cfg, const Look& look,
                               int64_t total_rays, bool analyze = false);
 
-    // Re-run post-processing on the most recently traced frame without
-    // re-uploading scene data or tracing rays.
-    RenderResult postprocess(const PostProcess& pp, bool analyze = false);
+    // Apply another look to the most recently traced frame, without tracing it again.
+    RenderResult postprocess(const Look& look, bool analyze = false);
 
     // The light of the most recently traced frame before the look is
     // applied: linear sRGB floats, three per pixel, top row first, per traced
     // ray. For measuring renders against each other or against a reference
     // without tone mapping and 8-bit rounding in the way.
     std::vector<float> read_light();
-    // The most light in any pixel of the last traced frame, in the unit of read_light() and of
-    // Look::normalize_ref: the reference at which NormalizeMode::Fixed shows the frame as Max does.
-    float max_light();
     // What the time of the frames rendered since the session last changed size went to, if the
     // session measures it.
     RenderProfile profile();
@@ -104,7 +100,7 @@ public:
 
 private:
     struct Impl;
-    RenderResult develop_result(const PostProcess& pp, bool analyze,
+    RenderResult develop_result(const Look& look, bool analyze,
                                 std::chrono::steady_clock::time_point t0);
     void use() const;
 

@@ -18,6 +18,7 @@
 #include "session.h"
 #include "spectrum.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <sstream>
 #include <vector>
@@ -105,24 +106,6 @@ template <> struct type_caster<Vec3> {
 }} // namespace nanobind::detail
 
 // ─── Helpers ─────────────────────────────────────────────────────
-
-static ToneMap parse_tonemap_arg(nb::object obj) {
-    if (nb::isinstance<nb::str>(obj)) {
-        auto s = nb::cast<std::string>(obj);
-        if (auto tm = parse_tonemap(s)) return *tm;
-        throw nb::value_error(("invalid tonemap: " + s).c_str());
-    }
-    return nb::cast<ToneMap>(obj);
-}
-
-static NormalizeMode parse_normalize_arg(nb::object obj) {
-    if (nb::isinstance<nb::str>(obj)) {
-        auto s = nb::cast<std::string>(obj);
-        if (auto nm = parse_normalize_mode(s)) return *nm;
-        throw nb::value_error(("invalid normalize mode: " + s).c_str());
-    }
-    return nb::cast<NormalizeMode>(obj);
-}
 
 static SeedMode parse_seed_mode_arg(nb::object obj) {
     if (nb::isinstance<nb::str>(obj)) {
@@ -399,19 +382,6 @@ NB_MODULE(_lpt2d, m) {
     nb::set_leak_warnings(false);
 
     // ── Enums ────────────────────────────────────────────────────
-    nb::enum_<ToneMap>(m, "ToneMap")
-        .value("none", ToneMap::None)
-        .value("reinhard", ToneMap::Reinhard)
-        .value("reinhardx", ToneMap::ReinhardExtended)
-        .value("aces", ToneMap::ACES)
-        .value("log", ToneMap::Logarithmic);
-
-    nb::enum_<NormalizeMode>(m, "NormalizeMode")
-        .value("max", NormalizeMode::Max)
-        .value("rays", NormalizeMode::Rays)
-        .value("fixed", NormalizeMode::Fixed)
-        .value("off", NormalizeMode::Off);
-
     nb::enum_<SeedMode>(m, "SeedMode")
         .value("deterministic", SeedMode::Deterministic)
         .value("decorrelated", SeedMode::Decorrelated);
@@ -769,62 +739,24 @@ NB_MODULE(_lpt2d, m) {
 
     // ── Look ─────────────────────────────────────────────────────
     nb::class_<Look>(m, "Look")
-        .def("__init__", [](Look* l, float exposure, float contrast, float gamma,
-                            nb::object tonemap_obj, float white_point,
-                            nb::object normalize_obj,
-                            float normalize_ref, float normalize_pct,
-                            float ambient, std::array<float, 3> background,
-                            float opacity, float saturation,
-                            float vignette, float vignette_radius,
-                            float temperature, float highlights, float shadows,
-                            float hue_shift, float grain, int grain_seed,
-                            float chromatic_aberration) {
-            new (l) Look{exposure, contrast, gamma,
-                         parse_tonemap_arg(tonemap_obj), white_point,
-                         parse_normalize_arg(normalize_obj),
-                         normalize_ref, normalize_pct,
-                         ambient, {background[0], background[1], background[2]},
-                         opacity, saturation, vignette, vignette_radius,
-                         temperature, highlights, shadows, hue_shift,
-                         grain, grain_seed, chromatic_aberration};
-        }, "exposure"_a = -3.83f, "contrast"_a = 1.0f, "gamma"_a = 2.0f,
-           "tonemap"_a = nb::cast("reinhardx"), "white_point"_a = 0.5f,
-           "normalize"_a = nb::cast("rays"),
-           "normalize_ref"_a = 0.0f, "normalize_pct"_a = 1.0f,
-           "ambient"_a = 0.0f, "background"_a = std::array<float, 3>{0, 0, 0},
-           "opacity"_a = 1.0f, "saturation"_a = 1.0f,
-           "vignette"_a = 0.0f, "vignette_radius"_a = 0.7f,
-           "temperature"_a = 0.0f, "highlights"_a = 0.0f, "shadows"_a = 0.0f,
-           "hue_shift"_a = 0.0f, "grain"_a = 0.0f, "grain_seed"_a = 0,
-           "chromatic_aberration"_a = 0.0f)
+        .def("__init__", [](Look* l, float exposure, float depth, float color, float white, float white_softness,
+                            float glow, float glow_spread, std::array<float, 3> background, float opacity) {
+            new (l) Look{exposure, depth, color, white, white_softness, glow, glow_spread,
+                         {background[0], background[1], background[2]}, opacity};
+        }, "exposure"_a = Look{}.exposure, "depth"_a = Look{}.depth, "color"_a = Look{}.color, "white"_a = Look{}.white,
+           "white_softness"_a = Look{}.white_softness, "glow"_a = Look{}.glow, "glow_spread"_a = Look{}.glow_spread,
+           "background"_a = std::array<float, 3>{0, 0, 0}, "opacity"_a = Look{}.opacity)
         .def_rw("exposure", &Look::exposure)
-        .def_rw("contrast", &Look::contrast)
-        .def_rw("gamma", &Look::gamma)
-        .def_prop_rw("tonemap",
-            [](const Look& l) { return tonemap_to_string(l.tonemap); },
-            [](Look& l, nb::object obj) { l.tonemap = parse_tonemap_arg(obj); })
-        .def_rw("white_point", &Look::white_point)
-        .def_prop_rw("normalize",
-            [](const Look& l) { return normalize_mode_to_string(l.normalize); },
-            [](Look& l, nb::object obj) { l.normalize = parse_normalize_arg(obj); })
-        .def_rw("normalize_ref", &Look::normalize_ref)
-        .def_rw("normalize_pct", &Look::normalize_pct)
-        .def_rw("ambient", &Look::ambient)
+        .def_rw("depth", &Look::depth)
+        .def_rw("color", &Look::color)
+        .def_rw("white", &Look::white)
+        .def_rw("white_softness", &Look::white_softness)
+        .def_rw("glow", &Look::glow)
+        .def_rw("glow_spread", &Look::glow_spread)
         .def_prop_rw("background",
             [](const Look& l) { return std::array<float, 3>{l.background[0], l.background[1], l.background[2]}; },
-            [](Look& l, std::array<float, 3> bg) { l.background[0] = bg[0]; l.background[1] = bg[1]; l.background[2] = bg[2]; })
-        .def_rw("opacity", &Look::opacity)
-        .def_rw("saturation", &Look::saturation)
-        .def_rw("vignette", &Look::vignette)
-        .def_rw("vignette_radius", &Look::vignette_radius)
-        .def_rw("temperature", &Look::temperature)
-        .def_rw("highlights", &Look::highlights)
-        .def_rw("shadows", &Look::shadows)
-        .def_rw("hue_shift", &Look::hue_shift)
-        .def_rw("grain", &Look::grain)
-        .def_rw("grain_seed", &Look::grain_seed)
-        .def_rw("chromatic_aberration", &Look::chromatic_aberration)
-        .def("to_post_process", &Look::to_post_process);
+            [](Look& l, std::array<float, 3> bg) { std::copy(bg.begin(), bg.end(), l.background); })
+        .def_rw("opacity", &Look::opacity);
 
     // ── TraceDefaults ────────────────────────────────────────────
     nb::class_<TraceDefaults>(m, "TraceDefaults")
@@ -852,37 +784,6 @@ NB_MODULE(_lpt2d, m) {
             [](const TraceConfig& cfg) { return seed_mode_to_string(cfg.seed_mode); },
             [](TraceConfig& cfg, nb::object obj) { cfg.seed_mode = parse_seed_mode_arg(obj); })
         .def_rw("frame", &TraceConfig::frame);
-
-    // ── PostProcess (runtime) ────────────────────────────────────
-    nb::class_<PostProcess>(m, "PostProcess")
-        .def(nb::init<>())
-        .def_rw("exposure", &PostProcess::exposure)
-        .def_rw("contrast", &PostProcess::contrast)
-        .def_rw("gamma", &PostProcess::gamma)
-        .def_rw("white_point", &PostProcess::white_point)
-        .def_rw("normalize_ref", &PostProcess::normalize_ref)
-        .def_rw("normalize_pct", &PostProcess::normalize_pct)
-        .def_rw("ambient", &PostProcess::ambient)
-        .def_rw("opacity", &PostProcess::opacity)
-        .def_rw("saturation", &PostProcess::saturation)
-        .def_rw("vignette", &PostProcess::vignette)
-        .def_rw("vignette_radius", &PostProcess::vignette_radius)
-        .def_rw("temperature", &PostProcess::temperature)
-        .def_rw("highlights", &PostProcess::highlights)
-        .def_rw("shadows", &PostProcess::shadows)
-        .def_rw("hue_shift", &PostProcess::hue_shift)
-        .def_rw("grain", &PostProcess::grain)
-        .def_rw("grain_seed", &PostProcess::grain_seed)
-        .def_rw("chromatic_aberration", &PostProcess::chromatic_aberration)
-        .def_prop_rw("tonemap",
-            [](const PostProcess& pp) { return tonemap_to_string(pp.tonemap); },
-            [](PostProcess& pp, nb::object obj) { pp.tonemap = parse_tonemap_arg(obj); })
-        .def_prop_rw("normalize",
-            [](const PostProcess& pp) { return normalize_mode_to_string(pp.normalize); },
-            [](PostProcess& pp, nb::object obj) { pp.normalize = parse_normalize_arg(obj); })
-        .def_prop_rw("background",
-            [](const PostProcess& pp) { return std::array<float, 3>{pp.background[0], pp.background[1], pp.background[2]}; },
-            [](PostProcess& pp, std::array<float, 3> bg) { pp.background[0] = bg[0]; pp.background[1] = bg[1]; pp.background[2] = bg[2]; });
 
     // ── Shot ─────────────────────────────────────────────────────
     nb::class_<PyShot>(m, "Shot", nb::type_slots(shot_slots))
@@ -1125,12 +1026,12 @@ NB_MODULE(_lpt2d, m) {
             return s.render_shot(shot_of(shot), frame, analyze);
         }, "shot"_a, "frame"_a = 0, "analyze"_a = false)
         .def("render_frame", [](RenderSession& s, const PyScene& scene, const Bounds& bounds, const TraceConfig& trace_cfg,
-                                const PostProcess& pp, int64_t total_rays, bool analyze) {
-            return s.render_frame(scene_of(scene), bounds, trace_cfg, pp, total_rays, analyze);
-        }, "scene"_a, "bounds"_a, "trace_cfg"_a, "pp"_a, "total_rays"_a,
+                                const Look& look, int64_t total_rays, bool analyze) {
+            return s.render_frame(scene_of(scene), bounds, trace_cfg, look, total_rays, analyze);
+        }, "scene"_a, "bounds"_a, "trace_cfg"_a, "look"_a, "total_rays"_a,
              "analyze"_a = false)
         .def("postprocess", &RenderSession::postprocess,
-             "pp"_a, "analyze"_a = false)
+             "look"_a, "analyze"_a = false)
         .def("read_light", [](RenderSession& s) {
             // Owned by the returned array: float32, shape (height, width, 3).
             auto* light = new std::vector<float>(s.read_light());
@@ -1138,7 +1039,6 @@ NB_MODULE(_lpt2d, m) {
             nb::capsule owner(light, [](void* p) noexcept { delete static_cast<std::vector<float>*>(p); });
             return nb::ndarray<nb::numpy, float, nb::ndim<3>>(light->data(), 3, shape, owner);
         })
-        .def("max_light", &RenderSession::max_light)
         .def("trace_paths", [](RenderSession& s, const PyShot& shot, int rays, int frame) {
             // Owned by the returned array: float32, shape (segments, 12).
             auto* segments = new std::vector<float>(s.trace_paths(shot_of(shot), rays, frame));

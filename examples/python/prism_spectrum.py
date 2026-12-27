@@ -11,7 +11,7 @@ from anim.examples_support import run_example
 NAME = "prism_spectrum"
 DURATION = 12.0
 CAMERA = a.Camera2D(bounds=[-1.6, -0.9, 1.6, 0.9])
-EXPOSURE = -3.4
+EXPOSURE = -2.0
 
 CENTRE = (-0.9, 0.2)
 REACH = 0.5  # from the centre of the prism to its corners
@@ -56,8 +56,7 @@ def make_settings(mode: str = "preview") -> a.Shot:
         shot = a.Shot.preset("preview", width=1280, height=720, rays=10_000_000, depth=12)
     shot.name = NAME
     shot.camera = CAMERA
-    # A filmic curve: the darks stay dark and what is brighter than white rolls off into it.
-    shot.look = shot.look.with_overrides(exposure=EXPOSURE, tonemap="aces", contrast=1.1)
+    shot.look = shot.look.with_overrides(exposure=EXPOSURE)
     return shot
 
 

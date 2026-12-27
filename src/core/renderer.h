@@ -9,18 +9,13 @@
 #include <memory>
 #include <vector>
 
+#include "glow.h"
 #include "linespace.h"
 #include "scene.h"  // for Bounds (cached by value in Renderer)
 
-struct PostProcess;
+struct Look;
 struct Scene;
 struct TraceConfig;
-
-struct VignetteFrame {
-    float center[2] = {0.5f, 0.5f};
-    float inv_size[2] = {1.0f, 1.0f};
-    float x_scale = 1.0f;
-};
 
 class Renderer {
 public:
@@ -80,20 +75,19 @@ public:
     // GPU reset the context meanwhile, in which case the frame is lost.
     void finish();
 
-    // Post-process the current accumulation buffer into the final RGB8 display texture.
-    void update_display(const PostProcess& pp, float display_aspect = 0.0f,
-                        const VignetteFrame* vignette_frame = nullptr);
+    // Apply a look to what has accumulated: into the RGB8 display texture. `frame_height` is the
+    // height of the shot's frame in pixels of this image, which a glow is measured by; 0 when the
+    // image is the frame.
+    void update_display(const Look& look, float frame_height = 0.0f);
     // Read final RGB pixels for image output. When analysis outputs are requested,
     // metrics are produced from the GPU display texture before the pixel readback.
-    void read_pixels(std::vector<uint8_t>& out_rgb, const PostProcess& pp, float display_aspect = 0.0f,
-                     const VignetteFrame* vignette_frame = nullptr, ImageStats* out_metrics = nullptr,
-                     FrameAnalysis* out_analysis = nullptr);
+    void read_pixels(std::vector<uint8_t>& out_rgb, const Look& look, float frame_height = 0.0f,
+                     ImageStats* out_metrics = nullptr, FrameAnalysis* out_analysis = nullptr);
     // The light itself, before the look is applied: linear sRGB floats, three
     // per pixel, top row first. A pixel holds the length of ray inside it
     // times the ray's colour, over its area in world units, per ray traced
-    // and times the lights' intensity (what NormalizeMode::Rays displays at
-    // exposure 0), so it does not depend on the ray count, the resolution or
-    // the zoom. Out-of-gamut colours keep their negative components.
+    // and times the lights' intensity (what a look exposes), so it does not
+    // depend on the ray count, the resolution or the zoom. Out-of-gamut colours keep their negative components.
     void read_light(std::vector<float>& out_rgb);
 
     GLuint display_texture() const { return display_texture_; }
@@ -102,15 +96,9 @@ public:
     int num_lights() const { return num_lights_; }
     int64_t total_rays() const { return total_rays_; }
 
-    // Compute current max luminance from the float accumulation buffer (CPU readback).
     // What turns an accumulated value into light: light is per ray traced and per world unit,
     // so it does not depend on the ray count, the image size or the zoom.
     float per_ray() const;
-    // The most light in any pixel: the reference at which NormalizeMode::Fixed shows what Max does.
-    float max_light();
-    // The light the last update_display showed as 1 before exposure, whatever the normalisation
-    // was: the reference at which NormalizeMode::Fixed shows the same image, from any camera.
-    float display_reference() const { return display_reference_; }
 
     // Analyze the current display FBO. Callers that need authored-camera
     // semantics must render/upload this Renderer with authored-camera bounds
@@ -182,14 +170,12 @@ private:
     GLint fill_loc_view_offset_ = -1;
     GLint fill_loc_resolution_ = -1;
 
-    // --- Post-processing ---
+    // --- The display stage ---
     GLuint pp_program_ = 0;
     GLuint pp_vao_ = 0;
 
-    // Compute shader max reduction
+    Glow glow_;
 
-    float accumulated_max_ = -1.0f; // largest accumulated value; negative when not known
-    float display_reference_ = 0.0f;
     float viewport_scale_ = 1.0f;
     float viewport_offset_x_ = 0.0f;
     float viewport_offset_y_ = 0.0f;
@@ -205,31 +191,10 @@ private:
     // Renderer::shutdown().
     GpuImageAnalyzer analyzer_;
 
-    // Cached PP uniform locations
-    GLint loc_max_val_ = -1;
-    GLint loc_exposure_ = -1;
-    GLint loc_contrast_ = -1;
-    GLint loc_inv_gamma_ = -1;
-    GLint loc_tonemap_ = -1;
-    GLint loc_white_point_ = -1;
-    GLint loc_float_tex_ = -1;
-    GLint loc_fill_tex_ = -1;
-    GLint loc_ambient_ = -1;
-    GLint loc_background_ = -1;
-    GLint loc_opacity_ = -1;
-    GLint loc_saturation_ = -1;
-    GLint loc_vignette_ = -1;
-    GLint loc_vignette_radius_ = -1;
-    GLint loc_vignette_center_ = -1;
-    GLint loc_vignette_inv_size_ = -1;
-    GLint loc_vignette_x_scale_ = -1;
-    GLint loc_temperature_ = -1;
-    GLint loc_highlights_ = -1;
-    GLint loc_shadows_ = -1;
-    GLint loc_hue_rot_ = -1;
-    GLint loc_grain_ = -1;
-    GLint loc_grain_seed_ = -1;
-    GLint loc_chromatic_aberration_ = -1;
+    // Uniforms of the display stage
+    struct {
+        GLint light, to_light, fill, exposure, depth, color, white, white_softness, spread, glow, background, opacity, excess;
+    } pp_loc_{};
 
     bool create_framebuffers();
     void delete_framebuffers();
@@ -245,5 +210,4 @@ private:
     Profiling profiling_ = Profiling::Off;
     float last_trace_intensity_ = 1.0f;
     void create_wavelength_lut();
-    float compute_max_gpu(float percentile = 1.0f);
 };

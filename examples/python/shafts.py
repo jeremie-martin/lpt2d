@@ -9,7 +9,7 @@ from anim.examples_support import run_example
 NAME = "shafts"
 DURATION = 14.0
 CAMERA = a.Camera2D(bounds=[-1.6, -0.9, 1.6, 0.9])
-EXPOSURE = 0.5
+EXPOSURE = 1.0
 
 MATERIALS = {
     "stone": a.diffuse(0.6, color=(0.9, 0.85, 0.8)),
@@ -57,8 +57,7 @@ def make_settings(mode: str = "preview") -> a.Shot:
         shot = a.Shot.preset("preview", width=1280, height=720, rays=6_000_000, depth=40)
     shot.name = NAME
     shot.camera = CAMERA
-    # A filmic curve: the darks stay dark and what is brighter than white rolls off into it.
-    shot.look = shot.look.with_overrides(exposure=EXPOSURE, tonemap="aces", contrast=1.1)
+    shot.look = shot.look.with_overrides(exposure=EXPOSURE)
     return shot
 
 

@@ -89,10 +89,15 @@ RenderSession::~RenderSession() { close(); }
 
 namespace {
 
-// A scene that means nothing is refused with what is wrong, not rendered as something else.
+// What means nothing is refused with what is wrong, not rendered as something else.
 void refuse_faulty(const Scene& scene) {
     if (const std::string fault = scene_fault(scene); !fault.empty())
         throw std::invalid_argument("RenderSession: " + fault);
+}
+
+void refuse_faulty(const Look& look) {
+    if (const std::string fault = look_fault(look); !fault.empty())
+        throw std::invalid_argument("RenderSession: look: " + fault);
 }
 
 } // namespace
@@ -111,18 +116,17 @@ RenderResult RenderSession::render_shot(const Shot& shot, int frame, bool analyz
     Bounds scene_bounds = compute_bounds(shot.scene);
     Bounds bounds = shot.camera.resolve(shot.canvas.aspect(), scene_bounds);
 
-    // Convert authored types to runtime types
     TraceConfig tcfg = shot.trace.to_trace_config(frame);
-    PostProcess pp = shot.look.to_post_process();
     int64_t total_rays = shot.trace.rays;
 
-    return render_frame(shot.scene, bounds, tcfg, pp, total_rays, analyze);
+    return render_frame(shot.scene, bounds, tcfg, shot.look, total_rays, analyze);
 }
 
 RenderResult RenderSession::render_frame(const Scene& scene, const Bounds& bounds,
-                                          const TraceConfig& trace_cfg, const PostProcess& pp,
+                                          const TraceConfig& trace_cfg, const Look& look,
                                           int64_t total_rays, bool analyze) {
     refuse_faulty(scene);
+    refuse_faulty(look);
     use();
 
     auto t0 = std::chrono::steady_clock::now();
@@ -136,32 +140,27 @@ RenderResult RenderSession::render_frame(const Scene& scene, const Bounds& bound
     for (FrameTrace frame(r, trace_cfg, total_rays); !frame.done();)
         frame.step();
 
-    RenderResult result = develop_result(pp, analyze, t0);
+    RenderResult result = develop_result(look, analyze, t0);
     impl_->has_current_frame = true;
     return result;
 }
 
-RenderResult RenderSession::postprocess(const PostProcess& pp, bool analyze) {
+RenderResult RenderSession::postprocess(const Look& look, bool analyze) {
+    refuse_faulty(look);
     use();
     if (!impl_->has_current_frame)
         throw std::runtime_error("RenderSession: no frame has been rendered for postprocess replay");
 
     auto t0 = std::chrono::steady_clock::now();
-    return develop_result(pp, analyze, t0);
+    return develop_result(look, analyze, t0);
 }
 
-RenderResult RenderSession::develop_result(const PostProcess& pp, bool analyze,
+RenderResult RenderSession::develop_result(const Look& look, bool analyze,
                                            std::chrono::steady_clock::time_point t0) {
     auto& r = impl_->renderer;
 
     RenderResult result;
-    if (analyze) {
-        r.read_pixels(result.pixels, pp, (float)impl_->width / (float)impl_->height, nullptr,
-                      &result.metrics, &result.analysis);
-    } else {
-        r.read_pixels(result.pixels, pp, (float)impl_->width / (float)impl_->height, nullptr,
-                      &result.metrics, nullptr);
-    }
+    r.read_pixels(result.pixels, look, 0.0f, &result.metrics, analyze ? &result.analysis : nullptr);
     result.width = impl_->width;
     result.height = impl_->height;
     result.total_rays = r.total_rays();
@@ -185,13 +184,6 @@ RenderProfile RenderSession::profile() {
     use();
     impl_->renderer.finish();
     return impl_->renderer.profile();
-}
-
-float RenderSession::max_light() {
-    use();
-    if (!impl_->has_current_frame)
-        throw std::runtime_error("RenderSession: no frame has been rendered to measure");
-    return impl_->renderer.max_light();
 }
 
 std::vector<float> RenderSession::trace_paths(const Shot& shot, int rays, int frame) {

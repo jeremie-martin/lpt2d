@@ -77,7 +77,8 @@ def full_shot() -> Shot:
         ),
         camera=Camera2D(center=[0.5, 0.25], width=3.0),
         canvas=Canvas(320, 200),
-        look=Look(exposure=1.5, saturation=1.75, vignette=0.25, vignette_radius=0.875, tonemap="aces"),
+        look=Look(exposure=1.5, depth=0.125, color=1.75, white=4.0, white_softness=2.0, glow=0.5, glow_spread=0.75,
+                  background=[0.0, 0.25, 0.5], opacity=0.875),
         trace=TraceDefaults(rays=1234, batch=567, depth=8, intensity=2.0, seed_mode="decorrelated"),
     )  # fmt: skip
 
@@ -121,7 +122,10 @@ def test_everything_survives_a_round_trip(tmp_path):
     }  # fmt: skip
     assert data["groups"][0]["transform"]["scale"] == [1.0, 2.0]
     assert data["camera"] == {"center": [0.5, 0.25], "width": 3.0}
-    assert data["look"]["saturation"] == 1.75
+    assert data["look"] == {
+        "exposure": 1.5, "depth": 0.125, "color": 1.75, "white": 4.0, "white_softness": 2.0, "glow": 0.5,
+        "glow_spread": 0.75, "background": [0.0, 0.25, 0.5], "opacity": 0.875,
+    }  # fmt: skip
     assert data["trace"]["seed_mode"] == "decorrelated"
     # ... and loading it back loses none of it.
     assert saved(Shot.load(tmp_path / "a.json"), tmp_path / "b.json") == data
@@ -182,7 +186,7 @@ def test_a_sky_is_saved_with_its_scene(tmp_path):
 def test_defaults_are_written_out(tmp_path):
     """A file states every value it relies on, so changing a default cannot change a saved shot."""
     data = saved(Shot(name="empty"), tmp_path / "a.json")
-    assert data["version"] == 16
+    assert data["version"] == 17
     fields = {n for n in dir(_lpt2d.Look()) if not n.startswith("_")}
     assert set(data["look"]) == {n for n in fields if not callable(getattr(_lpt2d.Look(), n))}
     assert set(data["trace"]) == {"rays", "batch", "depth", "intensity", "seed_mode"}
@@ -280,7 +284,14 @@ def test_a_scene_that_means_nothing_is_refused_not_rendered(damage, message):
         (lambda d: d.update(version=4), "Unsupported shot version"),
         (lambda d: d.pop("version"), "Unsupported shot version"),
         (lambda d: d.pop("camera"), "requires key: camera"),
-        (lambda d: d["look"].pop("gamma"), "requires key: gamma"),
+        (lambda d: d.update(version=16), "Unsupported shot version"),
+        (lambda d: d["look"].pop("depth"), "requires key: depth"),
+        *(
+            (lambda d, key=key: d["look"].update({key: 1.0}), f"unknown key in look: {key}")
+            for key in ("tonemap", "normalize", "white_point", "gamma", "saturation", "vignette")
+        ),
+        (lambda d: d["look"].update(white=0.0), "look: white must be > 0"),
+        (lambda d: d["look"].update(glow_spread=1.5), "glow_spread must be between 0 and 1"),
         (lambda d: d["shapes"][0].pop("material_id"), "requires key: material_id"),
         (lambda d: d["shapes"][0].update(material_id="gone"), "unknown material_id: gone"),
         (lambda d: d["shapes"][0].update(id="arc"), "duplicate entity id: arc"),
@@ -396,12 +407,12 @@ def test_damaged_files_are_refused(tmp_path, damage, message):
 
 @pytest.mark.parametrize("path", SCENES, ids=lambda p: p.stem)
 def test_built_in_scenes_are_in_canonical_form(tmp_path, path):
-    """Every scene loads, and saving it changes nothing; all share the default look and trace,
-    and a camera with bounds shows all four walls of the room, if there is one."""
+    """Every scene loads, and saving it changes nothing; all share the default trace and,
+    but for the exposure, look; and a camera with bounds shows all four walls of the room, if there is one."""
     data = json.loads(path.read_text())
     assert saved(Shot.load(path), tmp_path / "again.json") == data
     defaults = saved(Shot(), tmp_path / "defaults.json")
-    assert data["look"] == defaults["look"]
+    assert data["look"] == {**defaults["look"], "exposure": data["look"]["exposure"]}
     assert data["trace"] == defaults["trace"]
     walls = {s["id"]: s for s in data["shapes"] if s["id"].startswith("wall_")}
     if set(walls) == {"wall_floor", "wall_ceiling", "wall_left", "wall_right"}:
@@ -421,10 +432,15 @@ def cli(*args) -> subprocess.CompletedProcess:
 def test_cli_saves_the_same_shot_with_its_overrides(tmp_path):
     data = saved(full_shot(), tmp_path / "a.json")
     run = cli("--scene", tmp_path / "a.json", "--save-shot", tmp_path / "b.json",
-              "--width", 640, "--exposure", 2.5, "--seed-mode", "deterministic")  # fmt: skip
+              "--width", 640, "--exposure", 2.5, "--look-depth", 0.25, "--color", 0.5, "--white", 3,
+              "--white-softness", 1.5, "--glow", 0.125, "--glow-spread", 1, "--background", "0.5,0.25,0",
+              "--opacity", 0.5, "--seed-mode", "deterministic")  # fmt: skip
     assert run.returncode == 0, run.stderr
     data["canvas"]["width"] = 640
-    data["look"]["exposure"] = 2.5
+    data["look"] = {
+        "exposure": 2.5, "depth": 0.25, "color": 0.5, "white": 3.0, "white_softness": 1.5, "glow": 0.125,
+        "glow_spread": 1.0, "background": [0.5, 0.25, 0.0], "opacity": 0.5,
+    }  # fmt: skip
     data["trace"]["seed_mode"] = "deterministic"
     assert json.loads((tmp_path / "b.json").read_text()) == data
 
@@ -459,16 +475,19 @@ def test_cli_refuses_bad_input_and_writes_nothing(tmp_path):
     bad, output = tmp_path / "bad.json", tmp_path / "out.png"
     good = json.dumps(saved(full_shot(), tmp_path / "a.json"))
     for text, message in [
-        (good.replace('"version": 16', '"version": 4'), "Unsupported shot version"),
+        (good.replace('"version": 17', '"version": 16'), "Unsupported shot version"),
         (good + " trailing", "Invalid JSON"),
     ]:
         bad.write_text(text)
         run = cli("--scene", bad, "--output", output)
         assert run.returncode != 0
         assert message in run.stderr
-    run = cli("--scene", "diamond", "--output", output, "--tonemap", "reinhard_extended")
+    run = cli("--scene", "diamond", "--output", output, "--white", 0)
     assert run.returncode != 0
-    assert "Invalid tonemap: reinhard_extended" in run.stderr
+    assert "Invalid look: white must be > 0" in run.stderr
+    run = cli("--scene", "diamond", "--output", output, "--tonemap", "aces")
+    assert run.returncode != 0
+    assert "Unknown option: --tonemap" in run.stderr
     run = cli(
         "--scene", "diamond", "--output", output, "--fast"
     )  # half-float sums, which lost light

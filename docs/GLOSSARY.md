@@ -13,8 +13,7 @@ consistently across C++, Python, JSON, shaders, GUI, and documentation.
 | **Scene** | Content container: shapes, lights, groups, and a named material library. |
 | **Camera2D** | Authored camera framing. Optional `bounds`, `center`, or `width`. |
 | **Canvas** | Output pixel dimensions (`width`, `height`). |
-| **Look** | Authored display intent (exposure, tonemap, etc.). Saved in JSON. |
-| **PostProcess** | Runtime GPU uniform state. Identical fields to Look; converted via `to_post_process()`. |
+| **Look** | How light becomes a picture: nine numbers, saved in JSON and applied by `postprocess.frag`. |
 | **TraceDefaults** | Authored ray-tracing parameters (`rays`, `batch`, `depth`, `intensity`, `seed_mode`). |
 | **TraceConfig** | Runtime trace parameters (`batch_size`, `depth`, `intensity`, `seed_mode`, `frame`). |
 
@@ -69,7 +68,7 @@ consistently across C++, Python, JSON, shaders, GUI, and documentation.
 | **reflectance** | The share of the light a mirror or a splitter reflects, or a diffuse surface scatters. |
 | **roughness** | Width (`alpha`) of the GGX distribution of the slopes of a surface's facets: 0 is smooth, 1 very rough. |
 | **color** | Linear sRGB, 0 to 1 per channel, realised as the smooth spectrum that looks that colour (Jakob & Hanika). Greys are exactly flat. |
-| **fill** | Interior fill intensity. 0 = no fill, >0 = rasterized solid interior. |
+| **fill** | Light added evenly over the inside of a closed shape, in the material's colour and the unit of light; exposed like it. 0 is none. |
 | **material_id** | String reference to a named entry in `Scene.materials`. |
 
 ### Material Constructors
@@ -91,7 +90,7 @@ name, three numbers, or nothing for white.
 | **Camera2D** | Authored camera framing (saved in Shot JSON). |
 | **ViewCamera** | Where the GUI's viewport looks (`center` + `zoom`). Not serialized, unrelated to `Camera2D`. |
 | **frame view** | The GUI's viewport showing the shot's frame, whole, in the pixels an export has. |
-| **free view** | The GUI's viewport looking anywhere else: the preview renders what it sees at the window's size (`FreeView`: a world rectangle and a raster). Same rays and look as the frame; brightness, vignette and chromatic aberration stay tied to the frame. |
+| **free view** | The GUI's viewport looking anywhere else: the preview renders what it sees at the window's size (`FreeView`: a world rectangle and a raster). Same rays and look as the frame; a glow keeps the size it has in the frame. |
 | **ViewTransform** | GUI world <-> window coordinate conversion. |
 | **frame** | The world rectangle a shot's image covers: the camera's bounds fitted to the canvas. Also, in `trace`, the frame number. |
 | **Bounds** | Axis-aligned bounding box: `min`, `max` (both Vec2). |
@@ -100,7 +99,7 @@ name, three numbers, or nothing for white.
 
 | Term | Definition |
 |------|-----------|
-| **RenderSession** | Headless GPU render context. Methods: `render_shot()`, `postprocess()` (new look, same light), `read_light()` (the light before the look), `max_light()` (the most of it in a pixel), `trace_paths()` (ray paths, undrawn), `resize()`, `close()`. |
+| **RenderSession** | Headless GPU render context. Methods: `render_shot()`, `postprocess()` (new look, same light), `read_light()` (the light before the look), `trace_paths()` (ray paths, undrawn), `resize()`, `close()`. |
 | **RenderResult** | Output: `pixels` (RGB8), `width`, `height`, `total_rays`, `metrics`, `analysis`, `time_ms`. |
 | **rays** | Total ray count for a render. |
 | **batch** / **batch_size** | Rays per GPU compute dispatch. |
@@ -108,28 +107,27 @@ name, three numbers, or nothing for white.
 | **frame** | Runtime frame index (for seed decorrelation and animation). |
 | **SeedMode** | `deterministic` (same seed every frame) or `decorrelated` (varied per frame). |
 
-## Post-Processing (Look / PostProcess)
+## Display (Look)
+
+In the order they act. Light and fill are exposed, glow is added, strong light
+is driven on to white, dim light sinks, one curve per channel brings the rest
+to the display, colour is set and fitted to what the display can show, and the
+result is written as sRGB.
 
 | Term | Definition |
 |------|-----------|
 | **light** | What a pixel holds before the look (`RenderSession.read_light()`, `--hdr`): the length of ray inside the pixel, times the ray's colour, over the pixel's area in world units, per ray traced and times the lights' intensity. A lamp of intensity 1 alone in empty space gives 1 / (2 pi r) at distance r, at any ray count, image size and zoom. |
-| **exposure** | Exposure in stops: light times 2^exposure is what the tone map is given. |
-| **tonemap** | Tone mapping operator: `none`, `reinhard`, `reinhardx`, `aces`, `log`. |
-| **white_point** | White point for reinhardx/log tonemaps. |
-| **normalize** | What the light is divided by before exposure: `max` the brightest pixel (or the `normalize_pct` percentile), `rays` nothing, `fixed` `normalize_ref`, `off` shows what has accumulated, which grows with the ray count. |
-| **normalize_ref** | The light shown as 1 under `fixed`. Light is per ray and per world unit, so the reference holds at any ray count, image size and zoom; `RenderSession.max_light()` is the one that shows a frame as `max` does. |
+| **exposure** | Stops: light and fill are multiplied by 2^exposure. 1 is then the display's white. One stop is the same as twice the lamps' intensity. |
+| **glow** | How much of what is brighter than white, once exposed, spreads around it. 0 is none, and costs nothing. |
+| **glow_spread** | From close about the light (0) to wide (1). The sizes are shares of the frame's height, 0.6% to 15%, at any image size and in any view. |
+| **white** | How many times the display's white the light must be to be shown white. |
+| **white_softness** | Over how many stops it gets there: a strong orange passes yellow on its way. |
+| **depth** | How soon dim light sinks towards black. It is never cut to black. |
+| **color** | 0 is grey, 1 the light's own colour, more is stronger. |
+| **background** | Linear sRGB as displayed, behind the light: all of it where no light arrives, less as there is more light, none in white. |
+| **opacity** | A fade to black: the pixels' values, background included, times this. |
 | **look preset** | A whole look in a file of `looks/`, written as a shot's `look` object; the GUI applies and saves them. |
 | **light share** | The fraction of the light in the frame (mean luminance before the look) that one light gives; the GUI measures it with a short render of each light alone. |
-| **ambient** | Constant light added after exposure, before tonemap, where there is any light. |
-| **background** | Linear RGB applied to unlit pixels. |
-| **opacity** | Global opacity (fade-to-black). |
-| **saturation** | Color saturation (1 = normal). |
-| **vignette** / **vignette_radius** | Radial edge darkening. |
-| **temperature** | Warm/cool color shift. |
-| **highlights** / **shadows** | Pre-tonemap luminance adjustment. |
-| **hue_shift** | Hue rotation in degrees. |
-| **grain** / **grain_seed** | Film grain effect. |
-| **chromatic_aberration** | Red and blue are sampled further from and nearer to the centre of the frame, by this fraction of the distance. |
 
 ## Statistics & Metrics
 
@@ -156,7 +154,7 @@ name, three numbers, or nothing for white.
 
 | Term | Definition |
 |------|-----------|
-| **version** | Integer. Current: **16**. Anything else is rejected. |
+| **version** | Integer. Current: **17**. Anything else is rejected. |
 | **Authored format** | Full explicit field sets for all blocks. No sparse keys in committed scenes. |
 | **Named materials** | Top-level `materials` map. Shapes reference via `material_id`. |
 
@@ -173,9 +171,8 @@ name, three numbers, or nothing for white.
 | Term | Definition |
 |------|-----------|
 | **trace.comp** | Main ray-tracing compute shader. |
-| **postprocess.frag** | Tone-mapping and post-effects fragment shader. |
+| **postprocess.frag** | The display stage: a look applied to light and fill. |
+| **glow.frag** | One direction of one gaussian of a glow (`src/core/glow.h`). |
 | **fill.vert / fill.frag** | Shape interior rasterization. |
-| **line.vert / line.frag** | Instanced line segment rendering. |
 | **SSBO** | Shader Storage Buffer Object (per-shape-type GPU buffers). |
 | **uMaxDepth** | Shader uniform for max bounce depth (maps from `TraceConfig.depth`). |
-| **uToneMapOp** | Shader uniform for tonemap operator index. |

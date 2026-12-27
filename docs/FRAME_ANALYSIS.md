@@ -13,8 +13,7 @@ The public API is `FrameAnalysis` in C++ and `rr.analysis` in Python.
 
 ## Image Contract
 
-All metrics describe the rendered camera image after tone mapping and
-post-processing. They do not describe HDR transport buffers, material state,
+All metrics describe the rendered camera image after the look is applied. They do not describe HDR transport buffers, material state,
 scene geometry, or the editor viewport.
 
 Production analysis is GPU-first: the renderer analyzes the final RGB8 display
@@ -41,6 +40,10 @@ field explicitly says it is a raw histogram count.
 | Light coverage | Fraction of the full image area |
 | Light center | Image coordinates in the analyzed camera image |
 | Histograms | Raw bin counts; use fractions for resolution-independent filters |
+
+The statistics are for finding faults: a picture that is black, clipped or
+washed out. They do not say that a picture is good, and an exposure is chosen
+on the light (`read_light()`) or by eye, not by driving one of them to a value.
 
 Example: `radius_ratio = 0.05` means the measured radius is 5% of the image
 short side. It does not mean 5 pixels.
@@ -126,9 +129,8 @@ they intentionally need distribution-level diagnostics.
 `PointLight`. These values describe the visible light disk in the final image,
 not the physical light object in isolation.
 
-This sensitivity is intentional. Exposure, white point, contrast, gamma,
-reflections, occlusion, bloom-like post-processing, nearby objects, and the
-background can all change the apparent disk. The analysis reports the disk
+This sensitivity is intentional. The look (its exposure, white and glow),
+reflections, occlusion, nearby objects, and the background can all change the apparent disk. The analysis reports the disk
 visible in the current final frame.
 
 | Field | Meaning |
@@ -155,7 +157,7 @@ rather than raw RGB channels: BT.709 luma from the real final RGB8 camera image,
 remapped with `lights.radius_signal_gamma` before radial profiles are measured.
 This is equivalent to asking "what circle would be visible if this final image
 were converted to luma and viewed with a low gamma", without changing the
-rendered image, the public post-processing settings, or the whole-frame image
+rendered image, the look, or the whole-frame image
 stats.
 
 `saturated_radius_ratio` is only a diagnostic. It can be useful for debugging

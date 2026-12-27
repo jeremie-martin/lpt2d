@@ -20,16 +20,9 @@ struct CliOverrides {
     std::optional<int> width, height;
     std::optional<int64_t> rays;
     std::optional<int> batch, depth;
-    std::optional<float> exposure, contrast, gamma, white_point;
+    std::optional<float> intensity;
     std::optional<SeedMode> seed_mode;
-    std::optional<ToneMap> tonemap;
-    std::optional<NormalizeMode> normalize;
-    std::optional<float> normalize_ref, normalize_pct;
-    std::optional<float> ambient, opacity, saturation, intensity;
-    std::optional<float> vignette, vignette_radius;
-    std::optional<float> temperature, highlights, shadows, hue_shift;
-    std::optional<float> grain, chromatic_aberration;
-    std::optional<int> grain_seed;
+    std::optional<float> exposure, light_depth, color, white, white_softness, glow, glow_spread, opacity;
     std::optional<std::array<float, 3>> background;
 
     void apply_to(Shot& shot) const {
@@ -41,30 +34,14 @@ struct CliOverrides {
         if (intensity) shot.trace.intensity = *intensity;
         if (seed_mode) shot.trace.seed_mode = *seed_mode;
         if (exposure) shot.look.exposure = *exposure;
-        if (contrast) shot.look.contrast = *contrast;
-        if (gamma) shot.look.gamma = *gamma;
-        if (white_point) shot.look.white_point = *white_point;
-        if (tonemap) shot.look.tonemap = *tonemap;
-        if (normalize) shot.look.normalize = *normalize;
-        if (normalize_ref) shot.look.normalize_ref = *normalize_ref;
-        if (normalize_pct) shot.look.normalize_pct = *normalize_pct;
-        if (ambient) shot.look.ambient = *ambient;
+        if (light_depth) shot.look.depth = *light_depth;
+        if (color) shot.look.color = *color;
+        if (white) shot.look.white = *white;
+        if (white_softness) shot.look.white_softness = *white_softness;
+        if (glow) shot.look.glow = *glow;
+        if (glow_spread) shot.look.glow_spread = *glow_spread;
         if (opacity) shot.look.opacity = *opacity;
-        if (saturation) shot.look.saturation = *saturation;
-        if (vignette) shot.look.vignette = *vignette;
-        if (vignette_radius) shot.look.vignette_radius = *vignette_radius;
-        if (temperature) shot.look.temperature = *temperature;
-        if (highlights) shot.look.highlights = *highlights;
-        if (shadows) shot.look.shadows = *shadows;
-        if (hue_shift) shot.look.hue_shift = *hue_shift;
-        if (grain) shot.look.grain = *grain;
-        if (grain_seed) shot.look.grain_seed = *grain_seed;
-        if (chromatic_aberration) shot.look.chromatic_aberration = *chromatic_aberration;
-        if (background) {
-            shot.look.background[0] = (*background)[0];
-            shot.look.background[1] = (*background)[1];
-            shot.look.background[2] = (*background)[2];
-        }
+        if (background) std::copy(background->begin(), background->end(), shot.look.background);
     }
 };
 
@@ -81,27 +58,15 @@ static void print_usage() {
               << "  --seed-mode <mode>       deterministic|decorrelated (overrides shot trace)\n"
               << "  --frame <int>      Runtime frame index for decorrelated seed mode (default: 0)\n"
               << "  --exposure <float>       Exposure in stops (overrides shot look)\n"
-              << "  --contrast <float>       Contrast (overrides shot look)\n"
-              << "  --gamma <float>          Gamma (overrides shot look)\n"
-              << "  --tonemap <name>         none|reinhard|reinhardx|aces|log (overrides shot look)\n"
-              << "  --white-point <float>    White point for reinhardx/log (overrides shot look)\n"
-              << "  --normalize <mode>       max|rays|fixed|off (overrides shot look)\n"
-              << "  --normalize-ref <float>  Fixed divisor (for --normalize fixed)\n"
-              << "  --normalize-pct <float>  Percentile for max mode (default: 1.0, use 0.99 for P99)\n"
-              << "  --ambient <float>        Constant fill light (overrides shot look)\n"
-              << "  --background <r,g,b>     Background color, linear RGB 0-1 (overrides shot look)\n"
-              << "  --opacity <float>        Global opacity 0-1 (overrides shot look)\n"
+              << "  --look-depth <float>     How soon dim light sinks towards black (overrides shot look)\n"
+              << "  --color <float>          0 grey, 1 as the light is, more is stronger (overrides shot look)\n"
+              << "  --white <float>          How many times display white is shown white (overrides shot look)\n"
+              << "  --white-softness <float> Over how many stops it gets there (overrides shot look)\n"
+              << "  --glow <float>           How much of what is brighter than white spreads (overrides shot look)\n"
+              << "  --glow-spread <float>    From close (0) to wide (1) (overrides shot look)\n"
+              << "  --background <r,g,b>     Where no light arrives, linear RGB 0-1 (overrides shot look)\n"
+              << "  --opacity <float>        A fade to black, 0-1 (overrides shot look)\n"
               << "  --intensity <float>      Trace intensity multiplier (overrides shot trace)\n"
-              << "  --saturation <float>     Color saturation (1=normal, 0=grayscale, >1=boost)\n"
-              << "  --vignette <float>       Radial edge darkening 0-1 (overrides shot look)\n"
-              << "  --vignette-radius <float> Vignette falloff start (default: 0.7)\n"
-              << "  --temperature <float>    Warm/cool color shift (-1 to 1, overrides shot look)\n"
-              << "  --highlights <float>     Highlight adjustment (-1 to 1, overrides shot look)\n"
-              << "  --shadows <float>        Shadow adjustment (-1 to 1, overrides shot look)\n"
-              << "  --hue-shift <float>      Hue rotation in degrees (-180 to 180, overrides shot look)\n"
-              << "  --grain <float>          Film grain strength (0=off, overrides shot look)\n"
-              << "  --grain-seed <int>       Grain noise seed (vary per frame for animation)\n"
-              << "  --chromatic-aberration <float> Per-channel UV offset (0=off, overrides shot look)\n"
               << "  --profile <times|counts> Print what the frame's time went to: tracing, depositing\n"
               << "                           into line space and gathering it. counts also counts\n"
               << "                           segments and deposits, which slows the deposits\n"
@@ -182,63 +147,29 @@ int main(int argc, char** argv) {
         }
         else if (std::strcmp(argv[i], "--exposure") == 0 && i + 1 < argc)
             overrides.exposure = (float)std::atof(argv[++i]);
-        else if (std::strcmp(argv[i], "--gamma") == 0 && i + 1 < argc)
-            overrides.gamma = (float)std::atof(argv[++i]);
-        else if (std::strcmp(argv[i], "--contrast") == 0 && i + 1 < argc)
-            overrides.contrast = (float)std::atof(argv[++i]);
-        else if (std::strcmp(argv[i], "--white-point") == 0 && i + 1 < argc)
-            overrides.white_point = (float)std::atof(argv[++i]);
-        else if (std::strcmp(argv[i], "--tonemap") == 0 && i + 1 < argc) {
-            const char* value = argv[++i];
-            if (auto tm = parse_tonemap(value)) overrides.tonemap = *tm;
-            else {
-                std::cerr << "Invalid tonemap: " << value << "\n";
-                return 1;
-            }
-        } else if (std::strcmp(argv[i], "--normalize") == 0 && i + 1 < argc) {
-            const char* value = argv[++i];
-            if (auto nm = parse_normalize_mode(value)) overrides.normalize = *nm;
-            else {
-                std::cerr << "Invalid normalize mode: " << value << "\n";
-                return 1;
-            }
-        } else if (std::strcmp(argv[i], "--normalize-ref") == 0 && i + 1 < argc) {
-            overrides.normalize_ref = (float)std::atof(argv[++i]);
-        } else if (std::strcmp(argv[i], "--normalize-pct") == 0 && i + 1 < argc) {
-            overrides.normalize_pct = (float)std::clamp(std::atof(argv[++i]), 0.0, 1.0);
-        } else if (std::strcmp(argv[i], "--ambient") == 0 && i + 1 < argc) {
-            overrides.ambient = (float)std::atof(argv[++i]);
-        } else if (std::strcmp(argv[i], "--background") == 0 && i + 1 < argc) {
+        else if (std::strcmp(argv[i], "--look-depth") == 0 && i + 1 < argc)
+            overrides.light_depth = (float)std::atof(argv[++i]);
+        else if (std::strcmp(argv[i], "--color") == 0 && i + 1 < argc)
+            overrides.color = (float)std::atof(argv[++i]);
+        else if (std::strcmp(argv[i], "--white") == 0 && i + 1 < argc)
+            overrides.white = (float)std::atof(argv[++i]);
+        else if (std::strcmp(argv[i], "--white-softness") == 0 && i + 1 < argc)
+            overrides.white_softness = (float)std::atof(argv[++i]);
+        else if (std::strcmp(argv[i], "--glow") == 0 && i + 1 < argc)
+            overrides.glow = (float)std::atof(argv[++i]);
+        else if (std::strcmp(argv[i], "--glow-spread") == 0 && i + 1 < argc)
+            overrides.glow_spread = (float)std::atof(argv[++i]);
+        else if (std::strcmp(argv[i], "--opacity") == 0 && i + 1 < argc)
+            overrides.opacity = (float)std::atof(argv[++i]);
+        else if (std::strcmp(argv[i], "--intensity") == 0 && i + 1 < argc)
+            overrides.intensity = (float)std::atof(argv[++i]);
+        else if (std::strcmp(argv[i], "--background") == 0 && i + 1 < argc) {
             char* end = nullptr;
             float r = std::strtof(argv[++i], &end);
             float g = r, b = r;
             if (end && *end == ',') { g = std::strtof(end + 1, &end); }
             if (end && *end == ',') { b = std::strtof(end + 1, &end); }
             overrides.background = {r, g, b};
-        } else if (std::strcmp(argv[i], "--opacity") == 0 && i + 1 < argc) {
-            overrides.opacity = (float)std::clamp(std::atof(argv[++i]), 0.0, 1.0);
-        } else if (std::strcmp(argv[i], "--intensity") == 0 && i + 1 < argc) {
-            overrides.intensity = (float)std::atof(argv[++i]);
-        } else if (std::strcmp(argv[i], "--saturation") == 0 && i + 1 < argc) {
-            overrides.saturation = (float)std::max(std::atof(argv[++i]), 0.0);
-        } else if (std::strcmp(argv[i], "--vignette") == 0 && i + 1 < argc) {
-            overrides.vignette = (float)std::clamp(std::atof(argv[++i]), 0.0, 1.0);
-        } else if (std::strcmp(argv[i], "--vignette-radius") == 0 && i + 1 < argc) {
-            overrides.vignette_radius = (float)std::atof(argv[++i]);
-        } else if (std::strcmp(argv[i], "--temperature") == 0 && i + 1 < argc) {
-            overrides.temperature = (float)std::clamp(std::atof(argv[++i]), -1.0, 1.0);
-        } else if (std::strcmp(argv[i], "--highlights") == 0 && i + 1 < argc) {
-            overrides.highlights = (float)std::clamp(std::atof(argv[++i]), -1.0, 1.0);
-        } else if (std::strcmp(argv[i], "--shadows") == 0 && i + 1 < argc) {
-            overrides.shadows = (float)std::clamp(std::atof(argv[++i]), -1.0, 1.0);
-        } else if (std::strcmp(argv[i], "--hue-shift") == 0 && i + 1 < argc) {
-            overrides.hue_shift = (float)std::atof(argv[++i]);
-        } else if (std::strcmp(argv[i], "--grain") == 0 && i + 1 < argc) {
-            overrides.grain = (float)std::max(std::atof(argv[++i]), 0.0);
-        } else if (std::strcmp(argv[i], "--grain-seed") == 0 && i + 1 < argc) {
-            overrides.grain_seed = std::atoi(argv[++i]);
-        } else if (std::strcmp(argv[i], "--chromatic-aberration") == 0 && i + 1 < argc) {
-            overrides.chromatic_aberration = (float)std::max(std::atof(argv[++i]), 0.0);
         } else if (std::strcmp(argv[i], "--profile") == 0 && i + 1 < argc) {
             const std::string mode = argv[++i];
             if (mode == "times") profiling = Profiling::Times;
@@ -262,6 +193,10 @@ int main(int argc, char** argv) {
     // Load shot and apply CLI overrides
     Shot shot = resolve_shot(scene_name);
     overrides.apply_to(shot);
+    if (const std::string fault = look_fault(shot.look); !fault.empty()) {
+        std::cerr << "Invalid look: " << fault << "\n";
+        return 1;
+    }
 
     if (!save_shot_path.empty()) {
         ensure_scene_entity_ids(shot.scene);

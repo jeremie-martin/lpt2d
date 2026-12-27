@@ -347,7 +347,7 @@ def _apply_look_override(base: Look, override: dict[str, Any] | None) -> Look:
 
     Only ``dict`` is accepted: a Look instance carries values for *every*
     field (defaults included), so passing one would silently replace
-    things the caller never meant to touch (e.g. the shot's vignette).
+    things the caller never meant to touch (e.g. the shot's glow).
     """
     if override is None:
         return base
@@ -355,26 +355,14 @@ def _apply_look_override(base: Look, override: dict[str, Any] | None) -> Look:
         raise TypeError(f"Look override must be dict or None, got {type(override).__name__}")
     result = Look(
         exposure=base.exposure,
-        contrast=base.contrast,
-        gamma=base.gamma,
-        tonemap=base.tonemap,
-        white_point=base.white_point,
-        normalize=base.normalize,
-        normalize_ref=base.normalize_ref,
-        normalize_pct=base.normalize_pct,
-        ambient=base.ambient,
+        depth=base.depth,
+        color=base.color,
+        white=base.white,
+        white_softness=base.white_softness,
+        glow=base.glow,
+        glow_spread=base.glow_spread,
         background=list(base.background),
         opacity=base.opacity,
-        saturation=base.saturation,
-        vignette=base.vignette,
-        vignette_radius=base.vignette_radius,
-        temperature=base.temperature,
-        highlights=base.highlights,
-        shadows=base.shadows,
-        hue_shift=base.hue_shift,
-        grain=base.grain,
-        grain_seed=base.grain_seed,
-        chromatic_aberration=base.chromatic_aberration,
     )
     for k, v in override.items():
         setattr(result, k, v)
@@ -465,7 +453,7 @@ class Frame:
     ``look`` is a partial-overrides dict — keys you set override the base
     shot's Look, keys you omit pass through. ``Look`` instances are rejected:
     one carries a value for every field, and would silently clobber shot
-    fields like vignette that the per-frame caller didn't intend to touch.
+    fields like glow that the per-frame caller didn't intend to touch.
     """
 
     scene: Scene

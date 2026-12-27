@@ -105,7 +105,7 @@ TEST(document_a_new_change_drops_what_could_be_redone) {
 TEST(document_modified_means_different_from_the_file) {
     Document doc;
     ASSERT_FALSE(doc.modified());
-    doc.shot.look.gamma = 1.5f;
+    doc.shot.look.color = 1.5f;
     doc.commit();
     ASSERT_TRUE(doc.modified());
     doc.undo();
@@ -156,10 +156,7 @@ TEST(document_saves_every_kind_of_field) {
     shot.canvas = {640, 360};
     shot.camera.center = Vec2{0.25f, -0.5f};
     shot.camera.width = 3.0f;
-    shot.look.normalize = NormalizeMode::Fixed;
-    shot.look.normalize_ref = 1234.5f;
-    shot.look.grain_seed = 7;
-    shot.look.background[1] = 0.25f;
+    shot.look = {1.5f, 0.125f, 0.75f, 5.0f, 2.0f, 0.5f, 0.625f, {0.0f, 0.25f, 0.0f}, 0.875f};
     shot.trace = {5'000'000, 123'456, 9, 0.5f, SeedMode::Decorrelated};
     Scene& scene = shot.scene;
     scene.materials["glass"] = mat_glass(1.63f, 0.02f, 0.2f);
@@ -574,26 +571,19 @@ TEST(a_stroke_picks_what_it_crosses_and_nothing_it_passes_inside_or_beside) {
 // ─── Look presets ───────────────────────────────────────────────────────
 
 TEST(a_look_preset_is_a_whole_look_and_nothing_else) {
-    Look look;
-    look.exposure = -3.25f;
-    look.tonemap = ToneMap::ACES;
-    look.normalize = NormalizeMode::Fixed;
-    look.normalize_ref = 0.125f;
-    look.background[1] = 0.5f;
-    look.grain_seed = 7;
-    look.chromatic_aberration = 0.004f;
+    const Look look{-3.25f, 0.125f, 0.75f, 5.0f, 2.0f, 0.5f, 0.625f, {0.0f, 0.5f, 0.0f}, 0.875f};
     std::string error;
     const auto back = try_parse_look_json(look_to_json(look), &error);
     ASSERT_TRUE(back.has_value());
     ASSERT_TRUE(*back == look);
 
     std::string json = look_to_json(look);
-    const size_t gamma = json.find("\"gamma\"");
-    REQUIRE_TRUE(gamma != std::string::npos);
+    const size_t depth = json.find("\"depth\"");
+    REQUIRE_TRUE(depth != std::string::npos);
     std::string without = json;
-    without.replace(gamma, 7, "\"gamut\""); // a field missing and one too many
+    without.replace(depth, 7, "\"gamma\""); // a field missing and one too many
     ASSERT_FALSE(try_parse_look_json(without, &error).has_value());
-    ASSERT_TRUE(error.find("gam") != std::string::npos);
+    ASSERT_TRUE(error.find("gamma") != std::string::npos);
     ASSERT_FALSE(try_parse_look_json("[1, 2]", &error).has_value());
 }
 
@@ -603,9 +593,13 @@ TEST(look_presets_are_files_in_a_directory) {
     ASSERT_TRUE(look_presets(dir.string()).empty()); // no directory yet
 
     Look warm, cold;
-    warm.temperature = 0.4f;
-    cold.temperature = -0.4f;
+    warm.color = 1.5f;
+    cold.color = 0.5f;
     std::string error;
+    Look none; // a look that means nothing is not written: it could not be read back
+    none.white = 0.0f;
+    ASSERT_FALSE(save_look_preset(none, "none", &error, dir.string()));
+    ASSERT_TRUE(error.find("white must be > 0") != std::string::npos);
     ASSERT_TRUE(save_look_preset(warm, "warm", &error, dir.string()));
     ASSERT_TRUE(save_look_preset(cold, "a cold one", &error, dir.string()));
     ASSERT_TRUE(save_look_preset(cold, "warm", &error, dir.string())); // replaces it

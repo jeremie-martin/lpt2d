@@ -4,7 +4,7 @@
 //
 // The public contract is intentionally about metric meaning, not about a
 // specific implementation strategy. All values are measured on the
-// post-tonemap RGB8 image that represents the authored camera view.
+// displayed RGB8 image (after the look) that represents the authored camera view.
 
 #include <array>
 #include <cstdint>

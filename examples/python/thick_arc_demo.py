@@ -35,10 +35,7 @@ def make_settings(mode: str = "preview") -> Shot:
                        rays=3_000_000 if mode == "hq" else 900_000, depth=12)
     shot.name = NAME
     shot.camera = CAMERA
-    shot.look = shot.look.with_overrides(
-        exposure=-3.33, contrast=1.2, gamma=2.0,
-        tonemap="reinhardx", white_point=0.5, normalize="rays", ambient=0.01,
-    )
+    shot.look = shot.look.with_overrides(exposure=-3.0)
     return shot
 
 

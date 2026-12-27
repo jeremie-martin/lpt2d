@@ -305,10 +305,6 @@ TEST(render_session_analysis_keeps_display_texture_y_convention) {
     shot.camera.width = 2.0f;
     shot.canvas = Canvas{w, h};
     shot.look.exposure = 0.0f;
-    shot.look.gamma = 1.0f;
-    shot.look.tonemap = ToneMap::None;
-    shot.look.normalize = NormalizeMode::Fixed;
-    shot.look.normalize_ref = 1.0f;
     shot.trace.rays = 0;
     shot.trace.batch = 1;
     shot.trace.depth = 1;

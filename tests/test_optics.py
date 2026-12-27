@@ -1177,7 +1177,7 @@ def reflected_by_thick_arc(side: str, sharp: bool = False) -> tuple[np.ndarray, 
     lamp = ProjectorLight(
         id="beam", position=[x, 0.0], direction=[dx, 0.0], source_radius=0.2, spread=0.0
     )
-    s = trace(make_shot([arc], [lamp], {"mirror": mirror(1.0)}, depth=2), 20_000)
+    s = trace(make_shot([arc], [lamp], {"mirror": mirror(1.0)}, bounces=2), 20_000)
     reflected = s[np.abs(s[:, 0] - x) > 1e-5]
     assert len(reflected) == 20_000
     if not sharp:  # every ray was turned back on the circle itself

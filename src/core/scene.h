@@ -80,7 +80,7 @@ struct Vec3 {
 //
 // Any material can also glow (`emission`: light sent per unit length of its
 // surface, in its colour) and be shown filled in the picture (`fill`: how
-// bright, in its colour; see docs/FILL_SEMANTICS.md).
+// much light, in its colour; see docs/FILL_SEMANTICS.md).
 
 enum class MaterialKind : int { Glass, Mirror, Splitter, Diffuse, Absorber };
 
@@ -454,6 +454,8 @@ struct Scene {
     bool operator==(const Scene&) const = default;
 };
 
+struct Look;
+
 std::string shape_type_name(const Shape& shape);
 // What is wrong with a shape's own fields, or nothing.
 std::string shape_fault(const Shape& shape);
@@ -464,6 +466,9 @@ std::string light_type_name(const Light& light);
 // share outside 0 to 1, a colour outside the gamut, ...), or nothing.
 std::string material_fault(const Material& m);
 std::string light_fault(const Light& light);
+// What is wrong with a look's numbers, or nothing. A renderer refuses such a look, and it is
+// neither loaded nor saved.
+std::string look_fault(const Look& look);
 
 // What is wrong with what a scene means, or nothing: a material, a shape or a light with
 // impossible numbers, a shape bound to no material, glass on an open shape. A renderer
@@ -512,53 +517,6 @@ struct Bounds {
     bool operator==(const Bounds&) const = default;
 };
 
-enum class ToneMap { None, Reinhard, ReinhardExtended, ACES, Logarithmic };
-
-inline std::optional<ToneMap> parse_tonemap(const std::string& s) {
-    if (s == "none") return ToneMap::None;
-    if (s == "reinhard") return ToneMap::Reinhard;
-    if (s == "reinhardx") return ToneMap::ReinhardExtended;
-    if (s == "aces") return ToneMap::ACES;
-    if (s == "log") return ToneMap::Logarithmic;
-    return std::nullopt;
-}
-
-inline const char* tonemap_to_string(ToneMap tm) {
-    switch (tm) {
-        case ToneMap::None: return "none";
-        case ToneMap::Reinhard: return "reinhard";
-        case ToneMap::ReinhardExtended: return "reinhardx";
-        case ToneMap::ACES: return "aces";
-        case ToneMap::Logarithmic: return "log";
-    }
-    return "none";
-}
-
-enum class NormalizeMode : int {
-    Max = 0,   // per-frame max pixel (or percentile)
-    Rays = 1,  // total accumulated rays — stable across ray counts (default)
-    Fixed = 2, // light divided by normalize_ref; RenderSession::max_light() is the one that shows a frame as Max does
-    Off = 3,   // no normalization (divisor = 1.0)
-};
-
-inline std::optional<NormalizeMode> parse_normalize_mode(const std::string& s) {
-    if (s == "max") return NormalizeMode::Max;
-    if (s == "rays") return NormalizeMode::Rays;
-    if (s == "fixed") return NormalizeMode::Fixed;
-    if (s == "off") return NormalizeMode::Off;
-    return std::nullopt;
-}
-
-inline const char* normalize_mode_to_string(NormalizeMode nm) {
-    switch (nm) {
-        case NormalizeMode::Max: return "max";
-        case NormalizeMode::Rays: return "rays";
-        case NormalizeMode::Fixed: return "fixed";
-        case NormalizeMode::Off: return "off";
-    }
-    return "rays";
-}
-
 enum class SeedMode : int {
     Deterministic = 0,
     Decorrelated = 1,
@@ -588,32 +546,6 @@ struct TraceConfig {
     bool operator==(const TraceConfig&) const = default;
 };
 
-struct PostProcess {
-    float exposure = -3.83f;
-    float contrast = 1.0f;
-    float gamma = 2.0f;
-    ToneMap tonemap = ToneMap::ReinhardExtended;
-    float white_point = 0.5f;
-    NormalizeMode normalize = NormalizeMode::Rays;
-    float normalize_ref = 0.0f; // Fixed: the light shown as 1, before exposure
-    float normalize_pct = 1.0f; // percentile for Max mode (1.0=max, 0.99=P99)
-    float ambient = 0.0f;       // constant fill light (added after exposure, before tonemap)
-    float background[3] = {0, 0, 0}; // background color (linear RGB, applied to unlit pixels)
-    float opacity = 1.0f;       // global opacity (applied after tonemap, for fade-to-black)
-    float saturation = 1.0f;    // color saturation (1=normal, 0=grayscale, >1=boosted)
-    float vignette = 0.0f;      // radial edge darkening strength [0,1]
-    float vignette_radius = 0.7f; // falloff start (smaller=more aggressive, default 0.7)
-    float temperature = 0.0f;   // warm/cool color shift (-1=cool, 0=neutral, 1=warm)
-    float highlights = 0.0f;    // highlight adjustment (-1=compress, 0=neutral, 1=boost)
-    float shadows = 0.0f;       // shadow adjustment (-1=crush, 0=neutral, 1=lift)
-    float hue_shift = 0.0f;     // hue rotation in degrees (-180 to 180)
-    float grain = 0.0f;         // film grain strength (0=off)
-    int grain_seed = 0;         // grain noise seed (vary per frame for animation)
-    float chromatic_aberration = 0.0f; // per-channel UV offset strength (0=off)
-
-    bool operator==(const PostProcess&) const = default;
-};
-
 // --- Shot: the authored document ---
 
 struct Camera2D {
@@ -636,40 +568,19 @@ struct Canvas {
     bool operator==(const Canvas&) const = default;
 };
 
-// Look: authored display intent (what the user saves).
-// PostProcess: runtime GPU uniform state (what the shader consumes).
-// Identical fields, distinct types — use to_post_process() to convert.
+// From light to pixels (postprocess.frag). Light is what RenderSession::read_light() returns: per
+// ray traced and per unit of lamp intensity, so a look means the same at any ray count, image
+// size and zoom.
 struct Look {
-    float exposure = -3.83f;
-    float contrast = 1.0f;
-    float gamma = 2.0f;
-    ToneMap tonemap = ToneMap::ReinhardExtended;
-    float white_point = 0.5f;
-    NormalizeMode normalize = NormalizeMode::Rays;
-    float normalize_ref = 0.0f;
-    float normalize_pct = 1.0f;
-    float ambient = 0.0f;
-    float background[3] = {0, 0, 0};
-    float opacity = 1.0f;
-    float saturation = 1.0f;
-    float vignette = 0.0f;
-    float vignette_radius = 0.7f;
-    float temperature = 0.0f;
-    float highlights = 0.0f;
-    float shadows = 0.0f;
-    float hue_shift = 0.0f;
-    float grain = 0.0f;
-    int grain_seed = 0;
-    float chromatic_aberration = 0.0f;
-
-    PostProcess to_post_process() const {
-        return {exposure, contrast, gamma, tonemap, white_point, normalize,
-                normalize_ref, normalize_pct, ambient,
-                {background[0], background[1], background[2]},
-                opacity, saturation, vignette, vignette_radius,
-                temperature, highlights, shadows, hue_shift,
-                grain, grain_seed, chromatic_aberration};
-    }
+    float exposure = -2.5f;      // stops: light, and fill with it, is multiplied by 2^exposure
+    float depth = 0.04f;         // how soon dim light sinks towards black; it is never cut to it
+    float color = 1.2f;          // 0 grey, 1 as the light is, more is stronger
+    float white = 2.2f;          // how many times the display's white light must be to be shown white
+    float white_softness = 3.0f; // over how many stops it gets there
+    float glow = 0.0f;           // how much of what is brighter than white spreads around it
+    float glow_spread = 0.3f;    // from close about it (0) to wide (1)
+    float background[3] = {0, 0, 0}; // linear sRGB as displayed, where no light arrives
+    float opacity = 1.0f;        // a fade to black, of the pixels
 
     bool operator==(const Look&) const = default;
 };

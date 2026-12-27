@@ -43,6 +43,10 @@ bool save_look_preset(const Look& look, const std::string& name, std::string* er
         if (error) *error = "A preset's name is letters, digits, spaces, - and _";
         return false;
     }
+    if (const std::string fault = look_fault(look); !fault.empty()) {
+        if (error) *error = "Invalid look: " + fault;
+        return false;
+    }
     std::error_code ignored;
     fs::create_directories(directory, ignored);
     const fs::path path = fs::path(directory) / (name + ".json");

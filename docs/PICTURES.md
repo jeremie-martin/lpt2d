@@ -71,8 +71,9 @@ alike. The same pebbles under the same lamp, each way:
 
 ## The curve
 
-With `tonemap="aces"` the darks stay dark and what is brighter than white
-rolls off into it; the pieces use it with a contrast of 1.1. The exposure is
+A look has one curve ([GLOSSARY.md](GLOSSARY.md)): `depth` sinks the darks
+without cutting them, and what is brighter than white rolls off into it. The
+three pieces lit by their walls use a depth of 0.12. The exposure is
 then chosen for what the picture is about, by eye, on a frame in the middle
 of the motion: an exposure found from the median of the lit pixels follows
 the lamp when the lamp is in the frame, and left the chamber of `shafts.py`
@@ -84,8 +85,8 @@ The same four shapes under the same lamp and sky:
 
 - **opaque** (diffuse, mirror, absorber): black inside, since no ray is
   there. A clear silhouette, and the lit air about its bright side;
-- **filled** (`fill` on any material): a flat colour laid over the inside. It
-  is not light: it does not change with the lamp or the exposure
+- **filled** (`fill` on any material): an even light laid over the inside. It
+  lights nothing, and does not change with the lamp; it is exposed like light
   ([FILL_SEMANTICS.md](FILL_SEMANTICS.md));
 - **clear glass that takes light back** (`absorption`, a `color`): seen by
   the light it keeps, and it gathers what it lets out into bright lines

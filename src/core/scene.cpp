@@ -169,6 +169,10 @@ std::string first_of(std::initializer_list<std::string> faults) {
 
 constexpr float kMost = std::numeric_limits<float>::max();
 
+std::string above_zero(const char* name, float v) {
+    return v > 0.0f && v <= kMost ? std::string() : std::string(name) + " must be > 0";
+}
+
 std::string color_fault(const char* name, Vec3 c) {
     for (float v : {c.r, c.g, c.b})
         if (!(v >= 0.0f && v <= 1.0f)) return std::string(name) + " must have each channel between 0 and 1";
@@ -234,6 +238,16 @@ std::string material_fault(const Material& m) {
         case MaterialKind::Absorber: break;
     }
     return first_of({kind, out_of("emission", m.emission, 0.0f, kMost, ">= 0"), out_of("fill", m.fill, 0.0f, kMost, ">= 0")});
+}
+
+std::string look_fault(const Look& look) {
+    return first_of({out_of("exposure", look.exposure, -kMost, kMost, "finite"),
+                     out_of("depth", look.depth, 0.0f, kMost, ">= 0"), out_of("color", look.color, 0.0f, kMost, ">= 0"),
+                     above_zero("white", look.white), above_zero("white_softness", look.white_softness),
+                     out_of("glow", look.glow, 0.0f, kMost, ">= 0"),
+                     out_of("glow_spread", look.glow_spread, 0.0f, 1.0f, "between 0 and 1"),
+                     color_fault("background", {look.background[0], look.background[1], look.background[2]}),
+                     out_of("opacity", look.opacity, 0.0f, 1.0f, "between 0 and 1")});
 }
 
 namespace {

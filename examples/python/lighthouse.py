@@ -11,7 +11,7 @@ from anim.examples_support import run_example
 NAME = "lighthouse"
 DURATION = 16.0
 CAMERA = a.Camera2D(bounds=[-1.6, -0.9, 1.6, 0.9])
-EXPOSURE = -2.1
+EXPOSURE = -1.2
 
 LAMP = (0.2, -0.05)
 # Centre and radius of each body.
@@ -68,8 +68,7 @@ def make_settings(mode: str = "preview") -> a.Shot:
         shot = a.Shot.preset("preview", width=1280, height=720, rays=6_000_000, depth=40)
     shot.name = NAME
     shot.camera = CAMERA
-    # A filmic curve: the darks stay dark and what is brighter than white rolls off into it.
-    shot.look = shot.look.with_overrides(exposure=EXPOSURE, tonemap="aces", contrast=1.1)
+    shot.look = shot.look.with_overrides(exposure=EXPOSURE, depth=0.12)
     return shot
 
 

@@ -327,63 +327,37 @@ void look_tab(App& app) {
     ImGui::SameLine();
     if (ImGui::Button("Reset")) apply_look(app, Look{}, "reset");
 
-    section("Brightness");
-    const char* const normalizes[] = {"Brightest pixel", "Rays traced", "Fixed reference", "None"};
-    combo_enum("Normalise by", look.normalize, normalizes, 4);
-    if (look.normalize == NormalizeMode::Max) {
-        ImGui::SliderFloat("Percentile", &look.normalize_pct, 0.9f, 1.0f, "%.4f", ImGuiSliderFlags_AlwaysClamp);
-        hint("1 divides by the brightest pixel; 0.99 by the pixel brighter than 99% of them. The image's brightness then "
-             "depends on its content: use a fixed reference to keep it steady across the frames of an animation.");
-        ImGui::BeginDisabled(app.free_view);
-        if (ImGui::Button("Fix at the current value")) {
-            if (const float reference = app.preview.fixed_reference(); reference > 0.0f) {
-                look.normalize = NormalizeMode::Fixed;
-                look.normalize_ref = reference;
-            } else {
-                say(app, "Nothing has been traced yet");
-            }
-        }
-        ImGui::EndDisabled();
-        hint("Switches to a fixed reference that shows this frame, finished, as it is shown now with percentile 1. "
-             "It is measured on the frame: in a free view, press 0 first.");
-    } else if (look.normalize == NormalizeMode::Fixed) {
-        ImGui::DragFloat("Reference", &look.normalize_ref, std::max(look.normalize_ref * 0.01f, 1e-3f), 0.0f, 1e12f, "%.4g", ImGuiSliderFlags_AlwaysClamp);
-        hint("The light is divided by this. Light is per ray and per world unit, so the reference holds at any ray count and image size.");
-        ImGui::BeginDisabled(app.free_view);
-        if (ImGui::Button("Capture from this frame")) {
-            if (const float reference = app.preview.fixed_reference(); reference > 0.0f) look.normalize_ref = reference;
-            else say(app, "Nothing has been traced yet");
-        }
-        ImGui::EndDisabled();
-        hint("Sets the reference from the brightest pixel of the frame in the preview, as normalising by it would. "
-             "It is measured on the frame: in a free view, press 0 first.");
+    section("Picture");
+    ImGui::SliderFloat("Exposure", &look.exposure, -8.0f, 8.0f, "%.2f stops");
+    if (ImGui::Button("Suggest")) {
+        if (const auto exposure = app.preview.suggested_exposure()) look.exposure = *exposure;
+        else say(app, "There is too little light in the image to go by");
     }
-    ImGui::SliderFloat("Exposure", &look.exposure, -15.0f, 15.0f, "%.2f stops");
-    ImGui::SliderFloat("Ambient", &look.ambient, 0.0f, 1.0f, "%.3f");
+    hint("Sets the exposure once, from the light in the image now: what is brighter than 99% of it comes out nearly white. "
+         "It does not follow the scene afterwards.");
+    ImGui::SliderFloat("Depth", &look.depth, 0.0f, 0.5f, "%.3f", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+    hint("How soon dim light sinks towards black. It never gets all the way.");
+    ImGui::SliderFloat("Colour", &look.color, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+    hint("0 is grey, 1 the light's own colour, more is stronger.");
 
-    section("Tone");
-    const char* const tonemaps[] = {"None", "Reinhard", "Reinhard extended", "ACES", "Logarithmic"};
-    combo_enum("Tone map", look.tonemap, tonemaps, 5);
-    ImGui::SliderFloat("White point", &look.white_point, 0.01f, 10.0f, "%.3f", ImGuiSliderFlags_Logarithmic);
-    ImGui::SliderFloat("Contrast", &look.contrast, 0.1f, 3.0f, "%.2f");
-    ImGui::SliderFloat("Gamma", &look.gamma, 0.2f, 4.0f, "%.2f");
-    ImGui::SliderFloat("Highlights", &look.highlights, -1.0f, 1.0f, "%.2f");
-    ImGui::SliderFloat("Shadows", &look.shadows, -1.0f, 1.0f, "%.2f");
+    section("White");
+    ImGui::SliderFloat("White", &look.white, 0.5f, 50.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+    hint("How many times the display's white the light must be to be shown white. Strong colours go through yellow on their way.");
+    ImGui::SliderFloat("Softness", &look.white_softness, 0.5f, 10.0f, "%.1f stops", ImGuiSliderFlags_AlwaysClamp);
+    hint("Over how many stops light gets there.");
 
-    section("Colour");
-    ImGui::SliderFloat("Saturation", &look.saturation, 0.0f, 3.0f, "%.2f");
-    ImGui::SliderFloat("Temperature", &look.temperature, -1.0f, 1.0f, "%.2f");
-    ImGui::SliderFloat("Hue shift", &look.hue_shift, -180.0f, 180.0f, "%.0f deg");
+    section("Glow");
+    ImGui::SliderFloat("Glow", &look.glow, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+    hint("What is brighter than white spreads around it. Where nothing is, there is no glow.");
+    ImGui::BeginDisabled(look.glow == 0.0f);
+    ImGui::SliderFloat("Spread", &look.glow_spread, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+    hint("From close about the light (0) to wide (1). It is measured by the height of the frame.");
+    ImGui::EndDisabled();
+
+    section("Background");
     ImGui::ColorEdit3("Background", look.background, ImGuiColorEditFlags_Float);
     hint("Linear RGB, shown where no light arrives.");
-
-    section("Finish");
-    ImGui::SliderFloat("Opacity", &look.opacity, 0.0f, 1.0f, "%.2f");
-    ImGui::SliderFloat("Vignette", &look.vignette, 0.0f, 1.0f, "%.2f");
-    ImGui::SliderFloat("Vignette radius", &look.vignette_radius, 0.1f, 1.5f, "%.2f");
-    ImGui::SliderFloat("Chromatic aberration", &look.chromatic_aberration, 0.0f, 0.02f, "%.4f");
-    ImGui::SliderFloat("Grain", &look.grain, 0.0f, 1.0f, "%.3f");
-    ImGui::InputInt("Grain seed", &look.grain_seed);
+    ImGui::SliderFloat("Opacity", &look.opacity, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 
     section("Compare");
     if (ImGui::Button("Hold this image")) app.preview.hold();

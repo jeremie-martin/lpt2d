@@ -78,7 +78,7 @@ def test_walls_keep_their_reflectance_at_each_bounce(wall):
     depth, rays = 10, 100_000
     room = mirror_box(0.9, 0.9, "wall", id_prefix="room")
     lamp = PointLight(id="lamp", position=[0.1, 0.05])
-    s = paths(make_shot(room, [lamp], {"wall": wall}, depth=depth), rays)
+    s = paths(make_shot(room, [lamp], {"wall": wall}, bounces=depth), rays)
     expected = (1.0 - wall.reflectance**depth) / (1.0 - wall.reflectance)
     assert np.abs(s[:, 2:4]).max() < 0.9 + 1e-5  # nothing leaves the room
     assert flux(s).sum() / rays == pytest.approx(expected, rel=0.01)
@@ -339,7 +339,7 @@ def test_a_lamp_alone_gives_one_over_two_pi_r():
 def under_a_sky(shapes=(), materials=None, *, sky=0.25, rays=1_500_000, depth=40):
     """The light, as one number a pixel, of the square [-1, 1] x [-1, 1] under a sky alone, and
     how far each pixel is from the middle."""
-    shot = make_shot(shapes, [], materials, rays=rays, size=(100, 100), depth=depth)
+    shot = make_shot(shapes, [], materials, rays=rays, size=(100, 100), bounces=depth)
     shot.scene.sky = Sky(sky)
     xs = np.linspace(-1.0, 1.0, 201)[1::2]
     return light(shot).mean(axis=2), np.hypot(*np.meshgrid(xs, xs[::-1]))

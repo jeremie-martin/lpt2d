@@ -29,7 +29,7 @@
 namespace {
 
 using Json = nlohmann::ordered_json;
-constexpr int SHOT_JSON_VERSION = 16;
+constexpr int SHOT_JSON_VERSION = 17;
 
 [[noreturn]] void fail(std::string message) { throw std::runtime_error(std::move(message)); }
 
@@ -176,18 +176,6 @@ float read_required_float(const Json& json, std::string_view key, std::string_vi
 Json vec2_json(Vec2 value) { return Json::array({value.x, value.y}); }
 Json rgb_json(const float value[3]) { return Json::array({value[0], value[1], value[2]}); }
 Json bounds_json(const Bounds& value) { return Json::array({value.min.x, value.min.y, value.max.x, value.max.y}); }
-
-ToneMap read_tonemap(const Json& json, std::string_view context) {
-    const std::string value = read_string(json, context);
-    if (auto parsed = parse_tonemap(value)) return *parsed;
-    fail("invalid tonemap: " + value);
-}
-
-NormalizeMode read_normalize_mode(const Json& json, std::string_view context) {
-    const std::string value = read_string(json, context);
-    if (auto parsed = parse_normalize_mode(value)) return *parsed;
-    fail("invalid normalize mode: " + value);
-}
 
 SeedMode read_seed_mode(const Json& json, std::string_view context) {
     const std::string value = read_string(json, context);
@@ -602,54 +590,28 @@ Canvas read_canvas(const Json& json, std::string_view context) {
 Json write_canvas(const Canvas& canvas) { return Json{{"width", canvas.width}, {"height", canvas.height}}; }
 
 Look read_look(const Json& json, std::string_view context) {
-    reject_unknown_keys(json, {"exposure", "contrast", "gamma", "tonemap", "white_point",
-                               "normalize", "normalize_ref", "normalize_pct", "ambient",
-                               "background", "opacity", "saturation", "vignette", "vignette_radius",
-                               "temperature", "highlights", "shadows", "hue_shift",
-                               "grain", "grain_seed", "chromatic_aberration"}, context);
+    reject_unknown_keys(json, {"exposure", "depth", "color", "white", "white_softness", "glow", "glow_spread",
+                               "background", "opacity"}, context);
     Look look;
-        look.exposure = read_required_float(json, "exposure", context);
-        look.contrast = read_required_float(json, "contrast", context);
-        look.gamma = read_required_float(json, "gamma", context);
-        look.tonemap = read_tonemap(require_key(json, "tonemap", context), std::string(context) + ".tonemap");
-        look.white_point = read_required_float(json, "white_point", context);
-        look.normalize = read_normalize_mode(require_key(json, "normalize", context),
-                                             std::string(context) + ".normalize");
-        look.normalize_ref = read_required_float(json, "normalize_ref", context);
-        look.normalize_pct = read_required_float(json, "normalize_pct", context);
-        look.ambient = read_required_float(json, "ambient", context);
-     {
-        const auto background = read_rgb(require_key(json, "background", context), std::string(context) + ".background");
-        look.background[0] = background[0];
-        look.background[1] = background[1];
-        look.background[2] = background[2];
-    }
-        look.opacity = read_required_float(json, "opacity", context);
-        look.saturation = read_required_float(json, "saturation", context);
-        look.vignette = read_required_float(json, "vignette", context);
-        look.vignette_radius = read_required_float(json, "vignette_radius", context);
-        look.temperature = read_required_float(json, "temperature", context);
-        look.highlights = read_required_float(json, "highlights", context);
-        look.shadows = read_required_float(json, "shadows", context);
-        look.hue_shift = read_required_float(json, "hue_shift", context);
-        look.grain = read_required_float(json, "grain", context);
-        look.grain_seed = read_int(require_key(json, "grain_seed", context), std::string(context) + ".grain_seed");
-        look.chromatic_aberration = read_required_float(json, "chromatic_aberration", context);
+    look.exposure = read_required_float(json, "exposure", context);
+    look.depth = read_required_float(json, "depth", context);
+    look.color = read_required_float(json, "color", context);
+    look.white = read_required_float(json, "white", context);
+    look.white_softness = read_required_float(json, "white_softness", context);
+    look.glow = read_required_float(json, "glow", context);
+    look.glow_spread = read_required_float(json, "glow_spread", context);
+    const auto background = read_rgb(require_key(json, "background", context), std::string(context) + ".background");
+    std::copy(background.begin(), background.end(), look.background);
+    look.opacity = read_required_float(json, "opacity", context);
+    if (const std::string fault = look_fault(look); !fault.empty()) fail("Invalid look: " + fault);
     return look;
 }
 
 Json write_look(const Look& look) {
-    return Json{{"exposure", look.exposure}, {"contrast", look.contrast}, {"gamma", look.gamma},
-                {"tonemap", tonemap_to_string(look.tonemap)}, {"white_point", look.white_point},
-                {"normalize", normalize_mode_to_string(look.normalize)}, {"normalize_ref", look.normalize_ref},
-                {"normalize_pct", look.normalize_pct}, {"ambient", look.ambient},
-                {"background", rgb_json(look.background)}, {"opacity", look.opacity},
-                {"saturation", look.saturation}, {"vignette", look.vignette},
-                {"vignette_radius", look.vignette_radius},
-                {"temperature", look.temperature}, {"highlights", look.highlights},
-                {"shadows", look.shadows}, {"hue_shift", look.hue_shift},
-                {"grain", look.grain}, {"grain_seed", look.grain_seed},
-                {"chromatic_aberration", look.chromatic_aberration}};
+    return Json{{"exposure", look.exposure}, {"depth", look.depth}, {"color", look.color},
+                {"white", look.white}, {"white_softness", look.white_softness},
+                {"glow", look.glow}, {"glow_spread", look.glow_spread},
+                {"background", rgb_json(look.background)}, {"opacity", look.opacity}};
 }
 
 TraceDefaults read_trace(const Json& json, std::string_view context) {
@@ -790,9 +752,10 @@ bool save_shot_json(const Shot& shot, const std::string& path, std::string* erro
         return false;
     };
     if (error) error->clear();
-    // What is written is what the loader accepts: a scene it would refuse is not saved.
+    // What is written is what the loader accepts: a scene or a look it would refuse is not saved.
     std::string why;
     if (!validate_scene(shot.scene, &why)) return fail("Invalid scene: " + why);
+    if (why = look_fault(shot.look); !why.empty()) return fail("Invalid look: " + why);
     std::ofstream file(path);
     if (!file) return fail("Failed to open " + path + " for writing");
     file << text_of(write_shot(shot));

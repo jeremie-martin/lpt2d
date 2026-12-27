@@ -12,6 +12,7 @@ DURATION = 8.0
 CAMERA = a.Camera2D(center=[0, 0], width=1.8)
 WARM = a.LightSpectrum.range(580, 650)
 COUNT = 8
+EXPOSURE = -1.0
 
 SPIN = a.Track(
     [a.Key(0.0, 0.0), a.Key(DURATION, math.tau, ease="ease_in_out_sine")], wrap=a.Wrap.LOOP
@@ -46,14 +47,7 @@ def make_settings(mode: str = "preview") -> a.Shot:
         shot = a.Shot.preset("preview", width=540, height=960, rays=750_000, depth=10)
     shot.name = NAME
     shot.camera = CAMERA
-    shot.look = shot.look.with_overrides(
-        exposure=-1.93,
-        gamma=1.8,
-        contrast=1.05,
-        tonemap="reinhardx",
-        white_point=0.5,
-        normalize="rays",
-    )
+    shot.look = shot.look.with_overrides(exposure=EXPOSURE)
     return shot
 
 
@@ -63,7 +57,7 @@ def frame(ctx: a.FrameContext) -> a.Frame:
         materials={
             "wall": a.mirror(0.96, roughness=0.015),
             "glass": a.glass(
-                1.6353, dispersion=0.0496, roughness=0.01, fill=0.1, color=(0.97, 0.98, 1.0)
+                1.6353, dispersion=0.0496, roughness=0.01, fill=0.12, color=(0.97, 0.98, 1.0)
             ),
         },
         shapes=a.mirror_box(0.9, 1.6, "wall", id_prefix="wall"),
@@ -80,7 +74,7 @@ def frame(ctx: a.FrameContext) -> a.Frame:
             )
         ],
     )
-    return a.Frame(scene=scene, look={"exposure": -1.93 + 0.15 * math.sin(math.tau * ctx.progress)})
+    return a.Frame(scene=scene, look={"exposure": EXPOSURE + 0.15 * math.sin(math.tau * ctx.progress)})
 
 
 def main(argv: list[str] | None = None) -> None:

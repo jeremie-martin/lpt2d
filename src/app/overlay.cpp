@@ -288,8 +288,6 @@ void draw_notes(const Painter& paint, const App& app) {
     else if (app.visibility.filters())
         note("Preview hides " + std::to_string(app.visibility.hidden.size()) + " object(s); the shot is saved and exported whole", warn);
     if (app.options.preview.paused && !app.preview.complete()) note("Preview paused     Space: go on");
-    if (app.free_view && app.doc.shot.look.normalize == NormalizeMode::Max)
-        note("Brightness is the frame's, by its brightest pixel as last rendered there (0)");
     if (app.free_view) {
         // Bottom left, out of the way: where one is, and the way back.
         const char* text = "Free view     0: back to the frame";

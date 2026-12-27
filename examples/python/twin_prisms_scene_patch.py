@@ -15,6 +15,7 @@ from anim.examples_support import REPO_ROOT, run_example
 
 NAME = "twin_prisms_scene_patch"
 DURATION = 10.0
+EXPOSURE = -2.8
 
 SCENE_PATH = REPO_ROOT / "scenes" / "twin_prisms.json"
 
@@ -39,13 +40,7 @@ def _require_primary_beam(scene: Scene) -> ProjectorLight:
 
 
 def make_settings(mode: str = "preview") -> Shot:
-    shot = _base_shot().with_look(
-        exposure=3.42,
-        gamma=2.1,
-        tonemap="reinhardx",
-        white_point=0.5,
-        normalize="rays",
-    )
+    shot = _base_shot().with_look(exposure=EXPOSURE)
     if mode == "hq":
         shot.canvas = Canvas(1920, 1080)
         shot = shot.with_trace(rays=3_000_000, depth=12)
@@ -84,7 +79,7 @@ def frame(ctx: FrameContext) -> Frame:
     beam.position = [beam.position[0], 0.1 * swing]
     beam.direction = _normalize(1.0, 0.12 * math.cos(math.tau * ctx.progress))
 
-    return Frame(scene=scene, look={"exposure": 3.37 + 0.18 * max(0.0, swing)})
+    return Frame(scene=scene, look={"exposure": EXPOSURE + 0.18 * max(0.0, swing)})
 
 
 def main(argv: list[str] | None = None) -> None:

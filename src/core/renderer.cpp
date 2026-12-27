@@ -274,7 +274,7 @@ bool Renderer::init() {
         return false;
     if (!create_fill_shader())
         return false;
-    if (!create_pp_shader())
+    if (!create_pp_shader() || !glow_.init())
         return false;
 
     create_wavelength_lut();
@@ -295,6 +295,7 @@ bool Renderer::init() {
 
 bool Renderer::hold(int width, int height) {
     linespace_.reset();
+    glow_.release();
     delete_framebuffers();
     width_ = width;
     height_ = height;
@@ -331,6 +332,7 @@ void Renderer::resize(int width, int height) {
 
 void Renderer::shutdown() {
     linespace_.reset();
+    glow_.shutdown();
     analyzer_.shutdown();
     delete_framebuffers();
 
@@ -490,30 +492,11 @@ bool Renderer::create_pp_shader() {
     if (!v || !f) return false;
     pp_program_ = link_program(v, f);
     if (!pp_program_) return false;
-    loc_max_val_ = glGetUniformLocation(pp_program_, "uMaxVal");
-    loc_exposure_ = glGetUniformLocation(pp_program_, "uExposureMult");
-    loc_contrast_ = glGetUniformLocation(pp_program_, "uContrast");
-    loc_inv_gamma_ = glGetUniformLocation(pp_program_, "uInvGamma");
-    loc_tonemap_ = glGetUniformLocation(pp_program_, "uToneMapOp");
-    loc_white_point_ = glGetUniformLocation(pp_program_, "uWhitePoint");
-    loc_float_tex_ = glGetUniformLocation(pp_program_, "uFloatTexture");
-    loc_ambient_ = glGetUniformLocation(pp_program_, "uAmbient");
-    loc_background_ = glGetUniformLocation(pp_program_, "uBackground");
-    loc_opacity_ = glGetUniformLocation(pp_program_, "uOpacity");
-    loc_saturation_ = glGetUniformLocation(pp_program_, "uSaturation");
-    loc_vignette_ = glGetUniformLocation(pp_program_, "uVignette");
-    loc_vignette_radius_ = glGetUniformLocation(pp_program_, "uVignetteRadius");
-    loc_vignette_center_ = glGetUniformLocation(pp_program_, "uVignetteCenter");
-    loc_vignette_inv_size_ = glGetUniformLocation(pp_program_, "uVignetteInvSize");
-    loc_vignette_x_scale_ = glGetUniformLocation(pp_program_, "uVignetteXScale");
-    loc_temperature_ = glGetUniformLocation(pp_program_, "uTemperature");
-    loc_highlights_ = glGetUniformLocation(pp_program_, "uHighlights");
-    loc_shadows_ = glGetUniformLocation(pp_program_, "uShadows");
-    loc_hue_rot_ = glGetUniformLocation(pp_program_, "uHueRot");
-    loc_grain_ = glGetUniformLocation(pp_program_, "uGrain");
-    loc_grain_seed_ = glGetUniformLocation(pp_program_, "uGrainSeed");
-    loc_chromatic_aberration_ = glGetUniformLocation(pp_program_, "uChromaticAberration");
-    loc_fill_tex_ = glGetUniformLocation(pp_program_, "uFillTexture");
+    const auto at = [&](const char* name) { return glGetUniformLocation(pp_program_, name); };
+    pp_loc_ = {.light = at("uLight"), .to_light = at("uToLight"), .fill = at("uFill"), .exposure = at("uExposure"),
+               .depth = at("uDepth"), .color = at("uColor"), .white = at("uWhite"), .white_softness = at("uWhiteSoftness"),
+               .spread = at("uSpread"), .glow = at("uGlow"), .background = at("uBackground"), .opacity = at("uOpacity"),
+               .excess = at("uExcess")};
     return true;
 }
 
@@ -536,51 +519,9 @@ void Renderer::create_wavelength_lut() {
     glBindTexture(GL_TEXTURE_1D, 0);
 }
 
-float Renderer::compute_max_gpu(float percentile) {
-    flush_linespace();
-    // CPU readback via glReadPixels — the only reliable path on NVIDIA EGL.
-    // texelFetch and glGetTexImage return stale/zero data after many
-    // additive-blend draw operations (documented NVIDIA driver quirk).
-    glFinish();
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
-    std::vector<float> buf(width_ * height_ * 4);
-    glReadPixels(0, 0, width_, height_, GL_RGBA, GL_FLOAT, buf.data());
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
-    float max_val = 0.0f;
-    for (size_t i = 0; i < buf.size(); i += 4) {
-        max_val = std::max(max_val, buf[i]);
-        max_val = std::max(max_val, buf[i + 1]);
-        max_val = std::max(max_val, buf[i + 2]);
-    }
-    accumulated_max_ = max_val;
-
-    if (percentile >= 1.0f)
-        return max_val;
-
-    // Percentile path: collect per-pixel RGB max (non-zero only),
-    // use nth_element (O(n) average).
-    std::vector<float> lum;
-    lum.reserve(width_ * height_);
-    for (size_t i = 0; i < buf.size(); i += 4) {
-        float v = std::max({buf[i], buf[i + 1], buf[i + 2]});
-        if (v > 0.0f) lum.push_back(v);
-    }
-    if (lum.empty()) return 0.0f;
-    size_t idx = std::min((size_t)(percentile * (double)(lum.size() - 1)), lum.size() - 1);
-    std::nth_element(lum.begin(), lum.begin() + (ptrdiff_t)idx, lum.end());
-    return lum[idx];
-}
-
 float Renderer::per_ray() const {
     const float scale = viewport_scale_ > 0.0f ? viewport_scale_ : 1.0f;
     return total_rays_ > 0 ? scale / (float)total_rays_ : 0.0f;
-}
-
-float Renderer::max_light() {
-    if (accumulated_max_ < 0.0f)
-        compute_max_gpu(1.0f);
-    return accumulated_max_ * per_ray();
 }
 
 void Renderer::clear() {
@@ -592,7 +533,6 @@ void Renderer::clear() {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     batch_counter_ = 0;
     total_rays_ = 0;
-    accumulated_max_ = -1.0f;
     last_trace_rays_ = 0;
 }
 
@@ -1308,7 +1248,6 @@ void Renderer::trace(const TraceConfig& cfg, int num_dispatches) {
     batch_counter_ += (uint32_t)num_dispatches;
     last_trace_rays_ = (int64_t)rays;
     total_rays_ += last_trace_rays_;
-    accumulated_max_ = -1.0f;
 
     // What was traced is read next, by the deposit or by read_segments.
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
@@ -1343,106 +1282,54 @@ void Renderer::draw_trace_output(GLuint output_ssbo, GLuint traced_count, size_t
     linespace_->deposit(output_ssbo, traced_count, capacity, view, intensity, rays);
 }
 
-// ─── Post-processing (unchanged logic) ───────────────────────────────
+// ─── The display stage ───────────────────────────────────────────────
 
-void Renderer::update_display(const PostProcess& pp, float display_aspect, const VignetteFrame* vignette_frame) {
+void Renderer::update_display(const Look& look, float frame_height) {
     flush_linespace();
-    // What has accumulated in a pixel grows with the rays traced and falls
-    // with the pixels per world unit (a smaller pixel catches less of a ray).
-    // per_ray() takes both out: accumulated * per_ray() is light, the same at
-    // any ray count, image size and zoom. Rays shows light as it is; Fixed
-    // divides it by a reference, which is therefore in the same unit and is
-    // what max_light() returns; Max finds its divisor in the image; Off shows
-    // what has accumulated, per world unit.
-    const float scale = (viewport_scale_ > 0.0f) ? viewport_scale_ : 1.0f;
-    const float accumulated_per_light = per_ray() > 0.0f ? 1.0f / per_ray() : 1.0f;
+    glUseProgram(pp_program_);
+    // What has accumulated in a pixel grows with the rays traced and falls with the pixels per
+    // world unit (a smaller pixel catches less of a ray). per_ray() takes both out.
+    float to_light[9];
+    for (int i = 0; i < 9; ++i) to_light[i] = wxyz_to_rgb_matrix()[i] * per_ray();
+    glUniformMatrix3fv(pp_loc_.to_light, 1, GL_TRUE, to_light); // row-major here, column-major in GL
+    glUniform1f(pp_loc_.exposure, std::exp2(look.exposure));
+    glUniform1f(pp_loc_.depth, look.depth);
+    glUniform1f(pp_loc_.color, look.color);
+    glUniform1f(pp_loc_.white, look.white);
+    glUniform1f(pp_loc_.white_softness, look.white_softness);
+    glUniform3fv(pp_loc_.background, 1, look.background);
+    glUniform1f(pp_loc_.opacity, look.opacity);
+    glUniform1fv(pp_loc_.glow, Glow::kCount, Glow::weights(look).data());
+    glUniform1i(pp_loc_.light, 0);
+    glUniform1i(pp_loc_.fill, 1);
+    constexpr int kFirstSpread = 2;
+    std::array<GLint, Glow::kCount> units;
+    std::iota(units.begin(), units.end(), kFirstSpread);
+    glUniform1iv(pp_loc_.spread, Glow::kCount, units.data());
 
-    float divisor;
-    switch (pp.normalize) {
-    case NormalizeMode::Max: {
-        float pct_val = compute_max_gpu(pp.normalize_pct);
-        divisor = (pct_val < 1e-6f) ? 1.0f : pct_val;
-        break;
+    glDisable(GL_BLEND);
+    const auto draw = [&](bool excess) {
+        glUseProgram(pp_program_);
+        glUniform1i(pp_loc_.excess, excess);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, float_texture_);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, fill_texture_);
+        glBindVertexArray(pp_vao_);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glBindVertexArray(0);
+    };
+    if (look.glow > 0.0f) {
+        glow_.begin(width_, height_);
+        draw(true);
+        glow_.spread(frame_height > 0.0f ? frame_height : (float)height_);
+        glow_.bind(kFirstSpread);
     }
-    case NormalizeMode::Rays:
-        divisor = accumulated_per_light;
-        break;
-    case NormalizeMode::Fixed:
-        divisor = (pp.normalize_ref > 0.0f ? pp.normalize_ref : 1.0f) * accumulated_per_light;
-        break;
-    case NormalizeMode::Off:
-    default:
-        divisor = 1.0f / scale;
-        break;
-    }
-    display_reference_ = divisor * per_ray();
-
-    float exposure_mult = std::pow(2.0f, pp.exposure);
-    float inv_gamma = 1.0f / pp.gamma;
-    float aspect = display_aspect > 0.0f
-        ? display_aspect
-        : ((width_ > 0 && height_ > 0) ? (float)width_ / (float)height_ : 1.0f);
-    VignetteFrame full_frame{};
-    full_frame.x_scale = aspect;
-    const VignetteFrame& vf = vignette_frame ? *vignette_frame : full_frame;
-
     glBindFramebuffer(GL_FRAMEBUFFER, display_fbo_);
     glViewport(0, 0, width_, height_);
-    glDisable(GL_BLEND);
-
-    glUseProgram(pp_program_);
-    glUniform1f(loc_max_val_, divisor);
-    glUniform1f(loc_exposure_, exposure_mult);
-    glUniform1f(loc_contrast_, pp.contrast);
-    glUniform1f(loc_inv_gamma_, inv_gamma);
-    glUniform1i(loc_tonemap_, (int)pp.tonemap);
-    glUniform1f(loc_white_point_, pp.white_point);
-    glUniform1f(loc_ambient_, pp.ambient);
-    glUniform3f(loc_background_, pp.background[0], pp.background[1], pp.background[2]);
-    glUniform1f(loc_opacity_, pp.opacity);
-    glUniform1f(loc_saturation_, pp.saturation);
-    glUniform1f(loc_vignette_, pp.vignette);
-    glUniform1f(loc_vignette_radius_, pp.vignette_radius);
-    glUniform2f(loc_vignette_center_, vf.center[0], vf.center[1]);
-    glUniform2f(loc_vignette_inv_size_, vf.inv_size[0], vf.inv_size[1]);
-    glUniform1f(loc_vignette_x_scale_, vf.x_scale);
-    glUniform1f(loc_temperature_, pp.temperature);
-    glUniform1f(loc_highlights_, pp.highlights);
-    glUniform1f(loc_shadows_, pp.shadows);
-    // Precompute hue rotation matrix on CPU (Rodrigues' formula around (1,1,1)/sqrt(3))
-    {
-        float angle = pp.hue_shift * 3.14159265f / 180.0f;
-        float cosA = std::cos(angle);
-        float sinA = std::sin(angle);
-        float k = (1.0f - cosA) / 3.0f;
-        float s = sinA * 0.57735026919f; // 1/sqrt(3)
-        // Column-major for OpenGL
-        float hue_rot[9] = {
-            cosA + k, k + s, k - s,
-            k - s, cosA + k, k + s,
-            k + s, k - s, cosA + k,
-        };
-        glUniformMatrix3fv(loc_hue_rot_, 1, GL_FALSE, hue_rot);
-    }
-    glUniform1f(loc_grain_, pp.grain);
-    glUniform1i(loc_grain_seed_, pp.grain_seed);
-    glUniform1f(loc_chromatic_aberration_, pp.chromatic_aberration);
-
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, float_texture_);
-    glUniform1i(loc_float_tex_, 0);
-    // Row-major on the CPU, column-major in GL: transpose on upload.
-    glUniformMatrix3fv(glGetUniformLocation(pp_program_, "uToRGB"), 1, GL_TRUE, wxyz_to_rgb_matrix());
-
-    glActiveTexture(GL_TEXTURE1);
-    glBindTexture(GL_TEXTURE_2D, fill_texture_);
-    glUniform1i(loc_fill_tex_, 1);
-
-    glBindVertexArray(pp_vao_);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-    glBindVertexArray(0);
-
+    draw(false);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glActiveTexture(GL_TEXTURE0);
 }
 
 // Flip RGB8 row order in place (OpenGL bottom-up → top-left-origin).
@@ -1459,10 +1346,9 @@ static void flip_rgb8_rows(uint8_t* data, int width, int height,
     }
 }
 
-void Renderer::read_pixels(std::vector<uint8_t>& out_rgb, const PostProcess& pp, float display_aspect,
-                           const VignetteFrame* vignette_frame, ImageStats* out_metrics,
-                           FrameAnalysis* out_analysis) {
-    update_display(pp, display_aspect, vignette_frame);
+void Renderer::read_pixels(std::vector<uint8_t>& out_rgb, const Look& look, float frame_height,
+                           ImageStats* out_metrics, FrameAnalysis* out_analysis) {
+    update_display(look, frame_height);
     FrameAnalysis analysis_scratch{};
     const bool want_analysis = (out_analysis != nullptr) || (out_metrics != nullptr);
     if (want_analysis) {

@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <stdexcept>
 
 namespace {
@@ -26,6 +27,10 @@ constexpr int64_t kCoarsePixels = 600'000;
 // Measuring the lights' shares: rays per light, and the longer side of the raster.
 constexpr int64_t kShareRays = 400'000;
 constexpr float kSharePixels = 320.0f;
+// What a suggested exposure makes of the light that 1% of the image is brighter than.
+constexpr float kBrightAs = 1.5f;
+
+float luminance_of(const float* rgb) { return 0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2]; }
 
 double now_seconds() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -86,9 +91,9 @@ void Preview::update(const Shot& shot, const Scene& scene, int frame, const Prev
         final_->trace.step();
         trace_seconds_ += now_seconds() - t0;
         if (final_->trace.done()) {
-            renderer_.read_pixels(final_pixels_, look_.to_post_process(), aspect_);
+            renderer_.read_pixels(final_pixels_, look_);
             final_.reset();
-            shown_look_ = look_.to_post_process();
+            shown_look_ = look_;
             shown_rays_ = rays();
             copy_display_to(shown_);
         }
@@ -124,7 +129,7 @@ void Preview::update(const Shot& shot, const Scene& scene, int frame, const Prev
     const bool traced = !options.paused && rays() < target_rays_ && renderer_.num_lights() > 0;
     if (traced) trace_step(first);
 
-    const bool look_changed = !(look_now() == shown_look_) || (free_ && !(frame_ == shown_frame_));
+    const bool look_changed = !(look_ == shown_look_) || (look_.glow > 0.0f && frame_height() != shown_frame_height_);
     const bool due = now_seconds() - refreshed_at_ >= std::max(kRefreshSeconds, 4e-3 * refresh_ms_);
     if (first || look_changed || (shown_rays_ != rays() && (due || !traced || rays() >= target_rays_))) refresh();
 }
@@ -143,42 +148,17 @@ void Preview::trace_step(bool first) {
     rays_per_ms_ = 0.5 * rays_per_ms_ + 0.5 * step.batch_size / std::max(step_ms_, 0.05);
 }
 
-PostProcess Preview::look_now() const {
-    PostProcess pp = look_.to_post_process();
-    // Off shows what has accumulated, which grows with the rays traced. An
-    // unfinished frame is shown as bright as the finished one will be: as
-    // Fixed, by the reference that Off amounts to once every ray is in.
-    if (pp.normalize == NormalizeMode::Off && rays() > 0 && rays() < target_rays_) {
-        pp.normalize = NormalizeMode::Fixed;
-        pp.normalize_ref = 1.0f / (float)target_rays_;
-    }
-    // The brightest pixel is the frame's, which a free view does not have: it
-    // shows the light against what the frame last measured. Until the frame
-    // has been rendered that way, it has only its own brightest pixel to go by.
-    if (free_ && pp.normalize == NormalizeMode::Max && frame_reference_ > 0.0f) {
-        pp.normalize = NormalizeMode::Fixed;
-        pp.normalize_ref = frame_reference_;
-    }
-    return pp;
-}
-
-const VignetteFrame* Preview::frame_in_image() {
-    if (!free_) return nullptr;
-    // In the image's coordinates: 0 to 1 across and down from its top left corner.
-    const Vec2 size = image_bounds_.max - image_bounds_.min, extent = frame_.max - frame_.min;
-    const float left = (frame_.min.x - image_bounds_.min.x) / size.x, right = (frame_.max.x - image_bounds_.min.x) / size.x;
-    const float top = (image_bounds_.max.y - frame_.max.y) / size.y, bottom = (image_bounds_.max.y - frame_.min.y) / size.y;
-    frame_in_image_ = {{0.5f * (left + right), 0.5f * (top + bottom)}, {1.0f / (right - left), 1.0f / (bottom - top)}, extent.x / extent.y};
-    return &frame_in_image_;
+float Preview::frame_height() const {
+    if (!free_) return (float)height_;
+    return (float)height_ * (frame_.max.y - frame_.min.y) / (image_bounds_.max.y - image_bounds_.min.y);
 }
 
 void Preview::refresh() {
     const double t0 = now_seconds();
-    shown_look_ = look_now();
-    shown_frame_ = frame_;
+    shown_look_ = look_;
+    shown_frame_height_ = frame_height();
     shown_rays_ = rays();
-    renderer_.update_display(shown_look_, aspect_, frame_in_image());
-    if (!free_) frame_reference_ = shown_look_.normalize == NormalizeMode::Max && rays() > 0 ? renderer_.display_reference() : 0.0f;
+    renderer_.update_display(shown_look_, shown_frame_height_);
     copy_display_to(shown_);
     renderer_.finish();
     refreshed_at_ = now_seconds();
@@ -218,7 +198,7 @@ void Preview::copy_display_to(Image& image) {
 
 std::vector<uint8_t> Preview::pixels() {
     std::vector<uint8_t> out;
-    if (ready_) renderer_.read_pixels(out, shown_look_, aspect_, frame_in_image());
+    if (ready_) renderer_.read_pixels(out, shown_look_, shown_frame_height_);
     return out;
 }
 
@@ -233,9 +213,16 @@ const FrameAnalysis& Preview::analysis() {
     return analysis_;
 }
 
-float Preview::fixed_reference() {
-    if (!ready_ || free_) return 0.0f;
-    return renderer_.max_light();
+std::optional<float> Preview::suggested_exposure() {
+    if (!ready_) return {};
+    std::vector<float> light;
+    renderer_.read_light(light);
+    std::vector<float> luminance(light.size() / 3);
+    for (size_t i = 0; i < luminance.size(); ++i) luminance[i] = luminance_of(&light[3 * i]);
+    const auto p99 = luminance.begin() + (ptrdiff_t)((double)(luminance.size() - 1) * 0.99);
+    std::nth_element(luminance.begin(), p99, luminance.end());
+    if (!(*p99 > 0.0f)) return {};
+    return std::round(10.0f * std::log2(kBrightAs / *p99)) / 10.0f;
 }
 
 // The mean luminance of the light `scene` puts in the shot's frame.
@@ -247,7 +234,7 @@ float Preview::mean_light(const Shot& shot, const Scene& scene, int frame) {
     std::vector<float> light;
     renderer_.read_light(light);
     double sum = 0.0;
-    for (size_t i = 0; i + 2 < light.size(); i += 3) sum += 0.2126 * light[i] + 0.7152 * light[i + 1] + 0.0722 * light[i + 2];
+    for (size_t i = 0; i + 2 < light.size(); i += 3) sum += luminance_of(&light[i]);
     return light.empty() ? 0.0f : (float)(sum / (double)(light.size() / 3));
 }
 
@@ -285,7 +272,7 @@ void Preview::render_final(const Shot& shot, int frame) {
     final_pixels_.clear();
     final_.emplace(Final{FrameTrace(renderer_, trace_, target_rays_), target_rays_});
     if (final_->trace.done()) { // nothing to trace: the frame is its background
-        renderer_.read_pixels(final_pixels_, look_.to_post_process(), aspect_);
+        renderer_.read_pixels(final_pixels_, look_);
         final_.reset();
         copy_display_to(shown_);
     }

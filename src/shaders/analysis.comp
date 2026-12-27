@@ -2,8 +2,8 @@
 //
 // Frame analysis compute shader.
 //
-// Reads a single RGB8 source texture (the display FBO post-tonemap colour
-// attachment) and produces:
+// Reads a single RGB8 source texture (the display FBO, after the look) and
+// produces:
 //   - a 256-bin BT.709 luminance histogram + clipped-pixel count
 //   - a coarse luma grid for noise-robust local contrast
 //   - HSV saturation/hue histograms and opponent-channel histograms
@@ -35,7 +35,7 @@ const float PI = 3.14159265358979323846264;
 
 // ── Inputs ─────────────────────────────────────────────────────────────
 
-uniform sampler2D uSrc;              // display_texture_ (RGB8 post-tonemap)
+uniform sampler2D uSrc;              // display_texture_ (RGB8, after the look)
 uniform ivec2 uResolution;
 uniform int   uNLights;              // runtime light count; 0 disables light binning
 uniform float uBrightThreshold;      // 0..1 max-channel threshold for saturated-core diagnostics

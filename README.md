@@ -6,7 +6,7 @@ surface, strict JSON shot interchange, and a GUI for exploration.
 
 ## Current Baseline
 
-- authored shot JSON is strict `version: 16`: materials are glass, mirror, splitter, diffuse or absorber,
+- authored shot JSON is strict `version: 17`: materials are glass, mirror, splitter, diffuse or absorber,
   with a colour, a glass by its index and dispersion or a real one by name; lights emit a wavelength range,
   a colour, a black body or spectral lines, as real lamps do; a scene stands in a `sky`, light the same
   from every side ([docs/AUTHORED.md](docs/AUTHORED.md))
@@ -30,7 +30,7 @@ Three stages, each with one job:
    only how lines become pixels, and is checked against the exact image of
    the same pieces.
 3. **Display** (`src/shaders/postprocess.frag`). The look is applied: exposure,
-   tone mapping, colour.
+   glow, one curve from dark to white, colour.
 
 The tracer is checked on its own against optics formulas
 (`tests/test_optics.py`), and the two ways of drawing against the same rays
@@ -84,8 +84,8 @@ same tracer, line-space accumulation and look as the CLI, in the pixels an
 export has. Panning or zooming makes it a free view: a camera of its own that
 renders what it looks at, at the window's size, with the frame drawn over it
 and what the frame leaves out dimmed. The light and the look are the frame's
-there too (the same rays; brightness, vignette and chromatic aberration stay
-tied to the frame), so what is seen inside the frame is what is exported. `0`
+there too (the same rays, and a glow as large as in the frame), so what is seen
+inside the frame is what is exported. `0`
 goes back to the frame, and back again to where the free view was.
 
 - Tools are down the left side: select, erase (click an object or drag across

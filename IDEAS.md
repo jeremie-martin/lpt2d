@@ -57,7 +57,7 @@ belong here; one that is done or disproved is deleted.
   change from frame to frame, each lamp could be traced once and the frames
   be sums of those images. A frame of the pieces in `examples/python/` costs
   about a second at 720p; a sum of images costs milliseconds.
-- **`scripts/`** (untracked) predate versions 14 to 16 of the format and the
+- **`scripts/`** (untracked) predate versions 14 to 17 of the format and the
   current Python API.
 - **Type checking is not clean.** `pyright` reports about 60 errors, nearly
   all in tests that pass a wrong type on purpose or read a field of one shape

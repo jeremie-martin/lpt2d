@@ -148,7 +148,7 @@ TEST(preview_restarts_for_the_scene_but_not_for_the_look) {
     ASSERT_TRUE(traced > 0);
 
     shot.look.exposure += 1.0f;
-    shot.look.tonemap = ToneMap::ACES;
+    shot.look.glow = 0.5f;
     ctx.preview->update(shot, shot.scene, 0, paused); // so that only a restart could change the count
     ASSERT_EQ(ctx.preview->rays(), traced);
 
@@ -195,31 +195,37 @@ TEST(preview_is_coarse_while_the_shot_keeps_changing_and_full_size_after) {
     ASSERT_TRUE(ctx.preview->rays() > traced); // and it goes on from there
 }
 
-// "Capture" in the Look panel: the reference it computes makes Fixed show the frame as Max does.
-TEST(fixed_reference_reproduces_max_normalisation) {
-    Shot shot = small_shot("prism", 600'000);
-    shot.look.normalize = NormalizeMode::Max;
-    RenderSession session(shot.canvas.width, shot.canvas.height);
-    const RenderResult by_max = session.render_shot(shot);
-    const float brightest = session.max_light();
-    ASSERT_TRUE(brightest > 0.0f);
-
-    PostProcess fixed = shot.look.to_post_process();
-    fixed.normalize = NormalizeMode::Fixed;
-    fixed.normalize_ref = brightest;
-    const RenderResult by_fixed = session.postprocess(fixed);
-    ASSERT_TRUE(psnr(by_max.pixels, by_fixed.pixels) > 60.0);
-
-    // Light does not depend on the image size or on the rays traced: captured from a preview
-    // at half size and part way through, it is the same reference up to noise.
+// The exposure the Look panel suggests: what is brighter than 99% of the image comes out nearly
+// white, whatever the lamps' strength, and from a small image early in the frame too.
+TEST(suggested_exposure_follows_the_light) {
     PreviewContext ctx;
     REQUIRE_TRUE(ctx.preview.has_value());
     ctx.use();
-    Shot longer = shot;
-    longer.trace.rays = 4 * shot.trace.rays;
-    while (ctx.preview->rays() < shot.trace.rays) ctx.preview->update(longer, longer.scene, 0, {.divisor = 2});
-    const float captured = ctx.preview->fixed_reference();
-    ASSERT_TRUE(captured > 0.5f * brightest && captured < 2.0f * brightest);
+    ASSERT_FALSE(ctx.preview->suggested_exposure().has_value()); // nothing has been rendered
+    Shot shot = small_shot("prism", 600'000);
+    const auto suggested = [&](const PreviewOptions& options) {
+        while (!ctx.preview->complete()) ctx.preview->update(shot, shot.scene, 0, options);
+        return ctx.preview->suggested_exposure();
+    };
+    const auto exposure = suggested({});
+    REQUIRE_TRUE(exposure.has_value());
+    shot.look.exposure = *exposure;
+    ctx.preview->update(shot, shot.scene, 0);
+    const float p99 = ctx.preview->analysis().debug.p99_luma;
+    std::printf("    suggested %.1f stops: the 99th percentile is shown at %.2f\n", *exposure, p99);
+    ASSERT_TRUE(p99 > 0.8f && p99 < 0.97f);
+
+    shot.trace.intensity *= 4.0f; // two stops more light
+    ctx.preview->update(shot, shot.scene, 0);
+    ASSERT_NEAR(suggested({}).value_or(0.0f), *exposure - 2.0f, 0.11f);
+    shot.trace.intensity /= 4.0f;
+    shot.trace.rays = 150'000;
+    ctx.preview->update(shot, shot.scene, 0, {.divisor = 2});
+    ASSERT_NEAR(suggested({.divisor = 2}).value_or(0.0f), *exposure, 0.21f);
+
+    shot.scene.lights.clear();
+    ctx.preview->update(shot, shot.scene, 0);
+    ASSERT_FALSE(ctx.preview->suggested_exposure().has_value());
 }
 
 namespace {
@@ -243,42 +249,40 @@ std::vector<uint8_t> block(const std::vector<uint8_t>& pixels, int width, int le
 
 } // namespace
 
-// The free camera: the same light and the same look, on the frame, from wherever it is seen.
+// The free camera: the same light and the same look, on the frame, from wherever it is seen. A glow
+// is as large on the scene as it is in the frame, whatever the view's own size.
 TEST(a_free_view_shows_inside_the_frame_what_the_frame_shows) {
-    for (const bool by_brightest : {false, true}) {
-        Shot shot = small_shot("prism", 1'500'000);
-        // The walls stand on the frame; as splitters they let some light out of it.
-        REQUIRE_TRUE(shot.scene.materials.count("wall_mirror") == 1);
-        shot.scene.materials["wall_mirror"] = mat_splitter(0.95f);
-        shot.look.vignette = 0.8f; // both are placed on the frame, which is off centre in the view
-        shot.look.vignette_radius = 0.4f;
-        shot.look.chromatic_aberration = 0.01f;
-        if (by_brightest) {
-            shot.look.normalize = NormalizeMode::Max;
-            shot.look.normalize_pct = 0.995f;
-            shot.look.exposure = 2.0f;
-        }
-        PreviewContext ctx;
-        REQUIRE_TRUE(ctx.preview.has_value());
-        ctx.use();
-        while (!ctx.preview->complete()) ctx.preview->update(shot, shot.scene, 0);
+    Shot shot = small_shot("prism", 1'500'000);
+    // The walls stand on the frame; as splitters they let some light out of it.
+    REQUIRE_TRUE(shot.scene.materials.count("wall_mirror") == 1);
+    shot.scene.materials["wall_mirror"] = mat_splitter(0.95f);
+    // The lamp in the middle of the frame, so that its glow is all in it.
+    std::get<PointLight>(shot.scene.lights[0]).position = {-0.8f, 0.0f};
+    shot.look.exposure = -0.5f;
+    PreviewContext ctx;
+    REQUIRE_TRUE(ctx.preview.has_value());
+    ctx.use();
+    const auto finish = [&](const std::optional<FreeView>& view) {
+        do ctx.preview->update(shot, shot.scene, 0, {.coarse_while_changing = false}, view);
+        while (!ctx.preview->complete());
+        return ctx.preview->pixels();
+    };
+    for (const float glow : {0.0f, 5.0f}) {
+        shot.look.glow = glow;
+        shot.look.glow_spread = 0.0f;
+        const std::vector<uint8_t> frame = finish({});
         ASSERT_FALSE(ctx.preview->free());
-        const std::vector<uint8_t> frame = ctx.preview->pixels();
 
         const FreeView view = view_around(shot, 800, 450, 250, 40);
-        ctx.preview->update(shot, shot.scene, 0, {}, view);
+        const std::vector<uint8_t> seen = finish(view);
         ASSERT_TRUE(ctx.preview->free());
-        ASSERT_TRUE(ctx.preview->rays() < shot.trace.rays); // another camera: traced again
-        while (!ctx.preview->complete()) ctx.preview->update(shot, shot.scene, 0, {}, view);
         ASSERT_EQ(ctx.preview->width(), 800);
         ASSERT_NEAR(ctx.preview->image_bounds().min.x, view.bounds.min.x, 1e-6f);
-        const std::vector<uint8_t> seen = ctx.preview->pixels();
         ASSERT_EQ(seen.size(), (size_t)800 * 450 * 3);
         const double inside = psnr(block(seen, 800, 250, 40, 480, 270), frame);
-        // The same block one vignette's width away is another picture.
-        const double beside = psnr(block(seen, 800, 150, 100, 480, 270), frame);
-        std::printf("    free view against the frame (%s): %.1f dB inside it, %.1f dB beside it\n",
-                    by_brightest ? "brightest pixel" : "rays", inside, beside);
+        const double beside = psnr(block(seen, 800, 240, 40, 480, 270), frame);
+        std::printf("    free view against the frame (glow %.0f): %.1f dB inside it, %.1f dB ten pixels beside it\n",
+                    glow, inside, beside);
         ASSERT_TRUE(inside > 40.0);
         ASSERT_TRUE(beside < 30.0);
         // And the view has light where the frame has none to show: beyond its edge.
@@ -287,35 +291,10 @@ TEST(a_free_view_shows_inside_the_frame_what_the_frame_shows) {
     }
 }
 
-// Chromatic aberration pulls the colours apart away from a centre, which is the frame's wherever the
-// frame is in the image: nothing moves there, and the middle of the image is like anywhere else.
-TEST(chromatic_aberration_spreads_from_the_centre_of_the_frame_in_a_free_view) {
-    Shot shot = small_shot("three_spheres", 600'000);
-    PreviewContext ctx;
-    REQUIRE_TRUE(ctx.preview.has_value());
-    ctx.use();
-    const FreeView view = view_around(shot, 800, 450, 250, 40); // the frame's centre is pixel (490, 175), the image's (400, 225)
-    while (!ctx.preview->complete()) ctx.preview->update(shot, shot.scene, 0, {}, view);
-    const std::vector<uint8_t> plain = ctx.preview->pixels();
-    shot.look.chromatic_aberration = 0.02f;
-    ctx.preview->update(shot, shot.scene, 0, {}, view); // the look only: nothing is traced again
-    const std::vector<uint8_t> fringed = ctx.preview->pixels();
-
-    const auto change_around = [&](int x, int y) {
-        const std::vector<uint8_t> a = block(plain, 800, x - 4, y - 4, 9, 9), b = block(fringed, 800, x - 4, y - 4, 9, 9);
-        double sum = 0.0;
-        for (size_t i = 0; i < a.size(); ++i) sum += std::abs((double)a[i] - (double)b[i]);
-        return sum / (double)a.size();
-    };
-    const double at_frame_centre = change_around(490, 175), at_image_centre = change_around(400, 225);
-    std::printf("    mean change by chromatic aberration: %.2f at the frame's centre, %.2f at the image's\n", at_frame_centre, at_image_centre);
-    ASSERT_TRUE(at_frame_centre < 0.5);
-    ASSERT_TRUE(at_image_centre > 2.0);
-}
-
 TEST(a_free_view_keeps_its_light_while_the_frame_is_moved) {
     Shot shot = small_shot("prism", 50'000'000);
-    shot.look.vignette = 0.8f;
+    shot.look.glow = 1.0f;
+    shot.look.exposure = 0.0f;
     PreviewContext ctx;
     REQUIRE_TRUE(ctx.preview.has_value());
     ctx.use();
@@ -326,13 +305,13 @@ TEST(a_free_view_keeps_its_light_while_the_frame_is_moved) {
     ASSERT_TRUE(traced > 0);
     const std::vector<uint8_t> before = ctx.preview->pixels();
 
-    // The frame is where the look is placed, not what is traced.
+    // The frame says how large the glow is, not what is traced.
     const Bounds frame = frame_bounds(shot);
     shot.camera = {};
-    shot.camera.bounds = Bounds{frame.min + Vec2{0.3f, 0.0f}, frame.max + Vec2{0.3f, 0.0f}};
+    shot.camera.bounds = Bounds{frame.min * 3.0f, frame.max * 3.0f};
     ctx.preview->update(shot, shot.scene, 0, paused, view);
     ASSERT_EQ(ctx.preview->rays(), traced);
-    ASSERT_TRUE(psnr(ctx.preview->pixels(), before) < 45.0); // the vignette went with it
+    ASSERT_TRUE(psnr(ctx.preview->pixels(), before) < 45.0); // the glow grew with it
 
     FreeView panned = view; // but looking elsewhere starts again
     panned.bounds.min.x += 0.1f;
