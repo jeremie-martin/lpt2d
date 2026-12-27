@@ -31,35 +31,49 @@ from anim import (
 )
 
 
-def test_thick_arc_is_a_ring_sector_with_rounded_caps():
-    arc = thick_arc((1.0, -0.5), 2.0, 0.4, 0.25, 1.5, "glass", end_cap_radii=(0.05, 0.08))
-    last = len(arc.vertices) - 1
-    end = last // 2  # outer side first, from the end cap, then back along the inner one
-    caps = {end: 0.05, end + 1: 0.05, 0: 0.08, last: 0.08}
-    assert [v[2] for v in arc.vertices] == [
-        pytest.approx(caps[i]) if i in caps else "smooth" for i in range(last + 1)
-    ]
-    # The four cap corners are on the two circles, at the two angles.
-    corners = [arc.vertices[i][:2] for i in (0, end, end + 1, last)]
-    assert [math.hypot(x - 1.0, y + 0.5) for x, y in corners] == pytest.approx([2.2, 2.2, 1.8, 1.8])
-    assert [math.atan2(y + 0.5, x - 1.0) for x, y in corners] == pytest.approx(
-        [1.75, 0.25, 0.25, 1.75]
-    )
-
-
-def test_thick_arc_sides_are_circles():
-    """Without rounded caps, every curved piece of its outline lies on one of the two circles."""
-    arc = thick_arc((1.0, -0.5), 2.0, 0.4, 0.25, 4.0, "glass")
-    pieces, closed = _lpt2d.trace_outline(arc)
-    curved = [p for p in pieces if p[6] != 0.0]
-    assert closed and len(pieces) == len(curved) + 2  # the two caps are the only straight pieces
-    for x0, y0, x1, y1, x2, y2, w in curved:
-        for u in (0.0, 0.3, 0.5, 0.9, 1.0):
+def ring_points(shape, center) -> tuple[list[tuple[float, float]], int]:
+    """Points of a shape's curved pieces as (radius, angle) about *center*, and its number of straight ones."""
+    pieces, closed = _lpt2d.trace_outline(shape)
+    assert closed
+    points = []
+    for x0, y0, x1, y1, x2, y2, w in pieces:
+        if w == 0.0:
+            continue
+        for u in (0.0, 0.1, 0.3, 0.5, 0.7, 0.9):
             b = ((1 - u) ** 2, 2 * w * u * (1 - u), u**2)
-            x = (b[0] * x0 + b[1] * x1 + b[2] * x2) / sum(b)
-            y = (b[0] * y0 + b[1] * y1 + b[2] * y2) / sum(b)
-            r = math.hypot(x - 1.0, y + 0.5)
-            assert min(abs(r - 1.8), abs(r - 2.2)) < 2e-6
+            x = (b[0] * x0 + b[1] * x1 + b[2] * x2) / sum(b) - center[0]
+            y = (b[0] * y0 + b[1] * y1 + b[2] * y2) / sum(b) - center[1]
+            points.append((math.hypot(x, y), math.atan2(y, x)))
+    return points, sum(p[6] == 0.0 for p in pieces)
+
+
+@pytest.mark.parametrize("caps", [(0.0, 0.0), (0.05, 0.08), (0.0, 0.2), (0.2, 0.2), (0.9, 0.9)])
+@pytest.mark.parametrize("sweep", [0.3, 1.5, 4.0])
+def test_thick_arc_is_a_ring_with_rounded_corners(caps, sweep):
+    """Every curved piece is on one of the two circles, or on a circle of a cap's radius that
+    touches the ring's side and its straight end: where the sides end, not before."""
+    center, middle, half, first = (1.0, -0.5), 2.0, 0.2, 0.25
+    arc = thick_arc(center, middle, 2 * half, first, sweep, "glass", end_cap_radii=caps)
+    points, straight = ring_points(arc, center)
+    caps = [min(c, half) for c in caps]
+    assert straight == sum(c < half for c in caps)  # full caps leave no straight end
+    for r, a in points:
+        along = math.remainder(a - first - sweep / 2, math.tau) + sweep / 2
+        off = min(abs(r - middle - half), abs(r - middle + half))
+        for cap, from_end in zip(caps, (along, sweep - along), strict=True):
+            if cap == 0.0:
+                continue
+            for side, rounding in (
+                (middle + half, middle + half - cap),
+                (middle - half, middle - half + cap),
+            ):
+                turn = math.asin(cap / rounding)
+                if from_end < turn and (r > middle) == (side > middle):
+                    d = math.sqrt(
+                        r * r + rounding**2 - 2 * r * rounding * math.cos(from_end - turn)
+                    )
+                    off = abs(d - cap)
+        assert off < 3e-6
 
 
 def test_a_corner_asked_for_all_goes_to_every_vertex_without_its_own():

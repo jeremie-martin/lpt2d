@@ -187,7 +187,9 @@ def thick_arc(
     exact circular arcs: their vertices are smooth, placed so that the curve
     between them is the circle (see ``docs/OUTLINES.md``), and the four
     corners of the two flat caps are sharp. ``end_cap_radii`` rounds those
-    corners instead: one radius for both caps or ``(start_cap, end_cap)``.
+    corners: one radius for both caps or ``(start_cap, end_cap)``, at most
+    half the thickness. A rounded corner is an arc that touches the side and
+    the cap, and the side is the circle up to it.
     """
     if thickness <= 0:
         raise ValueError("thickness must be positive")
@@ -212,29 +214,66 @@ def thick_arc(
     if start_cap_radius < 0.0 or end_cap_radius < 0.0:
         raise ValueError("end_cap_radii must be non-negative")
 
-    def side(r: float, first: float, turn: float) -> list[list[float]]:
-        ends = [[cx + r * math.cos(a), cy + r * math.sin(a)] for a in (first, first + turn)]
-        return [ends[0], *_arc_corners(center, r, first, turn), ends[1]]
+    # A cap's rounding stays inside its half of the thickness, and the two share the inner side.
+    room = sweep / 2 if start_cap_radius and end_cap_radius else sweep
+    share = math.sin(min(room, math.pi / 2))
+    widest = min(thickness / 2, r_inner * share / (1 - share) if share < 1 else math.inf)
+    start_cap_radius = min(start_cap_radius, widest)
+    end_cap_radius = min(end_cap_radius, widest)
 
-    outer = side(r_outer, angle_start + sweep, -sweep)  # from the end cap back to the start cap
-    inner = side(r_inner, angle_start, sweep)
-    steps = len(inner) - 2
-    count = 2 * (steps + 2)
-    caps = {
-        steps + 1: start_cap_radius,
-        steps + 2: start_cap_radius,
-        0: end_cap_radius,
-        count - 1: end_cap_radius,
-    }
-    return Path(
-        id=id,
-        vertices=[
-            (x, y, caps[i]) if caps.get(i, 0.0) > 0 else (x, y) if i in caps else (x, y, "smooth")
-            for i, (x, y) in enumerate(outer + inner)
-        ],
-        material_id=material_id,
-        closed=True,
-    )
+    stop = angle_start + sweep
+    outline = [
+        *_cap(center, r_inner, r_outer, stop, 1.0, end_cap_radius),
+        *_arc_side(center, r_outer, stop, angle_start, end_cap_radius, start_cap_radius, -1.0),
+        *reversed(_cap(center, r_inner, r_outer, angle_start, -1.0, start_cap_radius)),
+        *_arc_side(center, r_inner, angle_start, stop, start_cap_radius, end_cap_radius, 1.0),
+    ]
+    return Path(id=id, vertices=outline, material_id=material_id, closed=True)
+
+
+def _cap_turn(radius: float, cap: float, side: float) -> float:
+    """The angle a cap's rounding takes from a side of the ring (-1 the outer one, 1 the inner one):
+    its circle touches that side from inside the ring, and the straight end of the ring."""
+    return math.asin(min(1.0, cap / (radius + side * cap)))
+
+
+def _arc_side(
+    center: tuple[float, float], radius: float, first: float, last: float,
+    first_cap: float, last_cap: float, side: float,
+) -> list[Vertex]:  # fmt: skip
+    """The smooth vertices of a side of a ring, between the points where its caps' roundings end."""
+    turn = math.copysign(1.0, last - first)
+    first += turn * _cap_turn(radius, first_cap, side)
+    last -= turn * _cap_turn(radius, last_cap, side)
+    if abs(last - first) < 1e-9 or (last - first) * turn < 0:
+        return []
+    return [(x, y, "smooth") for x, y in _arc_corners(center, radius, first, last - first)]
+
+
+def _cap(
+    center: tuple[float, float], r_inner: float, r_outer: float, angle: float, turn: float, cap: float
+) -> list[Vertex]:  # fmt: skip
+    """The end of a ring at *angle*, from its inner side to its outer one. The ring lies on the
+    other side of *turn* (1: the end at the larger angle). Where the rounding meets a side both
+    have the same tangent, so the vertex there, sharp by name, makes no corner."""
+    cx, cy = center
+    if cap <= 0:
+        return [
+            (cx + r * math.cos(angle), cy + r * math.sin(angle)) for r in (r_inner, r_outer)
+        ]  # fmt: skip
+    out: list[Vertex] = []
+    for r, side in ((r_inner, 1.0), (r_outer, -1.0)):
+        phi = _cap_turn(r, cap, side)
+        at = angle - turn * phi
+        middle = (cx + (r + side * cap) * math.cos(at), cy + (r + side * cap) * math.sin(at))
+        touches_side = at + (math.pi if side > 0 else 0.0)
+        touches_end = angle + turn * math.pi / 2
+        sweep = math.remainder(touches_end - touches_side, math.tau)
+        arc = arc_vertices(middle, cap, touches_side, sweep)
+        out += arc if side > 0 else arc[::-1]
+    if math.dist(out[len(out) // 2 - 1][:2], out[len(out) // 2][:2]) < 1e-9 * r_outer:
+        del out[len(out) // 2]  # the two roundings meet: no straight part is left
+    return out
 
 
 def _arc_corners(
