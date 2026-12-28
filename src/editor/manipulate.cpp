@@ -83,8 +83,10 @@ void add_shape_handles(std::vector<Handle>& out, const ObjectRef& ref, const Sha
         },
         [&](const Path& p) {
             // A vertex whose corner is cut is off the outline: a control point.
-            for (int i = 0; i < (int)p.vertices.size(); ++i)
-                put(p.vertices[i].sharp() ? Handle::Point : Handle::Control, i, p.vertices[i].at);
+            const PathContours boundary(p);
+            for (const auto& contour : boundary.contours)
+                for (int i : contour)
+                    put(p.vertices[i].sharp() ? Handle::Point : Handle::Control, i, p.vertices[i].at);
         },
     }, shape);
 }
@@ -134,9 +136,7 @@ void drag_shape_handle(Shape& shape, const Handle& h, Vec2 p) {
             const Vec2 local = rotated(p - e.center, -e.rotation);
             (h.index == 0 ? e.semi_a : e.semi_b) = std::max(h.index == 0 ? local.x : local.y, kMinRadius);
         },
-        [&](Path& path) {
-            if (h.index >= 0 && h.index < (int)path.vertices.size()) path.vertices[h.index].at = p;
-        },
+        [&](Path& path) { move_vertex(path, h.index, p); },
     }, shape);
 }
 
@@ -189,6 +189,14 @@ int pick_handle(std::span<const Handle> handles, Vec2 p, float reach) {
             best = i;
         }
     return best;
+}
+
+void move_vertex(Path& path, int index, Vec2 to) {
+    if (index < 0 || index >= (int)path.vertices.size()) return;
+    const PathContours boundary(path);
+    if (boundary.joined[index] < 0) return;
+    for (size_t i = 0; i < path.vertices.size(); ++i)
+        if (boundary.joined[i] == boundary.joined[index]) path.vertices[i].at = to;
 }
 
 void drag_handle(Scene& scene, const Handle& handle, Vec2 to) {

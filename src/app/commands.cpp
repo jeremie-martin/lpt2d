@@ -281,7 +281,8 @@ void next_corner_kind(App& app) {
         if (Shape* shape = shape_at(app.scene(), ref))
             if (auto* path = std::get_if<Path>(shape)) {
                 const int n = (int)path->vertices.size();
-                const auto corner = [&](int i) { return path->closed || (i > 0 && i < n - 1); };
+                const PathContours boundary(*path);
+                const auto corner = [&](int i) { return path->closed ? boundary.joined[i] == i : i > 0 && i < n - 1; };
                 bool any_sharp = false;
                 for (int i = 0; i < n; ++i) any_sharp = any_sharp || (corner(i) && path->vertices[i].sharp());
                 for (int i = 0; i < n; ++i)

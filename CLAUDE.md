@@ -146,7 +146,7 @@ the creation of the session.
   `pi * emission` of its `material_id`, whatever its surface, added to the rays'
   light before the gamut (`body_glow`, `docs/FILL_SEMANTICS.md`).
 - One closed `Path` can have a hole: an edge gone along twice, there and back,
-  is no surface (`drop_cuts` in `outline.cpp`), and what is left are contours:
+  is no surface (`PathContours` in `outline.cpp`), and what is left are contours:
   go through `Outline::contours()` or `flatten()`, never from one to the next.
   `tube()` makes its rings so.
 - A scene stands in a `sky`: light the same from every side, its intensity the

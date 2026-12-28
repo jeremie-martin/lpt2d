@@ -12,13 +12,13 @@
 struct Source {
     enum Kind { Lamp, Surface, Sky } kind = Lamp;
     ObjectRef light;      // Lamp
-    std::string material; // Surface: every shape of it glows
+    std::string material; // Surface: a glowing body, coating or edge
 
     bool operator==(const Source&) const = default;
     std::string name() const { return kind == Lamp ? light.id : kind == Surface ? material : "sky"; }
 };
 
-// In the order they are listed: lights, then materials that glow and are on a shape, then the sky.
+// In the order they are listed: lights, then materials that glow on a body or its outline, then the sky.
 // A light turned down to nothing is still there to turn up.
 std::vector<Source> sources(const Scene& scene);
 bool exists(const Scene& scene, const Source& source);

@@ -15,9 +15,9 @@
 // The id of the library material called `name`, added as `otherwise` if the scene has none.
 std::string material_named(Scene& scene, std::string_view name, const Material& otherwise);
 
-// Give the selected shapes of `material`, members of selected groups included, a copy of it, so that
-// changing it leaves the others alone; returns the copy's id.
-std::string separate_material(Scene& scene, const Selection& selection, const std::string& material);
+// Replace all uses on selected shapes, including coatings and edges. Return the copy's id,
+// or the original id if the selection had no use for it.
+std::string separate_material(Scene& scene, const Selection& selection, std::string material);
 
 // Add an object under a new id: at top level, or to the group `into`.
 ObjectRef add_shape(Scene& scene, Shape shape, const std::string& into = {});
@@ -53,6 +53,7 @@ Selection paste_objects(Scene& scene, const Clipboard& clipboard, Vec2 at);
 // closed and makes the two ends of an open one sharp.
 void settle(Path& path);
 void insert_vertex(Path& path, int after); // half way to the next
+bool can_remove_vertex(const Path& path, const PathContours& boundary, int index, size_t count);
 void remove_vertex(Path& path, int index); // unless that leaves too few
 void set_corner(Path& path, int index, float radius, bool smooth);
 

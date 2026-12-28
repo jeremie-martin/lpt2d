@@ -61,15 +61,16 @@ Each vertex says how the outline passes it:
   their edges with it as before. Nothing jumps when the points of a curve
   come into line.
 
-- A closed path that goes along a straight edge and later back along the very
-  same one (the same two points, bit for bit) has nothing between the two, and
-  both are left out: rays do not meet them, and they do not shine. This is how
-  one path has a hole: round the outside, along a cut to the hole, round it
-  the other way, and back along the cut. The inside is the ring, for glass, a
-  fill, emission, bounds and picking alike, each hole a contour of its own
-  (`Outline::contours`). Moving one end of the cut and not its double opens it,
-  however little: two points of one shape are never taken for one, as the ends
-  of two shapes that differ by rounding are (`find_contacts`).
+- A closed path can go round the outside, along a cut to a hole, round the
+  hole the other way and back along the cut. Two edges with exactly the same
+  endpoints in opposite order form a cut. `PathContours` leaves both out
+  **before rounding**, so the two arms of a corner always belong to the same
+  contour. The copy of the point that starts a contour edge gives its corner
+  and surface. Rays, emission, fill and picking all follow those contours.
+- The editor shows one handle per contour point. Moving a point moves its
+  copies together. Insertions split only contour edges. The endpoints of a
+  cut can be moved and rounded but cannot be deleted. When editing the raw
+  vertices, keep the copies exactly together. Even a tiny gap opens the cut.
 
 All of this is geometry. What rays hit, the fill, the perimeter and the light
 of an emissive shape all follow the same outline; there are no shading normals
@@ -94,6 +95,8 @@ traced as.
 - At a corner of the line the outside is an arc about it and the inside a sharp
   corner; an open line ends in half circles. About a corner that turns by less
   than 0.1 radians the direction is within a tenth of that turn.
+- A line that ends where it starts also counts as closed. A ring runs
+  counter-clockwise whatever the order of the points.
 - Along a closed line the bar is a ring, one path with a cut. Two shapes would
   not do: glass has no material that takes glass away, a fill would cover the
   hole, and the inner outline would shine into the bar.
@@ -171,6 +174,12 @@ Each body has a surface there. The ray meets one of them:
 - else a splitter; of several the one with the greatest `reflectance`;
 - else glass, with the greatest `roughness`. Between two of one index there is
   no surface.
+
+When these rules tie, the smaller body comes first, with open shapes last.
+For equal areas the brighter coating comes first, then the optical properties
+of the surfaces and the part of a corner they cover. Overlapping glass bodies
+of equal area use the higher refractive index, then the optical coefficients
+of the glass to break a tie. Material names and scene order have no say.
 
 It is a rule for one surface and leaves out what several would do together: a
 splitter against black should still reflect its share, and two splitters more

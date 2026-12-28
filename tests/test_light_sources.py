@@ -298,6 +298,27 @@ def test_light_beside_a_glowing_bar_is_pi_e_over_2_and_its_body_shows_twice_that
         assert np.abs(body - expected).max() < 2.5
 
 
+def test_exposure_recovers_bright_and_faint_bodies_in_the_same_frame():
+    # Reuse the session for the two extremes separately, together and back to normal.
+    expected = shown(np.full(3, np.pi), Look(exposure=-3.0))
+    session = _lpt2d.RenderSession(60, 60)
+    try:
+        for stops in [(-32,), (32,), (-32, 0, 32), (0,)]:
+            discs = [
+                Circle(id=str(i), center=((i - 1) * 2 / 3, 0), radius=0.25, material_id=str(i))
+                for i in range(len(stops))
+            ]
+            materials = {str(i): emissive(2.0**e) for i, e in enumerate(stops)}
+            shot = make_shot(discs, [], materials, rays=0, size=(60, 60))
+            session.render_shot(shot.to_cpp())
+            for i, e in enumerate(stops):
+                frame = pixels(session.postprocess(Look(exposure=-3.0 - e)))
+                middle = frame[27:33, 7 + 20 * i : 13 + 20 * i]
+                assert np.abs(middle - expected).max() < 2.5
+    finally:
+        session.close()
+
+
 def test_a_fill_adds_its_own_colour_to_a_glowing_body():
     """A white body in warm light: its core is hotter and whiter than what it sends out."""
     warm, look = np.array([1.0, 0.4, 0.1]), Look(exposure=-3.0)

@@ -3,6 +3,7 @@
 #include "spectrum.h"
 
 #include <algorithm>
+#include <set>
 #include <variant>
 
 namespace {
@@ -29,8 +30,32 @@ std::vector<Source> sources(const Scene& scene) {
     for (const Light& l : scene.lights) add_light(l, {});
     for (const Group& g : scene.groups)
         for (const Light& l : g.lights) add_light(l, g.id);
-    for (const auto& [id, material] : scene.materials)
-        if (material.emission > 0.0f && material_usage_count(scene, id) > 0) all.push_back({Source::Surface, {}, id});
+
+    // A closed body shines through its inside even when coated. A coating or edge
+    // must survive on the outline: a default can be overridden everywhere.
+    std::set<std::string> glowing;
+    const auto add_shape = [&](const Shape& shape) {
+        if (!uses_emissive_material(shape, scene.materials)) return;
+        const auto& id = shape_material_id(shape);
+        const Material& body = resolve_material_id(id, scene.materials);
+        if (body.emission > 0.0f && shape_is_closed(shape)) glowing.insert(id);
+        const auto add_surface = [&](const std::string& edge) {
+            const auto& surface = effective_surface_id(shape, body, edge);
+            if (resolve_material_id(surface, scene.materials).emission > 0.0f) glowing.insert(surface);
+        };
+        if (std::holds_alternative<Circle>(shape) || std::holds_alternative<Ellipse>(shape)) {
+            add_surface({});
+        } else {
+            for (const OutlinePiece& piece : trace_outline(shape).pieces) {
+                add_surface(piece.surface_from);
+                if (piece.surface_to != piece.surface_from) add_surface(piece.surface_to);
+            }
+        }
+    };
+    for (const Shape& shape : scene.shapes) add_shape(shape);
+    for (const Group& g : scene.groups)
+        for (const Shape& shape : g.shapes) add_shape(shape);
+    for (const auto& id : glowing) all.push_back({Source::Surface, {}, id});
     if (scene.sky.intensity > 0.0f) all.push_back({Source::Sky, {}, {}});
     return all;
 }
@@ -64,8 +89,9 @@ LightSpectrum* spectrum_of(Scene& scene, const Source& source) {
 
 int shapes_wearing(const Scene& scene, const Selection& selection, std::string_view material) {
     int count = 0;
-    const auto look_at = [&](const Shape& shape) { count += shape_material_id(shape) == material; };
+    const auto look_at = [&](const Shape& shape) { count += shape_uses_material(shape, material); };
     for (const ObjectRef& ref : selection.items) {
+        if (!ref.group.empty() && selection.contains({ObjectRef::Group, ref.group, {}})) continue;
         if (const Shape* shape = shape_at(scene, ref)) look_at(*shape);
         else if (const Group* group = group_at(scene, ref))
             for (const Shape& member : group->shapes) look_at(member);
@@ -74,10 +100,9 @@ int shapes_wearing(const Scene& scene, const Selection& selection, std::string_v
 }
 
 bool selected(const Scene& scene, const Selection& selection, const Source& source) {
-    return std::any_of(selection.items.begin(), selection.items.end(), [&](const ObjectRef& ref) {
-        if (source.kind == Source::Lamp)
-            return ref == source.light || (ref.kind == ObjectRef::Group && ref.id == source.light.group);
-        return source.kind == Source::Surface && shapes_wearing(scene, {{ref}}, source.material) > 0;
+    if (source.kind == Source::Surface) return shapes_wearing(scene, selection, source.material) > 0;
+    return source.kind == Source::Lamp && std::any_of(selection.items.begin(), selection.items.end(), [&](const ObjectRef& ref) {
+        return ref == source.light || (ref.kind == ObjectRef::Group && ref.id == source.light.group);
     });
 }
 
@@ -87,10 +112,10 @@ Selection objects_of(const Scene& scene, const Source& source) {
     if (source.kind == Source::Lamp) add(source.light);
     if (source.kind != Source::Surface) return found;
     for (const Shape& s : scene.shapes)
-        if (shape_material_id(s) == source.material) add({ObjectRef::Shape, shape_id(s), {}});
+        if (shape_uses_material(s, source.material)) add({ObjectRef::Shape, shape_id(s), {}});
     for (const Group& g : scene.groups)
         for (const Shape& s : g.shapes)
-            if (shape_material_id(s) == source.material) add({ObjectRef::Shape, shape_id(s), g.id});
+            if (shape_uses_material(s, source.material)) add({ObjectRef::Shape, shape_id(s), g.id});
     return found;
 }
 

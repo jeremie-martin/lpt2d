@@ -137,26 +137,41 @@ void edit_material_binding(App& app, std::string& material_id) {
 
 // `edges`: whether its edges can have surfaces of their own.
 void edit_path(App& app, Path& p, bool edges) {
-    if (ImGui::Checkbox("Closed", &p.closed)) settle(p);
-    hint("A closed path with three vertices or more has an inside: glass fills it.");
+    PathContours boundary(p);
+    if (boundary.contours.size() > 1) {
+        ImGui::TextDisabled("Closed path with holes");
+        hint("Move or round each point on its own contour. The points joining contours cannot be deleted.");
+    } else {
+        if (ImGui::Checkbox("Closed", &p.closed)) {
+            settle(p);
+            boundary = PathContours(p);
+        }
+        hint("A closed path with three vertices or more has an inside: glass fills it.");
+    }
     // One radius for every corner at once.
     float all = 0.0f;
-    for (const PathVertex& v : p.vertices) all = std::max(all, v.radius);
+    int count = 0;
+    for (const auto& contour : boundary.contours) {
+        count += (int)contour.size();
+        for (int i : contour) all = std::max(all, p.vertices[i].radius);
+    }
     if (ImGui::DragFloat("Round every corner", &all, 0.002f, 0.0f, 1e6f, "%.4f", ImGuiSliderFlags_AlwaysClamp))
-        for (int i = 0; i < (int)p.vertices.size(); ++i)
-            if (!p.vertices[i].smooth) set_corner(p, i, all, false);
+        for (const auto& contour : boundary.contours)
+            for (int i : contour)
+                if (!p.vertices[i].smooth) set_corner(p, i, all, false);
     hint("Cuts every corner that is not smooth by a circle of this radius, as far as its edges allow. A vertex can have its own below.");
 
-    if (!ImGui::TreeNode("vertices", "Vertices (%d)", (int)p.vertices.size())) return;
+    if (!ImGui::TreeNode("vertices", "Vertices (%d)", count)) return;
     const char* const corners[] = {"Sharp", "Round", "Smooth"};
     const int n = (int)p.vertices.size();
     int insert_after = -1, remove = -1;
-    for (int i = 0; i < n; ++i) {
+    const auto edit_vertex = [&](int i, size_t contour_size) {
         PathVertex& v = p.vertices[i];
         const bool end = !p.closed && (i == 0 || i == n - 1);
         ImGui::PushID(i);
         ImGui::SetNextItemWidth(150 * ImGui::GetFontSize() / 15.0f);
-        ImGui::DragFloat2("##at", &v.at.x, 0.005f, 0.0f, 0.0f, "%.4f");
+        Vec2 point = v.at;
+        if (ImGui::DragFloat2("##at", &point.x, 0.005f, 0.0f, 0.0f, "%.4f")) move_vertex(p, i, point);
         ImGui::BeginDisabled(end); // an end has no corner
         ImGui::SameLine();
         ImGui::SetNextItemWidth(72 * ImGui::GetFontSize() / 15.0f);
@@ -176,7 +191,7 @@ void edit_path(App& app, Path& p, bool edges) {
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Add a vertex half way to the next");
         ImGui::EndDisabled();
         ImGui::SameLine();
-        ImGui::BeginDisabled(n <= (p.closed ? 3 : 2));
+        ImGui::BeginDisabled(!can_remove_vertex(p, boundary, i, contour_size));
         if (ImGui::SmallButton("x")) remove = i;
         ImGui::EndDisabled();
         if (edges || !v.surface_id.empty()) {
@@ -186,6 +201,10 @@ void edit_path(App& app, Path& p, bool edges) {
             ImGui::Unindent();
         }
         ImGui::PopID();
+    };
+    for (const auto& contour : boundary.contours) {
+        if (boundary.contours.size() > 1) ImGui::Separator();
+        for (int i : contour) edit_vertex(i, contour.size());
     }
     hint("Sharp: the outline turns at the vertex. Round: the corner is cut by a circle. Smooth: the outline curves past "
          "the vertex, touching the edges on either side; smooth vertices in a row make one curve.");
@@ -460,7 +479,7 @@ void draw_materials(App& app) {
         ImGui::TextColored(color::warning, "%d other shape(s) wear it and change too.", worn - chosen);
         ImGui::SameLine();
         if (ImGui::SmallButton("Separate")) app.material = separate_material(scene, app.selection, app.material);
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("Give the selection a copy of its own");
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("Give selected shapes a copy wherever they use this material, including coatings and edges");
     }
     if (Material* current = find_material(scene, app.material)) edit_material(*current);
 }

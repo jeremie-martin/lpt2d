@@ -286,7 +286,7 @@ std::vector<Contact> find_contacts(std::vector<Traced>& shapes) {
     for (size_t i = 0; i < placed.size(); ++i)
         for (size_t j = i + 1; j < placed.size() && placed[j].lo.x <= placed[i].hi.x + rounding; ++j) {
             const Placed &a = placed[i], &b = placed[j];
-            if (a.shape == b.shape) continue; // a slit in a shape is one however narrow; a cut is gone already (drop_cuts)
+            if (a.shape == b.shape) continue; // a slit in a shape is one however narrow; a cut is gone already (PathContours)
             if (a.lo.y > b.hi.y + rounding || b.lo.y > a.hi.y + rounding) continue;
             std::array<std::vector<Cut>, 2> found;
             if (!shared_stretch(piece_of(a), piece_of(b), rounding, found)) continue;

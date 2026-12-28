@@ -29,6 +29,8 @@ struct Handle {
 // handles without a natural place (a projector's direction) are held out.
 std::vector<Handle> handles_of(const Scene& scene, const Selection& selection, float reach);
 int pick_handle(std::span<const Handle> handles, Vec2 p, float reach);
+// Move one contour point, including any duplicates where a cut joins it.
+void move_vertex(Path& path, int index, Vec2 to);
 void drag_handle(Scene& scene, const Handle& handle, Vec2 to);
 
 // A move, rotation or scaling of the selection in progress. It is applied to

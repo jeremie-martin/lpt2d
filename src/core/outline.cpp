@@ -25,59 +25,10 @@ void append_line(Outline& out, Vec2 a, Vec2 b, const std::string& from = {}, con
     out.pieces.back().arm = arm;
 }
 
-// A closed outline that goes along a straight piece and later back along the very same one has
-// nothing between the two: they are no part of its boundary, and rays do not meet them. It is how
-// one path goes round a hole: out to it, round it the other way, and back. What is left is put in
-// the order it is joined in, one contour after another.
-void drop_cuts(std::vector<OutlinePiece>& pieces) {
-    using Ends = std::array<float, 4>;
-    const size_t n = pieces.size();
-    std::map<Ends, std::vector<size_t>> open; // the straight pieces so far that nothing has gone back along
-    std::vector<size_t> back(n, n);           // of a piece gone along both ways, the one the other way
-    bool cut = false;
-    for (size_t i = 0; i < n; ++i) {
-        const OutlinePiece& p = pieces[i];
-        if (!p.straight())
-            continue;
-        const auto out = open.find({p.p2.x, p.p2.y, p.p0.x, p.p0.y});
-        if (out == open.end() || out->second.empty()) {
-            open[{p.p0.x, p.p0.y, p.p2.x, p.p2.y}].push_back(i);
-        } else {
-            back[i] = out->second.back();
-            back[back[i]] = i;
-            out->second.pop_back();
-            cut = true;
-        }
-    }
-    if (!cut)
-        return;
-    // Where a piece would go on along a cut, the outline goes on from the cut's other side.
-    std::vector<OutlinePiece> kept;
-    std::vector<bool> placed(n, false);
-    for (size_t first = 0; first < n; ++first)
-        for (size_t i = first; back[i] == n && !placed[i];) {
-            placed[i] = true;
-            kept.push_back(pieces[i]);
-            do i = (i + 1) % n; while (back[i] < n && (i = back[i], true));
-        }
-    pieces = std::move(kept);
-}
-
-Outline path_outline(const Path& authored) {
-    const int n = (int)authored.vertices.size();
-    Outline out;
-    if (n < 2)
-        return out;
-    out.closed = authored.closed && n >= 3;
+// Round each contour separately: a cut is never an arm of a corner.
+void append_contour(Outline& out, const std::vector<PathVertex>& v) {
+    const int n = (int)v.size();
     const bool closed = out.closed;
-
-    // A closed outline runs counter-clockwise.
-    std::vector<PathVertex> v = authored.vertices;
-    if (closed && signed_area2(v, [](const PathVertex& p) { return p.at; }) <= 0.0) {
-        std::reverse(v.begin(), v.end());
-        // An edge now sets out from what was its other end.
-        for (int i = 0; i < n; ++i) v[i].surface_id = authored.vertices[(2 * n - 2 - i) % n].surface_id;
-    }
     const auto prev_of = [&](int i) { return (i + n - 1) % n; };
     const auto next_of = [&](int i) { return (i + 1) % n; };
     const int edges = closed ? n : n - 1; // edge i runs from v[i] to v[i + 1]
@@ -156,8 +107,26 @@ Outline path_outline(const Path& authored) {
         if (i < edges)
             append_line(out, along(i, leave[i]), along(i, arrive[i]), v[i].surface_id, v[i].surface_id);
     }
-    if (closed)
-        drop_cuts(out.pieces);
+}
+
+Outline path_outline(const Path& path) {
+    Outline out;
+    if (path.vertices.size() < 2) return out;
+    out.closed = path.closed && path.vertices.size() >= 3;
+    const bool reverse = out.closed && signed_area2(path.vertices, [](const PathVertex& p) { return p.at; }) <= 0.0;
+    const PathContours boundary(path);
+    for (const auto& contour : boundary.contours) {
+        std::vector<PathVertex> v;
+        v.reserve(contour.size());
+        for (int i : contour) v.push_back(path.vertices[i]);
+        if (reverse) {
+            std::reverse(v.begin(), v.end());
+            // An edge now sets out from what was its other end.
+            const size_t n = v.size();
+            for (size_t i = 0; i < n; ++i) v[i].surface_id = path.vertices[contour[(2 * n - 2 - i) % n]].surface_id;
+        }
+        append_contour(out, v);
+    }
     return out;
 }
 
@@ -185,6 +154,42 @@ Outline arc_outline(const Arc& arc) {
 }
 
 } // namespace
+
+PathContours::PathContours(const Path& path) {
+    const int n = (int)path.vertices.size();
+    // At a cut continue from the end of the return edge, at the same point.
+    std::vector<int> jump(n, -1);
+    if (path.closed) {
+        using Ends = std::array<float, 4>;
+        std::map<Ends, std::vector<int>> open;
+        for (int i = 0; i < n; ++i) {
+            const Vec2 a = path.vertices[i].at, b = path.vertices[(i + 1) % n].at;
+            if (a == b) continue;
+            const auto out = open.find({b.x, b.y, a.x, a.y});
+            if (out == open.end() || out->second.empty()) {
+                open[{a.x, a.y, b.x, b.y}].push_back(i);
+            } else {
+                const int other = out->second.back();
+                out->second.pop_back();
+                jump[i] = (other + 1) % n;
+                jump[other] = (i + 1) % n;
+            }
+        }
+    }
+    joined.assign(n, -1);
+    for (int first = 0; first < n; ++first) {
+        if (jump[first] >= 0 || joined[first] >= 0) continue;
+        auto& loop = contours.emplace_back();
+        for (int i = first; joined[i] < 0;) {
+            joined[i] = i;
+            loop.push_back(i);
+            i = (i + 1) % n;
+            const int start = i;
+            while (jump[i] >= 0) i = jump[i];
+            for (int j = start; j != i; j = jump[j]) joined[j] = i;
+        }
+    }
+}
 
 Vec2 OutlinePiece::at(float u) const {
     if (straight())

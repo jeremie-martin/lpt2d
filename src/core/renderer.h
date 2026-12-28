@@ -110,6 +110,7 @@ private:
     // The insides of some of a scene's closed shapes, each in one colour.
     struct Insides {
         GLuint vao = 0, vbo = 0;
+        bool wide = false; // needs the range of 32-bit floats before exposure
         int once = 0;                              // the first vertices: fans that cover their shape once
         std::vector<std::pair<int, int>> outlines; // then a fan to each outline: its first vertex and how many
         bool empty() const { return once == 0 && outlines.empty(); }
@@ -172,11 +173,12 @@ private:
     // --- Fill pass (shape interiors) ---
     GLuint fill_program_ = 0;
     Insides fills_, bodies_;      // the fills, in colours of the display, and the light of bodies that glow, in any
+    GLenum inside_format_ = 0;
     struct InsideTarget {         // each resolved into a texture of its own, sampled in postprocess.frag
-        GLuint fbo = 0, texture = 0; // GL_RGB16F
+        GLuint fbo = 0, texture = 0;
     } fill_target_, bodies_target_;
     GLuint fill_ms_fbo_ = 0;      // Multisample render target (4x MSAA)
-    GLuint fill_ms_rbo_ = 0;      // GL_RGB16F multisample renderbuffer
+    GLuint fill_ms_rbo_ = 0;      // multisample renderbuffer
     GLuint fill_ms_stencil_ = 0;  // and its stencil: the turns an outline makes about each sample
     GLint fill_loc_bounds_min_ = -1;
     GLint fill_loc_view_scale_ = -1;
@@ -205,6 +207,8 @@ private:
 
     bool create_framebuffers();
     void delete_framebuffers();
+    bool create_inside_buffers(GLenum format);
+    void delete_inside_buffers();
     bool create_trace_shader(bool surfaces);
     bool create_fill_shader();
     bool create_pp_shader();

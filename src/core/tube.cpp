@@ -515,6 +515,20 @@ Path build(const Shape& shape, double thickness, const TubeSurfaces& surfaces, d
         if (!meet(i)) throw Fault("the line is in two parts");
     const bool closed = count > 1 && meet(count - 1); // an open line that ends where it starts is a closed one
 
+    if (closed) {
+        // An open path can close on itself in either direction. Count the turn along
+        // each arc as well as at the joins, even for a ring of just two arcs.
+        double turn = 0.0;
+        for (size_t i = 0; i < count; ++i) {
+            const Point end = pieces[i].along(1.0);
+            turn += turn_between(pieces[i].along(0.0), end) + turn_between(end, pieces[(i + 1) % count].along(0.0));
+        }
+        if (turn < 0.0) {
+            std::reverse(pieces.begin(), pieces.end());
+            for (Piece& piece : pieces) std::swap(piece.p0, piece.p2);
+        }
+    }
+
     // Where the line turns by more than the rounding of its points, it has a corner.
     const auto corner = [&](size_t i) { // at the end of piece i
         const Piece &a = pieces[i], &b = pieces[(i + 1) % count];

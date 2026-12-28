@@ -30,20 +30,26 @@ std::string material_named(Scene& scene, std::string_view name, const Material& 
     return scene.materials.try_emplace(std::string(name), otherwise).first->first;
 }
 
-std::string separate_material(Scene& scene, const Selection& selection, const std::string& material) {
+std::string separate_material(Scene& scene, const Selection& selection, std::string material) {
     const Material* original = find_material(scene, material);
     if (!original) return material;
-    const std::string copy = next_scene_material_id(scene, material);
-    scene.materials[copy] = Material(*original);
+    std::string copy;
     const auto give = [&](Shape& shape) {
-        if (shape_material_id(shape) == material) shape_material_id(shape) = copy;
+        for_each_material_id(shape, [&](std::string& id) {
+            if (id != material) return;
+            if (copy.empty()) {
+                copy = next_scene_material_id(scene, material);
+                scene.materials.emplace(copy, *original);
+            }
+            id = copy;
+        });
     };
     for (const ObjectRef& ref : selection.items) {
         if (Shape* shape = shape_at(scene, ref)) give(*shape);
         else if (Group* group = group_at(scene, ref))
             for (Shape& member : group->shapes) give(member);
     }
-    return copy;
+    return copy.empty() ? material : copy;
 }
 
 ObjectRef add_shape(Scene& scene, Shape shape, const std::string& into) {
@@ -208,6 +214,7 @@ void settle(Path& p) {
 void insert_vertex(Path& p, int after) {
     const int n = (int)p.vertices.size();
     if (after < 0 || after >= n || (!p.closed && after == n - 1)) return;
+    if (PathContours(p).joined[after] != after) return;
     const Vec2 middle = (p.vertices[after].at + p.vertices[(after + 1) % n].at) * 0.5f;
     // The edge is two now, both with its surface.
     PathVertex between{middle};
@@ -215,8 +222,18 @@ void insert_vertex(Path& p, int after) {
     p.vertices.insert(p.vertices.begin() + after + 1, std::move(between));
 }
 
+bool can_remove_vertex(const Path& p, const PathContours& boundary, int index, size_t count) {
+    if (!p.closed) return count > 2;
+    const int n = (int)p.vertices.size(), prev = (index + n - 1) % n;
+    return count > 3 && boundary.joined[index] == index && boundary.joined[prev] == prev;
+}
+
 void remove_vertex(Path& p, int index) {
-    if (index < 0 || index >= (int)p.vertices.size() || p.vertices.size() <= (p.closed ? 3u : 2u)) return;
+    const PathContours boundary(p);
+    const auto loop = std::find_if(boundary.contours.begin(), boundary.contours.end(), [&](const auto& contour) {
+        return std::find(contour.begin(), contour.end(), index) != contour.end();
+    });
+    if (loop == boundary.contours.end() || !can_remove_vertex(p, boundary, index, loop->size())) return;
     p.vertices.erase(p.vertices.begin() + index);
     settle(p);
 }
