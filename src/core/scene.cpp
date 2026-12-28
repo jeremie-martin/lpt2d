@@ -314,6 +314,15 @@ std::string scene_fault(const Scene& scene) {
                 why = named("shape", value.id) + "glass fills a closed shape (a circle, an ellipse or a closed path), "
                                                  "and this one is open";
         }, shape);
+        if (!why.empty()) return;
+        // What is bound besides the material is a surface.
+        const std::string& body = shape_material_id(shape);
+        for_each_material_id(shape, [&](const std::string& id) {
+            if (&id == &body || !why.empty()) return;
+            if (!scene.materials.contains(id)) why = "unknown surface_id: " + id;
+            else if (!shape_is_closed(shape) || scene.materials.at(body).kind != MaterialKind::Glass)
+                why = named("shape", shape_id(shape)) + "only a closed shape of glass has a surface that is not its material's";
+        });
     });
     for_each_light(scene, [&](const Light& light) {
         std::visit([&](const auto& value) {
@@ -451,8 +460,9 @@ int material_usage_count(const Scene& scene, std::string_view material_id) {
     int count = 0;
     if (material_id.empty()) return count;
     for_each_shape(scene, [&](const Shape& shape) {
-        if (shape_material_id(shape) == material_id)
-            ++count;
+        bool uses = false;
+        for_each_material_id(shape, [&](const std::string& id) { uses = uses || id == material_id; });
+        count += uses;
     });
     return count;
 }
@@ -479,8 +489,9 @@ bool rename_material(Scene& scene, std::string_view old_id, std::string_view new
     scene.materials[std::string(new_id)] = material;
 
     for_each_shape(scene, [&](Shape& shape) {
-        if (shape_material_id(shape) == old_id)
-            shape_material_id(shape) = std::string(new_id);
+        for_each_material_id(shape, [&](std::string& id) {
+            if (id == old_id) id = std::string(new_id);
+        });
     });
     return true;
 }
@@ -523,6 +534,26 @@ const std::string& shape_material_id(const Shape& s) {
 }
 std::string& shape_material_id(Shape& s) {
     return std::visit([](auto& v) -> std::string& { return v.material_id; }, s);
+}
+std::string* shape_surface_id(Shape& s) {
+    return std::visit([](auto& v) -> std::string* {
+        if constexpr (requires { v.surface_id; }) return &v.surface_id;
+        else return nullptr;
+    }, s);
+}
+const std::string* shape_surface_id(const Shape& s) { return shape_surface_id(const_cast<Shape&>(s)); }
+
+void for_each_material_id(Shape& s, const std::function<void(std::string&)>& fn) {
+    const auto give = [&](std::string& id) {
+        if (!id.empty()) fn(id);
+    };
+    give(shape_material_id(s));
+    if (std::string* surface = shape_surface_id(s)) give(*surface);
+    if (Path* path = std::get_if<Path>(&s))
+        for (PathVertex& v : path->vertices) give(v.surface_id);
+}
+void for_each_material_id(const Shape& s, const std::function<void(const std::string&)>& fn) {
+    for_each_material_id(const_cast<Shape&>(s), [&](std::string& id) { fn(id); });
 }
 
 void add_box_walls(Scene& scene, float half_w, float half_h, std::string_view material_id) {

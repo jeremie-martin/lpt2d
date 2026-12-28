@@ -12,9 +12,12 @@ OutlinePiece line(Vec2 a, Vec2 b) { return {a, (a + b) * 0.5f, b, 0.0f}; }
 
 bool same(Vec2 a, Vec2 b) { return a.x == b.x && a.y == b.y; }
 
-void append_line(Outline& out, Vec2 a, Vec2 b) {
-    if (!same(a, b))
-        out.pieces.push_back(line(a, b));
+void append_line(Outline& out, Vec2 a, Vec2 b, const std::string& from = {}, const std::string& to = {}) {
+    if (same(a, b))
+        return;
+    out.pieces.push_back(line(a, b));
+    out.pieces.back().surface_from = from;
+    out.pieces.back().surface_to = to;
 }
 
 Outline path_outline(const Path& authored) {
@@ -27,8 +30,11 @@ Outline path_outline(const Path& authored) {
 
     // A closed outline runs counter-clockwise.
     std::vector<PathVertex> v = authored.vertices;
-    if (closed && path_signed_area2(v) <= 0.0f)
+    if (closed && path_signed_area2(v) <= 0.0f) {
         std::reverse(v.begin(), v.end());
+        // An edge now sets out from what was its other end.
+        for (int i = 0; i < n; ++i) v[i].surface_id = authored.vertices[(2 * n - 2 - i) % n].surface_id;
+    }
     const auto prev_of = [&](int i) { return (i + n - 1) % n; };
     const auto next_of = [&](int i) { return (i + 1) % n; };
     const int edges = closed ? n : n - 1; // edge i runs from v[i] to v[i + 1]
@@ -93,17 +99,18 @@ Outline path_outline(const Path& authored) {
     for (int i = 0; i < n; ++i) {
         if (kind[i] != Corner::Sharp) {
             const Vec2 start = along(prev_of(i), arrive[prev_of(i)]), end = along(i, leave[i]);
+            const std::string &before = v[prev_of(i)].surface_id, &after = v[i].surface_id;
             if (bend[i] == Bend::Curved) {
-                out.pieces.push_back({start, v[i].at, end, weight[i]});
+                out.pieces.push_back({start, v[i].at, end, weight[i], before, after});
             } else if (bend[i] == Bend::Straight) {
-                append_line(out, start, end);
+                append_line(out, start, end, before, after);
             } else {
-                append_line(out, start, v[i].at);
-                append_line(out, v[i].at, end);
+                append_line(out, start, v[i].at, before, before);
+                append_line(out, v[i].at, end, after, after);
             }
         }
         if (i < edges)
-            append_line(out, along(i, leave[i]), along(i, arrive[i]));
+            append_line(out, along(i, leave[i]), along(i, arrive[i]), v[i].surface_id, v[i].surface_id);
     }
     return out;
 }
@@ -219,9 +226,9 @@ Traced trace_shape(const Shape& shape, const Transform2D& placed) {
             if (placed.is_identity())
                 return c;
             if (even)
-                return Circle{c.id, placed.apply(c.center), c.radius * std::abs(placed.scale.x), c.material_id};
-            return std::get<Ellipse>(transform_shape(Ellipse{c.id, c.center, c.radius, c.radius, 0.0f, c.material_id},
-                                                     placed));
+                return Circle{c.id, placed.apply(c.center), c.radius * std::abs(placed.scale.x), c.material_id, c.surface_id};
+            return std::get<Ellipse>(transform_shape(
+                Ellipse{c.id, c.center, c.radius, c.radius, 0.0f, c.material_id, c.surface_id}, placed));
         },
         [&](const Ellipse& e) -> Traced { return std::get<Ellipse>(transform_shape(e, placed)); },
         [&](const auto&) -> Traced {
@@ -229,11 +236,13 @@ Traced trace_shape(const Shape& shape, const Transform2D& placed) {
             if (placed.is_identity())
                 return out;
             for (OutlinePiece& piece : out.pieces)
-                piece = {placed.apply(piece.p0), placed.apply(piece.p1), placed.apply(piece.p2), piece.w};
+                for (Vec2* p : {&piece.p0, &piece.p1, &piece.p2}) *p = placed.apply(*p);
             if (placed.scale.x * placed.scale.y < 0.0f) { // mirrored: run it the other way round
                 std::reverse(out.pieces.begin(), out.pieces.end());
-                for (OutlinePiece& piece : out.pieces)
+                for (OutlinePiece& piece : out.pieces) {
                     std::swap(piece.p0, piece.p2);
+                    std::swap(piece.surface_from, piece.surface_to);
+                }
             }
             return out;
         },

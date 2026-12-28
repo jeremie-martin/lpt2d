@@ -50,11 +50,13 @@ def full_shot() -> Shot:
                 "steel": Material(kind="mirror", reflectance=0.75, roughness=0.25),
             },
             shapes=[
-                Circle(id="circle", center=[-0.5, 0.0], radius=0.25, **m),
+                Circle(id="circle", center=[-0.5, 0.0], radius=0.25, surface_id="steel", **m),
                 Segment(id="segment", a=[-0.5, -0.25], b=[0.5, -0.25], **open_),
                 Arc(id="arc", center=[0.0, 0.5], radius=0.25, angle_start=0.5, sweep=2.0, **open_),
-                Ellipse(id="ellipse", center=[0.5, 0.0], semi_a=0.5, semi_b=0.25, rotation=0.5, **m),
+                Ellipse(id="ellipse", center=[0.5, 0.0], semi_a=0.5, semi_b=0.25, rotation=0.5, surface_id="glass", **m),
                 PathShape(id="path", vertices=[(0.0, 0.0), (0.0, 1.0, 0.125), (1.0, 0.0, "smooth")], closed=True, **m),
+                PathShape(id="block", vertices=[(0.0, 0.0, 0.0, "steel"), (0.0, 1.0, 0.125, "glass"), (1.0, 0.0, "smooth", "steel")],
+                          closed=True, surface_id="steel", **m),
                 PathShape(id="line", vertices=[(0.0, 0.0), (0.5, 1.0, "smooth"), (1.0, 0.0, 0.25), (2.0, 0.0)],
                           **open_),
             ],
@@ -100,6 +102,18 @@ def test_everything_survives_a_round_trip(tmp_path):
         "ellipse",
         "path",
         "path",
+        "path",
+    ]
+    # A surface is there where one was given, and nowhere else.
+    assert {id: s["surface_id"] for id, s in shapes.items() if "surface_id" in s} == {
+        "circle": "steel",
+        "ellipse": "glass",
+        "block": "steel",
+    }
+    assert shapes["block"]["vertices"] == [
+        [0.0, 0.0, 0.0, "steel"],
+        [0.0, 1.0, 0.125, "glass"],
+        [1.0, 0.0, "smooth", "steel"],
     ]
     assert shapes["path"]["vertices"] == [[0.0, 0.0], [0.0, 1.0, 0.125], [1.0, 0.0, "smooth"]]
     assert shapes["path"]["closed"] is True
@@ -186,7 +200,7 @@ def test_a_sky_is_saved_with_its_scene(tmp_path):
 def test_defaults_are_written_out(tmp_path):
     """A file states every value it relies on, so changing a default cannot change a saved shot."""
     data = saved(Shot(name="empty"), tmp_path / "a.json")
-    assert data["version"] == 17
+    assert data["version"] == 18
     fields = {n for n in dir(_lpt2d.Look()) if not n.startswith("_")}
     assert set(data["look"]) == {n for n in fields if not callable(getattr(_lpt2d.Look(), n))}
     assert set(data["trace"]) == {"rays", "batch", "depth", "intensity", "seed_mode"}
@@ -250,6 +264,19 @@ def test_saving_names_what_has_no_id_and_writes_nothing_the_loader_would_refuse(
             lambda scene: setattr(scene.shapes[1], "material_id", "gone"),
             "unknown material_id: gone",
         ),
+        (lambda scene: setattr(scene.shapes[0], "surface_id", "gone"), "unknown surface_id: gone"),
+        (
+            lambda scene: scene.shapes[4].vertices.__setitem__(0, (0.0, 0.0, 0.0, "gone")),
+            "unknown surface_id: gone",
+        ),
+        (
+            lambda scene: setattr(scene.shapes[0], "material_id", "steel"),
+            "only a closed shape of glass has a surface",
+        ),
+        (
+            lambda scene: setattr(scene.shapes[6], "surface_id", "steel"),
+            "only a closed shape of glass has a surface",
+        ),
         (lambda scene: setattr(scene.lights[0], "intensity", -1.0), "intensity must be >= 0"),
         (lambda scene: setattr(scene.sky, "intensity", -0.1), "sky: intensity must be >= 0"),
         (
@@ -284,7 +311,7 @@ def test_a_scene_that_means_nothing_is_refused_not_rendered(damage, message):
         (lambda d: d.update(version=4), "Unsupported shot version"),
         (lambda d: d.pop("version"), "Unsupported shot version"),
         (lambda d: d.pop("camera"), "requires key: camera"),
-        (lambda d: d.update(version=16), "Unsupported shot version"),
+        (lambda d: d.update(version=17), "Unsupported shot version"),
         (lambda d: d["look"].pop("depth"), "requires key: depth"),
         *(
             (lambda d, key=key: d["look"].update({key: 1.0}), f"unknown key in look: {key}")
@@ -294,6 +321,19 @@ def test_a_scene_that_means_nothing_is_refused_not_rendered(damage, message):
         (lambda d: d["look"].update(glow_spread=1.5), "glow_spread must be between 0 and 1"),
         (lambda d: d["shapes"][0].pop("material_id"), "requires key: material_id"),
         (lambda d: d["shapes"][0].update(material_id="gone"), "unknown material_id: gone"),
+        (lambda d: d["shapes"][0].update(surface_id="gone"), "unknown surface_id: gone"),
+        (lambda d: d["shapes"][0].update(surface_id=""), "surface_id must be a non-empty string"),
+        (lambda d: d["shapes"][1].update(surface_id="steel"), "unknown key in .*surface_id"),
+        (lambda d: d["shapes"][2].update(surface_id="steel"), "unknown key in .*surface_id"),
+        (lambda d: d["shapes"][6].update(surface_id="steel"), "only a closed shape of glass"),
+        (
+            lambda d: d["shapes"][5]["vertices"].__setitem__(0, [0.0, 0.0, "steel"]),
+            'must be a radius or "smooth"',
+        ),
+        (
+            lambda d: d["shapes"][5]["vertices"].__setitem__(0, [0.0, 0.0, 0.0, "gone"]),
+            "unknown surface_id: gone",
+        ),
         (lambda d: d["shapes"][0].update(id="arc"), "duplicate entity id: arc"),
         (
             lambda d: d["shapes"][4]["vertices"].__setitem__(1, [0.0, 1.0, "round"]),
@@ -310,10 +350,10 @@ def test_a_scene_that_means_nothing_is_refused_not_rendered(damage, message):
         ),
         (lambda d: d["shapes"][4].update(corner_radius=0.1), "corner_radius"),
         (
-            lambda d: d["shapes"][5]["vertices"].__setitem__(3, [2.0, 0.0, "smooth"]),
+            lambda d: d["shapes"][6]["vertices"].__setitem__(3, [2.0, 0.0, "smooth"]),
             "end of an open path",
         ),
-        (lambda d: d["shapes"][5].update(vertices=[[0.0, 0.0]]), "path needs at least 2 vertices"),
+        (lambda d: d["shapes"][6].update(vertices=[[0.0, 0.0]]), "path needs at least 2 vertices"),
         (lambda d: d["shapes"][0].update(radius=0.0), "radius must be > 0"),
         (lambda d: d["shapes"][4].pop("closed"), "requires key: closed"),
         (lambda d: d["groups"][0]["shapes"][0].update(radius=-1.0), "radius must be > 0"),
@@ -475,7 +515,7 @@ def test_cli_refuses_bad_input_and_writes_nothing(tmp_path):
     bad, output = tmp_path / "bad.json", tmp_path / "out.png"
     good = json.dumps(saved(full_shot(), tmp_path / "a.json"))
     for text, message in [
-        (good.replace('"version": 17', '"version": 16'), "Unsupported shot version"),
+        (good.replace('"version": 18', '"version": 17'), "Unsupported shot version"),
         (good + " trailing", "Invalid JSON"),
     ]:
         bad.write_text(text)

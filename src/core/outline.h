@@ -24,6 +24,9 @@
 struct OutlinePiece {
     Vec2 p0, p1, p2;
     float w = 0.0f; // 0 for a straight piece from p0 to p2, which leaves p1 unused
+    // The surface the edges of a path give the piece at p0 and at p2: the same all along one
+    // edge, and of the curve that cuts a corner those of the edges it joins. Empty: the shape's.
+    std::string surface_from{}, surface_to{};
 
     bool straight() const { return w == 0.0f; }
     Vec2 at(float u) const;

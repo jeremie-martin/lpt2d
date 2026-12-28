@@ -133,7 +133,10 @@ private:
     GLuint display_texture_ = 0; // GL_RGB8
 
     // --- GPU tracing ---
-    GLuint trace_program_ = 0;
+    // The tracer without and with surfaces that are not their body's own (trace.comp,
+    // "Surfaces"); the second is compiled for the first scene that has one.
+    GLuint trace_programs_[2] = {};
+    bool surfaces_ = false; // whether the scene has one
 
     // Scene SSBOs
     GLuint circle_ssbo_ = 0;
@@ -199,7 +202,7 @@ private:
 
     bool create_framebuffers();
     void delete_framebuffers();
-    bool create_trace_shader();
+    bool create_trace_shader(bool surfaces);
     bool create_fill_shader();
     bool create_pp_shader();
     void draw_trace_output(GLuint output_ssbo, GLuint traced_count, size_t capacity, int64_t rays, float intensity);

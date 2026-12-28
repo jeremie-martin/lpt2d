@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <span>
@@ -185,12 +186,19 @@ struct Transform2D {
 };
 
 // --- Geometry ---
+//
+// `material_id` is what a shape is made of. A closed shape of glass can have a surface of
+// another material, `surface_id`: a block of glass silvered all round. The material then is
+// what is inside (the medium, and the fill), and the surface what a ray meets at the outline
+// and what shines from it. Of a surface that is a glass only the roughness counts: which way
+// light goes through is the business of the media on its two sides. Empty: the material's own.
 
 struct Circle {
     std::string id;
     Vec2 center;
     float radius;
     std::string material_id;
+    std::string surface_id{};
     bool operator==(const Circle&) const = default;
 };
 
@@ -220,10 +228,14 @@ struct Arc {
 //           each as the corner at its other end leaves free. Smooth vertices
 //           in a row are one curve that touches every edge between them at
 //           its middle; the vertex itself is a control point, off the curve.
+// The edge that sets out from a vertex can have a surface of its own, in place of the path's.
+// Along the curve that cuts a corner between two surfaces the one gives way gradually to the
+// other (docs/OUTLINES.md); at a sharp corner the one ends where the other starts.
 struct PathVertex {
     Vec2 at;
     float radius = 0.0f;
     bool smooth = false;
+    std::string surface_id{};
 
     bool sharp() const { return !smooth && !(radius > 0.0f); }
     bool operator==(const PathVertex&) const = default;
@@ -236,6 +248,7 @@ struct Ellipse {
     float semi_b;          // semi-axis length along rotated Y
     float rotation = 0.0f; // radians, angle of semi_a axis from +X
     std::string material_id;
+    std::string surface_id{};
     bool operator==(const Ellipse&) const = default;
 };
 
@@ -247,6 +260,7 @@ struct Path {
     std::vector<PathVertex> vertices;
     std::string material_id;
     bool closed = false;
+    std::string surface_id{};
     bool operator==(const Path&) const = default;
 };
 
@@ -471,7 +485,8 @@ std::string light_fault(const Light& light);
 std::string look_fault(const Look& look);
 
 // What is wrong with what a scene means, or nothing: a material, a shape or a light with
-// impossible numbers, a shape bound to no material, glass on an open shape. A renderer
+// impossible numbers, a shape bound to no material, glass on an open shape, a surface on what
+// is not a closed shape of glass. A renderer
 // refuses such a scene.
 std::string scene_fault(const Scene& scene);
 // Whether a scene can be saved: nothing wrong by scene_fault, and every material, shape, light
@@ -495,6 +510,7 @@ Light* find_light_in(std::vector<Light>& lights, std::string_view id);
 const Light* find_light_in(const std::vector<Light>& lights, std::string_view id);
 Material* find_material(Scene& scene, std::string_view id);
 const Material* find_material(const Scene& scene, std::string_view id);
+// How many shapes are bound to a material, as what they are made of or as a surface.
 int material_usage_count(const Scene& scene, std::string_view material_id);
 bool rename_material(Scene& scene, std::string_view old_id, std::string_view new_id, std::string* error = nullptr);
 std::string next_scene_material_id(const Scene& scene, std::string_view base = "Material");
@@ -510,6 +526,12 @@ const std::string& light_id(const Light& l);
 std::string& light_id(Light& l);
 const std::string& shape_material_id(const Shape& s);
 std::string& shape_material_id(Shape& s);
+// The surface of its own a shape has (empty: none), or nullptr for a kind that is always open.
+const std::string* shape_surface_id(const Shape& s);
+std::string* shape_surface_id(Shape& s);
+// Every material id a shape holds that is not empty: its material's, its surface's, its edges'.
+void for_each_material_id(Shape& s, const std::function<void(std::string&)>& fn);
+void for_each_material_id(const Shape& s, const std::function<void(const std::string&)>& fn);
 
 // Scene bounds (AABB with padding)
 struct Bounds {

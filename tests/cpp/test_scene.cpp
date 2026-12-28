@@ -48,6 +48,15 @@ TEST(validate_scene_says_what_is_wrong) {
         {[](Scene& s) { s.groups[0].id = "lamp"; }, "duplicate entity id: lamp"},
         {[](Scene& s) { shape_material_id(s.shapes[0]).clear(); }, "material_id must be non-empty"},
         {[](Scene& s) { shape_material_id(s.shapes[0]) = "gone"; }, "unknown material_id: gone"},
+        {[=](Scene& s) { triangle(s).surface_id = "gone"; }, "unknown surface_id: gone"},
+        {[=](Scene& s) { triangle(s).vertices[2].surface_id = "gone"; }, "unknown surface_id: gone"},
+        {[=](Scene& s) { triangle(s).surface_id = "mat"; }, "only a closed shape of glass"}, // which it is not
+        {[=](Scene& s) {
+             s.materials["glass"] = mat_glass(1.0f); // no medium, so that it may be open
+             triangle(s).material_id = "glass";
+             triangle(s).closed = false;
+             triangle(s).vertices[0].surface_id = "mat";
+         }, "only a closed shape of glass"},
         {[](Scene& s) { s.materials[""] = Material{}; }, "material ids must be non-empty"},
         {[=](Scene& s) { triangle(s).vertices.resize(2); }, "a closed path needs at least 3 vertices"},
         {[=](Scene& s) { triangle(s).vertices[1].radius = -0.1f; }, "vertices[1] radius must be >= 0"},
@@ -67,6 +76,23 @@ TEST(validate_scene_says_what_is_wrong) {
     std::string error = "left over from an earlier call";
     ASSERT_TRUE(validate_scene(valid_scene(), &error));
     ASSERT_TRUE(error.empty());
+}
+
+TEST(a_material_is_known_by_its_new_name_wherever_it_was_used) {
+    Scene scene;
+    scene.materials["glass"] = mat_glass(1.5f);
+    scene.materials["silver"] = mat_mirror(1.0f);
+    scene.shapes.push_back(Circle{.id = "ball", .center = {0, 0}, .radius = 1.0f, .material_id = "glass", .surface_id = "silver"});
+    scene.shapes.push_back(Path{.id = "block", .vertices = {{{0, 0}, 0.0f, false, "silver"}, {{1, 0}}, {{0, 1}, 0.0f, false, "silver"}},
+                                .material_id = "glass", .closed = true});
+    scene.shapes.push_back(Circle{.id = "plain", .center = {0, 0}, .radius = 1.0f, .material_id = "glass"});
+    ASSERT_TRUE(validate_scene(scene));
+    ASSERT_EQ(material_usage_count(scene, "silver"), 2); // shapes, not places
+    ASSERT_EQ(material_usage_count(scene, "glass"), 3);
+    ASSERT_TRUE(rename_material(scene, "silver", "chrome"));
+    ASSERT_TRUE(validate_scene(scene));
+    ASSERT_EQ(material_usage_count(scene, "silver"), 0);
+    ASSERT_EQ(material_usage_count(scene, "chrome"), 2);
 }
 
 TEST(a_range_spectrum_cannot_end_before_it_starts) {

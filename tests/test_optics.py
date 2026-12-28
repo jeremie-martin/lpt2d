@@ -24,9 +24,13 @@ from _render import paths as trace
 
 import _lpt2d
 from anim import (
+    Group,
+    PointLight,
     ProjectorLight,
+    Transform2D,
     arc_vertices,
     biconvex_lens,
+    emissive,
     hemispherical_lens,
     mirror,
     plano_convex_lens,
@@ -559,6 +563,232 @@ def test_an_opaque_surface_inside_glass_is_what_it_is_in_air(kind):
     expected = 0.0 if kind == "absorber" else 0.5
     assert returned(False) == pytest.approx(expected, abs=0.012)
     assert returned(True) == pytest.approx(expected, abs=0.012)
+
+
+# ── Surfaces that are not the glass's own ───────────────────────────────
+
+
+def coated(shape: dict, surface: str) -> dict:
+    return shape | {"surface_id": surface}
+
+
+def in_order(s):
+    """The pieces come in no fixed order."""
+    return s[np.lexsort(s.T)]
+
+
+def test_a_surface_of_glass_gives_its_roughness_and_nothing_else():
+    """Bodies in, over and beside one another, coloured, dispersive and rough, are met ray for ray
+    alike when their surface is another glass, of the same roughness."""
+    fields = {"dispersion": 0.03, "absorption": 1.0, "color": [1.0, 0.5, 0.2]}
+    body, other = glass(1.7, **fields), glass(1.3, absorption=0.4)
+    long = [(0.9 + 0.3 * math.cos(a), 0.3 * math.sin(a)) for a in np.linspace(0.0, 6.2, 40)]
+    shapes = [
+        circle((0.0, 0.0), 0.6, "other"),
+        polygon([(-0.3, -0.2), (0.3, -0.2), (0.2, 0.3)], "body", corner_radius=0.05),
+        {"type": "ellipse", "center": [-0.6, 0.0], "semi_a": 0.4, "semi_b": 0.2, "rotation": 0.4,
+         "material_id": "body"},
+        polygon(long, "body"),  # tried in runs
+    ]  # fmt: skip
+    lamp = [beam((-1.8, 0.05), (1.0, 0.0), radius=0.3)]
+    rough = {"body": body | {"roughness": 0.2}, "other": other | {"roughness": 0.2}}
+    clear = {"body": body, "other": other}
+    frost = {
+        "frost": glass(2.4, roughness=0.2, dispersion=0.05, absorption=3.0, color=[0.1, 1.0, 0.1])
+    }
+    plain = in_order(paths(rough, shapes, lamp))
+    over = in_order(paths(clear | frost, [coated(s, "frost") for s in shapes], lamp))
+    assert len(plain) > 100_000
+    np.testing.assert_array_equal(plain, over)
+
+
+def test_half_silvered_glass_reflects_its_share_and_bends_and_absorbs_the_rest():
+    share, absorption, incidence = 0.3, 2.0, 0.7
+    d = downwards(incidence)
+    s = paths(
+        {"glass": glass(1.5, absorption=absorption), "half": material("splitter", reflectance=share)},
+        [coated(box(-1.9, -0.2, 1.9, 0.2), "half")], [beam((0.0, 0.2) - 0.5 * d, d)], depth=3)  # fmt: skip
+    met = starting_on(s, lambda x, y: np.hypot(x, y - 0.2), 1e-5)
+    assert len(met) == 20_000
+    up = headings(met)[:, 1] > 0.0
+    assert up.mean() == pytest.approx(share, abs=0.012)
+    assert headings(met)[up] == pytest.approx(np.tile([d[0], -d[1]], (up.sum(), 1)), abs=1e-5)
+    bent = refract(d, (0.0, 1.0), 1.0 / 1.5)
+    inside = met[~up]
+    assert headings(inside) == pytest.approx(np.tile(bent, (len(inside), 1)), abs=1e-5)
+    fade = inside[:, 7:10] / inside[:, 4:7]
+    assert fade == pytest.approx(math.exp(-absorption * 0.4 / -bent[1]), rel=1e-5)
+    # The far side does the same from within: a share stays, the rest goes on as it came.
+    far = starting_on(s, lambda x, y: y + 0.2, 1e-5)
+    back = headings(far)[:, 1] > 0.0
+    assert back.mean() == pytest.approx(share, abs=0.015)
+    assert headings(far)[~back] == pytest.approx(np.tile(d, ((~back).sum(), 1)), abs=1e-5)
+
+
+def test_white_light_that_enters_through_a_silvered_surface_is_spread_by_the_glass():
+    """The surface treats every wavelength alike and the glass behind it does not: light is bent
+    by the index at its own wavelength from the first, as through the glass's own surface."""
+    incidence, block = 1.0, box(-1.9, -0.6, 1.9, 0.0)
+
+    def sines(shape: dict) -> np.ndarray:
+        s = paths({"glass": glass(1.5, dispersion=0.04), "half": material("splitter")}, [shape],
+                  [beam(-0.5 * downwards(incidence), downwards(incidence))], depth=2)  # fmt: skip
+        return np.sort(headings(s[(np.abs(s[:, 1]) < 1e-6) & (s[:, 3] < -0.1)])[:, 0])
+
+    own, through_silver = sines(block), sines(coated(block, "half"))
+    assert len(own) > 17_000 and len(through_silver) > 9_000
+    violet, red = (math.sin(incidence) / index(1.5, 0.04, nm) for nm in (380.0, 780.0))
+    assert through_silver.min() > violet - 1e-5 and through_silver.max() < red + 1e-5
+    # As many up to every angle, within what chance leaves between two such samples.
+    share = np.searchsorted(own, through_silver) / len(own)
+    assert np.abs(share - np.arange(len(share)) / len(share)).max() < 0.025
+
+
+@pytest.mark.parametrize("kind", ["absorber", "diffuse", "mirror"])
+@pytest.mark.parametrize("side", ["outside", "inside"])
+def test_an_opaque_side_of_a_block_is_what_it_is_alone_from_either_side(kind, side):
+    """Silver, paint and black, met at 73 degrees from the normal: beyond the critical angle
+    from within, where the glass by itself would return all of it."""
+    down = 1.0 if side == "inside" else -1.0
+    way = (math.cos(0.3), down * math.sin(0.3))
+    block = box(-1.5, -0.6, 1.5, 0.0)
+    block["vertices"][2] += [0.0, "plate"]  # the edge that sets out from the third vertex: the top
+    fields = {} if kind == "absorber" else {"reflectance": 0.5}
+    s = paths({"glass": glass(1.5), "plate": material(kind, **fields)}, [block],
+              [beam((-0.3, -0.1 * down), way, radius=0.01)], depth=2)  # fmt: skip
+    first = s[s[:, 3] == 0.0]
+    after = s[s[:, 1] == 0.0]
+    assert len(first) == 20_000
+    assert (headings(after)[:, 1] * down < 0.0).all()  # none on the other side
+    returned = 0.0 if kind == "absorber" else 0.5
+    assert len(after) / len(first) == pytest.approx(returned, abs=0.012)
+    if kind == "mirror":
+        assert headings(after) == pytest.approx(
+            np.tile([way[0], -way[1]], (len(after), 1)), abs=1e-5
+        )
+
+
+def smoothstep(x):
+    return x * x * (3.0 - 2.0 * x)
+
+
+# Glass that light goes straight into and out of: what it returns is what its surface returns.
+UNSEEN = _lpt2d.Material(kind="glass", ior=1.0, absorption=1e-6)
+
+
+def cornered(angle: float, radius: float, before: str, after: str, clockwise: bool):
+    """A triangle with one rounded corner of `angle`, the edges on either side of it with surfaces
+    of their own; and of its arc the centre and the directions from there to its two ends."""
+    a, b = unit(-math.pi / 2 - angle / 2), unit(-math.pi / 2 + angle / 2)
+    top = np.array([0.0, 0.5])
+    # Counter-clockwise: up the right side to the corner, down the left one.
+    vertices = [[*(top + 0.9 * b), 0.0, before], [*top, radius, after], [*(top + 0.9 * a)]]
+    if clockwise:  # each edge now sets out from its other end
+        vertices = [[*(top + 0.9 * a), 0.0, after], [*top, radius, before], [*(top + 0.9 * b)]]
+    path = _lpt2d.Path(
+        id="block", vertices=[tuple(v) for v in vertices], closed=True, material_id="body"
+    )
+    centre = top - np.array([0.0, radius / math.sin(angle / 2)])
+    return path, centre, (np.pi - angle) / 2
+
+
+def along_the_corner(s, centre, half, placed=None):
+    """How far along the arc each piece starts, as a share of its turn, before the group moved
+    it, and whether it goes inside from there; of those that start on the arc."""
+    p, d = start(s), headings(s)
+    if placed is not None:
+        scale, (c, r) = np.array(placed.scale), (math.cos(placed.rotate), math.sin(placed.rotate))
+        back = np.array([[c, -r], [r, c]])  # row vectors: turned back, then unstretched
+        p, d = (p - placed.translate) @ back / scale, d @ back / scale
+    off = p - centre
+    share = (np.arctan2(-off[:, 0], off[:, 1]) + half) / (2.0 * half)
+    on = (share > 0.0) & (share < 1.0) & (np.hypot(*off.T) > 1e-3)
+    inwards = np.hypot(*(off + 1e-3 * d).T) < np.hypot(*off.T)
+    return share[on], inwards[on], on
+
+
+@pytest.mark.parametrize("angle", [math.pi / 2, 0.5, 2.5])
+@pytest.mark.parametrize("clockwise", [False, True])
+@pytest.mark.parametrize("scale", [(1.0, 1.0), (-1.0, 1.0), (1.3, -0.6)])
+def test_round_a_corner_one_surface_gives_way_to_the_other(angle, clockwise, scale):
+    """A mirrored edge and a clear one: from the middle of the corner's circle, the share of the
+    rays the corner sends back falls as 1 - smoothstep of the turn along it. It starts at all of
+    them and ends at none, whichever way the path is written, in a mirrored group too, and one
+    stretched has at each point what was there before."""
+    path, centre, half = cornered(angle, 0.1, "silver", "", clockwise)
+    placed = Transform2D(translate=(0.1, -0.05), rotate=0.4, scale=scale)
+    group = Group(id="g", transform=placed, shapes=[path],
+                  lights=[PointLight(id="lamp", position=centre.tolist())])  # fmt: skip
+    shot = make_shot(materials={"body": UNSEEN, "silver": mirror(1.0)}, groups=[group], bounces=2)
+    share, inwards, _ = along_the_corner(trace(shot, 300_000), centre, half, placed)
+    bins = np.linspace(0.0, 1.0, 13)
+    count, _ = np.histogram(share, bins)
+    returned, _ = np.histogram(share[inwards], bins)
+    assert count.min() > 1000
+    # The mean of smoothstep over a bin.
+    whole = np.diff(bins**3 - bins**4 / 2.0) / np.diff(bins)
+    assert returned / count == pytest.approx(1.0 - whole, abs=4.5 * 0.5 / math.sqrt(count.min()))
+    assert inwards[share < 0.02].mean() > 0.99 and inwards[share > 0.98].mean() < 0.01
+
+
+def test_a_corner_between_two_edges_of_one_surface_is_that_surface():
+    path, centre, half = cornered(math.pi / 2, 0.12, "silver", "silver", False)
+    shot = make_shot([path], [PointLight(id="lamp", position=centre.tolist())],
+                     {"body": UNSEEN, "silver": mirror(1.0)}, bounces=2)  # fmt: skip
+    share, inwards, _ = along_the_corner(trace(shot, 20_000), centre, half)
+    assert len(share) > 4000 and inwards.all()
+
+
+@pytest.mark.parametrize("other", ["", "also glowing"])
+def test_a_shining_surface_fades_round_a_corner_as_it_gives_way(other):
+    """Light per unit length along the corner, against that along the edge that shines: the share
+    of that surface there is; and all of it where the other edge shines as much."""
+    path, centre, half = cornered(math.pi / 2, 0.2, "glowing", other, False)
+    shot = make_shot([path], materials={"body": UNSEEN, "glowing": emissive(1.0), "also glowing": emissive(1.0)},
+                     bounces=1)  # fmt: skip
+    s = trace(shot, 400_000)
+    share, inwards, on = along_the_corner(s, centre, half)
+    assert not inwards.any()
+    # The straight part of the edge that shines: 0.9 long, less what the corner cuts off it.
+    edge = start(s)[:, 0] > centre[0] + 0.2 * math.sin(half) + 1e-6
+    level = flux(s)[edge].sum() / (0.9 - 0.2)
+    bins = np.linspace(0.0, 1.0, 9)
+    light, _ = np.histogram(share, bins, weights=flux(s)[on])
+    whole = 1.0 - np.diff(bins**3 - bins**4 / 2.0) / np.diff(bins) if not other else np.ones(8)
+    assert light / (0.2 * 2.0 * half / 8.0) / level == pytest.approx(whole, abs=0.03)
+
+
+@pytest.mark.parametrize("where", ["inside", "outside"])
+def test_no_ray_gets_past_where_surfaces_join(where):
+    """A block whose edges are mirrors, no two in a row the same one, so that every corner goes
+    from one to the other: a lamp inside keeps all its light in, and of beams aimed at the very
+    points where straight edge and corner meet, all goes back."""
+    size, radius = 0.5, 0.15
+    corners = [
+        (-size, -size, 0.0),
+        (size, -size, radius),
+        (size, size, "smooth"),
+        (-size, size, radius),
+    ]
+    block = polygon([[*v, name] for v, name in zip(corners, ("one", "two") * 2)])
+    materials = {"glass": glass(1.5), "one": material("mirror"), "two": material("mirror")}
+    if where == "inside":
+        rays, depth = 100_000, 60
+        lamp = beam((0.03, 0.02), (1.0, 0.0), spread=2.0 * math.pi)
+        s = paths(materials, [block], [lamp], rays=rays, depth=depth)
+        assert len(s) == rays * depth
+        assert np.abs(s[:, :4]).max() < size + 1e-6
+        return
+    for join in ((size - radius, -size), (size, -size + radius), (-size + radius, size)):
+        towards = -np.array(join) / math.hypot(*join)
+        s = paths(
+            materials, [block], [beam(np.array(join) - towards, towards, radius=1e-5)], depth=2
+        )
+        assert len(s) == 40_000
+        after = s[length(s) > 1.5]  # off to where nothing stops them
+        assert len(after) == 20_000
+        middle = start(after) + 0.05 * headings(after)
+        assert (np.abs(middle).max(axis=1) > size - 1e-6).all()
 
 
 # ── Rough surfaces ──────────────────────────────────────────────────────

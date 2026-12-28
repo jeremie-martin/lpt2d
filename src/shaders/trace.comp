@@ -1,4 +1,3 @@
-#version 430 core
 // Forward light tracer.
 //
 // Each invocation follows one ray from a light through the scene and appends
@@ -16,7 +15,8 @@
 //   proportion to what it carries.
 //
 //   The media it is inside, as a set of regions, one bit each. A region is
-//   what one closed shape of glass encloses, and has that shape's material.
+//   what one closed shape of glass encloses, and has that shape's material
+//   (its surface can be of another: see "Surfaces").
 //   Glass on an open shape encloses nothing and is no surface at all. A ray
 //   is inside the regions whose boundary its line ahead crosses an odd
 //   number of times, and that is found again each time it sets out, from a
@@ -76,8 +76,8 @@ layout(local_size_x = 64) in;
 
 // ── Scene ───────────────────────────────────────────────────────────────
 
-// `medium` in each primitive: its material in the low 15 bits, then whether it bounds a
-// medium, and in the high 16 the region it bounds.
+// `medium` in each primitive: the material of its surface in the low 15 bits, then whether it
+// bounds a medium, and in the high 16 the region it bounds.
 struct GPUCircle {
     vec2 center;
     float radius;
@@ -119,7 +119,7 @@ struct GPURun {
 struct GPUMaterial {
     float cauchy_a, roughness, metallic, transmission; // the index is cauchy_a + cauchy_b / nm^2 ...
     float absorption, cauchy_b, albedo;
-    float medium; // 1 when crossing its boundary changes the medium a ray is in
+    uint between; // not 0: a surface that goes from one to another along a piece, whose indices these are (low 16 bits, high 16)
     float spectral_c0, spectral_c1, spectral_c2;
     float spectral; // 1 when anything about it depends on wavelength
     // ... or, with the first b not 0, the Sellmeier formula of a real glass, c in um^2
@@ -131,7 +131,7 @@ struct GPULight {
     uint around; // projector: rays start around a circle of its radius, not along its aperture
     float level; // what its spectrum is multiplied by: for a black body, what brings its mean to 1
     float softness;
-    vec2 pos_a;
+    vec2 pos_a; // type 3: how much of the primitive's surface it is at the primitive's two ends
     vec2 pos_b;
     vec2 dir;
     float spread; // projector half-angle
@@ -147,8 +147,8 @@ struct GPULight {
     uint lines_first, lines_count;   // a spectrum of lines: which of spectral_lines are its own
 };
 
-// A region a ray can be inside: the word its boundary primitives carry, and
-// its size (the area of a closed shape; negative if its boundary does not close).
+// A region a ray can be inside: a word like those of its boundary primitives, but with the
+// material that fills it, and its size (the area of a closed shape).
 struct GPURegion {
     uint medium;
     float area;
@@ -842,11 +842,11 @@ float exit_distance(vec2 ro, vec2 rd) {
 // turned at that point by the one outline it met, as if the other were not
 // there, and knows where it is again as it leaves.
 uint in_region[REGION_WORDS];
-// The `medium` word of that region's primitives; -1 stands for empty space.
+// That region's word; -1 stands for empty space.
 int medium_now;
 
-// A primitive's word: the material in the low 15 bits, then whether crossing
-// it changes the medium a ray is in, then the region it bounds.
+// The word of a primitive or a region: the material in the low 15 bits, then whether
+// crossing it changes the medium a ray is in, then the region it bounds.
 uint material_of(uint medium) { return medium & 0x7fffu; }
 
 float ior_at(int m, float nm) {
@@ -901,6 +901,43 @@ bool inside_plain() {
         }
     }
     return true;
+}
+
+// ── Surfaces ────────────────────────────────────────────────────────────
+//
+// What fills a shape is its region's material, what a ray meets at its outline
+// its primitive's: the two can be different materials, and so can the surfaces
+// of two edges of one outline. Along the curve that cuts the corner between
+// such edges the one surface gives way to the other: a ray meets the second
+// with a probability that rises from 0 to 1 along the curve, and otherwise the
+// first, so that what the curve does to light is a mixture of the two.
+//
+// Few scenes have any of this, and even unused it slowed the tracer by a few
+// percent. So it is compiled twice (renderer.cpp): with SURFACES true for the
+// scenes that have a body whose surface is not its own, and false for the rest.
+
+// How much of the second surface there is at u along a piece: smoothstep of the share of the
+// turn that is behind, which sets out and arrives level, so that nothing starts or stops where
+// a corner does, and is the same seen from the other end.
+float second_share(int prim, float u) {
+    int index = prim & 0x0fffffff;
+    float x = u;
+    if (prim - index == CONIC) {
+        // The share of the turn behind it. On a circle the weights of the ends are as the
+        // squared sines of half the turns to the other end and from this one.
+        float w = conics[index].w, sine = sqrt(max(1.0 - w * w, 0.0));
+        if (sine > 0.0)
+            x = atan(u * sine, 1.0 - u + u * w) / atan(sine, w);
+    }
+    return x * x * (3.0 - 2.0 * x);
+}
+
+GPUMaterial surface_at(Hit h) {
+    uint index = material_of(h.medium);
+    uint between = SURFACES ? materials[index].between : 0u;
+    if (between != 0u)
+        index = rand01() < second_share(h.prim, h.u) ? between >> 16 : between & 0xffffu;
+    return materials[index];
 }
 
 // ── Main ────────────────────────────────────────────────────────────────
@@ -1003,6 +1040,8 @@ void main() {
             speed = TWO_PI * length(axes * vec2(-on.y, on.x));
         }
         density = speed / lt.length;
+        if (SURFACES && lt.pos_a.x != lt.pos_a.y)
+            density *= mix(lt.pos_a.x, lt.pos_a.y, second_share(lt.from, u_place));
         float x = u_heading;
         float side = float(-lt.interior);
         if (lt.interior == 0) {
@@ -1155,8 +1194,12 @@ void main() {
         }
 
         // ── Surface ──
-        GPUMaterial mat = materials[material_of(h.medium)];
-        if (whole && mat.spectral > 0.5) {
+        GPUMaterial mat = surface_at(h);
+        // What is on the far side matters if light can go there. An opaque surface hides it:
+        // a silvered glass reflects what the silver does, from either side.
+        int from = medium_now;
+        int to = (h.medium & 0x8000u) != 0u && (!SURFACES || mat.transmission > 0.0) ? medium_beyond(int(h.medium)) : from;
+        if (whole && (mat.spectral > 0.5 || (to >= 0 && materials[material_of(uint(to))].spectral > 0.5))) {
             SPLIT
             weight = carried * visibility;
             if (!(weight.x + weight.y + weight.z + weight.w > 0.0))
@@ -1170,9 +1213,6 @@ void main() {
         bool scattered = true; // unless it goes on by the mirror law or Snell's
         bool dispersed = false; // sent its own way by its wavelength, which its neighbours do not share
 
-        bool boundary = (h.medium & 0x8000u) != 0u; // of a closed shape of glass
-        int from = medium_now;
-        int to = boundary ? medium_beyond(int(h.medium)) : from;
         // The index on the side the ray is on, and on the other.
         vec4 n1 = vec4(ior_at(from, lambda.x), ior_at(from, lambda.y), ior_at(from, lambda.z), ior_at(from, lambda.w));
         vec4 n2 = vec4(ior_at(to, lambda.x), ior_at(to, lambda.y), ior_at(to, lambda.z), ior_at(to, lambda.w));

@@ -23,7 +23,8 @@ def _vertices(
     points: Sequence[Sequence[float | str]], corner_radius: float, smooth: bool, ends: bool
 ) -> list[Vertex]:
     """Path vertices from points. A point given as (x, y) takes the corner asked for all;
-    one given with its own, (x, y, radius) or (x, y, "smooth"), keeps it. With *ends*,
+    one given with its own, (x, y, radius) or (x, y, "smooth"), keeps it, and the surface of
+    the edge after it if it names one. With *ends*,
     the first and last are the ends of an open path and stay sharp."""
     if corner_radius < 0:
         raise ValueError("corner_radius must be >= 0")
@@ -54,7 +55,9 @@ def polygon(
     A vertex is ``(x, y)``, or carries its own corner: ``(x, y, radius)`` is cut
     by a circle of that radius, ``(x, y, "smooth")`` is one the outline curves
     past. ``corner_radius`` rounds, and ``smooth`` smooths, every vertex given
-    as a plain ``(x, y)``.
+    as a plain ``(x, y)``. After its corner (a radius of 0 is a sharp one) a
+    vertex can name the surface of the edge that sets out from it:
+    ``(x, y, 0.05, "silver")``.
     """
     return Path(
         id=id,
@@ -120,13 +123,25 @@ def rectangle(
     material_id: str,
     *,
     corner_radius: float = 0.0,
+    top: str = "",
+    right: str = "",
+    bottom: str = "",
+    left: str = "",
     id: str = "",
 ) -> Path:
-    """Axis-aligned rectangle centered at *center*."""
+    """Axis-aligned rectangle centered at *center*.
+
+    *top*, *right*, *bottom* and *left* name the material of the surface of a side of a
+    block of glass, where that is not the glass itself: ``top="silver"`` is a mirrored top.
+    """
     cx, cy = center
     hw, hh = width / 2, height / 2
+    corners = [(cx - hw, cy - hh), (cx - hw, cy + hh), (cx + hw, cy + hh), (cx + hw, cy - hh)]
     return polygon(
-        [(cx - hw, cy - hh), (cx - hw, cy + hh), (cx + hw, cy + hh), (cx + hw, cy - hh)],
+        [
+            (*corner, corner_radius, side) if side else corner
+            for corner, side in zip(corners, (left, top, right, bottom), strict=True)
+        ],
         material_id,
         corner_radius=corner_radius,
         id=id,

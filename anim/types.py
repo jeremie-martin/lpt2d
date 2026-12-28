@@ -24,7 +24,13 @@ Arc: TypeAlias = _lpt2d.Arc
 Ellipse: TypeAlias = _lpt2d.Ellipse
 Path: TypeAlias = _lpt2d.Path
 # A path's vertex: (x, y), (x, y, radius) or (x, y, "smooth").
-Vertex: TypeAlias = tuple[float, float] | tuple[float, float, float] | tuple[float, float, str]
+Vertex: TypeAlias = (
+    tuple[float, float]
+    | tuple[float, float, float]
+    | tuple[float, float, str]
+    | tuple[float, float, float, str]
+    | tuple[float, float, str, str]
+)
 PointLight: TypeAlias = _lpt2d.PointLight
 SegmentLight: TypeAlias = _lpt2d.SegmentLight
 ProjectorLight: TypeAlias = _lpt2d.ProjectorLight

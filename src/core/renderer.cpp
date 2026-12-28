@@ -147,7 +147,7 @@ enum PrimitiveKind : uint32_t { kCircle = 0, kSegment = 1, kConic = 2, kEllipse 
 struct GPUMaterial {
     float cauchy_a, roughness, metallic, transmission; // the index is cauchy_a + cauchy_b / nm^2 ...
     float absorption, cauchy_b, albedo;
-    float medium; // 1 when crossing its boundary changes the medium a ray is in
+    uint32_t between; // not 0: no surface but one that goes from one to another along a piece, whose indices these are (low 16 bits, high 16)
     float spectral_c0, spectral_c1, spectral_c2;
     float spectral; // 1 when anything about it depends on wavelength
     float sellmeier_b[3], sellmeier_c[3]; // ... or, with b[0] not 0, a Sellmeier formula (glass.h)
@@ -159,7 +159,7 @@ struct GPULight {
     uint32_t around;  // projector: rays start around a circle of its radius, not along its aperture
     float level;      // what its spectrum is multiplied by: 1, but for a black body what brings its mean to 1
     float softness;
-    float pos_a[2];
+    float pos_a[2];       // type 3: how much of the piece's surface it is at the piece's two ends
     float pos_b[2];
     float dir[2];
     float spread;         // projector half-angle radians, 0 for point/segment
@@ -210,8 +210,6 @@ static GPUMaterial gpu_material(const Material& m) {
             g.roughness = m.roughness;
             g.transmission = 1.0f;
             g.albedo = 1.0f;
-            // A glass that neither bends nor absorbs is no medium: a ray does not notice it.
-            g.medium = bounds_medium(m) ? 1.0f : 0.0f;
             g.spectral = m.dispersion != 0.0f || (coloured && m.absorption > 0.0f) ? 1.0f : 0.0f;
             break;
         }
@@ -257,7 +255,7 @@ bool Renderer::init() {
         return false;
     }
 
-    if (!create_trace_shader())
+    if (!create_trace_shader(false))
         return false;
     if (!create_fill_shader())
         return false;
@@ -319,7 +317,7 @@ void Renderer::shutdown() {
     auto del_prog = [](GLuint& p) {
         if (p) { glDeleteProgram(p); p = 0; }
     };
-    del_prog(trace_program_);
+    for (GLuint& program : trace_programs_) del_prog(program);
     del_prog(fill_program_);
     del_prog(pp_program_);
 
@@ -438,15 +436,17 @@ void Renderer::delete_framebuffers() {
     if (fill_texture_) { glDeleteTextures(1, &fill_texture_); fill_texture_ = 0; }
 }
 
-bool Renderer::create_trace_shader() {
-    GLuint cs = compile_shader(GL_COMPUTE_SHADER, trace_comp);
+bool Renderer::create_trace_shader(bool surfaces) {
+    const std::string source = std::string("#version 430 core\n#define SURFACES ") + (surfaces ? "true" : "false") + "\n#line 1\n" + trace_comp;
+    GLuint cs = compile_shader(GL_COMPUTE_SHADER, source.c_str());
     if (!cs) return false;
-    trace_program_ = link_compute(cs);
-    if (!trace_program_) return false;
+    GLuint& program = trace_programs_[surfaces];
+    program = link_compute(cs);
+    if (!program) return false;
 
     const auto sobol = sobol_directions();
-    glUseProgram(trace_program_);
-    glUniform1uiv(glGetUniformLocation(trace_program_, "uSobol"), 128, sobol.data());
+    glUseProgram(program);
+    glUniform1uiv(glGetUniformLocation(program, "uSobol"), 128, sobol.data());
     glUseProgram(0);
     return true;
 }
@@ -526,15 +526,43 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
     // by index.
     std::vector<GPUMaterial> gpu_materials;
     std::map<std::string, uint32_t, std::less<>> material_index;
+    auto add_material = [&](const GPUMaterial& m) {
+        if (gpu_materials.size() > kMaterialMask)
+            throw std::runtime_error("Renderer: a scene can hold at most 32768 materials");
+        gpu_materials.push_back(m);
+        return static_cast<uint32_t>(gpu_materials.size() - 1);
+    };
     auto material_of = [&](std::string_view id) -> uint32_t {
         if (auto it = material_index.find(id); it != material_index.end())
             return it->second;
-        const Material& m = resolve_material_id(id, scene.materials);
-        gpu_materials.push_back(gpu_material(m));
-        const auto index = static_cast<uint32_t>(gpu_materials.size() - 1);
+        const uint32_t index = add_material(gpu_material(resolve_material_id(id, scene.materials)));
         material_index.emplace(std::string(id), index);
         return index;
     };
+    // A material as the surface of a body of another. Of a glass that is its roughness: what
+    // depends on its index or its colour is the media's.
+    std::map<std::string, uint32_t, std::less<>> surface_index;
+    auto surface_of = [&](std::string_view id) -> uint32_t {
+        const Material& m = resolve_material_id(id, scene.materials);
+        if (m.kind != MaterialKind::Glass) return material_of(id);
+        const auto [it, added] = surface_index.try_emplace(std::string(id), 0u);
+        if (added) it->second = add_material(gpu_material(Material{.kind = MaterialKind::Glass, .ior = 1.0f, .roughness = m.roughness}));
+        return it->second;
+    };
+    // The surface of a piece that starts with one and ends with another.
+    std::map<std::pair<uint32_t, uint32_t>, uint32_t> between_index;
+    auto surface_between = [&](uint32_t from, uint32_t to) -> uint32_t {
+        if (from == to) return from;
+        const auto [it, added] = between_index.try_emplace({from, to}, 0u);
+        if (added) {
+            GPUMaterial both{};
+            both.between = from | to << 16;
+            it->second = add_material(both);
+        }
+        return it->second;
+    };
+
+    surfaces_ = false; // until a body has one that is not its own
 
     // Every shape as it is traced, where its group puts it.
     struct Placed {
@@ -551,12 +579,14 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
     // The regions that media fill, for a ray to find which it starts inside.
     std::vector<GPURegion> regions;
 
-    // Primitives of emissive shapes: each shines from its own surface.
+    // Primitives whose surface shines. One that goes from one surface to another shines as each
+    // of them, by the share there is of it: `at_start` and `at_end` are 1 and 0, or 0 and 1.
     struct Emitter {
         uint32_t prim;
         float length;
         float intensity;
         int32_t interior;
+        float at_start, at_end;
         LightSpectrum spectrum;
     };
     std::vector<Emitter> emitters;
@@ -574,7 +604,7 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
         if (authored.kind == MaterialKind::Glass && !closed)
             continue;
         const uint32_t material_index_of_shape = material_of(shape_material_id(shape));
-        const bool bounds = closed && gpu_materials[material_index_of_shape].medium > 0.5f;
+        const bool bounds = closed && bounds_medium(authored);
         uint32_t region = 0;
         if (bounds) {
             region = static_cast<uint32_t>(regions.size());
@@ -582,9 +612,19 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
         }
         if (region >= kMaxRegions)
             throw std::runtime_error("Renderer: a scene can hold at most 1024 separate bodies of glass or other media");
-        if (material_index_of_shape > kMaterialMask)
-            throw std::runtime_error("Renderer: a scene can hold at most 32768 materials");
-        const uint32_t material = material_index_of_shape | (bounds ? kBoundsMedium : 0u) | (region << 16);
+        const uint32_t bound = (bounds ? kBoundsMedium : 0u) | (region << 16);
+        // What the shape is made of is in the word of its region, which is where a ray looks for
+        // the medium it is in; its surface is in the words of its primitives.
+        const std::string& body_id = shape_material_id(shape);
+        const bool coated = closed && authored.kind == MaterialKind::Glass;
+        const std::string* own = coated ? shape_surface_id(shape) : nullptr;
+        const std::string& surface_id = own && !own->empty() ? *own : body_id;
+        // The surface a piece has at one end, by the id its edge gives it.
+        const auto surface_named = [&](const std::string& edge) -> std::pair<uint32_t, const Material&> {
+            const std::string& id = coated && !edge.empty() ? edge : surface_id;
+            if (id != body_id) surfaces_ = true;
+            return {id == body_id ? material_index_of_shape : surface_of(id), resolve_material_id(id, scene.materials)};
+        };
         if (bounds) {
             // Which of two regions around a point is the inner one is decided by their areas.
             const float area = std::visit(overloaded{
@@ -598,40 +638,51 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
                     return std::abs(twice) * 0.5f;
                 },
             }, one.traced);
-            regions[region] = {material, area};
+            regions[region] = {material_index_of_shape | bound, area};
         }
-        const auto shines = [&](PrimitiveKind kind, size_t index, float length, int interior) {
-            if (authored.emission > 0.0f && length > 0.0f)
-                emitters.push_back({kind << 28 | (uint32_t)index, length, authored.emission * length, interior,
-                                    light_spectrum_color(authored.color)});
+        const auto shines = [&](PrimitiveKind kind, size_t index, float length, int interior, const Material& m,
+                                float at_start = 1.0f, float at_end = 1.0f) {
+            if (m.emission > 0.0f && length > 0.0f)
+                emitters.push_back({kind << 28 | (uint32_t)index, length, m.emission * length, interior, at_start, at_end,
+                                    light_spectrum_color(m.color)});
         };
+        const auto [round_index, round_surface] = surface_named({});
+        const uint32_t round = round_index | bound; // the word of a circle or an ellipse
         std::visit(overloaded{
             [&](const Circle& c) {
                 if (!(c.radius > 0.0f))
                     return;
-                circles.push_back({{c.center.x, c.center.y}, c.radius, material});
-                shines(kCircle, circles.size() - 1, TWO_PI * c.radius, -1);
+                circles.push_back({{c.center.x, c.center.y}, c.radius, round});
+                shines(kCircle, circles.size() - 1, TWO_PI * c.radius, -1, round_surface);
             },
             [&](const Ellipse& e) {
                 if (!(e.semi_a > 0.0f) || !(e.semi_b > 0.0f))
                     return;
                 const float cr = std::cos(e.rotation), sr = std::sin(e.rotation);
                 gpu_ellipses.push_back({{e.center.x, e.center.y}, 1.0f / (e.semi_a * e.semi_a),
-                                        1.0f / (e.semi_b * e.semi_b), cr, sr, material, 0.0f});
-                shines(kEllipse, gpu_ellipses.size() - 1, shape_perimeter(e), -1);
+                                        1.0f / (e.semi_b * e.semi_b), cr, sr, round, 0.0f});
+                shines(kEllipse, gpu_ellipses.size() - 1, shape_perimeter(e), -1, round_surface);
             },
             [&](const Outline& outline) {
                 outline_segs.push_back(segs.size());
                 outline_conics.push_back(conics.size());
                 for (const OutlinePiece& piece : outline.pieces) {
                     const int interior = outline.closed ? 1 : 0; // on the left of a counter-clockwise outline
-                    if (piece.straight()) {
-                        segs.push_back({{piece.p0.x, piece.p0.y}, {piece.p2.x, piece.p2.y}, material, 0.0f});
-                        shines(kSegment, segs.size() - 1, piece.length(), interior);
-                    } else {
+                    const auto [from_index, from] = surface_named(piece.surface_from);
+                    const auto [to_index, to] = surface_named(piece.surface_to);
+                    const uint32_t word = surface_between(from_index, to_index) | bound;
+                    if (piece.straight())
+                        segs.push_back({{piece.p0.x, piece.p0.y}, {piece.p2.x, piece.p2.y}, word, 0.0f});
+                    else
                         conics.push_back({{piece.p0.x, piece.p0.y}, {piece.p1.x, piece.p1.y},
-                                          {piece.p2.x, piece.p2.y}, piece.w, material});
-                        shines(kConic, conics.size() - 1, piece.length(), interior);
+                                          {piece.p2.x, piece.p2.y}, piece.w, word});
+                    const PrimitiveKind kind = piece.straight() ? kSegment : kConic;
+                    const size_t index = (piece.straight() ? segs.size() : conics.size()) - 1;
+                    if (from_index == to_index) {
+                        shines(kind, index, piece.length(), interior, from);
+                    } else {
+                        shines(kind, index, piece.length(), interior, from, 1.0f, 0.0f);
+                        shines(kind, index, piece.length(), interior, to, 0.0f, 1.0f);
                     }
                 }
             },
@@ -796,6 +847,7 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
         gl.from = (int32_t)e.prim;
         gl.interior = e.interior;
         gl.length = e.length;
+        gl.pos_a[0] = e.at_start; gl.pos_a[1] = e.at_end;
         add_light(gl, e.spectrum, e.intensity);
     }
 
@@ -899,9 +951,12 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
     num_lights_ = (int)gpu_lights.size();
     records_per_piece_ = 1;
     for (const GPUMaterial& m : gpu_materials)
-        if (m.medium > 0.5f && m.absorption > 0.0f && (m.spectral_c1 != 0.0f || m.spectral_c2 != 0.0f))
+        if (m.absorption > 0.0f && (m.spectral_c1 != 0.0f || m.spectral_c2 != 0.0f))
             records_per_piece_ = 4;
     total_light_intensity_ = total;
+
+    if (surfaces_ && !trace_programs_[1] && !create_trace_shader(true))
+        throw std::runtime_error("Renderer: the tracer of scenes with surfaces of their own does not compile");
 
     // Upload SSBOs
     auto upload = [](GLuint& ssbo, const void* data, size_t bytes) {
@@ -1200,8 +1255,9 @@ void Renderer::trace(const TraceConfig& cfg, int num_dispatches) {
         clip[3] = view.max.y + reach;
     }
 
-    glUseProgram(trace_program_);
-    const auto uniform = [this](const char* name) { return glGetUniformLocation(trace_program_, name); };
+    const GLuint program = trace_programs_[surfaces_];
+    glUseProgram(program);
+    const auto uniform = [program](const char* name) { return glGetUniformLocation(program, name); };
     glUniform1ui(uniform("uNumCircles"), num_circles_);
     glUniform1ui(uniform("uNumSegmentRuns"), num_segment_runs_);
     glUniform1ui(uniform("uNumRuns"), num_runs_);
