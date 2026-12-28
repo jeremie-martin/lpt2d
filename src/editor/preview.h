@@ -21,7 +21,6 @@
 //
 // Needs a current GL 4.3 context; has no window of its own.
 
-#include "image_analysis.h"
 #include "objects.h"
 #include "renderer.h"
 #include "scene.h"
@@ -90,8 +89,9 @@ public:
     double step_ms() const { return step_ms_; }
     double refresh_ms() const { return refresh_ms_; }
 
-    // Statistics of the image as shown. Measured when asked for, at most a few times a second.
-    const FrameAnalysis& analysis();
+    // What the Statistics window shows of the image as shown: tone, color, detail, edges.
+    // Measured when asked for, at most a few times a second; empty before the first image.
+    const Measures& measures();
     // An exposure to start from: the one that shows as nearly white what is brighter than 99% of
     // the image, by the light in it now. Nothing if there is too little light to go by.
     std::optional<float> suggested_exposure();
@@ -170,10 +170,10 @@ private:
     Bounds held_bounds_{};
     unsigned copy_fbo_[2] = {0, 0};
 
-    FrameAnalysis analysis_{};
-    int64_t analysed_rays_ = -1;
-    Look analysed_look_{};
-    double analysed_at_ = 0.0;
+    Measures measures_{};
+    int64_t measured_rays_ = -1;
+    Look measured_look_{};
+    double measured_at_ = 0.0;
 
     struct Final {
         FrameTrace trace;

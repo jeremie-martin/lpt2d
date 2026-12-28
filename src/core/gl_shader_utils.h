@@ -1,18 +1,12 @@
 #pragma once
-//
-// Thin GL shader compile/link helpers. Shared between `renderer.cpp`
-// (which builds the trace/line/fill/postprocess programs) and
-// `gpu_image_analysis.cpp` (which builds the single `analysis.comp`
-// compute program). Before this header the two files kept byte-identical
-// copies of the same three functions, except one copy leaked the shader
-// object on link failure.
+
+// Compile and link GL shaders. Used by every part of the renderer that has some.
 
 #include <GL/glew.h>
 
 // Compile a GLSL source string into a shader object. Prints a labelled
 // error on failure and returns 0. `label` is injected into the error
-// message so callers can tell `trace.comp compile error` apart from
-// `analysis.comp compile error`.
+// message, so that it says which shader is at fault.
 GLuint compile_gl_shader(GLenum type, const char* src, const char* label);
 
 // Link a vertex + fragment pair into a program object. Deletes both

@@ -564,3 +564,11 @@ TraceConfig TraceDefaults::to_trace_config(int frame) const {
         .frame = frame,
     };
 }
+
+ViewportXform viewport_xform(const Bounds& bounds, int width, int height) {
+    const Vec2 size = bounds.max - bounds.min;
+    if (size.x <= 0.0f || size.y <= 0.0f || width <= 0 || height <= 0)
+        return {1.0f, 0.0f, 0.0f};
+    const float s = std::min((float)width / size.x, (float)height / size.y);
+    return {s, ((float)width - size.x * s) * 0.5f, ((float)height - size.y * s) * 0.5f};
+}

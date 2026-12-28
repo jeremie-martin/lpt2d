@@ -1,0 +1,292 @@
+"""The measures of a picture in NumPy: what each means, written from its definition in
+docs/FRAME_ANALYSIS.md in double precision, however slow. The tests hold the GPU's
+(src/shaders/measure.comp) to them: change both together.
+
+A picture is (height, width, 3) of sRGB as displayed, 0 to 1. A region is (height, width) of bool.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+LUMINANCE = np.array([0.2126, 0.7152, 0.0722])
+
+
+def codes(image: np.ndarray) -> np.ndarray:
+    """A picture of 0 to 1 as 8-bit codes."""
+    return np.round(np.clip(image, 0.0, 1.0) * 255.0).astype(np.uint8)
+
+
+def to_linear(image: np.ndarray) -> np.ndarray:
+    return np.where(image <= 0.04045, image / 12.92, ((image + 0.055) / 1.055) ** 2.4)
+
+
+def lightness(image: np.ndarray) -> np.ndarray:
+    """CIE L*, 0 to 100. The luminance is held to 2^-31 of white, and so is the same whatever adds it up."""
+    y = np.round(to_linear(image) * LUMINANCE * 2.0**31).sum(axis=-1) / 2.0**31
+    return np.where(y > 216.0 / 24389.0, 116.0 * np.cbrt(y) - 16.0, y * 24389.0 / 27.0)
+
+
+def grey_of(level: np.ndarray | float) -> np.ndarray:
+    """The sRGB value of a grey of that L*: `lightness` backwards."""
+    level = np.asarray(level, dtype=np.float64)
+    y = np.where(level > 8.0, ((level + 16.0) / 116.0) ** 3, level * 27.0 / 24389.0)
+    return np.where(y <= 0.0031308, 12.92 * y, 1.055 * np.maximum(y, 1e-9) ** (1.0 / 2.4) - 0.055)
+
+
+def oklab(image: np.ndarray) -> np.ndarray:
+    """Ottosson's Oklab: black is (0, 0, 0) and white (1, 0, 0)."""
+    lms = to_linear(image) @ np.transpose(
+        [
+            [0.4122214708, 0.5363325363, 0.0514459929],
+            [0.2119034982, 0.6806995451, 0.1073969566],
+            [0.0883024619, 0.2817188376, 0.6299787005],
+        ]
+    )
+    return np.cbrt(lms) @ np.transpose(
+        [
+            [0.2104542553, 0.7936177850, -0.0040720468],
+            [1.9779984951, -2.4285922050, 0.4505937099],
+            [0.0259040371, 0.7827717662, -0.8086757660],
+        ]
+    )
+
+
+def ranked(values: np.ndarray, percent: int) -> float:
+    """The percentile by nearest rank: the least value that at least that many % are at or below."""
+    ordered = np.sort(values, axis=None)
+    return float(ordered[max(1, -(-percent * ordered.size // 100)) - 1])
+
+
+def tone(image: np.ndarray, region: np.ndarray | None = None) -> dict:
+    seen = image[region] if region is not None else image.reshape(-1, 3)
+    level = np.round(lightness(seen), 2)  # to a hundredth, which makes ranks and counts exact
+    return {
+        "mean": level.mean(),
+        "deviation": level.std(),
+        **{f"p{p}": ranked(level, p) for p in (1, 5, 50, 95, 99)},
+        "clipped": (seen >= 1.0).any(axis=-1).mean(),
+        "dark": (level < 5.0).mean(),
+        "histogram": np.histogram(level, bins=np.append(np.arange(100) - 1e-6, 101.0))[0],
+    }
+
+
+def color(image: np.ndarray, region: np.ndarray | None = None) -> dict:
+    seen = image[region] if region is not None else image.reshape(-1, 3)
+    _, a, b = oklab(seen).T
+    chroma = np.hypot(a, b)
+    turn = np.arctan2(b, a) / (2.0 * np.pi) % 1.0
+    hues = np.bincount((turn * 36).astype(int) % 36, chroma, minlength=36)
+    red, green, blue = 255.0 * seen.T
+    rg, yb = red - green, 0.5 * (red + green) - blue
+    return {
+        "chroma": chroma.mean(),
+        "chroma_p95": ranked(chroma, 95),
+        "hues": hues / max(hues.sum(), 1e-12),
+        "colorfulness": np.hypot(rg.std(), yb.std()) + 0.3 * np.hypot(rg.mean(), yb.mean()),
+    }
+
+
+# A band is what a picture loses when a gaussian twice as wide replaces another. It answers most to
+# a sine wave of PERIOD times the narrower one's standard deviation, by PEAK, and is divided by it.
+PERIOD = math.pi * math.sqrt(6.0 / math.log(4.0))
+PEAK = 3.0 / 4.0 ** (4.0 / 3.0)
+
+
+def answer(octaves: float) -> float:
+    """How much of a sine wave a band shows, whose period is 2^octaves times the band's size."""
+    x = math.log(4.0) / 3.0 / 4.0**octaves
+    return (math.exp(-x) - math.exp(-4.0 * x)) / PEAK
+
+
+def smoothed(values: np.ndarray, sigma: float) -> np.ndarray:
+    """Blurred by a gaussian of `sigma` pixels, exactly; mirrored beyond its borders. A pixel being
+    the mean over its square, of variance 1/12, that much of the blur is already there."""
+    height, width = values.shape
+    tile = np.block([[values, values[:, ::-1]], [values[::-1], values[::-1, ::-1]]])
+    f2 = np.fft.fftfreq(2 * height)[:, None] ** 2 + np.fft.rfftfreq(2 * width)[None] ** 2
+    kernel = np.exp(-2.0 * np.pi**2 * (sigma**2 - 1.0 / 12.0) * f2)
+    return np.fft.irfft2(np.fft.rfft2(tile) * kernel, s=tile.shape)[:height, :width]
+
+
+def detail(image: np.ndarray, region: np.ndarray | None = None) -> dict:
+    inside = np.ones(image.shape[:2]) if region is None else region.astype(np.float64)
+    parts = [lightness(image), oklab(image)[..., 1], oklab(image)[..., 2]]
+    height = image.shape[0]
+    out = {"size": [], "lightness": [], "color": []}
+    size = 1.0
+    while size * height >= 4.0:
+        sigma = size * height / PERIOD
+        # Outside the region there is nothing: a mean is of what is inside.
+        fine, coarse = (np.maximum(smoothed(inside, s), 1e-6) for s in (sigma, 2.0 * sigma))
+        lost = [
+            smoothed(p * inside, sigma) / fine - smoothed(p * inside, 2.0 * sigma) / coarse
+            for p in parts
+        ]
+        seen = fine > 1e-3
+        mean = [np.sum((fine * d**2)[seen]) / np.sum(fine[seen]) for d in lost]
+        out["size"].append(size)
+        out["lightness"].append(math.sqrt(mean[0]) / PEAK)
+        out["color"].append(math.sqrt(mean[1] + mean[2]) / PEAK)
+        size *= 0.5
+    return out
+
+
+CLEAR, BACK, WIDEST = 10.0, 5.0, 0.03  # L*, L*, heights
+
+
+def edge_widths(image: np.ndarray, region: np.ndarray | None = None) -> tuple:
+    """The clear edges: the width of each in pixels, the length of it each stands for, and where."""
+    level = lightness(image)
+    height, width = level.shape
+    reach = max(2, math.ceil(WIDEST * height * math.sqrt(2.0)))
+
+    def at(p):
+        if not (0 <= p[0] < height and 0 <= p[1] < width):
+            return None
+        return level[p] if region is None or region[p] else None
+
+    def go(p, way, n):
+        return (p[0] + n * way[0], p[1] + n * way[1])
+
+    def profile(start, way, steps):
+        """The lightness from `start` on, as far as it goes."""
+        values = []
+        for i in range(steps):
+            v = at(go(start, way, i))
+            if v is None:
+                break
+            values.append(v)
+        return values
+
+    def crossing(values, goal, rising):
+        """Where a profile first gets to a level, between two of its pixels; None if it does not."""
+        for i, v in enumerate(values):
+            if (v >= goal) if rising else (v <= goal):
+                return i - (v - goal) / (v - values[i - 1]) if i else 0.0
+        return None
+
+    def along(p, way):
+        """Width, foot and top of the edge between a pixel and the next, or None."""
+        q = go(p, way, 1)
+        if at(p) is None or at(q) is None or at(p) == at(q):
+            return None
+        back = (-way[0], -way[1])
+        low_side, high_side = (p, back), (q, way)
+        if at(p) > at(q):
+            low_side, high_side = high_side, low_side
+        window = 2
+        while True:
+            falling, rising = profile(*low_side, window), profile(*high_side, window)
+            # A rise ends where it has gone back.
+            for values, sign in ((falling, -1.0), (rising, 1.0)):
+                best = values[0]
+                for i, v in enumerate(values):
+                    if sign * (best - v) > BACK:
+                        del values[i:]
+                        break
+                    best = max(best, v) if sign > 0 else min(best, v)
+            low, high = min(falling), max(rising)
+            rise, middle = high - low, 0.5 * (low + high)
+            if rise >= CLEAR and falling[0] < middle <= rising[0]:
+                whole = [*reversed(falling), *rising]
+                foot, top, step = low + 0.1 * rise, high - 0.1 * rise, len(falling)
+                down = crossing([rising[0], *falling], foot, False)
+                up = crossing([falling[0], *rising], top, True)
+                assert down is not None and up is not None and len(whole) > step
+                if down + up - 1.0 <= window:
+                    return down + up - 1.0, foot, top
+            if window >= reach:
+                return None
+            window = min(2 * window, reach)
+
+    def across(p, way, foot, top):
+        """The same edge's width the other way, between the same levels; infinite if out of reach."""
+        ways = (way, (-way[0], -way[1]))
+        v = at(p)
+        if foot < v < top:
+            far, ends = 0.0, []
+            for w in ways:
+                values = profile(p, w, reach + 1)
+                up, down = crossing(values, top, True), crossing(values, foot, False)
+                found = [(t, goal) for t, goal in ((up, top), (down, foot)) if t is not None]
+                t, end = min(found) if found else (len(values) - 1, values[-1])
+                far += t
+                ends.append(end)
+            change = abs(ends[0] - ends[1])
+            return (top - foot) * far / change if change > 0.0 else math.inf
+        rising = v <= foot
+        goal, start = (top, foot) if rising else (foot, top)
+        best = math.inf, math.inf
+        for w in ways:
+            values = profile(p, w, reach + 1)
+            t = crossing(values, goal, rising)
+            if t is not None and (best[0] == math.inf or math.ceil(t) < math.ceil(best[0])):
+                last = math.ceil(t)
+                back = crossing(values[last::-1], start, not rising)
+                best = t, t - (last - back)
+        return best[1]
+
+    widths, lengths, places = [], [], []
+    for row in range(height):
+        for column in range(width):
+            p = (row, column)
+            for way in ((0, 1), (1, 0)):
+                found = along(p, way)
+                if found is None:
+                    continue
+                w, foot, top = found
+                other = across(p, (way[1], way[0]), foot, top)
+                squareness = 1.0 / math.hypot(1.0, w / other)
+                if w * squareness <= WIDEST * height:
+                    widths.append(w * squareness)
+                    lengths.append(squareness)
+                    places.append(p)
+    return np.array(widths), np.array(lengths), np.array(places).reshape(-1, 2)
+
+
+def edges(image: np.ndarray, region: np.ndarray | None = None) -> dict:
+    height, width = image.shape[:2]
+    widths, lengths, places = edge_widths(image, region)
+    rows = min(32, height)
+    columns = max(1, min(width, round(width * rows / height)))
+    held, marked = np.zeros((2, rows, columns), dtype=bool)
+    inside = np.argwhere(np.ones((height, width), bool) if region is None else region)
+    for cells, where in ((held, inside), (marked, places)):
+        cells[where[:, 0] * rows // height, where[:, 1] * columns // width] = True
+    out = {"share": marked.sum() / held.sum()}
+    order = np.argsort(widths)
+    passed = np.cumsum(lengths[order])
+    for p in (10, 50, 90):
+        rank = np.searchsorted(passed, p / 100.0 * passed[-1]) if len(widths) else 0
+        out[f"p{p}"] = widths[order][rank] / height if len(widths) else math.nan
+    return out
+
+
+def separation(image: np.ndarray, region: np.ndarray) -> dict:
+    height, width = region.shape
+    lab = oklab(image)
+    radius = max(1.0, 0.01 * height)
+    far = int(radius)
+    y, x = np.mgrid[-far : far + 1, -far : far + 1]
+    disc = np.argwhere(x**2 + y**2 <= radius**2) - far
+    padded = np.pad(region, 1, constant_values=True)
+    inner = padded[2:, 1:-1] & padded[:-2, 1:-1] & padded[1:-1, 2:] & padded[1:-1, :-2]
+    away = []
+    for p in np.argwhere(region & ~inner):
+        q = p + disc
+        q = q[(q >= 0).all(axis=1) & (q[:, 0] < height) & (q[:, 1] < width)]
+        near, within = lab[q[:, 0], q[:, 1]], region[q[:, 0], q[:, 1]]
+        away.append(np.linalg.norm(near[within].mean(axis=0) - near[~within].mean(axis=0)))
+    return {f"p{p}": ranked(np.array(away), p) for p in (10, 50, 90)}
+
+
+def against(image: np.ndarray, other: np.ndarray) -> dict:
+    away = np.linalg.norm(oklab(image) - oklab(other), axis=-1)
+    return {
+        "rms": math.sqrt(np.mean(away**2)),
+        "p95": ranked(away, 95),
+        "p99": ranked(away, 99),
+    }

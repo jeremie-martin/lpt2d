@@ -22,7 +22,7 @@ set(SHADER_FILES
     ${SHADER_DIR}/postprocess.vert
     ${SHADER_DIR}/postprocess.frag
     ${SHADER_DIR}/glow.frag
-    ${SHADER_DIR}/analysis.comp
+    ${SHADER_DIR}/measure.comp
     ${SHADER_DIR}/linespace_deposit.comp
     ${SHADER_DIR}/linespace_gather.comp
     ${SHADER_DIR}/linespace_resolve.frag
@@ -55,8 +55,7 @@ add_library(lpt2d-core STATIC
     src/core/serialize_json.cpp
     src/core/headless.cpp
     src/core/session.cpp
-    src/core/image_analysis.cpp
-    src/core/gpu_image_analysis.cpp
+    src/core/measure.cpp
     src/core/gl_shader_utils.cpp
     src/core/linespace.cpp
     src/core/glow.cpp
@@ -208,7 +207,6 @@ if(LPT2D_BUILD_TESTS)
         tests/cpp/test_geometry.cpp
         tests/cpp/test_scene.cpp
         tests/cpp/test_color.cpp
-        tests/cpp/test_gpu_image_analysis.cpp
         tests/cpp/test_editor.cpp
         tests/cpp/test_preview.cpp
     )

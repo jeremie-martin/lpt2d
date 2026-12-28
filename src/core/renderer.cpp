@@ -80,19 +80,6 @@ static std::array<uint32_t, 128> sobol_directions() {
     return out;
 }
 
-// ─── Viewport helpers ────────────────────────────────────────────────
-//
-// ViewportXform and viewport_xform() live in image_analysis.h so the same
-// aspect-fit math is shared between the GL upload path and the CPU-side
-// frame analyser. The historical `compute_viewport_xform` helper used to
-// live here as a static — keep a thin alias for the call sites below.
-
-namespace {
-inline ViewportXform compute_viewport_xform(const Bounds& bounds, int width, int height) {
-    return viewport_xform(bounds, width, height);
-}
-}  // namespace
-
 // ─── GPU data structures (must match GLSL layout under std430) ───────
 
 struct GPUCircle {
@@ -282,14 +269,6 @@ bool Renderer::init() {
     // Post-process VAO (fullscreen triangle via gl_VertexID)
     glGenVertexArrays(1, &pp_vao_);
 
-
-    // GPU frame analyser — compile analysis.comp + allocate its SSBOs
-    // now that the GL context is current. Non-fatal if it fails: rendering
-    // continues, but FrameAnalysis calls return zeroed analysis.
-    if (!analyzer_.init()) {
-        std::cerr << "Renderer: GpuImageAnalyzer init failed (analysis disabled)\n";
-    }
-
     return hold(1, 1);
 }
 
@@ -333,7 +312,8 @@ void Renderer::resize(int width, int height) {
 void Renderer::shutdown() {
     linespace_.reset();
     glow_.shutdown();
-    analyzer_.shutdown();
+    measurer_.reset();
+    fills_.drop();
     delete_framebuffers();
 
     auto del_prog = [](GLuint& p) {
@@ -358,12 +338,10 @@ void Renderer::shutdown() {
     del_buf(spectral_lines_ssbo_);
     del_buf(output_ssbo_);
     del_buf(traced_count_buffer_);
-    del_buf(fill_vbo_);
 
     auto del_vao = [](GLuint& v) {
         if (v) { glDeleteVertexArrays(1, &v); v = 0; }
     };
-    del_vao(fill_vao_);
     del_vao(pp_vao_);
 
     if (wavelength_lut_) {
@@ -671,10 +649,6 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
     std::vector<GPUSpectralLine> spectral_lines;
     float total = 0.0f;
 
-    // Rebuild the LightRef cache for frame analysis. Only point lights
-    // contribute circles; segment/projector lights and shape emissions don't
-    // produce a single focal spot in screen space.
-    light_refs_.clear();
     last_upload_bounds_ = bounds;
 
     // What every kind of light shares: its spectrum and its share of the rays. A light that is
@@ -773,7 +747,6 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
                 gl.type = 0;
                 gl.pos_a[0] = l.position.x; gl.pos_a[1] = l.position.y;
                 spectrum = l.spectrum;
-                light_refs_.push_back(LightRef{l.id, l.position.x, l.position.y});
             },
             [&](const SegmentLight& l) {
                 gl.type = 1;
@@ -801,7 +774,7 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
         // since any of them changes the light that reaches a point, and what the frame shows.
         // The light inside is the power that comes in over twice the radius.
         // The image shows more than `bounds` where its shape is not theirs.
-        const ViewportXform view = compute_viewport_xform(bounds, width_, height_);
+        const ViewportXform view = viewport_xform(bounds, width_, height_);
         const Vec2 shown_min = bounds.min - Vec2{view.offset_x, view.offset_y} / view.scale;
         Bounds all{shown_min, shown_min + Vec2{(float)width_, (float)height_} / view.scale};
         if (const Bounds held = compute_bounds(scene, 0.0f); held.min.x <= held.max.x && held.min.y <= held.max.y) {
@@ -956,151 +929,120 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
 // ─── Viewport update ────────────────────────────────────────────────
 
 void Renderer::update_viewport(const Bounds& bounds) {
-    auto vp = compute_viewport_xform(bounds, width_, height_);
+    auto vp = viewport_xform(bounds, width_, height_);
     viewport_scale_ = vp.scale;
     viewport_offset_x_ = vp.offset_x;
     viewport_offset_y_ = vp.offset_y;
     last_upload_bounds_ = bounds;
 }
 
-// ─── Fill pass (shape interiors) ────────────────────────────────────
+// ─── The insides of shapes ──────────────────────────────────────────
 
-void Renderer::upload_fills(const Scene& scene, const Bounds& bounds) {
-    // CPU-side vertex struct
-    struct FillVertex {
+void Renderer::Insides::upload(const Scene& scene, const std::function<std::optional<Vec3>(const Shape&)>& color_of) {
+    struct Vertex {
         float pos[2];
         float color[3];
     };
-    std::vector<FillVertex> vertices;
-
-    // Resolve fill color for a material; returns nullopt if shape should not be filled.
-    struct FillColor { float r, g, b; };
-    auto resolve_fill = [&](std::string_view material_id) -> std::optional<FillColor> {
-        const Material& mat = resolve_material_id(material_id, scene.materials);
-        if (mat.fill <= 0.0f) return std::nullopt;
-        return FillColor{mat.color.r * mat.fill, mat.color.g * mat.fill, mat.color.b * mat.fill};
-    };
-
+    std::vector<Vertex> vertices;
 
     // The inside of every closed shape, as a fan of triangles from one point of it:
     // about the centre of a circle or an ellipse, which covers it once, and for the
     // others from the first point of the outline that is traced to each of its
     // sides in turn. Such a fan of an outline that is not convex covers some places
-    // more than once and some outside it; `redraw_fills` counts, sample by sample,
-    // the turns the outline makes about each, and fills where there is one. No
+    // more than once and some outside it; `draw` counts, sample by sample, the
+    // turns the outline makes about each, and draws where there is one. No
     // outline is cut into triangles that fit. A curve is drawn as straight pieces
     // far shorter than a pixel of any image a shape fits in.
     constexpr int kAround = 512;
     constexpr int kPerCurve = 64;
-    std::vector<std::vector<FillVertex>> outlines;
-    const auto triangle = [&](Vec2 a, Vec2 b, Vec2 c, const FillColor& fc) {
-        for (Vec2 v : {a, b, c})
-            vertices.push_back({{v.x, v.y}, {fc.r, fc.g, fc.b}});
-    };
-    const auto fan = [&](Vec2 center, Vec2 u, Vec2 v, const FillColor& fc) {
-        const auto at = [&](int i) {
-            const float angle = TWO_PI * (float)i / (float)kAround;
-            return center + u * cosf(angle) + v * sinf(angle);
+    std::vector<std::vector<Vertex>> fans;
+    const auto add = [&](const Shape& shape, const Transform2D& transform) {
+        const std::optional<Vec3> color = color_of(shape);
+        if (!color) return;
+        const auto vertex = [&](Vec2 v) { return Vertex{{v.x, v.y}, {color->r, color->g, color->b}}; };
+        const auto fan = [&](Vec2 center, Vec2 u, Vec2 v) {
+            const auto at = [&](int i) {
+                const float angle = TWO_PI * (float)i / (float)kAround;
+                return center + u * cosf(angle) + v * sinf(angle);
+            };
+            for (int i = 0; i < kAround; ++i)
+                for (Vec2 corner : {center, at(i), at(i + 1)}) vertices.push_back(vertex(corner));
         };
-        for (int i = 0; i < kAround; ++i)
-            triangle(center, at(i), at(i + 1), fc);
-    };
-    const auto fill = [&](const Shape& shape, const Transform2D& transform) {
-        const auto fc = resolve_fill(shape_material_id(shape));
-        if (!fc) return;
         std::visit(overloaded{
-            [&](const Circle& c) { fan(c.center, {c.radius, 0.0f}, {0.0f, c.radius}, *fc); },
+            [&](const Circle& c) { fan(c.center, {c.radius, 0.0f}, {0.0f, c.radius}); },
             [&](const Ellipse& e) {
                 const Vec2 along{cosf(e.rotation), sinf(e.rotation)};
-                fan(e.center, along * e.semi_a, Vec2{-along.y, along.x} * e.semi_b, *fc);
+                fan(e.center, along * e.semi_a, Vec2{-along.y, along.x} * e.semi_b);
             },
             [&](const Outline& outline) {
                 if (!outline.closed) return;
                 const std::vector<Vec2> boundary = outline.flatten(kPerCurve);
                 if (boundary.size() < 3) return;
-                outlines.emplace_back();
+                fans.emplace_back();
                 for (size_t i = 1; i + 1 < boundary.size(); ++i)
                     for (Vec2 v : {boundary[0], boundary[i], boundary[i + 1]})
-                        outlines.back().push_back({{v.x, v.y}, {fc->r, fc->g, fc->b}});
+                        fans.back().push_back(vertex(v));
             },
         }, trace_shape(shape, transform));
     };
     for (const Shape& shape : scene.shapes)
-        fill(shape, {});
+        add(shape, {});
     for (const Group& group : scene.groups)
         for (const Shape& shape : group.shapes)
-            fill(shape, group.transform);
+            add(shape, group.transform);
 
-    fill_convex_count_ = (int)vertices.size();
-    fill_outlines_.clear();
-    for (const auto& fan : outlines) {
-        fill_outlines_.push_back({(int)vertices.size(), (int)fan.size()});
+    once = (int)vertices.size();
+    outlines.clear();
+    for (const auto& fan : fans) {
+        outlines.push_back({(int)vertices.size(), (int)fan.size()});
         vertices.insert(vertices.end(), fan.begin(), fan.end());
     }
-    fill_vertex_count_ = (int)vertices.size();
 
-    // Upload VBO
-    if (!fill_vbo_) glGenBuffers(1, &fill_vbo_);
-    glBindBuffer(GL_ARRAY_BUFFER, fill_vbo_);
-    glBufferData(GL_ARRAY_BUFFER, vertices.size() * sizeof(FillVertex),
-                 vertices.empty() ? nullptr : vertices.data(), GL_STATIC_DRAW);
-
-    // Setup VAO
-    if (!fill_vao_) glGenVertexArrays(1, &fill_vao_);
-    glBindVertexArray(fill_vao_);
-    glBindBuffer(GL_ARRAY_BUFFER, fill_vbo_);
+    if (!vbo) glGenBuffers(1, &vbo);
+    if (!vao) glGenVertexArrays(1, &vao);
+    glBindVertexArray(vao);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glBufferData(GL_ARRAY_BUFFER, vertices.size() * sizeof(Vertex), vertices.empty() ? nullptr : vertices.data(), GL_STATIC_DRAW);
     glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(FillVertex), (void*)0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), (void*)0);
     glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(FillVertex), (void*)(2 * sizeof(float)));
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), (void*)(2 * sizeof(float)));
     glBindVertexArray(0);
-
-    // Draw fills into fill texture
-    redraw_fills(bounds);
 }
 
-void Renderer::redraw_fills(const Bounds& bounds) {
-    if (!fill_ms_fbo_ || !fill_fbo_) return;
+void Renderer::Insides::drop() {
+    if (vbo) glDeleteBuffers(1, &vbo);
+    if (vao) glDeleteVertexArrays(1, &vao);
+    *this = {};
+}
 
-    // Clear both FBOs (prevents stale data when scene changes)
-    glBindFramebuffer(GL_FRAMEBUFFER, fill_ms_fbo_);
-    glViewport(0, 0, width_, height_);
+void Renderer::draw_insides(const Insides& insides, const Bounds& bounds, int width, int height) {
+    glViewport(0, 0, width, height);
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     glClear(GL_COLOR_BUFFER_BIT);
-
-    glBindFramebuffer(GL_FRAMEBUFFER, fill_fbo_);
-    glClear(GL_COLOR_BUFFER_BIT);
-
-    if (fill_vertex_count_ <= 0) {
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        return;
-    }
-
-    // Render fills into MSAA FBO (4x antialiasing)
-    glBindFramebuffer(GL_FRAMEBUFFER, fill_ms_fbo_);
-    auto vp = compute_viewport_xform(bounds, width_, height_);
+    if (insides.empty()) return;
 
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE);
-
+    const auto vp = viewport_xform(bounds, width, height);
     glUseProgram(fill_program_);
     glUniform2f(fill_loc_bounds_min_, bounds.min.x, bounds.min.y);
     glUniform2f(fill_loc_view_scale_, vp.scale, vp.scale);
     glUniform2f(fill_loc_view_offset_, vp.offset_x, vp.offset_y);
-    glUniform2f(fill_loc_resolution_, (float)width_, (float)height_);
+    glUniform2f(fill_loc_resolution_, (float)width, (float)height);
 
-    glBindVertexArray(fill_vao_);
-    glDrawArrays(GL_TRIANGLES, 0, fill_convex_count_);
+    glBindVertexArray(insides.vao);
+    glDrawArrays(GL_TRIANGLES, 0, insides.once);
 
     // An outline: its fan first adds to the stencil where a triangle turns one way and takes
     // from it where it turns the other, and leaves there the turns the outline makes about each
     // sample, a whole number and so exact. The fan drawn again then colours the samples where
     // that is not 0, and puts each back to 0 as it does: once, however many triangles cover it.
-    if (!fill_outlines_.empty()) {
+    if (!insides.outlines.empty()) {
         glEnable(GL_STENCIL_TEST);
         glClearStencil(0);
         glClear(GL_STENCIL_BUFFER_BIT);
-        for (const auto& [first, count] : fill_outlines_) {
+        for (const auto& [first, count] : insides.outlines) {
             glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
             glStencilFunc(GL_ALWAYS, 0, 0xFF);
             glStencilOpSeparate(GL_FRONT, GL_KEEP, GL_KEEP, GL_INCR_WRAP);
@@ -1114,15 +1056,62 @@ void Renderer::redraw_fills(const Bounds& bounds) {
         glDisable(GL_STENCIL_TEST);
     }
     glBindVertexArray(0);
-
     glDisable(GL_BLEND);
+}
 
-    // Resolve MSAA → regular fill texture for post-process sampling
+void Renderer::upload_fills(const Scene& scene, const Bounds& bounds) {
+    fills_.upload(scene, [&](const Shape& shape) -> std::optional<Vec3> {
+        const Material& mat = resolve_material_id(shape_material_id(shape), scene.materials);
+        if (mat.fill <= 0.0f) return std::nullopt;
+        return Vec3{mat.color.r * mat.fill, mat.color.g * mat.fill, mat.color.b * mat.fill};
+    });
+    redraw_fills(bounds);
+}
+
+void Renderer::redraw_fills(const Bounds& bounds) {
+    if (!fill_ms_fbo_ || !fill_fbo_) return;
+
+    // With 4x multisampling, then into the texture the display stage reads.
+    glBindFramebuffer(GL_FRAMEBUFFER, fill_ms_fbo_);
+    draw_insides(fills_, bounds, width_, height_);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, fill_ms_fbo_);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fill_fbo_);
     glBlitFramebuffer(0, 0, width_, height_, 0, 0, width_, height_,
                       GL_COLOR_BUFFER_BIT, GL_LINEAR);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+std::vector<uint8_t> Renderer::region(const Scene& scene, const Bounds& bounds, int width, int height,
+                                      const std::function<bool(const Shape&)>& wanted) {
+    GLuint fbo = 0, buffers[2] = {0, 0};
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glGenRenderbuffers(2, buffers);
+    glBindRenderbuffer(GL_RENDERBUFFER, buffers[0]);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_R8, width, height);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, buffers[0]);
+    glBindRenderbuffer(GL_RENDERBUFFER, buffers[1]);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_STENCIL_INDEX8, width, height);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, buffers[1]);
+    const bool complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+
+    std::vector<uint8_t> mask;
+    if (complete) {
+        Insides insides;
+        insides.upload(scene, [&](const Shape& shape) {
+            return wanted(shape) ? std::optional<Vec3>{Vec3{1.0f, 1.0f, 1.0f}} : std::nullopt;
+        });
+        draw_insides(insides, bounds, width, height);
+        insides.drop();
+        mask.resize((size_t)width * (size_t)height);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadPixels(0, 0, width, height, GL_RED, GL_UNSIGNED_BYTE, mask.data()); // drawn top row first
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDeleteFramebuffers(1, &fbo);
+    glDeleteRenderbuffers(2, buffers);
+    if (!complete) throw std::runtime_error("Renderer: this GPU cannot draw a region of that size");
+    return mask;
 }
 
 // ─── GPU trace + draw ────────────────────────────────────────────────
@@ -1346,28 +1335,8 @@ static void flip_rgb8_rows(uint8_t* data, int width, int height,
     }
 }
 
-void Renderer::read_pixels(std::vector<uint8_t>& out_rgb, const Look& look, float frame_height,
-                           ImageStats* out_metrics, FrameAnalysis* out_analysis) {
+void Renderer::read_pixels(std::vector<uint8_t>& out_rgb, const Look& look, float frame_height) {
     update_display(look, frame_height);
-    FrameAnalysis analysis_scratch{};
-    const bool want_analysis = (out_analysis != nullptr) || (out_metrics != nullptr);
-    if (want_analysis) {
-        FrameAnalysisParams params;
-        if (out_analysis == nullptr) {
-            params.analyze_debug = false;
-            params.analyze_lights = false;
-        }
-        glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_FRAMEBUFFER_BARRIER_BIT);
-        FrameAnalysis& slot = (out_analysis != nullptr) ? *out_analysis : analysis_scratch;
-        slot = analyzer_.analyze(
-            display_texture_, width_, height_, last_upload_bounds_,
-            std::span<const LightRef>(light_refs_.data(), light_refs_.size()),
-            params);
-        if (out_metrics != nullptr) {
-            *out_metrics = slot.image;
-        }
-    }
-
     out_rgb.resize(width_ * height_ * 3);
     glFinish();
     glBindFramebuffer(GL_FRAMEBUFFER, display_fbo_);
@@ -1402,10 +1371,7 @@ void Renderer::read_light(std::vector<float>& out_rgb) {
     }
 }
 
-FrameAnalysis Renderer::run_frame_analysis(const FrameAnalysisParams& params) {
-    glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_FRAMEBUFFER_BARRIER_BIT);
-    return analyzer_.analyze(
-        display_texture_, width_, height_, last_upload_bounds_,
-        std::span<const LightRef>(light_refs_.data(), light_refs_.size()),
-        params);
+Measures Renderer::measure(const MeasureRequest& request) {
+    if (!measurer_) measurer_ = std::make_unique<Measurer>();
+    return measurer_->measure(display_texture_, width_, height_, request);
 }

@@ -1,10 +1,13 @@
 #pragma once
 
+#include "headless.h"
+#include "measure.h"
 #include "renderer.h"
 
 #include <cstdint>
 #include <chrono>
 #include <memory>
+#include <string>
 #include <vector>
 
 struct Bounds;
@@ -18,8 +21,6 @@ struct RenderResult {
     int width = 0;
     int height = 0;
     int64_t total_rays = 0;
-    ImageStats metrics;      // compact image stats (= analysis.image)
-    FrameAnalysis analysis;  // full frame analysis: image + debug + point-light appearance
     double time_ms = 0.0; // wall-clock milliseconds for render_frame
 };
 
@@ -62,19 +63,24 @@ public:
 
     // Render a complete frame from a Shot.
     // Resolves camera bounds, traces rays, applies the look.
-    //
-    // `analyze` controls whether the result carries full FrameAnalysis
-    // (debug image statistics + per-light appearance). When false, only compact
-    // image stats in `result.metrics` are populated.
-    RenderResult render_shot(const Shot& shot, int frame = 0, bool analyze = false);
+    RenderResult render_shot(const Shot& shot, int frame = 0);
 
     // Render with pre-resolved parameters (for animation loops).
     RenderResult render_frame(const Scene& scene, const Bounds& bounds,
                               const TraceConfig& trace_cfg, const Look& look,
-                              int64_t total_rays, bool analyze = false);
+                              int64_t total_rays);
 
     // Apply another look to the most recently traced frame, without tracing it again.
-    RenderResult postprocess(const Look& look, bool analyze = false);
+    RenderResult postprocess(const Look& look);
+
+    // Measure the picture last rendered or postprocessed (measure.h), where it is on the GPU.
+    Measures measure(const MeasureRequest& request);
+    // The pixels whose middle is inside a closed shape: the one of that id, or those of that
+    // material. A byte a pixel of the shot's canvas, top row first, not 0 inside. Renders nothing,
+    // and leaves the last frame as it is.
+    enum class RegionOf { Shape, Material };
+    std::vector<uint8_t> region(const Shot& shot, RegionOf kind, const std::string& name);
+
 
     // The light of the most recently traced frame before the look is
     // applied: linear sRGB floats, three per pixel, top row first, per traced
@@ -100,9 +106,23 @@ public:
 
 private:
     struct Impl;
-    RenderResult develop_result(const Look& look, bool analyze,
-                                std::chrono::steady_clock::time_point t0);
+    RenderResult develop_result(const Look& look, std::chrono::steady_clock::time_point t0);
     void use() const;
 
     std::unique_ptr<Impl> impl_;
+};
+
+// Measures pictures that are in memory. It has a GL context of its own and no renderer.
+class MeasureSession {
+public:
+    MeasureSession();
+    ~MeasureSession();
+    MeasureSession(const MeasureSession&) = delete;
+    MeasureSession& operator=(const MeasureSession&) = delete;
+
+    Measures measure(const Picture& picture, const MeasureRequest& request);
+
+private:
+    HeadlessGL gl_;
+    std::unique_ptr<Measurer> measurer_;
 };

@@ -412,12 +412,69 @@ std::string lower(std::string text) {
     return text;
 }
 
-void stat(const char* name, const char* format, float value) {
+void stat(const char* name, const char* format, double value) {
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
     ImGui::TextUnformatted(name);
     ImGui::TableNextColumn();
     ImGui::Text(format, value);
+}
+
+bool stat_table(const char* id) {
+    return ImGui::BeginTable(id, 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp);
+}
+
+// What an image `height` pixels high holds, in plain words (docs/FRAME_ANALYSIS.md).
+void stats_of(const Tone& tone, const Colors& color, const Detail& detail, const Edges& edges, int height, float dpi) {
+    std::array<float, 100> histogram;
+    float most = 1.0f;
+    // The ends hold the black background and the clipped pixels, and would flatten everything between.
+    for (size_t i = 0; i < histogram.size(); ++i) {
+        histogram[i] = (float)tone.histogram[i];
+        if (i > 0 && i + 1 < histogram.size()) most = std::max(most, histogram[i]);
+    }
+    ImGui::PlotHistogram("##lightness", histogram.data(), (int)histogram.size(), 0, "lightness: black to white", 0.0f, most, {-1, 90 * dpi});
+    ImGui::TextDisabled("Lightness goes from 0, black, to 100, white.");
+    if (stat_table("tone")) {
+        stat("Average lightness", "%.1f", tone.mean);
+        stat("Spread of lightness", "%.1f", tone.deviation);
+        stat("Darkest 1 % is under", "%.1f", tone.p1);
+        stat("Darkest 5 % is under", "%.1f", tone.p5);
+        stat("Half is under", "%.1f", tone.p50);
+        stat("Brightest 5 % is over", "%.1f", tone.p95);
+        stat("Brightest 1 % is over", "%.1f", tone.p99);
+        stat("Nearly black", "%.1f %%", 100.0 * tone.dark);
+        stat("A channel at its maximum", "%.2f %%", 100.0 * tone.clipped);
+        ImGui::EndTable();
+    }
+    section("Colour");
+    if (stat_table("color")) {
+        stat("Average strength (pure red: 0.26)", "%.3f", color.chroma);
+        stat("Strongest 5 % is over", "%.3f", color.chroma_p95);
+        stat("Colourfulness (109: extremely)", "%.0f", color.colorfulness);
+        ImGui::EndTable();
+    }
+    section("Edges");
+    if (stat_table("edges")) {
+        stat("Part of the image with a clear edge", "%.0f %%", 100.0 * edges.share);
+        if (!std::isnan(edges.p50)) {
+            stat("Sharpest tenth, wide at most", "%.1f px", edges.p10 * height);
+            stat("Half, wide at most", "%.1f px", edges.p50 * height);
+            stat("Softest tenth, wide at least", "%.1f px", edges.p90 * height);
+        }
+        ImGui::EndTable();
+    }
+    section("Contrast by size");
+    ImGui::TextDisabled("Of light and dark, from crest to crest.");
+    if (stat_table("detail")) {
+        for (size_t i = 0; i < detail.size.size(); ++i) {
+            char name[64];
+            if (i == 0) std::snprintf(name, sizeof name, "The image's height");
+            else std::snprintf(name, sizeof name, "1/%.0f of it (%.0f px)", 1.0 / detail.size[i], detail.size[i] * height);
+            stat(name, "%.1f", detail.lightness[i]);
+        }
+        ImGui::EndTable();
+    }
 }
 
 } // namespace
@@ -543,54 +600,10 @@ void draw_stats_window(App& app) {
     ImGui::SetNextWindowSize({380 * app.dpi, 520 * app.dpi}, ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos({app.view.origin.x + 16 * app.dpi, app.view.origin.y + 60 * app.dpi}, ImGuiCond_FirstUseEver);
     if (ImGui::Begin("Statistics", &app.options.stats)) {
-        const FrameAnalysis& a = app.preview.analysis();
         if (app.free_view) ImGui::TextColored(color::warning, "Of the free view as shown, 8-bit, after the look. 0: the frame's.");
         else ImGui::TextDisabled("Of the frame as shown, 8-bit, after the look.");
-        std::array<float, kLumaBins> histogram;
-        float most = 1.0f;
-        // The ends hold the black background and the clipped pixels, and would flatten everything between.
-        for (int i = 0; i < kLumaBins; ++i) {
-            histogram[i] = (float)a.debug.luma_histogram[i];
-            if (i > 0 && i < kLumaBins - 1) most = std::max(most, histogram[i]);
-        }
-        ImGui::PlotHistogram("##luma", histogram.data(), kLumaBins, 0, "luminance", 0.0f, most, {-1, 90 * app.dpi});
-        if (ImGui::BeginTable("stats", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
-            stat("Mean luminance", "%.3f", a.image.mean_luma);
-            stat("Median", "%.3f", a.image.median_luma);
-            stat("5th percentile", "%.3f", a.image.p05_luma);
-            stat("95th percentile", "%.3f", a.image.p95_luma);
-            stat("Near black", "%.1f %%", 100.0f * a.image.near_black_fraction);
-            stat("Near white", "%.1f %%", 100.0f * a.image.near_white_fraction);
-            stat("A channel clipped", "%.2f %%", 100.0f * a.image.clipped_channel_fraction);
-            stat("RMS contrast", "%.3f", a.image.rms_contrast);
-            stat("Local contrast", "%.3f", a.image.local_contrast);
-            stat("Mean saturation", "%.3f", a.image.mean_saturation);
-            stat("Colourfulness", "%.3f", a.image.colorfulness);
-            ImGui::EndTable();
-        }
-        if (!a.lights.empty()) {
-            section("Point lights as they appear");
-            if (ImGui::BeginTable("lights", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
-                ImGui::TableSetupColumn("Light");
-                ImGui::TableSetupColumn("Radius / short side");
-                ImGui::TableSetupColumn("Peak");
-                ImGui::TableSetupColumn("Confidence");
-                ImGui::TableHeadersRow();
-                for (const PointLightAppearance& l : a.lights) {
-                    ImGui::TableNextRow();
-                    ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(l.id.c_str());
-                    ImGui::TableNextColumn();
-                    if (l.visible) ImGui::Text("%.4f", l.radius_ratio);
-                    else ImGui::TextDisabled("out of frame");
-                    ImGui::TableNextColumn();
-                    ImGui::Text("%.3f", l.peak_luminance);
-                    ImGui::TableNextColumn();
-                    ImGui::Text("%.2f", l.confidence);
-                }
-                ImGui::EndTable();
-            }
-        }
+        const Measures& m = app.preview.measures();
+        if (m.tone) stats_of(*m.tone, *m.color, *m.detail, *m.edges, app.preview.height(), app.dpi);
     }
     ImGui::End();
 }

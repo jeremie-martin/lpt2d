@@ -211,9 +211,9 @@ TEST(suggested_exposure_follows_the_light) {
     REQUIRE_TRUE(exposure.has_value());
     shot.look.exposure = *exposure;
     ctx.preview->update(shot, shot.scene, 0);
-    const float p99 = ctx.preview->analysis().debug.p99_luma;
-    std::printf("    suggested %.1f stops: the 99th percentile is shown at %.2f\n", *exposure, p99);
-    ASSERT_TRUE(p99 > 0.8f && p99 < 0.97f);
+    const float p99 = (float)ctx.preview->measures().tone.value().p99;
+    std::printf("    suggested %.1f stops: the 99th percentile is shown at L* %.1f\n", *exposure, p99);
+    ASSERT_TRUE(p99 > 82.0f && p99 < 97.0f);
 
     shot.trace.intensity *= 4.0f; // two stops more light
     ctx.preview->update(shot, shot.scene, 0);

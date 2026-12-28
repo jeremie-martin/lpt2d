@@ -1,16 +1,17 @@
 #pragma once
 
-#include "gpu_image_analysis.h"
-#include "image_analysis.h"
-
 #include <GL/glew.h>
 #include <stddef.h>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <optional>
+#include <utility>
 #include <vector>
 
 #include "glow.h"
 #include "linespace.h"
+#include "measure.h"
 #include "scene.h"  // for Bounds (cached by value in Renderer)
 
 struct Look;
@@ -79,10 +80,14 @@ public:
     // height of the shot's frame in pixels of this image, which a glow is measured by; 0 when the
     // image is the frame.
     void update_display(const Look& look, float frame_height = 0.0f);
-    // Read final RGB pixels for image output. When analysis outputs are requested,
-    // metrics are produced from the GPU display texture before the pixel readback.
-    void read_pixels(std::vector<uint8_t>& out_rgb, const Look& look, float frame_height = 0.0f,
-                     ImageStats* out_metrics = nullptr, FrameAnalysis* out_analysis = nullptr);
+    // The same, and read it: RGB8, top row first.
+    void read_pixels(std::vector<uint8_t>& out_rgb, const Look& look, float frame_height = 0.0f);
+    // Measure the display texture as it stands, without reading it back.
+    Measures measure(const MeasureRequest& request);
+    // What the insides of the wanted shapes cover of an image that shows `bounds`: a byte a pixel,
+    // top row first, 255 where the middle of the pixel is in one of them. Open shapes cover nothing.
+    std::vector<uint8_t> region(const Scene& scene, const Bounds& bounds, int width, int height,
+                                const std::function<bool(const Shape&)>& wanted);
     // The light itself, before the look is applied: linear sRGB floats, three
     // per pixel, top row first. A pixel holds the length of ray inside it
     // times the ray's colour, over its area in world units, per ray traced
@@ -100,12 +105,19 @@ public:
     // so it does not depend on the ray count, the image size or the zoom.
     float per_ray() const;
 
-    // Analyze the current display FBO. Callers that need authored-camera
-    // semantics must render/upload this Renderer with authored-camera bounds
-    // first; the GUI Stats path uses a dedicated renderer for that reason.
-    FrameAnalysis run_frame_analysis(const FrameAnalysisParams& params = {});
-
 private:
+    // The insides of some of a scene's closed shapes, each in one colour.
+    struct Insides {
+        GLuint vao = 0, vbo = 0;
+        int once = 0;                              // the first vertices: fans that cover their shape once
+        std::vector<std::pair<int, int>> outlines; // then a fan to each outline: its first vertex and how many
+        bool empty() const { return once == 0 && outlines.empty(); }
+        void upload(const Scene& scene, const std::function<std::optional<Vec3>(const Shape&)>& color_of);
+        void drop();
+    };
+    // Into the framebuffer that is bound, cleared first; it has a stencil.
+    void draw_insides(const Insides& insides, const Bounds& bounds, int width, int height);
+
     int width_ = 0, height_ = 0;
     bool clip_to_view_ = false;
     int records_per_piece_ = 1;
@@ -155,11 +167,7 @@ private:
 
     // --- Fill pass (shape interiors) ---
     GLuint fill_program_ = 0;
-    GLuint fill_vao_ = 0;
-    GLuint fill_vbo_ = 0;
-    int fill_vertex_count_ = 0;
-    int fill_convex_count_ = 0;                     // the first vertices: fans that cover their shape once
-    std::vector<std::pair<int, int>> fill_outlines_; // then a fan to each outline: its first vertex and how many
+    Insides fills_;
     GLuint fill_fbo_ = 0;         // Resolve target (regular texture for post-process sampling)
     GLuint fill_texture_ = 0;     // GL_RGB16F, sampled in postprocess.frag
     GLuint fill_ms_fbo_ = 0;      // Multisample render target (4x MSAA)
@@ -181,15 +189,8 @@ private:
     float viewport_offset_y_ = 0.0f;
     std::vector<uint8_t> rgb_row_buffer_;
 
-    // Cached from upload_scene() / update_viewport() so run_frame_analysis
-    // can run with no scene context from the caller.
-    Bounds last_upload_bounds_{};
-    std::vector<LightRef> light_refs_;
-
-    // GPU frame analyser. Lifetime tied to this Renderer; init() in
-    // Renderer::init() after the GL context is current, shutdown() in
-    // Renderer::shutdown().
-    GpuImageAnalyzer analyzer_;
+    Bounds last_upload_bounds_{}; // what the image shows of the world
+    std::unique_ptr<Measurer> measurer_; // made by the first request
 
     // Uniforms of the display stage
     struct {

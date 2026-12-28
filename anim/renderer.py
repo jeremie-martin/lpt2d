@@ -302,13 +302,11 @@ def render_frame(
     frame: int = 0,
     settings: Shot | Quality | str | None = None,
     camera: Camera2D | None = None,
-    analyze: bool = False,
 ) -> _lpt2d.RenderResult:
     """Render a single frame and return the result.
 
-    This is the primary building block for custom analysis pipelines.
-    The returned :class:`RenderResult` gives direct access to pixel data,
-    timing, and per-frame metrics without writing anything to disk.
+    The returned :class:`RenderResult` has the pixels and the timing, and nothing is
+    written to disk. ``anim.measure(result, "tone")`` measures it.
 
     Parameters
     ----------
@@ -326,24 +324,17 @@ def render_frame(
     camera : Camera2D or None
         Override camera (takes precedence over shot camera but not per-frame
         camera from the animate callback).
-    analyze : bool
-        When True, the returned ``RenderResult`` also carries a full
-        ``FrameAnalysis`` (colour statistics + per-light circles) on
-        ``.analysis``.  Defaults to False so batch rendering paths do not
-        pay the ``O(W·H·L)`` circle-measurement cost they do not consume.
 
     Returns
     -------
     RenderResult
-        Object with ``.pixels`` (bytes, RGB8), ``.time_ms`` (float),
-        ``.total_rays`` (int), and ``.metrics`` (ImageStats). When ``analyze=True``, also
-        ``.analysis`` with colour stats and per-light circles (docs/FRAME_ANALYSIS.md).
+        Object with ``.pixels`` (bytes, RGB8), ``.time_ms`` (float) and ``.total_rays`` (int).
     """
     timeline, shot = _resolve_args(timeline, settings)
     session = RenderSession(shot.canvas.width, shot.canvas.height)
     try:
         cpp_shot = _resolve_frame_shot(shot, animate(timeline.context_at(frame)), camera)
-        return session.render_shot(cpp_shot, frame, analyze)
+        return session.render_shot(cpp_shot, frame)
     finally:
         session.close()
 

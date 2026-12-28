@@ -1,6 +1,5 @@
 #include "objects.h"
 
-#include "image_analysis.h"
 #include "outline.h"
 
 #include <algorithm>

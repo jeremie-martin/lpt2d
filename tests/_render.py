@@ -103,11 +103,11 @@ def make_shot(
     )
 
 
-def render(shot, *, frame: int = 0, analyze: bool = False) -> _lpt2d.RenderResult:
+def render(shot, *, frame: int = 0) -> _lpt2d.RenderResult:
     shot = _cpp(shot)
     session = _lpt2d.RenderSession(shot.canvas.width, shot.canvas.height)
     try:
-        return session.render_shot(shot, frame, analyze)
+        return session.render_shot(shot, frame)
     finally:
         session.close()
 

@@ -1,6 +1,5 @@
 #include "scene_ops.h"
 
-#include "image_analysis.h"
 #include "manipulate.h"
 
 #include <algorithm>

@@ -9,7 +9,7 @@ import pytest
 from _render import light, make_shot, pixels, render, scene_shot, shown, unshown
 
 import _lpt2d
-from anim import Circle, Ellipse, Look, PointLight, diffuse, glass
+from anim import Circle, Ellipse, Look, PointLight, diffuse, glass, measure
 from anim import Path as PathShape
 
 GLASS = {"glass": glass(1.4645, dispersion=0.0095, absorption=0.1)}
@@ -93,10 +93,10 @@ def test_exposure_and_the_lamps_strength_trade_one_for_one():
 
 def test_brightness_depends_on_neither_the_rays_nor_the_resolution():
     looks = [
-        render(lens_shot(rays=rays, size=(n, n), exposure=-1.0)).metrics.mean_luma
+        measure(render(lens_shot(rays=rays, size=(n, n), exposure=-1.0)), "tone").tone.mean
         for rays, n in ((100_000, 160), (1_600_000, 160), (1_600_000, 480))
     ]
-    assert 0.05 < looks[1] < 0.9
+    assert 5.0 < looks[1] < 90.0
     assert looks[0] == pytest.approx(looks[1], rel=0.02)
     assert looks[2] == pytest.approx(looks[1], rel=0.02)
 
@@ -301,15 +301,13 @@ def test_postprocess_equals_rendering_with_that_look(look):
     session = _lpt2d.RenderSession(160, 160)
     try:
         before = session.render_shot(lens_shot(exposure=-5.0).to_cpp())
-        replay = session.postprocess(Look(**look), analyze=True)
+        replay = session.postprocess(Look(**look))
     finally:
         session.close()
-    full = render(lens_shot(**look), analyze=True)
+    full = render(lens_shot(**look))
     assert_same_pixels(replay, full)
     assert np.abs(pixels(replay).astype(int) - pixels(before)).max() > 10  # the look did change
     assert replay.total_rays == full.total_rays
-    assert replay.metrics.mean_luma == pytest.approx(full.metrics.mean_luma, abs=1e-4)
-    assert [l.id for l in replay.analysis.lights] == ["lamp"]  # noqa: E741
 
 
 @pytest.mark.parametrize(
@@ -374,37 +372,7 @@ def test_postprocess_needs_a_frame_of_the_current_size():
         session.postprocess(look)
 
 
-# ── Statistics, seeds ───────────────────────────────────────────────────
-
-
-def test_statistics_describe_the_pixels():
-    """What the GPU reports about an image is what NumPy finds in it."""
-    result = render(lens_shot(exposure=-3.0), analyze=True)
-    image = pixels(result).astype(np.float64)
-    luma = image @ [0.2126, 0.7152, 0.0722] / 255.0
-    stats = result.metrics
-    step = 1.0 / 255.0
-    assert (stats.width, stats.height) == (160, 160)
-    assert stats.mean_luma == pytest.approx(luma.mean(), abs=step)
-    assert stats.median_luma == pytest.approx(np.median(luma), abs=2 * step)
-    assert stats.p95_luma == pytest.approx(np.percentile(luma, 95), abs=2 * step)
-    assert stats.rms_contrast == pytest.approx(luma.std(), abs=step)
-    clipped = (image == 255).any(axis=2).mean()
-    assert 0.0 < clipped < 0.5
-    assert stats.clipped_channel_fraction == pytest.approx(clipped, abs=1e-6)
-    assert result.analysis.image.mean_luma == stats.mean_luma
-    assert sum(result.analysis.debug.luma_histogram) == 160 * 160
-
-
-def test_analysis_finds_the_light_only_when_asked():
-    lamp = PointLight(id="lamp", position=[0.0, 0.5])
-    shot = make_shot([], [lamp])
-    assert list(render(shot).analysis.lights) == []
-    (found,) = render(shot, analyze=True).analysis.lights
-    assert found.id == "lamp"
-    assert found.visible
-    assert (found.image_x, found.image_y) == pytest.approx((80.0, 40.0), abs=1.0)
-    assert 0.0 < found.radius_ratio < 0.25
+# ── Seeds ───────────────────────────────────────────────────────────────
 
 
 def test_seed_mode_decides_whether_noise_changes_from_frame_to_frame():

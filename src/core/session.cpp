@@ -105,7 +105,7 @@ void refuse_faulty(const Look& look) {
 RenderSession::RenderSession(RenderSession&&) noexcept = default;
 RenderSession& RenderSession::operator=(RenderSession&&) noexcept = default;
 
-RenderResult RenderSession::render_shot(const Shot& shot, int frame, bool analyze) {
+RenderResult RenderSession::render_shot(const Shot& shot, int frame) {
     use();
 
     // Resize if canvas dimensions changed
@@ -119,12 +119,12 @@ RenderResult RenderSession::render_shot(const Shot& shot, int frame, bool analyz
     TraceConfig tcfg = shot.trace.to_trace_config(frame);
     int64_t total_rays = shot.trace.rays;
 
-    return render_frame(shot.scene, bounds, tcfg, shot.look, total_rays, analyze);
+    return render_frame(shot.scene, bounds, tcfg, shot.look, total_rays);
 }
 
 RenderResult RenderSession::render_frame(const Scene& scene, const Bounds& bounds,
                                           const TraceConfig& trace_cfg, const Look& look,
-                                          int64_t total_rays, bool analyze) {
+                                          int64_t total_rays) {
     refuse_faulty(scene);
     refuse_faulty(look);
     use();
@@ -140,27 +140,26 @@ RenderResult RenderSession::render_frame(const Scene& scene, const Bounds& bound
     for (FrameTrace frame(r, trace_cfg, total_rays); !frame.done();)
         frame.step();
 
-    RenderResult result = develop_result(look, analyze, t0);
+    RenderResult result = develop_result(look, t0);
     impl_->has_current_frame = true;
     return result;
 }
 
-RenderResult RenderSession::postprocess(const Look& look, bool analyze) {
+RenderResult RenderSession::postprocess(const Look& look) {
     refuse_faulty(look);
     use();
     if (!impl_->has_current_frame)
         throw std::runtime_error("RenderSession: no frame has been rendered for postprocess replay");
 
     auto t0 = std::chrono::steady_clock::now();
-    return develop_result(look, analyze, t0);
+    return develop_result(look, t0);
 }
 
-RenderResult RenderSession::develop_result(const Look& look, bool analyze,
-                                           std::chrono::steady_clock::time_point t0) {
+RenderResult RenderSession::develop_result(const Look& look, std::chrono::steady_clock::time_point t0) {
     auto& r = impl_->renderer;
 
     RenderResult result;
-    r.read_pixels(result.pixels, look, 0.0f, &result.metrics, analyze ? &result.analysis : nullptr);
+    r.read_pixels(result.pixels, look);
     result.width = impl_->width;
     result.height = impl_->height;
     result.total_rays = r.total_rays();
@@ -169,6 +168,33 @@ RenderResult RenderSession::develop_result(const Look& look, bool analyze,
     result.time_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
 
     return result;
+}
+
+Measures RenderSession::measure(const MeasureRequest& request) {
+    use();
+    if (!impl_->has_current_frame)
+        throw std::runtime_error("RenderSession: no frame has been rendered to measure");
+    return impl_->renderer.measure(request);
+}
+
+std::vector<uint8_t> RenderSession::region(const Shot& shot, RegionOf kind, const std::string& name) {
+    refuse_faulty(shot.scene);
+    use();
+    const Bounds bounds = shot.camera.resolve(shot.canvas.aspect(), compute_bounds(shot.scene));
+    bool found = false, closed = false;
+    std::vector<uint8_t> mask =
+        impl_->renderer.region(shot.scene, bounds, shot.canvas.width, shot.canvas.height, [&](const Shape& shape) {
+            if ((kind == RegionOf::Shape ? shape_id(shape) : shape_material_id(shape)) != name) return false;
+            found = true;
+            closed = closed || shape_is_closed(shape);
+            return true;
+        });
+    if (!found)
+        throw std::invalid_argument("RenderSession: no shape has " +
+                                    std::string(kind == RegionOf::Shape ? "the id '" : "the material '") + name + "'");
+    if (!closed)
+        throw std::invalid_argument("RenderSession: '" + name + "' is open and has no inside");
+    return mask;
 }
 
 std::vector<float> RenderSession::read_light() {
@@ -251,4 +277,24 @@ int RenderSession::width() const {
 int RenderSession::height() const {
     use();
     return impl_->height;
+}
+
+MeasureSession::MeasureSession() {
+    if (!gl_.init())
+        throw std::runtime_error("MeasureSession: failed to initialize EGL context");
+    glewExperimental = GL_TRUE;
+    if (glewContextInit() != GLEW_OK || !GLEW_VERSION_4_3)
+        throw std::runtime_error("MeasureSession: OpenGL 4.3 is required");
+    measurer_ = std::make_unique<Measurer>();
+}
+
+MeasureSession::~MeasureSession() {
+    gl_.make_current();
+    measurer_.reset();
+}
+
+Measures MeasureSession::measure(const Picture& picture, const MeasureRequest& request) {
+    if (!gl_.make_current())
+        throw std::runtime_error("MeasureSession: cannot make its GL context current");
+    return measurer_->measure(picture, request);
 }

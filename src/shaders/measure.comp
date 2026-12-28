@@ -1,0 +1,430 @@
+// The measures of a picture (src/core/measure.h says what each means; tests/_measures.py has them in NumPy).
+//
+// measure.cpp compiles this file once per pass, with #version and one of these defined:
+//   PIXELS      tone, color, against and the map of greys, in one pass over the picture
+//   LAB         the picture as lightness and Oklab colour, which the passes below read
+//   BLUR        one direction of a gaussian
+//   BAND        its other direction, and what a band of `detail` loses to it
+//   SHRINK      a blurred image read on a grid half as fine
+//   EDGES       the clear edges along rows and columns
+//   SEPARATION  a region against its ground, along its outline
+//
+// Pixels are named from the top left. Counts are whole numbers in one buffer; what is summed in
+// floats is summed over a tile of 16 x 16 here and over the tiles in double precision by measure.cpp.
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+// Where each histogram starts; as in measure.cpp.
+const uint LIGHTNESS = 0u;        // 10001 levels of 0.01, then the same for the pixels that are clipped
+const uint CHROMA = 20002u;       // 701 levels of 0.0005 for each of 36 hues
+const uint DIFFERENCE = 45238u;   // 10001 levels of 0.0001
+const uint SEPARATIONS = 55239u;  // 10001 levels of 0.0001
+const uint WIDTHS = 65240u;       // 1024 of a 64th of an octave
+const uint CELLS = 66264u;        // the cells of the frame: 1 in the region, 2 with an edge
+
+layout(std430, binding = 0) buffer Counts { uint counts[]; };
+layout(std430, binding = 1) writeonly buffer Tiles { vec4 tiles[]; };
+layout(std430, binding = 2) readonly buffer Tables {
+    uint lightness_from[10002]; // the least luminance of each level, in 2^-31
+    uint luminance_of[768];     // of each code of red, green and blue, in 2^-31
+};
+
+uniform ivec2 uSize; // of what the pass writes
+
+#if defined(PIXELS) || defined(LAB) || defined(SEPARATION)
+uniform sampler2D uPicture;
+uniform bool uBytes;       // 8 bits a channel, whose luminance is exact
+uniform bool uBottomFirst; // the renderer's display texture
+uniform sampler2D uRegion;
+uniform bool uWhole;       // no region: all of it
+
+vec3 picture(ivec2 p) {
+    return clamp(texelFetch(uPicture, uBottomFirst ? ivec2(p.x, uSize.y - 1 - p.y) : p, 0).rgb, 0.0, 1.0);
+}
+bool inside(ivec2 p) { return uWhole || texelFetch(uRegion, p, 0).r > 0.5; }
+
+vec3 to_linear(vec3 c) {
+    return mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, lessThanEqual(c, vec3(0.04045)));
+}
+float lightness(float y) { return y > 216.0 / 24389.0 ? 116.0 * pow(y, 1.0 / 3.0) - 16.0 : y * 24389.0 / 27.0; }
+
+// Ottosson's Oklab. The rows of the first matrix add up to 1, so white is (1, 0, 0).
+vec3 oklab(vec3 rgb) {
+    vec3 lms = vec3(dot(rgb, vec3(0.4122214708, 0.5363325363, 0.0514459929)),
+                    dot(rgb, vec3(0.2119034982, 0.6806995451, 0.1073969566)),
+                    dot(rgb, vec3(0.0883024619, 0.2817188376, 0.6299787005)));
+    lms = pow(max(lms, 0.0), vec3(1.0 / 3.0));
+    return vec3(dot(lms, vec3(0.2104542553, 0.7936177850, -0.0040720468)),
+                dot(lms, vec3(1.9779984951, -2.4285922050, 0.4505937099)),
+                dot(lms, vec3(0.0259040371, 0.7827717662, -0.8086757660)));
+}
+#endif
+
+#if defined(PIXELS) || defined(BAND)
+// Wait for the whole tile, and see what each thread of it has written.
+void meet() {
+    memoryBarrierShared();
+    barrier();
+}
+
+// The sum of a value over the tile, left in tile_values[0]. Rows first, then the sums of the rows.
+shared vec4 tile_values[256];
+void sum_tile() {
+    uint i = gl_LocalInvocationID.x, row = 16u * gl_LocalInvocationID.y;
+    meet();
+    if (i == 0u)
+        for (uint k = 1u; k < 16u; ++k) tile_values[row] += tile_values[row + k];
+    meet();
+    if (gl_LocalInvocationIndex == 0u)
+        for (uint k = 1u; k < 16u; ++k) tile_values[0] += tile_values[16u * k];
+}
+uint tile() { return gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x; }
+#endif
+
+#ifdef PIXELS
+uniform bool uTone, uColor, uAgainst, uGreys;
+uniform sampler2D uOther; // the picture it is compared with
+uniform bool uOtherBytes;
+layout(binding = 0, r8) writeonly uniform image2D uGreysMap;
+
+// Add each pixel's level to the histogram that starts at `first`; NO_LEVEL is not counted. Many
+// threads adding to one place wait for each other, and neighbours are much alike: the tile
+// counts its own levels first, each in the slot its last bits say, and adds what it has at
+// once. The few whose slot is taken by another level go straight to the histogram.
+const uint NO_LEVEL = 0xFFFFFFFFu;
+shared uint tile_owner[512], tile_count[512];
+void count_tile(uint first, uint level) {
+    uint own = gl_LocalInvocationIndex;
+    meet();
+    for (uint i = own; i < 512u; i += 256u) {
+        tile_owner[i] = NO_LEVEL;
+        tile_count[i] = 0u;
+    }
+    meet();
+    if (level != NO_LEVEL) {
+        uint slot = level % 512u;
+        uint owner = atomicCompSwap(tile_owner[slot], NO_LEVEL, level);
+        if (owner == NO_LEVEL || owner == level) atomicAdd(tile_count[slot], 1u);
+        else atomicAdd(counts[first + level], 1u);
+    }
+    meet();
+    for (uint i = own; i < 512u; i += 256u)
+        if (tile_count[i] > 0u) atomicAdd(counts[first + tile_owner[i]], tile_count[i]);
+}
+
+// The level of a lightness, a hundredth of L*. For 8 bits a channel the luminance is a whole
+// number and the level is the one its double-precision value rounds to: the table settles what
+// single precision may miss by one.
+uint level_of(vec3 c, vec3 rgb) {
+    uint y;
+    if (uBytes) {
+        uvec3 code = uvec3(c * 255.0 + 0.5);
+        y = luminance_of[code.r] + luminance_of[256u + code.g] + luminance_of[512u + code.b];
+    } else {
+        y = uint(dot(rgb, vec3(0.2126, 0.7152, 0.0722)) * 2147483648.0 + 0.5);
+    }
+    uint level = min(uint(100.0 * lightness(float(y) / 2147483648.0) + 0.5), 10000u);
+    if (y < lightness_from[level]) return level - 1u;
+    return y >= lightness_from[level + 1u] ? level + 1u : level;
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    uint own = gl_LocalInvocationIndex;
+    uint level = NO_LEVEL, strength = NO_LEVEL, difference = NO_LEVEL;
+    vec4 opponent = vec4(0.0);
+    if (all(lessThan(p, uSize)) && inside(p)) {
+        vec3 c = picture(p), rgb = to_linear(c);
+        if (uTone || uGreys) level = level_of(c, rgb);
+        if (uColor || uAgainst || uGreys) {
+            vec3 lab = oklab(rgb);
+            float chroma = length(lab.yz);
+            float turn = chroma > 0.0 ? fract(atan(lab.z, lab.y) / 6.283185307) : 0.0;
+            strength = 701u * min(uint(turn * 36.0), 35u) + min(uint(chroma * 2e3 + 0.5), 700u);
+            float rg = 255.0 * (c.r - c.g), yb = 255.0 * (0.5 * (c.r + c.g) - c.b);
+            opponent = vec4(rg, yb, rg * rg, yb * yb);
+            if (uGreys) imageStore(uGreysMap, p, vec4(level >= 2500u && level <= 7500u && chroma < 0.04));
+            if (uAgainst) {
+                vec3 other = clamp(texelFetch(uOther, p, 0).rgb, 0.0, 1.0);
+                float away = distance(lab, oklab(to_linear(other)));
+                difference = min(uint(away * 1e4 + 0.5), 10000u);
+            }
+        }
+        if (uTone && any(greaterThanEqual(c, vec3(1.0)))) level += 10001u;
+    }
+    if (uTone) count_tile(LIGHTNESS, level);
+    if (uAgainst) count_tile(DIFFERENCE, difference);
+    if (uColor) {
+        tile_values[own] = opponent;
+        sum_tile();
+        if (own == 0u) tiles[tile()] = tile_values[0];
+        count_tile(CHROMA, strength);
+    }
+}
+#endif
+
+// Images of L* / 100, a + 1/2 and b + 1/2, 16 bits each, times the share of the region in the
+// texel, and that share: what is outside the region does not count, as what is outside the frame.
+
+#ifdef LAB
+layout(binding = 0, rgba16) writeonly uniform image2D uLab;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, uSize))) return;
+    vec4 value = vec4(0.0);
+    if (inside(p)) {
+        vec3 rgb = to_linear(picture(p));
+        value = vec4(0.01 * lightness(dot(rgb, vec3(0.2126, 0.7152, 0.0722))), oklab(rgb).yz + 0.5, 1.0);
+    }
+    imageStore(uLab, p, value);
+}
+#endif
+
+#if defined(BLUR) || defined(BAND)
+// One direction of a gaussian. Beyond its borders the image is mirrored. Each tap is of two
+// texels at once, between them where their weights say.
+uniform sampler2D uImage;
+uniform vec2 uStep; // one texel along
+uniform int uTaps;
+uniform float uOffset[24], uWeight[24];
+
+vec4 blurred(ivec2 p) {
+    vec2 at = (vec2(p) + 0.5) / vec2(uSize);
+    vec4 sum = uWeight[0] * textureLod(uImage, at, 0.0);
+    for (int i = 1; i < uTaps; ++i)
+        sum += uWeight[i] * (textureLod(uImage, at + uOffset[i] * uStep, 0.0) + textureLod(uImage, at - uOffset[i] * uStep, 0.0));
+    return sum;
+}
+layout(binding = 0, rgba16) writeonly uniform image2D uBlurred;
+#endif
+
+#ifdef BLUR
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (all(lessThan(p, uSize))) imageStore(uBlurred, p, blurred(p));
+}
+#endif
+
+#ifdef BAND
+uniform sampler2D uFiner; // before the blur
+uniform uint uFirstTile;
+uniform bool uMap;
+layout(binding = 1, r32f) writeonly uniform image2D uBandMap;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    vec4 value = vec4(0.0);
+    if (all(lessThan(p, uSize))) {
+        vec4 coarse = blurred(p), fine = texelFetch(uFiner, p, 0);
+        imageStore(uBlurred, p, coarse);
+        vec3 lost = vec3(0.0);
+        if (fine.a > 0.001 && coarse.a > 0.001) {
+            lost = (fine.rgb / fine.a - coarse.rgb / coarse.a) * vec3(100.0, 1.0, 1.0);
+            value = vec4(lost.x * lost.x, dot(lost.yz, lost.yz), 1.0, 0.0) * fine.a;
+        }
+        if (uMap) imageStore(uBandMap, p, vec4(lost.x));
+    }
+    tile_values[gl_LocalInvocationIndex] = value;
+    sum_tile();
+    if (gl_LocalInvocationIndex == 0u) tiles[uFirstTile + tile()] = tile_values[0];
+}
+#endif
+
+#ifdef SHRINK
+// The polynomial through the six texels about a point, each way: this reads a smooth image
+// between its texels without blurring it further.
+uniform sampler2D uImage;
+layout(binding = 0, rgba16) writeonly uniform image2D uSmaller;
+
+void weigh(float t, out float w[6]) { // t from the third texel to the fourth, 0 to 1
+    for (int i = 0; i < 6; ++i) {
+        w[i] = 1.0;
+        for (int k = 0; k < 6; ++k)
+            if (k != i) w[i] *= (t + 2.0 - float(k)) / float(i - k);
+    }
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, uSize))) return;
+    vec2 from = vec2(textureSize(uImage, 0));
+    vec2 at = (vec2(p) + 0.5) * from / vec2(uSize) - 0.5, base = floor(at);
+    float wx[6], wy[6];
+    weigh(at.x - base.x, wx);
+    weigh(at.y - base.y, wy);
+    vec4 sum = vec4(0.0);
+    for (int y = 0; y < 6; ++y)
+        for (int x = 0; x < 6; ++x)
+            sum += wx[x] * wy[y] * textureLod(uImage, (base + vec2(x, y) - 1.5) / from, 0.0);
+    imageStore(uSmaller, p, sum);
+}
+#endif
+
+#ifdef EDGES
+uniform sampler2D uLab;
+uniform float uHeight;  // of the frame, in pixels
+uniform int uReach;     // how far from an edge its two levels are looked for
+uniform float uWidest;  // in pixels: anything wider is a gradient
+uniform ivec2 uCells;   // the frame in cells
+uniform bool uMap;
+layout(binding = 0, r32f) writeonly uniform image2D uEdgeMap;
+
+const float CLEAR = 0.10; // the least rise, in L* / 100
+const float BACK = 0.05;  // a rise ends where it has gone back by this
+const float NONE = 1e9;
+
+// The lightness of a pixel; below 0 outside the frame or the region.
+float at(ivec2 p) {
+    if (any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, uSize))) return -1.0;
+    vec4 v = texelFetch(uLab, p, 0);
+    return v.a > 0.5 ? v.r : -1.0;
+}
+
+// How far from `from`, going by `way`, the profile first reaches a level it is on the other side
+// of just before: `rising` says from which side.
+float reaches(ivec2 from, ivec2 way, float level, bool rising) {
+    float before = at(from - way);
+    for (int i = 0; i < uReach; ++i) {
+        float v = at(from + i * way);
+        if (v < 0.0) return NONE;
+        if (rising ? v >= level : v <= level) return float(i) - (v - level) / (v - before);
+        before = v;
+    }
+    return NONE;
+}
+
+// An edge along `along`, between a pixel and the next: its width along the row or column, and
+// its two levels. The window around the pair grows until the 10 to 90 % width is no more than
+// half of it: the levels are then the edge's own, and not those of what it stands beside.
+bool edge_between(ivec2 p, ivec2 along, out float width, out float low, out float high) {
+    float a = at(p), b = at(p + along);
+    if (a < 0.0 || b < 0.0 || a == b) return false;
+    ivec2 up = b > a ? along : -along; // the way it rises
+    ivec2 top = b > a ? p + along : p, foot = b > a ? p : p + along;
+    float under = min(a, b), over = max(a, b);
+    low = under;
+    high = over;
+    bool falls = true, rises = true;
+    for (int done = 1, reach = 2;; reach = min(2 * reach, uReach)) {
+        for (; done < reach; ++done) {
+            if (falls) {
+                float v = at(foot - done * up);
+                falls = v >= 0.0 && v <= low + BACK;
+                if (falls) low = min(low, v);
+            }
+            if (rises) {
+                float v = at(top + done * up);
+                rises = v >= 0.0 && v >= high - BACK;
+                if (rises) high = max(high, v);
+            }
+        }
+        float rise = high - low, middle = 0.5 * (low + high);
+        if (rise >= CLEAR && under < middle && over >= middle) {
+            width = 1.0 + reaches(foot, -up, low + 0.1 * rise, false) + reaches(top, up, high - 0.1 * rise, true);
+            if (width <= float(reach)) return true;
+        }
+        if (reach >= uReach || (!falls && !rises)) return false;
+    }
+}
+
+// The width of the same edge across the other way, through the same place and between the same
+// levels, or as far as it can be told from how the lightness changes within reach.
+float width_across(ivec2 p, ivec2 across, float low, float high) {
+    float rise = high - low, foot = low + 0.1 * rise, top = high - 0.1 * rise;
+    float v = at(p);
+    if (v > foot && v < top) { // in the slope: out of it both ways
+        float ends[2], far = 0.0;
+        for (int side = 0; side < 2; ++side) {
+            ivec2 way = side == 0 ? across : -across;
+            float before = v;
+            int i = 1;
+            for (; i <= uReach; ++i) {
+                float next = at(p + i * way);
+                if (next < 0.0) break;
+                float level = next >= top ? top : foot;
+                if (next >= top || next <= foot) {
+                    far += float(i) - (next - level) / (next - before);
+                    before = level;
+                    break;
+                }
+                before = next;
+            }
+            if (before != top && before != foot) far += float(i - 1);
+            ends[side] = before;
+        }
+        float change = abs(ends[0] - ends[1]);
+        return change > 0.0 ? 0.8 * rise * far / change : NONE;
+    }
+    // On a level: to the nearest place on the other, then back from there.
+    bool rising = v <= foot;
+    float goal = rising ? top : foot, from = rising ? foot : top;
+    for (int i = 1; i <= uReach; ++i)
+        for (int side = 0; side < 2; ++side) {
+            ivec2 way = side == 0 ? across : -across;
+            float there = at(p + i * way);
+            if (there < 0.0 || (rising ? there < goal : there > goal)) continue;
+            float before = at(p + (i - 1) * way);
+            float last = float(i) - (there - goal) / (there - before);
+            for (int k = i; k > 0; --k) {
+                float here = at(p + (k - 1) * way), after = at(p + k * way);
+                if (rising ? here <= from : here >= from) return last - (float(k - 1) + (from - here) / (after - here));
+            }
+            return NONE;
+        }
+    return NONE;
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, uSize))) return;
+    float found = 0.0;
+    uint cell = CELLS + uint((p.y * uCells.y / uSize.y) * uCells.x + p.x * uCells.x / uSize.x);
+    if (at(p) >= 0.0) {
+        if ((counts[cell] & 1u) == 0u) atomicOr(counts[cell], 1u);
+        for (int axis = 0; axis < 2; ++axis) {
+            ivec2 along = axis == 0 ? ivec2(1, 0) : ivec2(0, 1);
+            float width, low, high;
+            if (!edge_between(p, along, width, low, high)) continue;
+            float other = width_across(p, along.yx, low, high);
+            float squareness = 1.0 / sqrt(1.0 + (width / other) * (width / other)); // the cosine of its slant
+            width *= squareness;
+            if (width > uWidest) continue;
+            // An edge crosses that share of its length in rows, and in columns the sine of its slant:
+            // each weighed by itself, the two add up to its length, whatever the slant.
+            int bin = clamp(int(floor(64.0 * (log2(width / uHeight) + 14.0))), 0, 1023);
+            atomicAdd(counts[WIDTHS + uint(bin)], uint(256.0 * squareness + 0.5));
+            atomicOr(counts[cell], 2u);
+            found = found > 0.0 ? min(found, width) : width;
+        }
+    }
+    if (uMap) imageStore(uEdgeMap, p, vec4(found / uHeight));
+}
+#endif
+
+#ifdef SEPARATION
+uniform float uRadius; // in pixels
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, uSize)) || !inside(p)) return;
+    bool outline = false;
+    for (int i = 0; i < 4; ++i) {
+        ivec2 q = p + ivec2[4](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1))[i];
+        if (all(greaterThanEqual(q, ivec2(0))) && all(lessThan(q, uSize)) && !inside(q)) outline = true;
+    }
+    if (!outline) return;
+    vec4 within = vec4(0.0), beyond = vec4(0.0);
+    int far = int(uRadius);
+    for (int y = max(-far, -p.y); y <= min(far, uSize.y - 1 - p.y); ++y)
+        for (int x = max(-far, -p.x); x <= min(far, uSize.x - 1 - p.x); ++x) {
+            if (float(x * x + y * y) > uRadius * uRadius) continue;
+            ivec2 q = p + ivec2(x, y);
+            vec4 lab = vec4(oklab(to_linear(picture(q))), 1.0);
+            if (inside(q)) within += lab;
+            else beyond += lab;
+        }
+    float away = distance(within.xyz / within.w, beyond.xyz / beyond.w);
+    atomicAdd(counts[SEPARATIONS + min(uint(away * 1e4 + 0.5), 10000u)], 1u);
+}
+#endif

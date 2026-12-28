@@ -25,6 +25,7 @@ from .builders import (
 )
 from .colors import resolve_color
 from .easing import EASING_DERIVATIVES, EASINGS, resolve_easing_derivative, smoothstep
+from .measures import FilmMeasures, measure, measure_film
 from .renderer import (
     FFmpegOutput,
     render,
@@ -80,6 +81,7 @@ __all__ = [
     "EASING_DERIVATIVES",
     "Ellipse",
     "FFmpegOutput",
+    "FilmMeasures",
     "Frame",
     "FrameContext",
     "Group",
@@ -120,6 +122,8 @@ __all__ = [
     "lamps",
     "grating",
     "hemispherical_lens",
+    "measure",
+    "measure_film",
     "mirror",
     "mirror_block",
     "mirror_box",

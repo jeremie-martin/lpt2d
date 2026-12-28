@@ -20,7 +20,7 @@ constexpr double kFirstStepMs = 8.0;
 // time has passed, or four times what a refresh costs if that is longer, so
 // that refreshing takes a fifth of the time at most.
 constexpr double kRefreshSeconds = 0.1;
-constexpr double kAnalysisSeconds = 0.25;
+constexpr double kMeasureSeconds = 0.25;
 // Changes closer together than this are one gesture; it is over when none has come for as long.
 constexpr double kChangingSeconds = 0.35;
 constexpr int64_t kCoarsePixels = 600'000;
@@ -202,15 +202,15 @@ std::vector<uint8_t> Preview::pixels() {
     return out;
 }
 
-const FrameAnalysis& Preview::analysis() {
-    const bool stale = analysed_rays_ != shown_rays_ || !(analysed_look_ == shown_look_);
-    if (ready_ && stale && now_seconds() - analysed_at_ >= kAnalysisSeconds) {
-        analysis_ = renderer_.run_frame_analysis();
-        analysed_rays_ = shown_rays_;
-        analysed_look_ = shown_look_;
-        analysed_at_ = now_seconds();
+const Measures& Preview::measures() {
+    const bool stale = measured_rays_ != shown_rays_ || !(measured_look_ == shown_look_);
+    if (ready_ && stale && now_seconds() - measured_at_ >= kMeasureSeconds) {
+        measures_ = renderer_.measure({.tone = true, .color = true, .detail = true, .edges = true});
+        measured_rays_ = shown_rays_;
+        measured_look_ = shown_look_;
+        measured_at_ = now_seconds();
     }
-    return analysis_;
+    return measures_;
 }
 
 std::optional<float> Preview::suggested_exposure() {

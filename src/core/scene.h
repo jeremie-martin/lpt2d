@@ -517,6 +517,14 @@ struct Bounds {
     bool operator==(const Bounds&) const = default;
 };
 
+// From the world to an image that shows all of a rectangle, in its middle: pixel = (p - min) * scale + offset.
+struct ViewportXform {
+    float scale = 1.0f;
+    float offset_x = 0.0f;
+    float offset_y = 0.0f;
+};
+ViewportXform viewport_xform(const Bounds& bounds, int width, int height);
+
 enum class SeedMode : int {
     Deterministic = 0,
     Decorrelated = 1,

@@ -10,7 +10,7 @@
 #include "color.h"
 #include "geometry.h"
 #include "outline.h"
-#include "image_analysis.h"
+#include "measure.h"
 #include "glass.h"
 #include "lamp.h"
 #include "scene.h"
@@ -19,7 +19,9 @@
 #include "spectrum.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <optional>
 #include <sstream>
 #include <vector>
 
@@ -373,6 +375,75 @@ void bind_list(nb::module_& m, const char* name, nb::rv_policy items) {
 } // namespace
 
 // ─── Module ──────────────────────────────────────────────────────
+
+// ─── Pictures and requests for measures ──────────────────────────
+
+namespace {
+
+// A picture given from Python, kept alive while it is measured: a RenderResult, or anything NumPy
+// makes an array of (height, width, 3) of: 8-bit codes, or floats of 0 to 1.
+struct HeldPicture {
+    nb::object array;
+    Picture picture;
+
+    explicit HeldPicture(nb::handle given) {
+        if (nb::isinstance<RenderResult>(given)) {
+            const RenderResult& result = nb::cast<const RenderResult&>(given);
+            array = nb::borrow(given);
+            picture = {result.width, result.height, result.pixels.data(), nullptr};
+            return;
+        }
+        const nb::object numpy = nb::module_::import_("numpy");
+        array = numpy.attr("ascontiguousarray")(given);
+        const std::string kind = nb::cast<std::string>(array.attr("dtype").attr("kind"));
+        const bool bytes = nb::cast<std::string>(array.attr("dtype").attr("name")) == "uint8";
+        const nb::tuple shape = array.attr("shape");
+        if ((!bytes && kind != "f") || nb::len(shape) != 3 || nb::cast<int>(shape[2]) != 3 || nb::cast<int64_t>(array.attr("size")) == 0)
+            throw std::invalid_argument("measure: a picture is an array of (height, width, 3), 8-bit codes or floats of 0 to 1");
+        if (!bytes) array = numpy.attr("ascontiguousarray")(array, "float32");
+        const auto address = nb::cast<uintptr_t>(array.attr("ctypes").attr("data"));
+        picture = {nb::cast<int>(shape[1]), nb::cast<int>(shape[0]), bytes ? reinterpret_cast<const uint8_t*>(address) : nullptr,
+                   bytes ? nullptr : reinterpret_cast<const float*>(address)};
+    }
+};
+
+struct HeldRequest {
+    MeasureRequest request;
+    std::optional<HeldPicture> against;
+    nb::object region;
+
+    HeldRequest(const nb::args& what, nb::handle maps, nb::handle mask, nb::handle other, int width, int height) {
+        for (nb::handle name : what)
+            if (const std::string asked = nb::cast<std::string>(name); !request.add(asked))
+                throw std::invalid_argument("measure: no measure is called '" + asked + "': tone, color, detail, edges, separation");
+        for (nb::handle name : maps)
+            if (const std::string asked = nb::cast<std::string>(name); !request.add_map(asked))
+                throw std::invalid_argument("measure: no map is called '" + asked + "': detail, edges, greys");
+        if (!other.is_none()) request.against = against.emplace(other).picture;
+        if (!mask.is_none()) {
+            region = nb::module_::import_("numpy").attr("ascontiguousarray")(mask);
+            if (nb::cast<std::string>(region.attr("dtype").attr("name")) != "bool" ||
+                !region.attr("shape").equal(nb::make_tuple(height, width)))
+                throw std::invalid_argument("measure: a region is an array of bool, (height, width) of the picture");
+            request.region = reinterpret_cast<const uint8_t*>(nb::cast<uintptr_t>(region.attr("ctypes").attr("data")));
+        }
+    }
+};
+
+// A measure that was asked for; the others are no attributes of the result.
+template <class T> T asked(const std::optional<T>& measure, const char* name) {
+    if (!measure) throw nb::attribute_error((std::string("measure: '") + name + "' was not asked for").c_str());
+    return *measure;
+}
+
+nb::object array_of(const MeasureMap& map) {
+    auto* values = new std::vector<float>(map.values);
+    const size_t shape[2] = {(size_t)map.height, (size_t)map.width};
+    nb::capsule owner(values, [](void* p) noexcept { delete static_cast<std::vector<float>*>(p); });
+    return nb::cast(nb::ndarray<nb::numpy, float, nb::ndim<2>>(values->data(), 2, shape, owner));
+}
+
+} // namespace
 
 NB_MODULE(_lpt2d, m) {
     m.doc() = "lpt2d core C++ bindings";
@@ -872,122 +943,68 @@ NB_MODULE(_lpt2d, m) {
         if (!validate_scene(scene, &error))
             throw std::runtime_error(error);
     }, "scene"_a);
-    // ── ImageStats / ImageDebugStats ────────────────────────────
-    nb::class_<ImageStats>(m, "ImageStats")
-        .def(nb::init<>())
-        .def_ro("width", &ImageStats::width)
-        .def_ro("height", &ImageStats::height)
-        .def_ro("mean_luma", &ImageStats::mean_luma)
-        .def_ro("median_luma", &ImageStats::median_luma)
-        .def_ro("p05_luma", &ImageStats::p05_luma)
-        .def_ro("p95_luma", &ImageStats::p95_luma)
-        .def_ro("near_black_fraction", &ImageStats::near_black_fraction)
-        .def_ro("near_white_fraction", &ImageStats::near_white_fraction)
-        .def_ro("clipped_channel_fraction", &ImageStats::clipped_channel_fraction)
-        .def_ro("rms_contrast", &ImageStats::rms_contrast)
-        .def_ro("interdecile_luma_range", &ImageStats::interdecile_luma_range)
-        .def_ro("interdecile_luma_contrast", &ImageStats::interdecile_luma_contrast)
-        .def_ro("local_contrast", &ImageStats::local_contrast)
-        .def_ro("mean_saturation", &ImageStats::mean_saturation)
-        .def_ro("p95_saturation", &ImageStats::p95_saturation)
-        .def_ro("colorfulness", &ImageStats::colorfulness)
-        .def_ro("bright_neutral_fraction", &ImageStats::bright_neutral_fraction);
-
-    nb::class_<ImageDebugStats>(m, "ImageDebugStats")
-        .def(nb::init<>())
-        .def_ro("p01_luma", &ImageDebugStats::p01_luma)
-        .def_ro("p10_luma", &ImageDebugStats::p10_luma)
-        .def_ro("p90_luma", &ImageDebugStats::p90_luma)
-        .def_ro("p99_luma", &ImageDebugStats::p99_luma)
-        .def_ro("luma_entropy", &ImageDebugStats::luma_entropy)
-        .def_ro("luma_entropy_normalized", &ImageDebugStats::luma_entropy_normalized)
-        .def_ro("hue_entropy", &ImageDebugStats::hue_entropy)
-        .def_ro("colored_fraction", &ImageDebugStats::colored_fraction)
-        .def_ro("mean_saturation_colored", &ImageDebugStats::mean_saturation_colored)
-        .def_ro("saturation_coverage", &ImageDebugStats::saturation_coverage)
-        .def_ro("colorfulness_raw", &ImageDebugStats::colorfulness_raw)
-        .def_prop_ro("luma_histogram", [](const ImageDebugStats& s) {
-            return std::vector<int>(s.luma_histogram.begin(), s.luma_histogram.end());
-        })
-        .def_prop_ro("saturation_histogram", [](const ImageDebugStats& s) {
-            return std::vector<int>(s.saturation_histogram.begin(), s.saturation_histogram.end());
-        })
-        .def_prop_ro("hue_histogram", [](const ImageDebugStats& s) {
-            return std::vector<int>(s.hue_histogram.begin(), s.hue_histogram.end());
+    // ── Measures ────────────────────────────────────────────────
+    nb::class_<Tone>(m, "Tone")
+        .def_ro("mean", &Tone::mean)
+        .def_ro("deviation", &Tone::deviation)
+        .def_ro("p1", &Tone::p1)
+        .def_ro("p5", &Tone::p5)
+        .def_ro("p50", &Tone::p50)
+        .def_ro("p95", &Tone::p95)
+        .def_ro("p99", &Tone::p99)
+        .def_ro("clipped", &Tone::clipped)
+        .def_ro("dark", &Tone::dark)
+        .def_ro("histogram", &Tone::histogram);
+    nb::class_<Colors>(m, "Colors")
+        .def_ro("chroma", &Colors::chroma)
+        .def_ro("chroma_p95", &Colors::chroma_p95)
+        .def_ro("hues", &Colors::hues)
+        .def_ro("colorfulness", &Colors::colorfulness);
+    nb::class_<Detail>(m, "Detail")
+        .def_ro("size", &Detail::size)
+        .def_ro("lightness", &Detail::lightness)
+        .def_ro("color", &Detail::color);
+    nb::class_<Edges>(m, "Edges")
+        .def_ro("p10", &Edges::p10)
+        .def_ro("p50", &Edges::p50)
+        .def_ro("p90", &Edges::p90)
+        .def_ro("share", &Edges::share);
+    nb::class_<Separation>(m, "Separation")
+        .def_ro("p10", &Separation::p10)
+        .def_ro("p50", &Separation::p50)
+        .def_ro("p90", &Separation::p90);
+    nb::class_<Difference>(m, "Difference")
+        .def_ro("rms", &Difference::rms)
+        .def_ro("p95", &Difference::p95)
+        .def_ro("p99", &Difference::p99)
+        .def_prop_ro("noise", [](const Difference& d) { return d.rms / std::sqrt(2.0); });
+    nb::class_<Measures>(m, "Measures")
+        .def_prop_ro("tone", [](const Measures& all) { return asked(all.tone, "tone"); })
+        .def_prop_ro("color", [](const Measures& all) { return asked(all.color, "color"); })
+        .def_prop_ro("detail", [](const Measures& all) { return asked(all.detail, "detail"); })
+        .def_prop_ro("edges", [](const Measures& all) { return asked(all.edges, "edges"); })
+        .def_prop_ro("separation", [](const Measures& all) { return asked(all.separation, "separation"); })
+        .def_prop_ro("against", [](const Measures& all) { return asked(all.against, "against"); })
+        .def_prop_ro("maps", [](const Measures& all) {
+            nb::dict maps;
+            if (!all.detail_maps.empty()) {
+                nb::list bands;
+                for (const MeasureMap& band : all.detail_maps) bands.append(array_of(band));
+                maps["detail"] = bands;
+            }
+            if (all.edge_map) maps["edges"] = array_of(*all.edge_map);
+            if (all.grey_map) maps["greys"] = array_of(*all.grey_map).attr("__gt__")(0.5);
+            return maps;
         });
 
-    // ── LightRef ─────────────────────────────────────────────────
-    nb::class_<LightRef>(m, "LightRef")
-        .def("__init__", [](LightRef* self, std::string id, float x, float y) {
-            new (self) LightRef{std::move(id), x, y};
-        }, "id"_a, "world_x"_a, "world_y"_a)
-        .def_rw("id", &LightRef::id)
-        .def_rw("world_x", &LightRef::world_x)
-        .def_rw("world_y", &LightRef::world_y);
-
-    // ── PointLightAppearance ────────────────────────────────────
-    auto point_light_cls = nb::class_<PointLightAppearance>(m, "PointLightAppearance")
-        .def_ro("id", &PointLightAppearance::id)
-        .def_prop_ro("world_pos", [](const PointLightAppearance& c) {
-            return nb::make_tuple(c.world_x, c.world_y);
-        })
-        .def_prop_ro("image_pos", [](const PointLightAppearance& c) {
-            return nb::make_tuple(c.image_x, c.image_y);
-        })
-        .def_ro("world_x", &PointLightAppearance::world_x)
-        .def_ro("world_y", &PointLightAppearance::world_y)
-        .def_ro("image_x", &PointLightAppearance::image_x)
-        .def_ro("image_y", &PointLightAppearance::image_y)
-        .def_ro("visible", &PointLightAppearance::visible)
-        .def_ro("radius_ratio", &PointLightAppearance::radius_ratio)
-        .def_ro("coverage_fraction", &PointLightAppearance::coverage_fraction)
-        .def_ro("saturated_radius_ratio", &PointLightAppearance::saturated_radius_ratio)
-        .def_ro("transition_width_ratio", &PointLightAppearance::transition_width_ratio)
-        .def_ro("peak_luminance", &PointLightAppearance::peak_luminance)
-        .def_ro("background_luminance", &PointLightAppearance::background_luminance)
-        .def_ro("peak_contrast", &PointLightAppearance::peak_contrast)
-        .def_ro("touches_frame_edge", &PointLightAppearance::touches_frame_edge)
-        .def_ro("confidence", &PointLightAppearance::confidence);
-
-    // ── PointLightAppearanceParams ───────────────────────────────
-    auto point_light_params_cls = nb::class_<PointLightAppearanceParams>(m, "PointLightAppearanceParams")
-        .def("__init__", [](PointLightAppearanceParams* self) {
-            new (self) PointLightAppearanceParams{};
-        })
-        .def_rw("search_radius_ratio", &PointLightAppearanceParams::search_radius_ratio)
-        .def_rw("radius_signal_gamma", &PointLightAppearanceParams::radius_signal_gamma)
-        .def_rw("saturated_core_threshold", &PointLightAppearanceParams::saturated_core_threshold)
-        .def_rw("saturated_core_percentile", &PointLightAppearanceParams::saturated_core_percentile)
-        .def_rw("min_saturated_core_pixels", &PointLightAppearanceParams::min_saturated_core_pixels)
-        .def_rw("seed_fraction", &PointLightAppearanceParams::seed_fraction)
-        .def_rw("grow_fraction", &PointLightAppearanceParams::grow_fraction)
-        .def_rw("center_snap_px", &PointLightAppearanceParams::center_snap_px);
-
-    // ── FrameAnalysis ────────────────────────────────────────────
-    nb::class_<FrameAnalysis>(m, "FrameAnalysis")
-        .def_ro("image", &FrameAnalysis::image)
-        .def_ro("debug", &FrameAnalysis::debug)
-        .def_ro("lights", &FrameAnalysis::lights);
-
-    // ── FrameAnalysisParams ──────────────────────────────────────
-    nb::class_<FrameAnalysisParams>(m, "FrameAnalysisParams")
-        .def("__init__", [](FrameAnalysisParams* self) {
-            new (self) FrameAnalysisParams{};
-        })
-        .def_rw("analyze_image", &FrameAnalysisParams::analyze_image)
-        .def_rw("analyze_debug", &FrameAnalysisParams::analyze_debug)
-        .def_rw("analyze_lights", &FrameAnalysisParams::analyze_lights)
-        .def_rw("lights", &FrameAnalysisParams::lights)
-        .def_rw("near_black_luma", &FrameAnalysisParams::near_black_luma)
-        .def_rw("near_white_luma", &FrameAnalysisParams::near_white_luma)
-        .def_rw("bright_luma_threshold", &FrameAnalysisParams::bright_luma_threshold)
-        .def_rw("neutral_saturation_threshold",
-                &FrameAnalysisParams::neutral_saturation_threshold)
-        .def_rw("colored_saturation_threshold",
-                &FrameAnalysisParams::colored_saturation_threshold);
-
-    // Frame analysis is returned through `RenderSession.render_shot(...,
-    // analyze=True)` and the renderer readback paths.
+    nb::class_<MeasureSession>(m, "MeasureSession")
+        .def(nb::init<>())
+        .def("measure", [](MeasureSession& session, nb::handle image, const nb::args& what, nb::handle maps, nb::handle region,
+                           nb::handle against) {
+            const HeldPicture picture(image);
+            const HeldRequest request(what, maps, region, against, picture.picture.width, picture.picture.height);
+            return session.measure(picture.picture, request.request);
+        }, "image"_a, "what"_a, "maps"_a = nb::tuple(), "region"_a = nb::none(), "against"_a = nb::none());
 
     // ── RenderResult ─────────────────────────────────────────────
     nb::class_<RenderResult>(m, "RenderResult")
@@ -997,8 +1014,6 @@ NB_MODULE(_lpt2d, m) {
         .def_ro("width", &RenderResult::width)
         .def_ro("height", &RenderResult::height)
         .def_ro("total_rays", &RenderResult::total_rays)
-        .def_ro("metrics", &RenderResult::metrics)
-        .def_ro("analysis", &RenderResult::analysis)
         .def_ro("time_ms", &RenderResult::time_ms);
 
     // ── RenderSession ────────────────────────────────────────────
@@ -1022,16 +1037,31 @@ NB_MODULE(_lpt2d, m) {
             return out;
         })
         .def("close", &RenderSession::close)
-        .def("render_shot", [](RenderSession& s, const PyShot& shot, int frame, bool analyze) {
-            return s.render_shot(shot_of(shot), frame, analyze);
-        }, "shot"_a, "frame"_a = 0, "analyze"_a = false)
+        .def("render_shot", [](RenderSession& s, const PyShot& shot, int frame) {
+            return s.render_shot(shot_of(shot), frame);
+        }, "shot"_a, "frame"_a = 0)
         .def("render_frame", [](RenderSession& s, const PyScene& scene, const Bounds& bounds, const TraceConfig& trace_cfg,
-                                const Look& look, int64_t total_rays, bool analyze) {
-            return s.render_frame(scene_of(scene), bounds, trace_cfg, look, total_rays, analyze);
-        }, "scene"_a, "bounds"_a, "trace_cfg"_a, "look"_a, "total_rays"_a,
-             "analyze"_a = false)
-        .def("postprocess", &RenderSession::postprocess,
-             "look"_a, "analyze"_a = false)
+                                const Look& look, int64_t total_rays) {
+            return s.render_frame(scene_of(scene), bounds, trace_cfg, look, total_rays);
+        }, "scene"_a, "bounds"_a, "trace_cfg"_a, "look"_a, "total_rays"_a)
+        .def("postprocess", &RenderSession::postprocess, "look"_a)
+        .def("measure", [](RenderSession& s, const nb::args& what, nb::handle maps, nb::handle region, nb::handle against) {
+            const HeldRequest request(what, maps, region, against, s.width(), s.height());
+            return s.measure(request.request);
+        }, "what"_a, "maps"_a = nb::tuple(), "region"_a = nb::none(), "against"_a = nb::none())
+        .def("region", [](RenderSession& s, const PyShot& given, const std::optional<std::string>& shape,
+                          const std::optional<std::string>& material) {
+            if (shape.has_value() == material.has_value())
+                throw std::invalid_argument("region: name a shape or a material");
+            const Shot shot = shot_of(given);
+            const std::vector<uint8_t> mask = s.region(
+                shot, shape ? RenderSession::RegionOf::Shape : RenderSession::RegionOf::Material, shape ? *shape : *material);
+            auto* inside = new std::vector<uint8_t>(mask.size());
+            std::transform(mask.begin(), mask.end(), inside->begin(), [](uint8_t v) { return v ? 1 : 0; });
+            const size_t size[2] = {(size_t)shot.canvas.height, (size_t)shot.canvas.width};
+            nb::capsule owner(inside, [](void* p) noexcept { delete static_cast<std::vector<uint8_t>*>(p); });
+            return nb::ndarray<nb::numpy, bool, nb::ndim<2>>(reinterpret_cast<bool*>(inside->data()), 2, size, owner);
+        }, "shot"_a, nb::kw_only(), "shape"_a = nb::none(), "material"_a = nb::none())
         .def("read_light", [](RenderSession& s) {
             // Owned by the returned array: float32, shape (height, width, 3).
             auto* light = new std::vector<float>(s.read_light());
