@@ -141,8 +141,18 @@ def test_strong_orange_light_passes_yellow_on_its_way_to_white():
     red, green, blue = shows(0.5)
     assert red > 1.6 * green > 3.0 * blue  # orange
     red, green, blue = shows(4.0)
-    assert red > 250.0 and green > 215.0 and blue < 0.4 * green  # yellow
+    assert red > 250.0 and green > 215.0 and blue < 0.45 * green  # yellow
     assert shows(200.0).min() > 252.0  # white
+
+
+@pytest.mark.parametrize("pure", [(-0.6, 1.0, -0.1), (0.12, -0.06, 1.2), (-0.7, 0.7, 0.5)])
+def test_a_pure_colour_comes_into_the_gamut_without_a_kink(pure):
+    """From a colour no display shows to grey, evenly: cut off at the edge of the gamut, the way
+    bends there, which draws a line across a spectrum. The shader is held to `shown` elsewhere."""
+    part = np.linspace(0.0, 1.0, 801)[:, None]
+    line = 2.0 * (np.array(pure) * (1.0 - part) + 0.18 * part)
+    levels = shown(line[None], Look(exposure=-1.0))[0]
+    assert np.abs(np.diff(levels, 2, axis=0)).max() < 0.05
 
 
 def test_light_far_past_white_is_white():

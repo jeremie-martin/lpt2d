@@ -105,10 +105,12 @@ the fan, the beam is white, which is how a beam looks.
 
 A single wavelength is a colour no screen can show. Its linear sRGB has a
 negative part, which is kept while light adds up and brought in at display by
-moving the colour towards the grey of its own luminance. A spectrum on a
-screen therefore runs along the edge of what the screen can show, from one
-primary to the next, and where it passes a primary the eye sees a band. The
-light under it is smooth (`read_light()` across the fan of the prism).
+moving the colour towards the grey of its own luminance. That is done gently:
+a colour is kept up to 0.7 of the way from grey to the edge of what the screen
+can show, and slowed from there, so that it nears the edge and never stops at
+it. Cut off at the edge, a spectrum has thin lines and lumps where one channel
+reaches zero, though the light under it is smooth (`read_light()` across the
+fan of the prism). The most saturated colours are a little softer for it.
 
 ## When judging a render
 

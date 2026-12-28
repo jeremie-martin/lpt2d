@@ -254,14 +254,19 @@ def spread(image: np.ndarray, gaussians) -> np.ndarray:
     return np.maximum(blurred[:height, : image.shape[1]], 0.0)
 
 
+def easing(share: np.ndarray) -> np.ndarray:
+    """A colour's way from grey, 1 being the edge of the gamut: kept up to 0.7, then ever slower."""
+    slowed = 1.0 - 0.3 * np.exp((0.7 - np.maximum(share, 0.7)) / 0.3)
+    return np.where(share <= 0.7, 1.0, slowed / np.maximum(share, 0.7))
+
+
 def shown(light: np.ndarray, look: Look, fill: np.ndarray | float = 0.0) -> np.ndarray:
     """What the display stage (postprocess.frag) makes of light, in levels of 0 to 255 before they
     are dithered and rounded. Written from what each step means, in double precision."""
-    # A colour outside the display's gamut goes towards grey until no channel is negative.
+    # A colour outside the display's gamut goes towards grey, gently, until no channel is negative.
     grey = np.maximum(light @ LUMINANCE, 0.0)[..., None]
-    low = light.min(-1, keepdims=True)
-    inside = grey + (light - grey) * (grey / np.maximum(grey - low, 1e-12))
-    c = np.maximum(np.where(low < 0.0, inside, light), 0.0)
+    share = (grey - light.min(-1, keepdims=True)) / np.maximum(grey, 1e-12)
+    c = np.maximum(grey + (light - grey) * easing(share), 0.0)
     c = (c + fill) * 2.0**look.exposure
     if look.glow > 0.0:
         most = c.max(-1, keepdims=True)
@@ -280,9 +285,8 @@ def shown(light: np.ndarray, look: Look, fill: np.ndarray | float = 0.0) -> np.n
     # Colour, and into the gamut along the line to grey.
     grey = np.clip(c @ LUMINANCE, 0.0, 1.0)[..., None]
     away = (c - grey) * look.color
-    with np.errstate(divide="ignore", invalid="ignore"):
-        room = np.where(away > 0.0, (1.0 - grey) / away, np.where(away < 0.0, -grey / away, np.inf))
-    c = np.clip(grey + away * np.minimum(1.0, room.min(-1, keepdims=True)), 0.0, 1.0)
+    share = np.maximum(away / np.maximum(1.0 - grey, 1e-6), -away / np.maximum(grey, 1e-6))
+    c = np.clip(grey + away * easing(share.max(-1, keepdims=True)), 0.0, 1.0)
     c = c + np.array(look.background) * (1.0 - c)
     c = np.where(c <= 0.0031308, 12.92 * c, 1.055 * np.maximum(c, 1e-9) ** (1.0 / 2.4) - 0.055)
     return 255.0 * look.opacity * c

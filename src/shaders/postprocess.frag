@@ -23,13 +23,20 @@ uniform bool uExcess;
 
 const vec3 LUMINANCE = vec3(0.2126, 0.7152, 0.0722);
 
+// How far a colour goes from the grey of its luminance, where 1 is the edge of what the display
+// shows: as far as it asked up to EASE, and from there ever more slowly, never past the edge.
+// Cut off at the edge instead, a spectrum has lines and lumps where one channel reaches it.
+const float EASE = 0.7;
+float easing(float share) { // what to multiply the distance by
+    return share <= EASE ? 1.0 : (1.0 - (1.0 - EASE) * exp((EASE - share) / (1.0 - EASE))) / share;
+}
+
 // A saturated spectral colour lies outside the sRGB gamut and has a negative component: it is
-// moved towards grey of the same luminance just far enough to have none.
+// moved towards grey of the same luminance until it has none.
 vec3 intoGamut(vec3 light) {
     float grey = max(dot(light, LUMINANCE), 0.0);
-    float low = min(light.r, min(light.g, light.b));
-    if (low < 0.0) light = grey + (light - grey) * (grey / max(grey - low, 1e-12));
-    return max(light, 0.0);
+    float share = (grey - min(light.r, min(light.g, light.b))) / max(grey, 1e-12);
+    return max(grey + (light - grey) * easing(share), 0.0);
 }
 
 // The light and the fill of this pixel, exposed: 1 is the display's white. Kept within what the
@@ -81,8 +88,8 @@ void main() {
     // Colour, then into what the display can show, along the line to grey.
     vec3 grey = vec3(clamp(dot(c, LUMINANCE), 0.0, 1.0));
     vec3 away = (c - grey) * uColor;
-    vec3 room = mix(grey / max(-away, 1e-6), (1.0 - grey) / max(away, 1e-6), greaterThan(away, vec3(0.0)));
-    c = clamp(grey + away * min(1.0, min(room.r, min(room.g, room.b))), 0.0, 1.0);
+    vec3 share = max(away / max(1.0 - grey, 1e-6), -away / max(grey, 1e-6));
+    c = clamp(grey + away * easing(max(share.r, max(share.g, share.b))), 0.0, 1.0);
 
     // The background is behind the light: all of it where there is none, nothing of it in white.
     c += uBackground * (1.0 - c);
