@@ -43,7 +43,7 @@ from pathlib import Path
 import numpy as np
 
 import _lpt2d
-from anim import Circle, tube
+from anim import Circle, save_image, tube
 
 ROOT = Path(__file__).resolve().parents[1]
 VIEW = 1.6  # the camera sees [-VIEW, VIEW] squared; shapes stay inside [-1.1, 1.1]
@@ -816,12 +816,10 @@ def main() -> int:
             doc["trace"].update(rays=1_000_000)
             rendered = big.render_shot(_lpt2d.load_shot_json_string(json.dumps(doc)))
             big.close()
-            from PIL import Image
-
-            Image.frombytes("RGB", (512, 512), bytes(rendered.pixels)).save(args.out / f"scene_{seed}.png")
+            save_image(str(args.out / f"scene_{seed}.png"), rendered.pixels, 512, 512)
         if result["bad"]:
             failed.append(seed)
-            (args.out / f"failed_{seed}.json").write_text(json.dumps(doc, indent=1))
+            _lpt2d.write_bytes(str(args.out / f"failed_{seed}.json"), json.dumps(doc, indent=1).encode())
             print(f"scene {seed}: {result['bad']}", flush=True)
             if args.explain:
                 with np.printoptions(precision=7, suppress=True, linewidth=200):

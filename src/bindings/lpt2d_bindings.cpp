@@ -914,6 +914,17 @@ NB_MODULE(_lpt2d, m) {
             throw std::runtime_error(error);
     }, "shot"_a, "path"_a);
 
+    nb::class_<StagedFile>(m, "StagedFile")
+        .def(nb::init<const std::string&>(), "path"_a)
+        .def_prop_ro("path", &StagedFile::path)
+        .def("publish", &StagedFile::publish);
+
+    m.def("write_bytes", [](const std::string& path, nb::bytes data) {
+        std::string error;
+        if (!write_file(path, [&](std::ostream& out) { out.write(data.c_str(), (std::streamsize)data.size()); }, &error))
+            throw std::runtime_error(error);
+    }, "path"_a, "data"_a);
+
     // ── Geometry utilities ───────────────────────────────────────
     m.def("compute_bounds", [](const PyScene& scene, float padding) { return compute_bounds(scene_of(scene), padding); },
           "scene"_a, "padding"_a = 0.05f);

@@ -6,6 +6,8 @@ import subprocess
 import sys
 import time
 import warnings
+from contextlib import closing
+from io import BytesIO
 from pathlib import Path
 
 import _lpt2d
@@ -38,10 +40,11 @@ class FFmpegOutput:
         codec: str = "libx264",
         crf: int = 18,
     ):
+        self._staged = _lpt2d.StagedFile(path)
         self._proc = subprocess.Popen(
             [
                 "ffmpeg",
-                "-y",
+                "-xerror",
                 # Nobody reads stderr while frames are written, so progress reports
                 # would fill the pipe and stall a long encode.
                 "-loglevel",
@@ -62,7 +65,7 @@ class FFmpegOutput:
                 str(crf),
                 "-pix_fmt",
                 "yuv420p",
-                path,
+                self._staged.path,
             ],
             stdin=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -77,22 +80,26 @@ class FFmpegOutput:
         proc.stdin.write(rgb_data)
 
     def close(self):
-        if self._proc and self._proc.poll() is None:
-            if self._proc.stdin:
-                self._proc.stdin.close()
-            self._proc.stdin = None
-            _, err = self._proc.communicate()
-            if self._proc.returncode != 0 and err:
-                sys.stderr.write(
-                    f"ffmpeg failed (exit {self._proc.returncode}): {err.decode(errors='replace')}\n"
+        self._finish(True)
+
+    def _finish(self, publish: bool):
+        proc, staged = self._proc, self._staged
+        if proc is None or staged is None:
+            return
+        self._proc = self._staged = None
+        _, err = proc.communicate()
+        if publish:
+            if proc.returncode or err:
+                raise RuntimeError(
+                    f"ffmpeg failed (exit {proc.returncode}): {err.decode(errors='replace')}"
                 )
-        self._proc = None
+            staged.publish()
 
     def __enter__(self):
         return self
 
-    def __exit__(self, *exc):
-        self.close()
+    def __exit__(self, exc_type, *_):
+        self._finish(exc_type is None)
 
 
 class PpmOutput:
@@ -122,14 +129,18 @@ class PpmOutput:
 
 def save_image(path: str, rgb: bytes, width: int, height: int) -> None:
     """Write raw RGB8 pixels to an image file (PNG, PPM, or any PIL-supported format)."""
+    if len(rgb) != 3 * width * height:
+        raise ValueError("Expected one RGB triple per pixel")
     if path.lower().endswith(".ppm"):
-        with open(path, "wb") as f:
-            f.write(f"P6\n{width} {height}\n255\n".encode())
-            f.write(rgb)
+        data = f"P6\n{width} {height}\n255\n".encode() + rgb
     else:
         from PIL import Image
 
-        Image.frombytes("RGB", (width, height), rgb).save(path)
+        buffer = BytesIO()
+        buffer.name = path
+        Image.frombytes("RGB", (width, height), rgb).save(buffer)
+        data = buffer.getvalue()
+    _lpt2d.write_bytes(path, data)
 
 
 # ─── Formatting helpers ──────────────────────────────────────────
@@ -246,8 +257,6 @@ def render(
     else:
         out = FFmpegOutput(output, width, height, timeline.fps, codec, crf)
 
-    session = RenderSession(width, height)
-
     def _render_frame(i: int) -> float:
         """Render frame i, write it out, and return how many seconds it took."""
         cpp_shot = _resolve_frame_shot(shot, animate(timeline.context_at(i)), camera)
@@ -255,7 +264,7 @@ def render(
         out.write_frame(result.pixels)
         return result.time_ms / 1000
 
-    try:
+    with out, closing(RenderSession(width, height)) as session:
         if frame is not None:
             sys.stderr.write(_header(shot, f"frame {frame}", output) + "\n")
             seconds = _render_frame(frame)
@@ -283,16 +292,14 @@ def render(
                 )
                 sys.stderr.flush()
             sys.stderr.write("\n")
-            total_elapsed = time.monotonic() - wall_start
-            avg = total_elapsed / total if total else 0
-            sys.stderr.write(
-                f"done: {total} frames in {_fmt_time(total_elapsed)}"
-                f" (avg {_fmt_time(avg)}/frame),"
-                f" wrote {Path(output).name}\n"
-            )
-    finally:
-        session.close()
-        out.close()
+    if frame is None:
+        total_elapsed = time.monotonic() - wall_start
+        avg = total_elapsed / total if total else 0
+        sys.stderr.write(
+            f"done: {total} frames in {_fmt_time(total_elapsed)}"
+            f" (avg {_fmt_time(avg)}/frame),"
+            f" wrote {Path(output).name}\n"
+        )
 
 
 def render_frame(

@@ -69,7 +69,7 @@ void show_document(App& app, Shot shot, std::string path) {
     app.free_view = false;
     app.free_camera.reset();
     app.shares.clear();
-    app.look_before.reset();
+    app.options.preview.tried_look.reset();
 }
 
 } // namespace
@@ -91,7 +91,7 @@ std::string shot_name(const App& app) {
 
 void hold_image(App& app) {
     if (!app.preview.texture() || app.options.show_held) return;
-    app.preview.hold();
+    if (!try_render(app, "Hold image", [&] { app.preview.hold(); })) return;
     app.held_label = shot_name(app) + (app.doc.modified() ? " *" : "");
     say(app, "Held " + app.held_label + "   Press ` to compare");
 }
@@ -164,14 +164,11 @@ bool save_shot(App& app, SaveMode mode, std::string path) {
     return saved;
 }
 
-void export_frame(App& app, const std::string& path) {
-    try {
-        app.preview.render_final(app.doc.shot, app.frame);
-        app.export_path = path;
-    } catch (const std::runtime_error& e) { // the GPU cannot hold the canvas at its full size
+void export_frame(App& app, const std::string& path, SaveMode mode) {
+    if (try_render(app, "Export", [&] { app.preview.render_final(app.doc.shot, app.frame); }))
+        app.pending_export = {path, mode};
+    else
         app.preview.cancel_final();
-        say(app, std::string("Export failed: ") + e.what(), true);
-    }
 }
 
 void unless_modified(App& app, std::string before, std::function<void()> action) {
@@ -347,14 +344,17 @@ FreeView free_view_of(const App& app) {
 }
 
 void measure_light_shares(App& app) {
-    app.shares = app.preview.light_shares(app.doc.shot, app.frame);
+    app.shares.clear();
+    if (!try_render(app, "Light measurement", [&] { app.shares = app.preview.light_shares(app.doc.shot, app.frame); })) return;
     app.shares_of = app.doc.shot;
-    if (app.shares.empty()) say(app, "No light reaches the frame");
-    else say(app, app.shares[0].source.name() + " gives the frame most of its light");
+    if (app.shares.empty()) say(app, "No traced light reaches the frame. Body glow and fill are excluded.");
+    else say(app, app.shares[0].source.name() + " gives the frame the largest share of traced light");
 }
 
 void apply_look(App& app, const Look& look, const std::string& name) {
+    app.doc.commit(); // keep the last slider edit as its own undo step
     app.doc.shot.look = look;
+    app.doc.commit();
     say(app, "Look: " + name);
 }
 

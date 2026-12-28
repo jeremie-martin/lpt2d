@@ -159,7 +159,7 @@ def main() -> int:
         print(line, flush=True)
 
     if args.save:
-        args.save.write_text(json.dumps(results, indent=1) + "\n")
+        _lpt2d.write_bytes(str(args.save), (json.dumps(results, indent=1) + "\n").encode())
     return 0
 
 

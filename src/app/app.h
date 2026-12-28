@@ -134,15 +134,14 @@ struct App {
     std::vector<Handle> handles;     // of the selection, this frame
     std::vector<AlignGuide> guides;  // of the move in progress
 
-    // Look presets, read when their list opens. While one is tried on, the shot's own look waits in `look_before`.
+    // Look presets, read when their list opens.
     struct Preset {
         std::string name;
         std::optional<Look> look;
         std::string error;
     };
     std::vector<Preset> presets;
-    std::optional<Look> look_before;
-    // Each source's share of the light in the frame, as last measured, and the shot it was measured on (its look aside).
+    // Each source's share of traced light in the frame, as last measured, and the shot it was measured on (its look aside).
     std::vector<LightShare> shares;
     Shot shares_of;
     bool add_menu = false;           // open the menu of things to add, at the pointer
@@ -152,7 +151,11 @@ struct App {
     PanelTab tab = PanelTab::Scene;
     bool switch_tab = false;         // the tab was changed from the keyboard
     Prompt prompt;
-    std::string export_path;         // where the frame being rendered will be written
+    struct Export {
+        std::string path;
+        SaveMode mode = SaveMode::Create;
+    } pending_export;
+    bool render_failed = false;
     std::string title;               // the window's, as last set
     std::string message;             // shown in the status bar
     bool message_is_error = false;
@@ -174,6 +177,9 @@ struct AppConfig {
 int run_app(const AppConfig& config);
 
 void say(App& app, std::string message, bool error = false);
+// Catch failures at the GPU call so ImGui can finish the current frame.
+bool try_render(App& app, const char* action, const std::function<void()>& render);
+void update_preview(App& app, const Scene& scene);
 
 // ─── commands.cpp ───────────────────────────────────────────────────────
 
@@ -183,7 +189,7 @@ void new_shot(App& app);
 bool open_shot(App& app, const std::string& name_or_path, std::string* error = nullptr);
 // Save from a command or the unsaved question. A missing name leads to the browser.
 bool save_shot(App& app, SaveMode mode, std::string path = {});
-void export_frame(App& app, const std::string& path);
+void export_frame(App& app, const std::string& path, SaveMode mode);
 std::string expand_home(std::string path);
 // Run `action` now, or after saving or explicitly discarding unsaved changes.
 void unless_modified(App& app, std::string before, std::function<void()> action);

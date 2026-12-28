@@ -731,7 +731,9 @@ void check_version(const Json& root) {
         fail("Unsupported shot version 17 (expected 18). To bring it to 18, set \"version\" to 18 and look at the materials. "
              "An \"absorber\" has a \"color\" now, that of its fill: give it [1, 1, 1]. The light of one whose \"emission\" is "
              "above 0 no longer has its \"color\" but a spectrum of its own, white if none is given: to keep it as it was, give it "
-             "\"emission_spectrum\": {\"type\": \"color\", \"color\": [r, g, b]} with the numbers of its \"color\"");
+             "\"emission_spectrum\": {\"type\": \"color\", \"color\": [r, g, b]} with the numbers of its \"color\". "
+             "In the shot's look and in standalone presets, add the seven neutral finishing fields from docs/AUTHORED.md#look: "
+             "warmth, tint, shadows, highlights, curve, shadow_tone and highlight_tone.");
     // Compared as it is written, before it is made an int, which a large number would wrap to.
     if (*version != Json(SHOT_JSON_VERSION))
         fail("Unsupported shot version (expected " + std::to_string(SHOT_JSON_VERSION) + ")");
@@ -783,7 +785,7 @@ std::optional<Shot> parse_shot(std::string_view json_content, std::string* error
 
 } // namespace
 
-bool save_shot_json(const Shot& shot, const std::string& path, std::string* error) {
+bool save_shot_json(const Shot& shot, const std::string& path, std::string* error, SaveMode mode, std::string* published) {
     const auto fail = [&](std::string why) {
         if (error) *error = std::move(why);
         else std::cerr << why << "\n";
@@ -794,10 +796,11 @@ bool save_shot_json(const Shot& shot, const std::string& path, std::string* erro
     std::string why;
     if (!validate_scene(shot.scene, &why)) return fail("Invalid scene: " + why);
     if (why = look_fault(shot.look); !why.empty()) return fail("Invalid look: " + why);
-    std::ofstream file(path);
-    if (!file) return fail("Failed to open " + path + " for writing");
-    file << text_of(write_shot(shot));
-    return true;
+    return write_file(path, [&](std::ostream& out) {
+        const std::string text = text_of(write_shot(shot));
+        if (!try_load_shot_json_string(text, &why)) throw std::runtime_error(why);
+        out << text;
+    }, error, mode, published);
 }
 
 std::optional<Shot> try_load_shot_json_string(std::string_view json_content, std::string* error) {

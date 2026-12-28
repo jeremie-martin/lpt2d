@@ -10,7 +10,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
 #include <optional>
 #include <string>
@@ -248,25 +247,20 @@ int main(int argc, char** argv) {
 
     std::cerr << shot.trace.rays << "/" << shot.trace.rays << " rays\n";
 
+    std::string error;
     if (!hdr_path.empty()) {
-        // Portable float map: rows bottom-up, little-endian.
         const std::vector<float> light = session.read_light();
-        std::ofstream out(hdr_path, std::ios::binary);
-        out << "PF\n" << result.width << " " << result.height << "\n-1.0\n";
-        const size_t row = (size_t)result.width * 3 * sizeof(float);
-        for (int y = result.height - 1; y >= 0; --y)
-            out.write(reinterpret_cast<const char*>(light.data()) + (size_t)y * row, (std::streamsize)row);
-        if (!out) {
-            std::cerr << "Failed to save: " << hdr_path << "\n";
+        if (!export_pfm(hdr_path, light.data(), result.width, result.height, &error)) {
+            std::cerr << "Failed to save: " << error << "\n";
             return 1;
         }
         std::cerr << "Saved: " << hdr_path << "\n";
     }
 
-    if (export_png(output, result.pixels.data(), result.width, result.height)) {
+    if (export_png(output, result.pixels.data(), result.width, result.height, SaveMode::Replace, &error)) {
         std::cerr << "Saved: " << output << "\n";
     } else {
-        std::cerr << "Failed to save: " << output << "\n";
+        std::cerr << "Failed to save: " << error << "\n";
         return 1;
     }
 

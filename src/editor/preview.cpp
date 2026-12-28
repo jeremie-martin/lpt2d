@@ -46,12 +46,15 @@ Preview::~Preview() {
 }
 
 void Preview::restart(const Shot& shot, const Scene& scene, int frame, const std::optional<FreeView>& view, int divisor) {
+    stale_ = true;
     full_width_ = view ? view->width : shot.canvas.width;
     full_height_ = view ? view->height : shot.canvas.height;
     const int width = std::max(1, full_width_ / divisor), height = std::max(1, full_height_ / divisor);
     if (!ready_) {
-        if (!renderer_.init())
+        if (!renderer_.init()) {
+            renderer_.shutdown();
             throw std::runtime_error("Preview: the renderer could not be set up (OpenGL 4.3 is required)");
+        }
         renderer_.set_clip_to_view(true);
         ready_ = true;
     }
@@ -122,7 +125,7 @@ void Preview::update(const Shot& shot, const Scene& scene, int frame, const Prev
     const bool first = !same_frame;
     if (first) restart(shot, scene, frame, view, divisor);
     target_rays_ = shot.trace.rays;
-    look_ = shot.look;
+    look_ = options.tried_look.value_or(shot.look);
     aspect_ = shot.canvas.aspect();
     frame_ = frame_bounds(shot);
 
@@ -219,9 +222,10 @@ const Measures& Preview::measures(bool whole) {
 }
 
 std::optional<float> Preview::suggested_exposure() {
-    if (!ready_) return {};
+    if (!ready_ || stale_) return {};
     std::vector<float> light;
     renderer_.read_light(light);
+    if (light.empty()) return {};
     std::vector<float> luminance(light.size() / 3);
     for (size_t i = 0; i < luminance.size(); ++i) luminance[i] = luminance_of(&light[3 * i]);
     const auto p99 = luminance.begin() + (ptrdiff_t)((double)(luminance.size() - 1) * 0.99);
@@ -247,8 +251,8 @@ std::vector<LightShare> Preview::light_shares(const Shot& shot, int frame) {
     if (!ready_ || final_) return {};
     // A raster of the canvas's shape, small: the mean of the light does not depend on the pixels it is seen through.
     const float shrink = std::min(1.0f, kSharePixels / (float)std::max(shot.canvas.width, shot.canvas.height));
-    renderer_.resize(std::max(1, (int)(shot.canvas.width * shrink)), std::max(1, (int)(shot.canvas.height * shrink)));
     stale_ = true;
+    renderer_.resize(std::max(1, (int)(shot.canvas.width * shrink)), std::max(1, (int)(shot.canvas.height * shrink)));
 
     // Light adds up: what each gives alone is what it gives with the others.
     std::vector<LightShare> shares;

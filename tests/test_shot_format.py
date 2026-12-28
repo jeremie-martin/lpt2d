@@ -592,3 +592,29 @@ def test_cli_refuses_bad_input_and_writes_nothing(tmp_path):
     assert run.returncode != 0
     assert "Unknown option: --fast" in run.stderr
     assert not output.exists()
+
+
+def test_version_17_diagnostic_leads_to_a_loadable_look(tmp_path):
+    path = tmp_path / "prism.json"
+    prism = json.loads((REPO_ROOT / "scenes/prism.json").read_text())
+    old = json.loads(json.dumps(prism))
+    old["version"] = 17
+    fields = "warmth tint shadows highlights curve shadow_tone highlight_tone".split()
+    for field in fields:
+        del old["look"][field]
+    path.write_text(json.dumps(old))
+    with pytest.raises(RuntimeError, match="version 17") as refused:
+        Shot.load(path)
+    message = str(refused.value)
+    assert "standalone presets" in message and "docs/AUTHORED.md#look" in message
+    guide = (REPO_ROOT / "docs/AUTHORED.md").read_text()
+    migration = guide.split("### From version 17 to 18")[1].split("## ")[0]
+    assert "(#look)" in migration and "standalone" in migration
+    sample = guide.split("## Look\n")[1].split("```json")[1].split("```")[0]
+    neutral = json.loads("{" + sample + "}")["look"]
+    old["version"] = 18
+    for field in fields:
+        assert field in message
+        old["look"][field] = neutral[field]
+    path.write_text(json.dumps(old))
+    assert saved(Shot.load(path), tmp_path / "again.json") == prism

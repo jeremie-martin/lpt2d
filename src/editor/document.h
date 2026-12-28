@@ -10,12 +10,10 @@
 // covered alike.
 
 #include "scene.h"
+#include "staged_file.h"
 
 #include <deque>
 #include <string>
-
-// New files and numbered versions are published only if their names are still free.
-enum class SaveMode { Create, Replace, Version };
 
 bool built_in_shot(const std::string& path);
 

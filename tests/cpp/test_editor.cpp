@@ -868,6 +868,11 @@ TEST(look_presets_are_files_in_a_directory) {
     ASSERT_TRUE(load_look(presets[2].path) == std::optional<Look>(cold));
     ASSERT_FALSE(load_look(presets[1].path, &error).has_value());
     ASSERT_FALSE(error.empty());
+
+    std::filesystem::create_symlink("/dev/full", dir / "full.json");
+    ASSERT_FALSE(save_look_preset(warm, "full", &error, dir.string()));
+    ASSERT_TRUE(!error.empty());
+    ASSERT_EQ(std::filesystem::read_symlink(dir / "full.json"), "/dev/full");
     std::filesystem::remove_all(dir);
 }
 

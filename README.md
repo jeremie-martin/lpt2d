@@ -100,12 +100,13 @@ goes back to the frame, and back again to where the free view was.
   the curve or wheels. Double-click a control to reset it. Ctrl-click a slider
   to type a value. See [Finishing a picture](docs/PICTURES.md#finishing-a-picture).
 - Look presets are whole looks kept as files in `looks/`. The Look tab lists
-  them, tries each on the image as the pointer passes over it, and saves the
-  current look as a new one.
+  them and saves the current look as a new one. Hover to preview a preset.
+  Only choosing it changes the shot, and you can undo that choice.
 - The Lamps tab lists all that gives light: lights, materials that glow, the
   sky. Each has its brightness in stops, its colour, and a solo that shows its
-  light alone in the preview. "Who lights the frame?" measures how much of the
-  light in the frame each gives.
+  light alone in the preview. "Who lights the frame?" measures each source's
+  share of traced light before the look. Body glow and fill can be visible in
+  Solo, but neither contributes to the measured shares.
 - Press `1` for Scene, `2` for Lamps, `3` for Look and `4` for Shot. The
   Picture section below the tabs shows live lightness and hue histograms.
   `F1` lists the shortcuts.
@@ -124,7 +125,12 @@ on disk. The browser renders visible shots one at a time and caches the last
 **Save As** (`Ctrl+Shift+S`) lets you choose a different file. The browser
 expands `~` and adds a missing `.json` or `.png` extension. The editor asks
 before replacing a file and protects built-in shots even if you type their
-paths. If saving fails, your edits stay open.
+paths. If a render or save fails, your edits stay open. You can still save
+a shot that exceeds the renderer's limits.
+
+Shots, presets and exports are written beside their destination and published
+only after writing succeeds. If a new file appears at the chosen PNG path
+during export, it stays intact. Export again to confirm replacement.
 
 **Save New Version** (`Ctrl+Alt+S`) saves beside the current file and switches
 to the new version, keeping the shot name and undo history. If the folder

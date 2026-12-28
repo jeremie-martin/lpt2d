@@ -40,6 +40,7 @@ struct PreviewOptions {
     // into an image, which costs in proportion to its pixels. So render about
     // half a million pixels until the changes stop, then the frame at its size.
     bool coarse_while_changing = true;
+    std::optional<Look> tried_look{}; // only for the image under the preset picker
 };
 
 // A view of the shot other than its frame.
@@ -50,7 +51,7 @@ struct FreeView {
     bool operator==(const FreeView&) const = default;
 };
 
-// How much of the light in the frame comes from one source.
+// How much of the traced light in the frame comes from one source.
 struct LightShare {
     Source source;
     float share = 0.0f;
@@ -70,7 +71,7 @@ public:
     // Whether the image is a free view, not the frame.
     bool free() const { return free_; }
 
-    // Whether the renderer is set up. If the first update throws, it is not, and no later one will work.
+    // Whether the renderer is set up.
     bool ready() const { return ready_; }
     // The image so far, mip-mapped, with its top row at v = 1. Zero until the first update.
     unsigned texture() const { return shown_.texture; }
@@ -85,7 +86,7 @@ public:
     int64_t rays() const { return renderer_.total_rays(); }
     int64_t rays_of_frame() const { return target_rays_; }
     // Nothing is left to trace: the frame has its rays, or the scene has no light.
-    bool complete() const { return ready_ && !final_ && !changing_ && (rays() >= target_rays_ || renderer_.num_lights() == 0); }
+    bool complete() const { return ready_ && !stale_ && !final_ && !changing_ && (rays() >= target_rays_ || renderer_.num_lights() == 0); }
     double trace_seconds() const { return trace_seconds_; } // spent tracing and accumulating this frame
     double step_ms() const { return step_ms_; }
     double refresh_ms() const { return refresh_ms_; }
@@ -98,9 +99,9 @@ public:
     // the image, by the light in it now. Nothing if there is too little light to go by.
     std::optional<float> suggested_exposure();
 
-    // The share of the light in the shot's frame that each source gives, largest first; the shares
+    // The share of the traced light in the shot's frame that each source gives, largest first; the shares
     // add up to 1. Measured on the light itself, before the look, with a short render per source
-    // on a small raster: the image is started again afterwards. Empty if nothing shines.
+    // on a small raster. Excludes body glow and fill. The image starts again afterwards.
     std::vector<LightShare> light_shares(const Shot& shot, int frame);
 
     // Render the whole of `shot` at full size as RenderSession does, one GPU
@@ -109,6 +110,8 @@ public:
     bool rendering_final() const { return final_.has_value(); }
     // Give the final frame up. What was traced of it stays: the preview goes on from there.
     void cancel_final() { final_.reset(); }
+    // A failed submission may have changed only part of the renderer's state.
+    void invalidate() { stale_ = true; }
     float final_progress() const;
     // The finished frame: RGB8, top row first. Empty until it is done; handed over once.
     std::vector<uint8_t> take_final();

@@ -53,6 +53,7 @@ add_library(lpt2d-core STATIC
     src/core/lamp.cpp
     src/core/color.cpp
     src/core/export.cpp
+    src/core/staged_file.cpp
     src/core/serialize.cpp
     src/core/serialize_json.cpp
     src/core/headless.cpp
@@ -139,8 +140,7 @@ target_link_libraries(lpt2d-imgui PUBLIC
 )
 lpt2d_enable_build_options(lpt2d-imgui)
 
-add_executable(lpt2d
-    src/app/main.cpp
+add_library(lpt2d-app STATIC
     src/app/browser.cpp
     src/app/app.cpp
     src/app/commands.cpp
@@ -151,17 +151,23 @@ add_executable(lpt2d
     src/app/widgets.cpp
 )
 
-target_include_directories(lpt2d PRIVATE
+target_include_directories(lpt2d-app PUBLIC
     ${PROJECT_SOURCE_DIR}/src/app
 )
-target_link_libraries(lpt2d PRIVATE
+target_link_libraries(lpt2d-app PUBLIC
     lpt2d-editor
     lpt2d-imgui
     glfw
 )
-target_compile_definitions(lpt2d PRIVATE
+target_compile_definitions(lpt2d-app PRIVATE
     LPT2D_FONT_PATH="${PROJECT_SOURCE_DIR}/external/imgui/misc/fonts/Roboto-Medium.ttf"
 )
+lpt2d_enable_build_options(lpt2d-app)
+lpt2d_enable_warnings(lpt2d-app)
+lpt2d_register_analysis_sources(lpt2d-app IWYU)
+
+add_executable(lpt2d src/app/main.cpp)
+target_link_libraries(lpt2d PRIVATE lpt2d-app)
 lpt2d_enable_build_options(lpt2d)
 lpt2d_enable_warnings(lpt2d)
 lpt2d_register_analysis_sources(lpt2d IWYU)
@@ -215,11 +221,12 @@ if(LPT2D_BUILD_TESTS)
         tests/cpp/test_color.cpp
         tests/cpp/test_editor.cpp
         tests/cpp/test_preview.cpp
+        tests/cpp/test_app.cpp
     )
     target_include_directories(lpt2d-core-tests PRIVATE
         ${PROJECT_SOURCE_DIR}/tests/cpp
     )
-    target_link_libraries(lpt2d-core-tests PRIVATE lpt2d-core lpt2d-editor)
+    target_link_libraries(lpt2d-core-tests PRIVATE lpt2d-app)
     lpt2d_enable_build_options(lpt2d-core-tests)
     lpt2d_enable_warnings(lpt2d-core-tests)
     add_test(NAME core-tests COMMAND lpt2d-core-tests)

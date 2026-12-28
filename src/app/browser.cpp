@@ -204,10 +204,10 @@ bool accept_file(App& app) {
         prompt.error.clear();
         return false;
     }
+    const SaveMode mode = path == prompt.replace ? SaveMode::Replace : SaveMode::Create;
     if (exporting) {
-        export_frame(app, path);
+        export_frame(app, path, mode);
         return true;
     }
-    const SaveMode mode = path == prompt.replace ? SaveMode::Replace : SaveMode::Create;
     return save_shot(app, version ? SaveMode::Version : mode, std::move(path));
 }

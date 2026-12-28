@@ -225,8 +225,8 @@ void lamps_tab(App& app) {
     ImGui::BeginDisabled(all.empty());
     if (ImGui::Button(app.shares.empty() ? "Who lights the frame?" : "Measure again")) measure_light_shares(app);
     ImGui::EndDisabled();
-    hint("How much of the light in the frame each lamp gives, measured on the light itself, before the look, with a "
-         "short render of each alone. Shown beside the names until the shot changes.");
+    hint("Each source's share of traced light in the frame, measured before the look with a short render of each "
+         "source alone. Body glow and fill are excluded, even when visible in Solo.");
 }
 
 // ─── Shot tab ───────────────────────────────────────────────────────────
@@ -349,37 +349,24 @@ void read_presets(App& app) {
 
 // Pick a preset from a list that tries each on as the pointer passes over it.
 void preset_picker(App& app) {
-    Look& look = app.doc.shot.look;
-    static bool read = false; // once, to name the look the shot arrives with
-    if (!std::exchange(read, true)) read_presets(app);
-    const Look& mine = app.look_before ? *app.look_before : look;
-    const auto current = std::find_if(app.presets.begin(), app.presets.end(), [&](const App::Preset& p) { return p.look && *p.look == mine; });
-    if (!ImGui::BeginCombo("Preset", current != app.presets.end() ? current->name.c_str() : "Custom", ImGuiComboFlags_HeightLarge)) {
-        if (app.look_before) look = *std::exchange(app.look_before, std::nullopt); // the list was left without choosing
+    const Look& look = app.doc.shot.look;
+    if (app.presets.empty()) read_presets(app);
+    const auto current = std::find_if(app.presets.begin(), app.presets.end(), [&](const App::Preset& p) { return p.look == look; });
+    if (!ImGui::BeginCombo("Preset", current != app.presets.end() ? current->name.c_str() : "Custom", ImGuiComboFlags_HeightLarge))
         return;
-    }
-    if (ImGui::IsWindowAppearing()) {
-        read_presets(app);
-        app.look_before = look;
-    }
-    const App::Preset* tried = nullptr;
-    const App::Preset* chosen = nullptr;
+    if (ImGui::IsWindowAppearing()) read_presets(app);
     for (const App::Preset& preset : app.presets) {
         if (!preset.look) {
             ImGui::TextColored(color::error, "%s: not a look", preset.name.c_str());
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", preset.error.c_str());
             continue;
         }
-        if (ImGui::Selectable(preset.name.c_str(), app.look_before && *preset.look == *app.look_before)) chosen = &preset;
-        if (ImGui::IsItemHovered()) tried = &preset;
+        if (ImGui::Selectable(preset.name.c_str(), *preset.look == look))
+            apply_look(app, *preset.look, preset.name);
+        else if (ImGui::IsItemHovered())
+            app.options.preview.tried_look = preset.look;
     }
     if (app.presets.empty()) ImGui::TextDisabled("No presets in %s", looks_directory().c_str());
-    if (chosen) {
-        app.look_before.reset();
-        apply_look(app, *chosen->look, chosen->name);
-    } else if (app.look_before) {
-        look = tried ? *tried->look : *app.look_before;
-    }
     ImGui::EndCombo();
 }
 
@@ -490,8 +477,7 @@ void look_tab(App& app) {
 
     ImGui::Spacing();
     preset_picker(app);
-    hint("A preset is a whole look, kept as a file. Pass over the list to try them on the image; choosing one "
-         "replaces the shot's look, and can be undone.");
+    hint("Hover to preview a preset. Only choosing one changes the shot's look. Undo restores your previous look.");
     if (ImGui::Button("Save as preset...")) {
         const auto current = std::find_if(app.presets.begin(), app.presets.end(),
                                           [&](const App::Preset& p) { return p.look && *p.look == look; });
@@ -523,8 +509,10 @@ void look_tab(App& app) {
     section("Light");
     slider("Exposure", &Look::exposure, -8, 8, "%.2f stops", ImGuiSliderFlags_None);
     if (ImGui::Button("Suggest")) {
-        if (const auto exposure = app.preview.suggested_exposure()) look.exposure = *exposure;
-        else say(app, "There is too little light in the image to go by");
+        try_render(app, "Exposure suggestion", [&] {
+            if (const auto exposure = app.preview.suggested_exposure()) look.exposure = *exposure;
+            else say(app, "There is too little light in the image to go by");
+        });
     }
     hint("Set exposure once from the light now. What is brighter than 99% of it comes out nearly white before further "
          "adjustments.");
@@ -679,11 +667,18 @@ void bars(const float* heights, int count, float height, float dpi, Color&& colo
     ImGui::Dummy({width, height});
 }
 
+const Measures& picture_measures(App& app) {
+    static const Measures empty;
+    const Measures* result = &empty;
+    try_render(app, "Picture measurement", [&] { result = &app.preview.measures(app.options.stats); });
+    return *result;
+}
+
 // How light the picture is and what colours it holds, under whichever tab is open.
 void draw_picture(App& app) {
     const char* title = app.options.show_held ? "Picture (current shot)###picture" : "Picture###picture";
     if (!ImGui::CollapsingHeader(title, ImGuiTreeNodeFlags_DefaultOpen)) return; // closed, nothing is measured
-    const Measures& m = app.preview.measures(app.options.stats);
+    const Measures& m = picture_measures(app);
     if (!m.tone) return;
     const Tone& tone = *m.tone;
     const Colors& colors = *m.color;
@@ -813,7 +808,8 @@ void draw_status_bar(App& app, float height) {
     ImGui::ProgressBar(preview.rendering_final() ? preview.final_progress() : fraction, {230 * app.dpi, ImGui::GetTextLineHeight() + 2 * app.dpi}, text);
     ImGui::PopStyleColor();
     ImGui::SameLine(0, 14 * app.dpi);
-    if (app.options.preview.paused && !preview.complete()) ImGui::TextColored(color::warning, "paused");
+    if (app.render_failed) ImGui::TextColored(color::error, "Render failed");
+    else if (app.options.preview.paused && !preview.complete()) ImGui::TextColored(color::warning, "paused");
     else if (preview.complete()) ImGui::TextDisabled("done in %.1f s", preview.trace_seconds());
     else if (preview.trace_seconds() > 0.0) ImGui::TextDisabled("%.1f M rays/s", (double)rays * 1e-6 / preview.trace_seconds());
 
@@ -848,7 +844,7 @@ void draw_stats_window(App& app) {
     if (ImGui::Begin("Statistics", &app.options.stats)) {
         if (app.free_view) ImGui::TextColored(color::warning, "Of the free view as shown, 8-bit, after the look. 0: the frame's.");
         else ImGui::TextDisabled("Of the frame as shown, 8-bit, after the look.");
-        const Measures& m = app.preview.measures();
+        const Measures& m = picture_measures(app);
         if (m.edges) stats_of(*m.tone, *m.color, *m.detail, *m.edges, m.height, app.dpi);
     }
     ImGui::End();
@@ -863,11 +859,11 @@ void draw_prompt(App& app) {
         ImGui::OpenPopup("Exporting");
         ImGui::SetNextWindowPos(center, ImGuiCond_Always, {0.5f, 0.5f});
         if (ImGui::BeginPopupModal("Exporting", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
-            ImGui::Text("Rendering %s", app.export_path.c_str());
+            ImGui::Text("Rendering %s", app.pending_export.path.c_str());
             ImGui::ProgressBar(app.preview.final_progress(), {360 * app.dpi, 0});
             if (ImGui::Button("Cancel")) {
                 app.preview.cancel_final();
-                app.export_path.clear();
+                app.pending_export = {};
                 say(app, "Export cancelled");
             }
             ImGui::EndPopup();

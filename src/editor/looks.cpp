@@ -50,10 +50,5 @@ bool save_look_preset(const Look& look, const std::string& name, std::string* er
     std::error_code ignored;
     fs::create_directories(directory, ignored);
     const fs::path path = fs::path(directory) / (name + ".json");
-    std::ofstream file(path);
-    if (!(file << look_to_json(look))) {
-        if (error) *error = "Cannot write " + path.string();
-        return false;
-    }
-    return true;
+    return write_file(path, [&](std::ostream& out) { out << look_to_json(look); }, error);
 }

@@ -261,7 +261,7 @@ Candidate candidate(const App& app, std::span<const Vec2> world_points, bool clo
 }
 
 bool App::editing() const {
-    return pointer.action != Pointer::Idle || look_before.has_value() || ImGui::IsAnyItemActive() || ImGui::IsMouseDown(ImGuiMouseButton_Left);
+    return pointer.action != Pointer::Idle || ImGui::IsAnyItemActive() || ImGui::IsMouseDown(ImGuiMouseButton_Left);
 }
 
 void update_viewport(App& app, const Scene& outlined) {

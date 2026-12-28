@@ -16,6 +16,10 @@ This repo treats authored shot JSON as a strict `version: 18` format.
 
 ### From version 17 to 18
 
+- Set the shot's `version` to `18`. In its `look` and in each standalone
+  preset, copy the seven neutral finishing fields from [Look](#look).
+  These are `warmth`, `tint`, `shadows`, `highlights`, `curve`, `shadow_tone`
+  and `highlight_tone`. Presets have no version key.
 - The light a material sends out is no longer of its `color`. A material of
   version 17 whose `emission` is above 0 and whose `color` is not white has to
   say so to shine as before, or it turns **white**:

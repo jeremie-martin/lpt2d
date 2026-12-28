@@ -31,16 +31,6 @@ void set_title(App& app) {
     app.title = std::move(title);
 }
 
-// Write the frame that has just been rendered for export.
-void finish_export(App& app) {
-    const std::vector<uint8_t> pixels = app.preview.take_final();
-    const std::string path = std::exchange(app.export_path, {});
-    if (path.empty() || pixels.empty()) return;
-    const Canvas& canvas = app.doc.shot.canvas;
-    const bool written = export_png(path, pixels.data(), canvas.width, canvas.height);
-    say(app, (written ? "Exported " : "Cannot write ") + path, !written);
-}
-
 void frame(App& app) {
     ImGuiIO& io = ImGui::GetIO();
     ImGui_ImplOpenGL3_NewFrame();
@@ -93,21 +83,8 @@ void frame(App& app) {
     }
 
     // Render a step of the frame, then draw it under the interface.
-    try {
-        if (app.visibility.solo) filtered = visible_scene(app.scene(), app.visibility);
-        const Scene& rendered = app.visibility.solo ? filtered : *outlined;
-        app.preview.update(app.doc.shot, rendered, app.frame, app.options.preview,
-                           app.free_view ? std::optional<FreeView>(free_view_of(app)) : std::nullopt);
-    } catch (const std::runtime_error& e) {
-        if (!app.preview.ready()) throw; // no renderer: nothing can be shown
-        // The GPU cannot hold an image of this size, or the driver lost the context's work (a
-        // GPU reset): say so, and the frame starts again when it can.
-        app.preview.cancel_final();
-        app.export_path.clear();
-        say(app, std::string("Render failed: ") + e.what(), true);
-    }
-    // Also a frame with nothing to trace, which was whole the moment it was asked for.
-    if (!app.export_path.empty() && !app.preview.rendering_final()) finish_export(app);
+    if (app.visibility.solo) filtered = visible_scene(app.scene(), app.visibility);
+    update_preview(app, app.visibility.solo ? filtered : *outlined);
 
     draw_viewport(app, *outlined);
     ImGui::Render();
@@ -131,6 +108,40 @@ void say(App& app, std::string message, bool error) {
     app.message = std::move(message);
     app.message_is_error = error;
     app.message_at = ImGui::GetTime();
+}
+
+bool try_render(App& app, const char* action, const std::function<void()>& render) {
+    try {
+        render();
+        return true;
+    } catch (const std::exception& e) {
+        say(app, std::string(action) + " failed: " + e.what(), true);
+        return false;
+    }
+}
+
+void update_preview(App& app, const Scene& scene) {
+    app.render_failed = !try_render(app, "Render", [&] {
+        app.preview.update(app.doc.shot, scene, app.frame, app.options.preview,
+                           app.free_view ? std::optional<FreeView>(free_view_of(app)) : std::nullopt);
+    });
+    app.options.preview.tried_look.reset();
+    if (app.render_failed) {
+        app.preview.invalidate();
+        app.preview.cancel_final();
+        app.pending_export = {};
+        return;
+    }
+    // Also a frame with nothing to trace, complete as soon as it was requested.
+    if (app.pending_export.path.empty() || app.preview.rendering_final()) return;
+    const auto [path, mode] = std::exchange(app.pending_export, {});
+    const auto pixels = app.preview.take_final();
+    const Canvas& canvas = app.doc.shot.canvas;
+    std::string error;
+    if (built_in_shot(path)) say(app, "Built-in shots are read-only. Choose another destination.", true);
+    else if (pixels.empty()) say(app, "Export failed: no image", true);
+    else if (!export_png(path, pixels.data(), canvas.width, canvas.height, mode, &error)) say(app, "Export failed: " + error, true);
+    else say(app, "Exported " + path);
 }
 
 int run_app(const AppConfig& config) {
@@ -191,7 +202,8 @@ int run_app(const AppConfig& config) {
                 // While the frame is being traced, every pass of the loop traces more of it. Once it is
                 // done nothing changes until something happens, so wait for that (and a little for
                 // what follows by itself: an edit settling into an undo step, a message expiring).
-                const bool tracing = app.preview.rendering_final() || (!app.preview.complete() && !app.options.preview.paused);
+                const bool tracing = app.preview.rendering_final() ||
+                                     (!app.render_failed && !app.preview.complete() && !app.options.preview.paused);
                 if (tracing) glfwPollEvents();
                 else glfwWaitEventsTimeout(app.prompt.kind == Prompt::None ? 0.25 : 0.04);
                 if (glfwWindowShouldClose(window)) {
