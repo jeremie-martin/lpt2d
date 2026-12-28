@@ -39,6 +39,7 @@
     },
     "slit_absorber": {
       "type": "absorber",
+      "color": [1.0, 1.0, 1.0],
       "emission": 0.0,
       "fill": 0.0
     },

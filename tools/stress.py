@@ -71,8 +71,8 @@ def random_materials(rng) -> dict:
     out["mirror"] = dict(mirror, reflectance=float(rng.uniform(0.85, 1.0)), roughness=0.0)
     out["rough"] = dict(mirror, reflectance=0.9, roughness=float(rng.uniform(0.05, 0.4)))
     out["matte"] = {"type": "diffuse", "reflectance": float(rng.uniform(0.3, 0.9)), "color": WHITE, **also}
-    out["black"] = {"type": "absorber", **also}
-    out["glow"] = {"type": "absorber", "emission": 1.0, "fill": 0.0}
+    out["black"] = {"type": "absorber", "color": WHITE, **also}
+    out["glow"] = {"type": "absorber", "color": WHITE, "emission": 1.0, "fill": 0.0}
     out["half"] = {"type": "splitter", "reflectance": float(rng.uniform(0.3, 0.7)), "color": WHITE,
                    "roughness": 0.0, **also}  # fmt: skip
     return out

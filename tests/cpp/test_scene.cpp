@@ -52,11 +52,10 @@ TEST(validate_scene_says_what_is_wrong) {
         {[=](Scene& s) { triangle(s).vertices[2].surface_id = "gone"; }, "unknown surface_id: gone"},
         {[=](Scene& s) { triangle(s).surface_id = "mat"; }, "only a closed shape of glass"}, // which it is not
         {[=](Scene& s) {
-             s.materials["glass"] = mat_glass(1.0f); // no medium, so that it may be open
+             s.materials["glass"] = mat_glass(1.0f); // of the index of empty space, and glass all the same
              triangle(s).material_id = "glass";
              triangle(s).closed = false;
-             triangle(s).vertices[0].surface_id = "mat";
-         }, "only a closed shape of glass"},
+         }, "glass fills a closed shape"},
         {[](Scene& s) { s.materials[""] = Material{}; }, "material ids must be non-empty"},
         {[=](Scene& s) { triangle(s).vertices.resize(2); }, "a closed path needs at least 3 vertices"},
         {[=](Scene& s) { triangle(s).vertices[1].radius = -0.1f; }, "vertices[1] radius must be >= 0"},
@@ -93,6 +92,11 @@ TEST(a_material_is_known_by_its_new_name_wherever_it_was_used) {
     ASSERT_TRUE(validate_scene(scene));
     ASSERT_EQ(material_usage_count(scene, "silver"), 0);
     ASSERT_EQ(material_usage_count(scene, "chrome"), 2);
+
+    // The old name may be a string of the scene itself, one that the renaming changes.
+    ASSERT_TRUE(rename_material(scene, shape_material_id(scene.shapes.front()), "first"));
+    ASSERT_TRUE(rename_material(scene, *shape_surface_id(scene.shapes.front()), "silver again"));
+    ASSERT_TRUE(validate_scene(scene));
 }
 
 TEST(a_range_spectrum_cannot_end_before_it_starts) {

@@ -223,7 +223,7 @@ void edit_shape(App& app, Shape& shape) {
     }, shape);
     edit_material_binding(app, shape_material_id(shape));
     if (const Material* material = find_material(app.scene(), shape_material_id(shape));
-        material && bounds_medium(*material) && !shape_is_closed(shape))
+        material && material->kind == MaterialKind::Glass && !shape_is_closed(shape))
         ImGui::TextColored(color::error, "Glass fills a closed shape: on this open one it does nothing,\nand the shot cannot be saved.");
     if (std::string* surface = shape_surface_id(shape); surface && (coatable || !surface->empty())) {
         material_combo(app, "Surface", *surface, "the material's own");
@@ -340,7 +340,7 @@ void edit_material(Material& m) {
         case MaterialKind::Mirror:
         case MaterialKind::Splitter:
             ImGui::TextDisabled(m.kind == MaterialKind::Mirror ? "Reflects a share of the light and absorbs the rest."
-                                                               : "Reflects a share of the light; the rest goes through unbent.");
+                                                               : "Reflects a share of the light and lets the rest through.");
             ImGui::SliderFloat("Reflectance", &m.reflectance, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
             colour("Tints what is reflected.");
             roughness();
@@ -352,6 +352,7 @@ void edit_material(Material& m) {
             break;
         case MaterialKind::Absorber:
             ImGui::TextDisabled("Stops all light.");
+            if (m.emission > 0.0f || m.fill > 0.0f) colour("Of the light it sends out and of its fill.");
             break;
     }
     ImGui::SeparatorText("Also");

@@ -235,7 +235,7 @@ std::string material_fault(const Material& m) {
         case MaterialKind::Diffuse:
             kind = first_of({out_of("reflectance", m.reflectance, 0.0f, 1.0f, "between 0 and 1"), color_fault("color", m.color)});
             break;
-        case MaterialKind::Absorber: break;
+        case MaterialKind::Absorber: kind = color_fault("color", m.color); break;
     }
     return first_of({kind, out_of("emission", m.emission, 0.0f, kMost, ">= 0"), out_of("fill", m.fill, 0.0f, kMost, ">= 0")});
 }
@@ -310,7 +310,7 @@ std::string scene_fault(const Scene& scene) {
             if (value.material_id.empty()) why = "shape material_id must be non-empty";
             else if (!scene.materials.contains(value.material_id)) why = "unknown material_id: " + value.material_id;
             else if (const std::string fault = shape_fault(shape); !fault.empty()) why = named("shape", value.id) + fault;
-            else if (bounds_medium(scene.materials.at(value.material_id)) && !shape_is_closed(shape))
+            else if (scene.materials.at(value.material_id).kind == MaterialKind::Glass && !shape_is_closed(shape))
                 why = named("shape", value.id) + "glass fills a closed shape (a circle, an ellipse or a closed path), "
                                                  "and this one is open";
         }, shape);
@@ -467,7 +467,9 @@ int material_usage_count(const Scene& scene, std::string_view material_id) {
     return count;
 }
 
-bool rename_material(Scene& scene, std::string_view old_id, std::string_view new_id, std::string* error) {
+bool rename_material(Scene& scene, std::string_view old_name, std::string_view new_name, std::string* error) {
+    // Copies: a caller may name the material by a string of the scene itself, which changes below.
+    const std::string old_id(old_name), new_id(new_name);
     auto fail = [&](std::string message) {
         if (error) *error = std::move(message);
         return false;
@@ -476,21 +478,21 @@ bool rename_material(Scene& scene, std::string_view old_id, std::string_view new
     if (old_id.empty() || new_id.empty())
         return fail("material ids must be non-empty");
     if (old_id == new_id)
-        return find_material(scene, old_id) != nullptr || fail("unknown material_id: " + std::string(old_id));
-    if (scene.materials.contains(std::string(new_id)))
-        return fail("duplicate material_id: " + std::string(new_id));
+        return find_material(scene, old_id) != nullptr || fail("unknown material_id: " + old_id);
+    if (scene.materials.contains(new_id))
+        return fail("duplicate material_id: " + new_id);
 
-    auto it = scene.materials.find(std::string(old_id));
+    auto it = scene.materials.find(old_id);
     if (it == scene.materials.end())
-        return fail("unknown material_id: " + std::string(old_id));
+        return fail("unknown material_id: " + old_id);
 
     Material material = it->second;
     scene.materials.erase(it);
-    scene.materials[std::string(new_id)] = material;
+    scene.materials[new_id] = material;
 
     for_each_shape(scene, [&](Shape& shape) {
         for_each_material_id(shape, [&](std::string& id) {
-            if (id == old_id) id = std::string(new_id);
+            if (id == old_id) id = new_id;
         });
     });
     return true;

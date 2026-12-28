@@ -31,6 +31,7 @@ from anim import (
     Sky,
     TraceDefaults,
     Transform2D,
+    emissive,
 )
 from anim import Path as PathShape
 
@@ -48,6 +49,7 @@ def full_shot() -> Shot:
             materials={
                 "glass": Material(kind="glass", ior=1.5, dispersion=0.25, color=(0.5, 0.75, 1.0), fill=0.25),
                 "steel": Material(kind="mirror", reflectance=0.75, roughness=0.25),
+                "ember": emissive(0.5, color=(1.0, 0.25, 0.0)),
             },
             shapes=[
                 Circle(id="circle", center=[-0.5, 0.0], radius=0.25, surface_id="steel", **m),
@@ -104,6 +106,7 @@ def test_everything_survives_a_round_trip(tmp_path):
         "path",
         "path",
     ]
+    assert data["materials"]["ember"]["color"] == [1.0, 0.25, 0.0]
     # A surface is there where one was given, and nowhere else.
     assert {id: s["surface_id"] for id, s in shapes.items() if "surface_id" in s} == {
         "circle": "steel",
@@ -312,6 +315,8 @@ def test_a_scene_that_means_nothing_is_refused_not_rendered(damage, message):
         (lambda d: d.pop("version"), "Unsupported shot version"),
         (lambda d: d.pop("camera"), "requires key: camera"),
         (lambda d: d.update(version=17), "Unsupported shot version"),
+        (lambda d: d.update(version=2**32 + 18), "Unsupported shot version"),
+        (lambda d: d["materials"]["ember"].pop("color"), "requires key: color"),
         (lambda d: d["look"].pop("depth"), "requires key: depth"),
         *(
             (lambda d, key=key: d["look"].update({key: 1.0}), f"unknown key in look: {key}")

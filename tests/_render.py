@@ -31,7 +31,7 @@ MATERIALS = {
     "mirror": {"reflectance": 1.0, "color": WHITE_COLOUR, "roughness": 0.0},
     "splitter": {"reflectance": 0.5, "color": WHITE_COLOUR, "roughness": 0.0},
     "diffuse": {"reflectance": 1.0, "color": WHITE_COLOUR},
-    "absorber": {},
+    "absorber": {"color": WHITE_COLOUR},
 }
 
 

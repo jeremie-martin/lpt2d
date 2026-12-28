@@ -236,7 +236,8 @@ Material read_material(const Json& json, std::string_view context) {
             color();
             break;
         case MaterialKind::Absorber:
-            reject_unknown_keys(json, {"type", "emission", "fill"}, context);
+            reject_unknown_keys(json, {"type", "color", "emission", "fill"}, context);
+            color();
             break;
     }
     m.emission = read_required_float(json, "emission", context);
@@ -270,6 +271,7 @@ Json write_material(const Material& m) {
             json["color"] = color_json(m.color);
             break;
         case MaterialKind::Absorber:
+            json["color"] = color_json(m.color);
             break;
     }
     json["emission"] = m.emission;
@@ -706,20 +708,19 @@ Json parse_root(std::string_view json_content) {
     return root;
 }
 
-int read_version(const Json& root) {
+void check_version(const Json& root) {
     const Json* version = find_key(root, "version");
     if (!version || (!version->is_number_integer() && !version->is_number_unsigned()))
         fail("Unsupported shot version");
-    const int value = version->get<int>();
-    if (value != SHOT_JSON_VERSION)
+    // Compared as it is written, before it is made an int, which a large number would wrap to.
+    if (*version != Json(SHOT_JSON_VERSION))
         fail("Unsupported shot version (expected " + std::to_string(SHOT_JSON_VERSION) + ")");
-    return value;
 }
 
 Shot read_authored_shot(const Json& root) {
     reject_unknown_keys(root, {"version", "name", "camera", "canvas", "look", "trace",
                                "materials", "shapes", "lights", "sky", "groups"}, "shot");
-    read_version(root);
+    check_version(root);
     Shot shot;
     shot.name = read_required_string(root, "name", "shot");
     shot.camera = read_camera(require_key(root, "camera", "shot"), "camera");
