@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <span>
@@ -156,7 +157,8 @@ inline LightSpectrum light_spectrum_lines(std::vector<SpectralLine> lines) {
 //   Mirror    Reflects the share `reflectance` of what reaches it, tinted
 //             by `color`, and absorbs the rest.
 //   Splitter  A half-silvered mirror: reflects the share `reflectance`,
-//             tinted by `color`, and lets the rest through unbent.
+//             tinted by `color`, and lets the rest through, bent only where
+//             it is the surface of a glass.
 //   Diffuse   Scatters the share `reflectance` of what reaches it, tinted
 //             by `color`, evenly over every direction on the side it came
 //             from (Lambert's law), and absorbs the rest.
@@ -231,12 +233,6 @@ inline Material mat_emissive(float emission, Material base = mat_absorber(), Lig
     return base;
 }
 
-// A material bounds a medium when light goes on inside its shapes and is bent
-// or absorbed there: a glass, unless it does neither, which no ray notices.
-inline bool bounds_medium(const Material& m) {
-    return m.kind == MaterialKind::Glass && (m.ior != 1.0f || m.dispersion != 0.0f || m.absorption > 0.0f);
-}
-
 using MaterialMap = std::map<std::string, Material>;
 
 inline const Material& resolve_material_id(std::string_view material_id,
@@ -277,12 +273,19 @@ struct Transform2D {
 };
 
 // --- Geometry ---
+//
+// `material_id` is what a shape is made of. A closed shape of glass can have a surface of
+// another material, `surface_id`: a block of glass silvered all round. The material then is
+// what is inside (the medium, and the fill), and the surface what a ray meets at the outline
+// and what shines from it. Of a surface that is a glass only the roughness counts: which way
+// light goes through is the business of the media on its two sides. Empty: the material's own.
 
 struct Circle {
     std::string id;
     Vec2 center;
     float radius;
     std::string material_id;
+    std::string surface_id{};
     bool operator==(const Circle&) const = default;
 };
 
@@ -312,10 +315,14 @@ struct Arc {
 //           each as the corner at its other end leaves free. Smooth vertices
 //           in a row are one curve that touches every edge between them at
 //           its middle; the vertex itself is a control point, off the curve.
+// The edge that sets out from a vertex can have a surface of its own, in place of the path's.
+// Along the curve that cuts a corner between two surfaces the one gives way gradually to the
+// other (docs/OUTLINES.md); at a sharp corner the one ends where the other starts.
 struct PathVertex {
     Vec2 at;
     float radius = 0.0f;
     bool smooth = false;
+    std::string surface_id{};
 
     bool sharp() const { return !smooth && !(radius > 0.0f); }
     bool operator==(const PathVertex&) const = default;
@@ -328,6 +335,7 @@ struct Ellipse {
     float semi_b;          // semi-axis length along rotated Y
     float rotation = 0.0f; // radians, angle of semi_a axis from +X
     std::string material_id;
+    std::string surface_id{};
     bool operator==(const Ellipse&) const = default;
 };
 
@@ -339,16 +347,20 @@ struct Path {
     std::vector<PathVertex> vertices;
     std::string material_id;
     bool closed = false;
+    std::string surface_id{};
     bool operator==(const Path&) const = default;
 };
 
-// Twice the area inside a closed outline through `vertices`, positive when it runs counter-clockwise.
-inline float path_signed_area2(const std::vector<PathVertex>& vertices) {
-    float area2 = 0.0f;
-    const int n = (int)vertices.size();
-    for (int i = 0; i < n; ++i) {
-        const Vec2 a = vertices[i].at, b = vertices[(i + 1) % n].at;
-        area2 += a.x * b.y - b.x * a.y;
+// Twice the area inside a closed line through points, positive when it runs counter-clockwise.
+// Measured from the first of them: far from the origin the products of coordinates are much
+// larger than the area, and it would be lost between them.
+template <typename Points, typename At>
+double signed_area2(const Points& points, At&& at) {
+    double area2 = 0.0;
+    const size_t n = points.size();
+    for (size_t i = 1; i + 1 < n; ++i) {
+        const Vec2 o = at(points[0]), a = at(points[i]), b = at(points[i + 1]);
+        area2 += ((double)a.x - o.x) * ((double)b.y - o.y) - ((double)b.x - o.x) * ((double)a.y - o.y);
     }
     return area2;
 }
@@ -478,7 +490,8 @@ std::string light_fault(const Light& light);
 std::string look_fault(const Look& look);
 
 // What is wrong with what a scene means, or nothing: a material, a shape or a light with
-// impossible numbers, a shape bound to no material, glass on an open shape. A renderer
+// impossible numbers, a shape bound to no material, glass on an open shape, a surface on what
+// is not a closed shape of glass. A renderer
 // refuses such a scene.
 std::string scene_fault(const Scene& scene);
 // Whether a scene can be saved: nothing wrong by scene_fault, and every material, shape, light
@@ -502,6 +515,7 @@ Light* find_light_in(std::vector<Light>& lights, std::string_view id);
 const Light* find_light_in(const std::vector<Light>& lights, std::string_view id);
 Material* find_material(Scene& scene, std::string_view id);
 const Material* find_material(const Scene& scene, std::string_view id);
+// How many shapes are bound to a material, as what they are made of or as a surface.
 int material_usage_count(const Scene& scene, std::string_view material_id);
 bool rename_material(Scene& scene, std::string_view old_id, std::string_view new_id, std::string* error = nullptr);
 std::string next_scene_material_id(const Scene& scene, std::string_view base = "Material");
@@ -517,6 +531,12 @@ const std::string& light_id(const Light& l);
 std::string& light_id(Light& l);
 const std::string& shape_material_id(const Shape& s);
 std::string& shape_material_id(Shape& s);
+// The surface of its own a shape has (empty: none), or nullptr for a kind that is always open.
+const std::string* shape_surface_id(const Shape& s);
+std::string* shape_surface_id(Shape& s);
+// Every material id a shape holds that is not empty: its material's, its surface's, its edges'.
+void for_each_material_id(Shape& s, const std::function<void(std::string&)>& fn);
+void for_each_material_id(const Shape& s, const std::function<void(const std::string&)>& fn);
 
 // Scene bounds (AABB with padding)
 struct Bounds {

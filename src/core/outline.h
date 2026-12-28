@@ -28,6 +28,13 @@ using Contours = std::vector<std::vector<Vec2>>;
 struct OutlinePiece {
     Vec2 p0, p1, p2;
     float w = 0.0f; // 0 for a straight piece from p0 to p2, which leaves p1 unused
+    // The surface the edges of a path give the piece at p0 and at p2: the same all along one
+    // edge, and of the curve that cuts a corner those of the edges it joins. Empty: the shape's.
+    std::string surface_from{}, surface_to{};
+    // Where those two differ: which part of the way from the one to the other this piece is, all of
+    // it unless the piece was cut (contacts.h), and, of a straight piece, the share of its length
+    // before the vertex whose corner it is (docs/OUTLINES.md, "From One Surface To Another").
+    float part_from = 0.0f, part_to = 1.0f, arm = 0.5f;
 
     bool straight() const { return w == 0.0f; }
     Vec2 at(float u) const;
@@ -72,9 +79,3 @@ using Traced = std::variant<Circle, Ellipse, Outline>;
 Traced trace_shape(const Shape& shape, const Transform2D& placed = {});
 
 Bounds traced_bounds(const Traced& traced);
-
-// Ends of pieces from different shapes that were meant to be one point, such as two mirrors that
-// meet in a corner, differ by rounding. They are made the same point, so that the tracer treats the
-// join like one within a shape. Two points of one shape are never made one: there they are two
-// because its author, or tube(), has them so, and a slit between them is a slit to everything else.
-void join_ends(std::span<Traced* const> shapes);

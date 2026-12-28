@@ -80,11 +80,12 @@ python examples/python/beam_chamber_starter.py --frame 0
   formula or a symmetry; compare pixels only where the look is the subject.
 - Use the fewest rays that make the bound hold; helpers are in
   `tests/_render.py`.
-- `tests/test_optics.py` has the laws one ray obeys, `test_outlines.py` what a
-  path is traced as (no ray needed), `test_tubes.py` bars along a line,
-  `test_light_transport.py` and `test_line_space.py` how rays are drawn,
-  `test_light_sources.py` the amount of light, `test_look.py` the display
-  stage, `test_measures.py` the measures of a picture.
+- `tests/test_optics.py` has the laws one ray obeys, `test_contacts.py` what
+  it does where bodies touch, `test_outlines.py` what a path is traced as (no ray
+  needed), `test_tubes.py` bars along a line, `test_light_transport.py` and
+  `test_line_space.py` how rays are drawn, `test_light_sources.py` the amount
+  of light, `test_look.py` the display stage, `test_measures.py` the measures
+  of a picture.
 
 `RenderResult.time_ms` is the frame time measured inside the renderer, without
 the creation of the session.
@@ -95,6 +96,18 @@ the creation of the session.
   (`MaterialKind`) with a colour in linear sRGB; `gpu_material()` in
   `renderer.cpp` is the only place a kind becomes numbers for the tracer.
 - Committed scene JSON uses named materials plus `material_id` bindings.
+- A closed shape of glass can have another material as its surface
+  (`surface_id`), and an edge of a path one of its own (the fourth entry of the
+  vertex it sets out from). `material_id` is the inside: medium and fill. The
+  surface is what a ray meets, and what shines. In the tracer a region's word
+  holds the first and a primitive's word the second. Round a corner between
+  two surfaces a ray takes one or the other by its place (`second_share`).
+  The tracer is compiled a second time for scenes that have such a surface
+  (`SURFACES`) or bodies that touch, so that the others do not pay for it.
+- Bodies that touch along a line have one interface there. `find_contacts`
+  (`src/core/contacts.*`) cuts the outlines on upload and one piece is traced for
+  all, whatever the order of the shapes; `docs/OUTLINES.md` has the rule for
+  which surface a ray meets. The tracer compares no distances for it.
 - The C++ authored model uses `MaterialBinding` (`Material` or material-id
   reference).
 - Python and CLI rendering both use the in-process C++ `RenderSession`. The
@@ -129,8 +142,9 @@ the creation of the session.
   "Media"): media nest as deep as shapes do. A scene holds at most 1024
   separate bodies of them.
 - What glows (`emission`) shines in its own `emission_spectrum`, not in its
-  `color`, and a closed shape's inside shows `pi * emission` of it, added to the
-  rays' light before the gamut (`body_glow`, `docs/FILL_SEMANTICS.md`).
+  `color`, also as the surface of a body of glass. A closed shape's inside shows
+  `pi * emission` of its `material_id`, whatever its surface, added to the rays'
+  light before the gamut (`body_glow`, `docs/FILL_SEMANTICS.md`).
 - One closed `Path` can have a hole: an edge gone along twice, there and back,
   is no surface (`drop_cuts` in `outline.cpp`), and what is left are contours:
   go through `Outline::contours()` or `flatten()`, never from one to the next.

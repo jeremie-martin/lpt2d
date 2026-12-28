@@ -69,7 +69,7 @@ Each vertex says how the outline passes it:
   fill, emission, bounds and picking alike, each hole a contour of its own
   (`Outline::contours`). Moving one end of the cut and not its double opens it,
   however little: two points of one shape are never taken for one, as the ends
-  of two shapes that differ by rounding are (`join_ends`).
+  of two shapes that differ by rounding are (`find_contacts`).
 
 All of this is geometry. What rays hit, the fill, the perimeter and the light
 of an emissive shape all follow the same outline; there are no shading normals
@@ -97,13 +97,86 @@ traced as.
 - Along a closed line the bar is a ring, one path with a cut. Two shapes would
   not do: glass has no material that takes glass away, a fill would cover the
   hole, and the inner outline would shine into the bar.
+- The two sides of a bar of glass can have surfaces of their own (`left` and
+  `right`, along the line; of a ring, the hole's and the outside). At an open
+  end a side's gives way to the glass along the first quarter of the half circle.
 - There is no bar, and it says where, when the line bends on a radius of half
   the thickness or less, comes within a thickness of itself, or is too short
   between two corners. Nor is there one where single precision cannot hold it to
   the tolerance: a bar thinner than some 1/1000 of its distance from the origin,
-  or whose inner side turns on a radius smaller than that. A line that crosses itself (an 8) is so refused, and
-  one that branches (a T) is two bars: of one glass they are one body, and
-  bars that glow show brighter where they overlap, as fills add.
+  or whose inner side turns on a radius smaller than that. A line that crosses
+  itself (an 8) is so refused, and one that branches (a T) is two bars: of one
+  glass they are one body, and bars that glow show brighter where they overlap,
+  as fills add.
+## From One Surface To Another
+
+The edges of a block of glass can have different surfaces
+([AUTHORED.md](AUTHORED.md), "Surfaces"). An edge has its own from end to end.
+On the curve that cuts a corner between two of them, a ray that arrives takes
+the second surface with the probability
+
+    x^2 (3 - 2 x)
+
+and otherwise the first. `x` is how far along the curve the place is, from 0 to
+1, and is exactly this. The curve of a corner is an arc of a circle stretched
+evenly: of the circle that touches two edges of one length with the corner's
+angle between them, stretched until those edges are the corner's own. `x` is
+the share of that arc's angle that is behind. Where the two edges are cut
+equally far from the vertex, as at every rounded corner, nothing is stretched
+and it is the share of the arc and of its turn. At a smooth corner with
+unequal edges it is neither: the curve turns fastest near the shorter edge,
+and `x` does not follow that.
+
+As the corner opens the curve tends to a straight piece, and `x` to the root of
+
+    2 a x (1 - x) + x^2 = p
+
+at the share `p` of its length, `a` being the share before the vertex. That is
+what a corner whose edges are in line has, so nothing jumps there.
+
+`x` follows from `u` and `w`, or from `p` and `a`, alone (`second_share` in
+`trace.comp`). The curve is an exact mixture of the two surfaces, and:
+
+- it sets out and arrives level, so nothing starts or stops where the corner
+  does. A mirror that ended at a point of a curve would throw a fan of light
+  with a hard edge from there;
+- it is the same whichever way the path is written, and in a mirrored group;
+- stretched by a group, the curve has at each point what was there before.
+
+A sharp corner has no curve: the surfaces meet at the vertex. Two edges of one
+surface make a corner of it, at no cost.
+
+## Where Bodies Touch
+
+Two bodies that touch along a line share it: a cemented lens, blocks side by
+side, a body let into another flush with its side, a block that lies on a
+mirror. A ray meets one interface there, between what is on the one side and
+what is on the other, and there is no film of air between them. It does not
+matter which body comes first in the scene, or at what angle the ray arrives.
+
+When the scene is uploaded (`src/core/contacts.*`) the outlines are cut where
+the shared stretch begins and ends, one piece of it is traced for all of them,
+and that piece bounds all of their insides. This holds for straight pieces, for
+arcs of one curve, and for circles and ellipses, against each other and against
+an arc. Lines are one line when they are no further apart than rounding can
+put them, 1e-6 of the size of the scene: a gap between bodies narrower than
+that is no gap. A slit within one shape is a slit however narrow.
+The tracer itself compares no distances.
+
+Each body has a surface there. The ray meets one of them:
+
+- one that nothing goes through (mirror, diffuse, absorber) if there is one,
+  and of several the one of the body on the ray's own side. So of a silvered
+  block against a black one, each looks from within as it does alone;
+- else a splitter; of several the one with the greatest `reflectance`;
+- else glass, with the greatest `roughness`. Between two of one index there is
+  no surface.
+
+It is a rule for one surface and leaves out what several would do together: a
+splitter against black should still reflect its share, and two splitters more
+than one.
+
+A surface shines unless one that nothing goes through covers it.
 
 ## In A Group
 
@@ -136,7 +209,8 @@ pieces at the joint when rounding leaves it open.
 
 Ends of pieces of *different* shapes that land within rounding of each other
 (two mirrors that meet in a corner, say) are made the same point when the scene is
-uploaded, and are then treated as a joint like any other.
+uploaded, and are then treated as a joint like any other. Where they share more
+than a point, see "Where Bodies Touch".
 
 A ray is tried against every piece of a short outline. One of 32 pieces or more
 is cut into runs of eight, each with a circle around it, and the pieces of a
@@ -157,3 +231,8 @@ the cosine of the angle to the normal (Lambert), to the outside of a closed
 shape and to both sides of an open one. Its rays start on the surface and
 leave it like any ray that has just been there. What the inside of a closed one
 shows is in [FILL_SEMANTICS.md](FILL_SEMANTICS.md).
+
+Of a block of glass with another surface it is the surface that shines, by its
+`emission` and in its `emission_spectrum`, and the inside does not show that
+light. Round a corner between two surfaces each shines by the share there is of
+it.

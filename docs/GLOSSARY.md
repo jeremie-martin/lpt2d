@@ -25,7 +25,7 @@ consistently across C++, Python, JSON, shaders, GUI, and documentation.
 | **Segment** | Line segment between two points. Fields: `a`, `b`. |
 | **Arc** | Circular arc. Fields: `center`, `radius`, `angle_start`, `sweep`. |
 | **Ellipse** | Axis-aligned then rotated ellipse. Fields: `center`, `semi_a`, `semi_b`, `rotation`. |
-| **Path** | An outline through `vertices`, open or `closed`: a polyline, a polygon, a lens, a curve. A vertex is `[x, y]` (sharp), `[x, y, radius]` (rounded) or `[x, y, "smooth"]`. |
+| **Path** | An outline through `vertices`, open or `closed`: a polyline, a polygon, a lens, a curve. A vertex is `[x, y]` (sharp), `[x, y, radius]` (rounded) or `[x, y, "smooth"]`, and can name the surface of its edge after that. |
 | **Shape** | Union type of all shape variants. |
 
 ## Path Geometry
@@ -36,7 +36,7 @@ consistently across C++, Python, JSON, shaders, GUI, and documentation.
 | **edge** | The line from one vertex to the next; a closed path has one more, back to the first. |
 | **outline** | What a shape other than a circle or an ellipse is traced as: a chain of straight pieces and conic arcs that share their end points. See `OUTLINES.md`. |
 | **corner** | How the outline passes a vertex: sharp (through it), rounded (a circular arc of the vertex's radius) or smooth (a curve touching both edges, the vertex a control point). All are geometry. |
-| **winding** | Which way round a closed path runs. It does not matter: outlines are made counter-clockwise (`path_signed_area2()`). |
+| **winding** | Which way round a closed path runs. It does not matter: outlines are made counter-clockwise (`signed_area2()`). |
 
 ## Lights
 
@@ -59,9 +59,9 @@ consistently across C++, Python, JSON, shaders, GUI, and documentation.
 | **Material** | What a surface does to light, and what its inside is. One of five kinds; the fields of each are in [AUTHORED.md](AUTHORED.md). |
 | **glass** | Kind: reflects and refracts (Fresnel, Snell), and fills the inside of its shapes as a medium. |
 | **mirror** | Kind: reflects a share and absorbs the rest. |
-| **splitter** | Kind: reflects a share; the rest goes through unbent. |
+| **splitter** | Kind: reflects a share; the rest goes through, unbent unless it is the surface of a glass. |
 | **diffuse** | Kind: scatters a share every way by Lambert's law and absorbs the rest. |
-| **absorber** | Kind: stops all light. |
+| **absorber** | Kind: stops all light. Its colour is that of its fill. |
 | **ior** | Index of refraction of a glass for yellow light (587.6 nm), at least 1. |
 | **dispersion** | How much higher the index of a glass is for blue (486.1 nm) than for red (656.3 nm); its Abbe number is `(ior - 1) / dispersion`. |
 | **glass** (field) | The name of a real glass, in place of `ior` and `dispersion`: its index is then its maker's at every wavelength (`src/core/glass.h`). |
@@ -70,7 +70,8 @@ consistently across C++, Python, JSON, shaders, GUI, and documentation.
 | **roughness** | Width (`alpha`) of the GGX distribution of the slopes of a surface's facets: 0 is smooth, 1 very rough. |
 | **color** | Linear sRGB, 0 to 1 per channel, realised as the smooth spectrum that looks that colour (Jakob & Hanika). Greys are exactly flat. |
 | **fill** | Light added evenly over the inside of a closed shape, in the material's colour and the unit of light; exposed like it. 0 is none. |
-| **material_id** | String reference to a named entry in `Scene.materials`. |
+| **material_id** | String reference to a named entry in `Scene.materials`: what a shape is made of. |
+| **surface_id** | The material of the surface of a closed shape of glass, where that is not the glass's own; for an edge of a path, named by the vertex it sets out from ([AUTHORED.md](AUTHORED.md)). |
 
 ### Material Constructors
 

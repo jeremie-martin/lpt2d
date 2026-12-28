@@ -22,6 +22,8 @@ This repo treats authored shot JSON as a strict `version: 18` format.
   `"emission_spectrum": {"type": "color", "color": [r, g, b]}` with the numbers
   of its `color`. In Python, `emissive(1.0, base)` becomes
   `emissive(1.0, base, color=...)`.
+- An `absorber` has a `color`, that of its `fill`: `[1.0, 1.0, 1.0]` for the
+  white it was.
 - The inside of a closed shape that glows shows its light: a `fill` that stood
   in for that can go.
 
@@ -49,9 +51,9 @@ fields that mean something for it:
 |---|---|---|
 | `glass` | Reflects and refracts by Fresnel's and Snell's laws; fills the inside of its shapes (see Media). | `ior` and `dispersion`, or `glass`; `absorption`, `color`, `roughness` |
 | `mirror` | Reflects the share `reflectance` and absorbs the rest. | `reflectance`, `color`, `roughness` |
-| `splitter` | Reflects the share `reflectance`; the rest goes through unbent. A half-silvered mirror. | `reflectance`, `color`, `roughness` |
+| `splitter` | Reflects the share `reflectance`; the rest goes through, bent only where the index changes: not at all unless it is the surface of a glass. A half-silvered mirror. | `reflectance`, `color`, `roughness` |
 | `diffuse` | Scatters the share `reflectance` every way (Lambert) and absorbs the rest. | `reflectance`, `color` |
-| `absorber` | Stops all light. | |
+| `absorber` | Stops all light. `color` is that of its `fill`. | `color` |
 
 Every kind also has `emission` and `fill`.
 
@@ -107,7 +109,7 @@ Every kind also has `emission` and `fill`.
                "roughness": 0.0, "emission": 0.0, "fill": 0.0},
   "paper":   {"type": "diffuse", "reflectance": 0.8, "color": [1.0, 1.0, 1.0],
               "emission": 0.0, "fill": 0.0},
-  "stop":    {"type": "absorber", "emission": 0.0, "fill": 0.0}
+  "stop":    {"type": "absorber", "color": [1.0, 1.0, 1.0], "emission": 0.0, "fill": 0.0}
 }
 ```
 
@@ -235,7 +237,8 @@ first vertex and, with three vertices or more, has an inside).
 
 A vertex is written `[x, y]` for a sharp corner, `[x, y, radius]` for one cut
 by a circular arc of that radius, or `[x, y, "smooth"]` for one the outline
-curves past. The two ends of an open path are always sharp. What each corner
+curves past; after the corner it can name the surface of the edge that sets out
+from it (see Surfaces). The two ends of an open path are always sharp. What each corner
 is exactly is in [OUTLINES.md](OUTLINES.md); all of it is geometry: rays,
 fill, perimeter and emission follow the same outline.
 
@@ -287,6 +290,54 @@ closed line it is a ring ([OUTLINES.md](OUTLINES.md), "Bars Along A Line").
 A shape's own numbers are checked on load and on save: a radius or a
 semi-axis must be positive, a path needs 2 vertices (3 when closed).
 
+## Surfaces
+
+What a closed shape of glass is made of and what its surface does can be two
+materials. `material_id` is the body: the medium inside, and the fill.
+`surface_id`, on a circle, an ellipse or a closed path, is what a ray meets at
+the outline, and what shines from it. Left out, the surface is the material's
+own.
+
+```json
+{"id": "ball", "type": "circle", "center": [0.0, 0.0], "radius": 0.3,
+ "material_id": "amber", "surface_id": "half silver"}
+```
+
+An edge of a path can have a surface of its own in place of the path's. The
+vertex it sets out from names it, after its corner; a sharp corner is then
+written as a radius of 0. This block has a mirrored top:
+
+```json
+{"id": "block", "type": "path", "closed": true, "material_id": "frosted",
+ "vertices": [[-0.6, -0.2, 0.08], [-0.6, 0.2, 0.08, "silver"], [0.6, 0.2, 0.08], [0.6, -0.2, 0.08]]}
+```
+
+- A **mirror**, a **diffuse** surface and an **absorber** hide what is behind
+  them: they do from inside the glass what they do from outside, and nothing
+  goes through. Nothing is reflected by the glass's index either, however
+  slanting the ray.
+- A **splitter** reflects its share. The rest goes through, bent by Snell's
+  law, where the glass alone could let it through; past the critical angle all
+  of it is reflected.
+- Of a **glass** only the roughness counts: the media on the two sides give the
+  indices. So a clear block can have one frosted side, and a frosted or a
+  mirrored one a clear side (name the body's own material).
+- On a corner that is cut by a curve, rounded or smooth, between edges of
+  different surfaces, the one gives way gradually to the other along the curve
+  ([OUTLINES.md](OUTLINES.md)). At a sharp corner the one ends where the other
+  starts.
+- Where a shape's edge lies inside another body a surface that is not glass is
+  there all the same: a mirror on the larger of two overlapping bodies reflects
+  within the smaller too. Only a surface of glass disappears there.
+- Where two bodies touch there is one surface between them, and one that nothing
+  goes through comes before the others ([OUTLINES.md](OUTLINES.md), "Where
+  Bodies Touch").
+- On an open shape, or on one that is not glass, a surface is refused.
+
+In Python, `Circle(..., surface_id="silver")`, a vertex
+`(x, y, 0.08, "silver")`, and `rectangle(..., corner_radius=0.08,
+top="silver")` for the sides of a block (`top`, `right`, `bottom`, `left`).
+
 ## Media
 
 A `glass` material fills what a closed shape encloses: a circle, an ellipse or
@@ -297,8 +348,12 @@ every ray:
 - The medium at a point is that of the smallest shape around it. Glass
   inside water is glass; where two different glasses partly overlap, the
   smaller shape's glass fills the overlap, and the larger shape's edge inside
-  it is no surface.
-- Where shapes of one material overlap there is no surface at all.
+  it is no surface, unless it has been given another than its own.
+- Where shapes of one material overlap there is no surface at all, with the same
+  exception.
+- A glass of index 1 that takes no light in is empty space, and inside another
+  glass a hollow.
+- Bodies that touch are in contact, with no air between them.
 - A light may sit anywhere, across a surface too: each ray starts in the
   medium of the point it starts at.
 - Media nest as deep as shapes do; a scene can hold 1024 separate bodies of

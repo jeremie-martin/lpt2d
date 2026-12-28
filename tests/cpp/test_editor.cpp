@@ -438,6 +438,16 @@ TEST(paste_brings_its_materials_without_overwriting_the_scenes) {
     ASSERT_NEAR(circle.center.x, 4.0f, 1e-6f);
     ASSERT_TRUE(validate_scene(target));
 
+    // The material of a surface comes along, and by its new name if it has to have one.
+    Scene coated = source;
+    coated.materials["silver"] = mat_mirror(1.0f);
+    std::get<Circle>(coated.shapes[0]).surface_id = "silver";
+    target.materials["silver"] = mat_mirror(0.5f);
+    const Selection silvered = paste_objects(target, copy_objects(coated, {{ref}}), {0, 0});
+    const Circle& disc = std::get<Circle>(*shape_at(target, silvered.items[0]));
+    ASSERT_TRUE(target.materials.at(disc.surface_id) == mat_mirror(1.0f));
+    ASSERT_TRUE(validate_scene(target));
+
     // Pasting where the material is the same adds none.
     Scene same = source;
     paste_objects(same, clip, {0, 0});
@@ -483,6 +493,7 @@ TEST(path_vertex_edits_keep_each_corner_with_its_vertex_and_the_path_valid) {
     Path p = regular_polygon(4, 1.0f);
     set_corner(p, 1, 0.3f, false);
     set_corner(p, 3, 0.0f, true);
+    p.vertices[1].surface_id = "silver";
     ASSERT_NEAR(p.vertices[1].radius, 0.3f, 1e-9f);
     ASSERT_TRUE(p.vertices[3].smooth && p.vertices[0].sharp());
 
@@ -492,6 +503,8 @@ TEST(path_vertex_edits_keep_each_corner_with_its_vertex_and_the_path_valid) {
     ASSERT_TRUE(p.vertices[2].sharp());
     ASSERT_NEAR(p.vertices[1].radius, 0.3f, 1e-9f);
     ASSERT_TRUE(p.vertices[4].smooth); // moved along with its vertex
+    // Both halves of the edge have its surface, and no other edge has.
+    for (int i = 0; i < 5; ++i) ASSERT_EQ(p.vertices[i].surface_id, std::string(i == 1 || i == 2 ? "silver" : ""));
 
     remove_vertex(p, 0);
     ASSERT_NEAR(p.vertices[0].radius, 0.3f, 1e-9f);

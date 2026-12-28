@@ -9,7 +9,7 @@ import pytest
 from _render import make_shot, pixels, render, shown, unshown
 
 import _lpt2d
-from anim import Camera2D, Circle, Look, Path, curve, diffuse
+from anim import Camera2D, Circle, Look, Path, curve, diffuse, glass, mirror
 
 LOOK = Look(exposure=0.0)  # a fill is then the light it shows as
 DITHER = 1.6  # how far a pixel may be from its level: up to 1 by the dither, a half by rounding
@@ -130,6 +130,15 @@ def test_a_closed_path_is_filled_inside_its_outline_once_and_nowhere_else(
     assert (drawn[~inside & ~edge] == 0).all()
     assert (inside & ~edge).sum() > 0.3 * inside.sum()  # enough of it is judged
     assert unshown(drawn, LOOK).sum() / 0.4 * (4.0 / 200) ** 2 == pytest.approx(area, rel=3e-3)
+
+
+def test_a_body_is_filled_by_its_material_and_not_by_its_surface() -> None:
+    def drawn(**surface):
+        disc = Circle(id="disc", radius=0.5, material_id="body", **surface)
+        materials = {"body": glass(1.5, fill=0.2), "coat": mirror(1.0, fill=0.4)}
+        return pixels(render(make_shot([disc], [], materials, rays=0, exposure=0.0)))
+
+    np.testing.assert_array_equal(drawn(surface_id="coat"), drawn())
 
 
 def test_fills_of_shapes_that_overlap_add_up() -> None:

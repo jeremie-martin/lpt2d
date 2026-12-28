@@ -25,7 +25,8 @@ def _vertices(
     points: Sequence[Sequence[float | str]], corner_radius: float, smooth: bool, ends: bool
 ) -> list[Vertex]:
     """Path vertices from points. A point given as (x, y) takes the corner asked for all;
-    one given with its own, (x, y, radius) or (x, y, "smooth"), keeps it. With *ends*,
+    one given with its own, (x, y, radius) or (x, y, "smooth"), keeps it, and the surface of
+    the edge after it if it names one. With *ends*,
     the first and last are the ends of an open path and stay sharp."""
     if corner_radius < 0:
         raise ValueError("corner_radius must be >= 0")
@@ -56,7 +57,9 @@ def polygon(
     A vertex is ``(x, y)``, or carries its own corner: ``(x, y, radius)`` is cut
     by a circle of that radius, ``(x, y, "smooth")`` is one the outline curves
     past. ``corner_radius`` rounds, and ``smooth`` smooths, every vertex given
-    as a plain ``(x, y)``.
+    as a plain ``(x, y)``. After its corner (a radius of 0 is a sharp one) a
+    vertex can name the surface of the edge that sets out from it:
+    ``(x, y, 0.05, "silver")``.
     """
     return Path(
         id=id,
@@ -122,13 +125,25 @@ def rectangle(
     material_id: str,
     *,
     corner_radius: float = 0.0,
+    top: str = "",
+    right: str = "",
+    bottom: str = "",
+    left: str = "",
     id: str = "",
 ) -> Path:
-    """Axis-aligned rectangle centered at *center*."""
+    """Axis-aligned rectangle centered at *center*.
+
+    *top*, *right*, *bottom* and *left* name the material of the surface of a side of a
+    block of glass, where that is not the glass itself: ``top="silver"`` is a mirrored top.
+    """
     cx, cy = center
     hw, hh = width / 2, height / 2
+    corners = [(cx - hw, cy - hh), (cx - hw, cy + hh), (cx + hw, cy + hh), (cx + hw, cy - hh)]
     return polygon(
-        [(cx - hw, cy - hh), (cx - hw, cy + hh), (cx + hw, cy + hh), (cx + hw, cy - hh)],
+        [
+            (*corner, corner_radius, side) if side else corner
+            for corner, side in zip(corners, (left, top, right, bottom), strict=True)
+        ],
         material_id,
         corner_radius=corner_radius,
         id=id,
@@ -489,17 +504,23 @@ def tube(
     closed: bool = False,
     corner_radius: float = 0.0,
     smooth: bool = False,
+    left: str = "",
+    right: str = "",
     id: str = "",
 ) -> Path:
     """A bar of constant *thickness* along a line, as one closed path: an S, a spiral, a heart, a letter.
 
     *line* is points, with corners as in :func:`polyline` (:func:`polygon` if *closed*), or any
-    shape: a curve, an arc, a circle. Its own material does not matter. The outline is at half the
+    shape: a curve, an arc, a circle. Its own material and surfaces do not matter. The outline is at half the
     thickness from the line everywhere, to 1e-4 of the thickness: the sides are smooth where the
     line is, a corner is round outside and sharp inside, an end is a half circle.
 
     Along a closed line the bar is a ring, with a hole in it. It is one shape still, so that glass
     fills the ring, a mirror reflects outside and in the hole, and light shines both ways.
+
+    *left* and *right* name the material of the surface of a side of a bar of glass, where that is
+    not the glass itself, as one goes along the line: ``left="silver"``. Round an end it gives way
+    to the glass. A closed line goes counter-clockwise: its left is the side of the hole.
 
     A line that bends on a radius of half the thickness or less, that comes within a thickness of
     itself, or that is too short between two corners has no such outline: ValueError says where. So
@@ -513,7 +534,7 @@ def tube(
             line = polyline(line, material_id, corner_radius=corner_radius, smooth=smooth)
     elif closed or smooth or corner_radius:
         raise ValueError("a line given as a shape has its own corners and is closed or not itself")
-    made = _lpt2d.tube(line, thickness)
+    made = _lpt2d.tube(line, thickness, left, right)
     made.id, made.material_id = id, material_id
     return made
 

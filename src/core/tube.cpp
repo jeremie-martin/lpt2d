@@ -130,11 +130,11 @@ struct Side {
             out.steps.push_back({{steps[i].controls.rbegin(), steps[i].controls.rend()}, i > 0 ? steps[i - 1].end : start});
         return out;
     }
-    void write(std::vector<PathVertex>& out, bool last = true) const {
-        const auto sharp = [&](Point p) { out.push_back({{(float)p.x, (float)p.y}}); };
+    void write(std::vector<PathVertex>& out, const std::string& surface, bool last = true) const {
+        const auto sharp = [&](Point p) { out.push_back({{(float)p.x, (float)p.y}, 0.0f, false, surface}); };
         sharp(start);
         for (size_t i = 0; i < steps.size(); ++i) {
-            for (Point p : steps[i].controls) out.push_back({{(float)p.x, (float)p.y}, 0.0f, true});
+            for (Point p : steps[i].controls) out.push_back({{(float)p.x, (float)p.y}, 0.0f, true, surface});
             if (last || i + 1 < steps.size()) sharp(steps[i].end);
         }
     }
@@ -498,7 +498,7 @@ void prove(const Path& path, const std::vector<Piece>& line, double half, size_t
     if (loops.size() != contours) throw meets_itself(sides.front().p0);
 }
 
-Path build(const Shape& shape, double thickness, double share) {
+Path build(const Shape& shape, double thickness, const TubeSurfaces& surfaces, double share) {
     if (!(thickness > 0.0) || !std::isfinite(thickness)) throw Fault("the thickness must be positive");
     if (const std::string fault = shape_fault(shape); !fault.empty()) throw Fault(fault);
     const Outline line = line_of(shape);
@@ -592,14 +592,23 @@ Path build(const Shape& shape, double thickness, double share) {
     path.closed = true;
     if (closed) {
         // Round one side, over to the other, round that, and back over the same cut.
-        right.write(path.vertices);
-        left.write(path.vertices);
+        right.write(path.vertices, surfaces.right);
+        left.write(path.vertices, surfaces.left);
     } else {
         const Run &first = runs.front(), &last = runs.back();
-        right.arc(last.pieces.back().p2, half, left_of(last.ahead.back()) * -1.0, kPi, left.start);
-        right.steps.insert(right.steps.end(), left.steps.begin(), left.steps.end());
-        right.arc(first.pieces.front().p0, half, left_of(first.ahead.front()), kPi, right.start);
-        right.write(path.vertices, false);
+        // An end is two arcs with one edge between them, which has the material's own surface.
+        const auto end = [&](Point centre, Point out, const Side& from, const Side& to, const std::string& before, const std::string& after) {
+            Side round{from.steps.back().end, {}};
+            round.arc(centre, half, out, kPi, to.start);
+            const size_t begin = path.vertices.size();
+            round.write(path.vertices, {}, false);
+            path.vertices[begin].surface_id = before;
+            path.vertices.back().surface_id = after;
+        };
+        right.write(path.vertices, surfaces.right, false);
+        end(last.pieces.back().p2, left_of(last.ahead.back()) * -1.0, right, left, surfaces.right, surfaces.left);
+        left.write(path.vertices, surfaces.left, false);
+        end(first.pieces.front().p0, left_of(first.ahead.front()), left, right, surfaces.left, surfaces.right);
     }
 
     prove(path, pieces, half, closed ? 2 : 1);
@@ -608,17 +617,17 @@ Path build(const Shape& shape, double thickness, double share) {
 
 } // namespace
 
-std::optional<Path> tube(const Shape& line, float thickness, std::string* error) {
+std::optional<Path> tube(const Shape& line, float thickness, const TubeSurfaces& surfaces, std::string* error) {
     try {
         // A closer fit takes more and shorter pieces, whose directions rounding turns more: where the one
         // in the middle is not good enough, a looser or a closer one may be.
         const auto made = [&] {
             for (double share : {0.5, 0.8})
                 try {
-                    return build(line, thickness, share);
+                    return build(line, thickness, surfaces, share);
                 } catch (const TooCoarse&) {
                 }
-            return build(line, thickness, 0.2);
+            return build(line, thickness, surfaces, 0.2);
         };
         Path path = made();
         path.id = shape_id(line);

@@ -24,7 +24,13 @@ Arc: TypeAlias = _lpt2d.Arc
 Ellipse: TypeAlias = _lpt2d.Ellipse
 Path: TypeAlias = _lpt2d.Path
 # A path's vertex: (x, y), (x, y, radius) or (x, y, "smooth").
-Vertex: TypeAlias = tuple[float, float] | tuple[float, float, float] | tuple[float, float, str]
+Vertex: TypeAlias = (
+    tuple[float, float]
+    | tuple[float, float, float]
+    | tuple[float, float, str]
+    | tuple[float, float, float, str]
+    | tuple[float, float, str, str]
+)
 PointLight: TypeAlias = _lpt2d.PointLight
 SegmentLight: TypeAlias = _lpt2d.SegmentLight
 ProjectorLight: TypeAlias = _lpt2d.ProjectorLight
@@ -121,9 +127,9 @@ def diffuse(reflectance: float, *, color: ColorSpec = None, fill: float = 0.0) -
     return Material(kind="diffuse", reflectance=reflectance, color=resolve_color(color), fill=fill)
 
 
-def absorber(*, fill: float = 0.0) -> Material:
-    """Stops all light."""
-    return Material(kind="absorber", fill=fill)
+def absorber(*, color: ColorSpec = None, fill: float = 0.0) -> Material:
+    """Stops all light. `color` is that of its fill."""
+    return Material(kind="absorber", color=resolve_color(color), fill=fill)
 
 
 def emissive(
@@ -137,8 +143,9 @@ def emissive(
 
     Its light is white, of a `color`, or of any `spectrum`: `LightSpectrum.lamp("neon")`. The base
     keeps its own colour for what it reflects and for its fill, and gives none of it to the light:
-    `emissive(1.0, diffuse(0.8, color="red"))` is a red wall that shines white. The inside of a closed shape shows
-    as bright as its surface, in the colour of its light; a `fill` of the base adds to that.
+    `emissive(1.0, diffuse(0.8, color="red"))` is a red wall that shines white. The inside of
+    a closed shape made of it shows as bright as its surface, in the colour of its light; a `fill` of the
+    base adds to that. As the surface of a body of glass it shines, and the inside is the glass's.
     """
     if color is not None and spectrum is not None:
         raise ValueError("the light has a color or a spectrum, not both")

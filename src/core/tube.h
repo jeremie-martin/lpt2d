@@ -27,8 +27,16 @@ inline constexpr float kTubeTolerance = 1e-4f;
 // by less than 0.1, a tenth of that turn.
 inline constexpr float kTubeTurnTolerance = 1e-3f;
 
-// `line` is any shape: what counts is the line it is traced as. The path has its id and material.
+// The surfaces of a bar's two sides where they are not its material's own (PathVertex): on the left and
+// on the right as one goes along the line. A closed line goes counter-clockwise, so that its left is
+// the side of the hole. Round an end the one side's gives way to the material's own, and that to the other's.
+struct TubeSurfaces {
+    std::string left, right;
+};
+
+// `line` is any shape: what counts is the line it is traced as. The path has its id and material, but
+// not its surfaces.
 // Nothing, and why in `error`, where there is no such bar: the line bends tighter than half the
 // thickness, comes within a thickness of itself, or is too short beside a corner; or floats are too
 // coarse, where it lies, for the two tolerances above.
-std::optional<Path> tube(const Shape& line, float thickness, std::string* error = nullptr);
+std::optional<Path> tube(const Shape& line, float thickness, const TubeSurfaces& surfaces = {}, std::string* error = nullptr);

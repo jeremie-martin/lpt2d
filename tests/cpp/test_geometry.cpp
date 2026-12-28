@@ -1,6 +1,7 @@
 // Angles and arcs, winding, and what a group's transform does to a path and to a beam.
 
 #include "test_harness.h"
+#include "contacts.h"
 #include "geometry.h"
 #include "outline.h"
 #include "tube.h"
@@ -85,10 +86,13 @@ TEST(the_box_of_an_arc_holds_its_ends_and_the_extremes_it_passes) {
 // ─── Paths ──────────────────────────────────────────────────────────────
 
 TEST(winding_is_the_sign_of_the_area) {
-    ASSERT_NEAR(path_signed_area2({{{0, 0}}, {{1, 0}}, {{0, 1}}}), 1.0f, 1e-6f);
-    ASSERT_NEAR(path_signed_area2({{{0, 0}}, {{0, 1}}, {{1, 0}}}), -1.0f, 1e-6f);
-    ASSERT_NEAR(path_signed_area2({{{0, 0}}, {{1, 0}}, {{1, 1}}, {{0, 1}}}), 2.0f, 1e-6f);
-    ASSERT_NEAR(path_signed_area2({{{0, 0}}, {{1, 0}}, {{2, 0}}}), 0.0f, 1e-6f);
+    const auto itself = [](Vec2 p) { return p; };
+    for (const float far : {0.0f, 100000.0f}) { // where a square's corners times one another are ten thousand million squares
+        const std::vector<Vec2> square{{far, far}, {far + 1, far}, {far + 1, far + 1}, {far, far + 1}};
+        ASSERT_NEAR(signed_area2(square, itself), 2.0, 1e-9);
+        ASSERT_NEAR(signed_area2(std::vector<Vec2>(square.rbegin(), square.rend()), itself), -2.0, 1e-9);
+    }
+    ASSERT_NEAR(signed_area2(std::vector<Vec2>{{0, 0}, {1, 0}, {2, 0}}, itself), 0.0, 1e-9);
 }
 
 TEST(a_group_moves_a_path_and_scales_its_corner_radii) {
@@ -246,11 +250,10 @@ TEST(a_path_that_cancels_itself_has_no_bounds) {
 // also where another shape has an end near both.
 TEST(ends_are_joined_between_shapes_and_not_within_one) {
     const float hair = 3e-7f;
-    Traced slit = trace_outline(Path{"slit", {{{0, 0}}, {{1, 1}}, {{hair, 0}}, {{1, -1}}}, "m", false});
-    Traced wall = trace_outline(Segment{"wall", {2.0f * hair, 0.0f}, {-1.0f, 0.0f}, "m"});
-    Traced* const all[] = {&slit, &wall};
-    join_ends(all);
-    const Outline &a = std::get<Outline>(slit), &b = std::get<Outline>(wall);
+    std::vector<Traced> shapes{trace_outline(Path{"slit", {{{0, 0}}, {{1, 1}}, {{hair, 0}}, {{1, -1}}}, "m", false}),
+                               trace_outline(Segment{"wall", {2.0f * hair, 0.0f}, {-1.0f, 0.0f}, "m"})};
+    ASSERT_TRUE(find_contacts(shapes).empty());
+    const Outline &a = std::get<Outline>(shapes[0]), &b = std::get<Outline>(shapes[1]);
     ASSERT_TRUE(!(a.pieces[0].p0 == a.pieces[1].p2));
     ASSERT_TRUE(a.pieces[1].p2 == a.pieces[2].p0);
     ASSERT_TRUE(b.pieces[0].p0 == a.pieces[0].p0 || b.pieces[0].p0 == a.pieces[1].p2);
@@ -266,6 +269,6 @@ TEST(a_tube_follows_its_line_or_says_why_not) {
             ASSERT_NEAR(std::abs((piece.at(u) - line.center).length() - 0.5f), 0.1f, 1e-6f);
     ASSERT_NEAR(shape_perimeter(*ring), TWO_PI * (0.6f + 0.4f), 1e-3f);
     std::string error;
-    ASSERT_TRUE(!tube(line, 1.0f, &error).has_value());
+    ASSERT_TRUE(!tube(line, 1.0f, {}, &error).has_value());
     ASSERT_TRUE(error.find("bends on a radius of 0.5") != std::string::npos);
 }

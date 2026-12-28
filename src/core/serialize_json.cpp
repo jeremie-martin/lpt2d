@@ -239,7 +239,8 @@ Material read_material(const Json& json, std::string_view context) {
             color();
             break;
         case MaterialKind::Absorber:
-            reject_unknown_keys(json, {"type", "emission", "emission_spectrum", "fill"}, context);
+            reject_unknown_keys(json, {"type", "color", "emission", "emission_spectrum", "fill"}, context);
+            color();
             break;
     }
     m.emission = read_required_float(json, "emission", context);
@@ -276,6 +277,7 @@ Json write_material(const Material& m) {
             json["color"] = color_json(m.color);
             break;
         case MaterialKind::Absorber:
+            json["color"] = color_json(m.color);
             break;
     }
     json["emission"] = m.emission;
@@ -295,15 +297,26 @@ std::string read_shape_material_id(const Json& json,
     return mid;
 }
 
+// The surface a closed shape has besides its material: written only when it has one.
+std::string read_surface_id(const Json& json, const std::map<std::string, Material>& materials, std::string_view context) {
+    const std::string id = read_string(json, context);
+    if (id.empty()) fail(std::string(context) + " must be a non-empty string; leave it out for the material's own surface");
+    if (!materials.contains(id)) fail("unknown surface_id: " + id);
+    return id;
+}
+
 Shape read_shape(const Json& json, const std::map<std::string, Material>& materials,
                  std::string_view context) {
     const std::string type = read_required_string(json, "type", context);
     const std::string id = read_required_string(json, "id", context);
     if (id.empty()) fail("shape ids must be non-empty");
     const std::string material_id = read_shape_material_id(json, materials, context);
+    std::string surface_id;
+    if (const Json* surface = find_key(json, "surface_id"))
+        surface_id = read_surface_id(*surface, materials, std::string(context) + ".surface_id");
     if (type == "circle") {
-        reject_unknown_keys(json, {"id", "type", "center", "radius", "material_id"}, context);
-        Circle circle{id, {}, 0.1f, material_id};
+        reject_unknown_keys(json, {"id", "type", "center", "radius", "material_id", "surface_id"}, context);
+        Circle circle{id, {}, 0.1f, material_id, surface_id};
                 circle.center = read_vec2(require_key(json, "center", context), std::string(context) + ".center");
                 circle.radius = read_required_float(json, "radius", context);
         return circle;
@@ -327,8 +340,8 @@ Shape read_shape(const Json& json, const std::map<std::string, Material>& materi
     }
     if (type == "ellipse") {
         reject_unknown_keys(json, {"id", "type", "center", "semi_a", "semi_b", "rotation",
-                                   "material_id"}, context);
-        Ellipse ellipse{id, {}, 0.2f, 0.1f, 0.0f, material_id};
+                                   "material_id", "surface_id"}, context);
+        Ellipse ellipse{id, {}, 0.2f, 0.1f, 0.0f, material_id, surface_id};
                 ellipse.center = read_vec2(require_key(json, "center", context), std::string(context) + ".center");
                 ellipse.semi_a = read_required_float(json, "semi_a", context);
                 ellipse.semi_b = read_required_float(json, "semi_b", context);
@@ -336,21 +349,23 @@ Shape read_shape(const Json& json, const std::map<std::string, Material>& materi
         return ellipse;
     }
     if (type == "path") {
-        reject_unknown_keys(json, {"id", "type", "vertices", "closed", "material_id"}, context);
+        reject_unknown_keys(json, {"id", "type", "vertices", "closed", "material_id", "surface_id"}, context);
         Path path;
         path.id = id;
         path.material_id = material_id;
+        path.surface_id = surface_id;
         const Json& vertices = require_key(json, "vertices", context);
         expect_array(vertices, std::string(context) + ".vertices");
         for (size_t i = 0; i < vertices.size(); ++i) {
-            // [x, y], [x, y, radius] or [x, y, "smooth"]
+            // [x, y], [x, y, radius] or [x, y, "smooth"], and after the corner (a radius of 0 is a
+            // sharp one) the surface of the edge that sets out from the vertex, if it has its own.
             const std::string where = std::string(context) + ".vertices[" + std::to_string(i) + "]";
             const Json& entry = vertices[i];
-            if (!entry.is_array() || entry.size() < 2 || entry.size() > 3)
-                fail(where + " must be [x, y], [x, y, radius] or [x, y, \"smooth\"]");
+            if (!entry.is_array() || entry.size() < 2 || entry.size() > 4)
+                fail(where + " must be [x, y], [x, y, radius] or [x, y, \"smooth\"], or either of the last two and a surface_id");
             PathVertex vertex;
             vertex.at = {read_float(entry[0], where + "[0]"), read_float(entry[1], where + "[1]")};
-            if (entry.size() == 3) {
+            if (entry.size() >= 3) {
                 if (entry[2].is_string()) {
                     if (entry[2].get<std::string>() != "smooth")
                         fail(where + "[2] must be a radius or \"smooth\"");
@@ -359,6 +374,7 @@ Shape read_shape(const Json& json, const std::map<std::string, Material>& materi
                     vertex.radius = read_float(entry[2], where + "[2]");
                 }
             }
+            if (entry.size() == 4) vertex.surface_id = read_surface_id(entry[3], materials, where + "[3]");
             path.vertices.push_back(vertex);
         }
         const Json& closed = require_key(json, "closed", context);
@@ -372,7 +388,7 @@ Shape read_shape(const Json& json, const std::map<std::string, Material>& materi
 }
 
 Json write_shape(const Shape& shape) {
-    return std::visit(overloaded{
+    Json written = std::visit(overloaded{
         [&](const Circle& value) {
             Json json = {{"id", value.id}, {"type", "circle"}, {"center", vec2_json(value.center)},
                          {"radius", value.radius}, {"material_id", value.material_id}};
@@ -400,7 +416,8 @@ Json write_shape(const Shape& shape) {
             for (const PathVertex& v : value.vertices) {
                 Json entry = Json::array({v.at.x, v.at.y});
                 if (v.smooth) entry.push_back("smooth");
-                else if (v.radius > 0.0f) entry.push_back(v.radius);
+                else if (v.radius > 0.0f || !v.surface_id.empty()) entry.push_back(v.radius);
+                if (!v.surface_id.empty()) entry.push_back(v.surface_id);
                 vertices.push_back(std::move(entry));
             }
             Json json = {{"id", value.id}, {"type", "path"}, {"vertices", std::move(vertices)},
@@ -408,6 +425,8 @@ Json write_shape(const Shape& shape) {
             return json;
         },
     }, shape);
+    if (const std::string* surface = shape_surface_id(shape); surface && !surface->empty()) written["surface_id"] = *surface;
+    return written;
 }
 
 LightSpectrum read_light_spectrum(const Json& json, std::string_view context) {
@@ -696,25 +715,24 @@ Json parse_root(std::string_view json_content) {
     return root;
 }
 
-int read_version(const Json& root) {
+void check_version(const Json& root) {
     const Json* version = find_key(root, "version");
     if (!version || (!version->is_number_integer() && !version->is_number_unsigned()))
         fail("Unsupported shot version");
-    const int value = version->get<int>();
-    if (value == 17)
-        fail("Unsupported shot version 17 (expected 18). To bring it to 18, set \"version\" to 18 and look at each "
-             "material whose \"emission\" is above 0: its light no longer has the material's \"color\" but a spectrum of "
-             "its own, white if none is given. To keep the light as it was, give it \"emission_spectrum\": "
-             "{\"type\": \"color\", \"color\": [r, g, b]} with the numbers of its \"color\"");
-    if (value != SHOT_JSON_VERSION)
+    if (*version == Json(17))
+        fail("Unsupported shot version 17 (expected 18). To bring it to 18, set \"version\" to 18 and look at the materials. "
+             "An \"absorber\" has a \"color\" now, that of its fill: give it [1, 1, 1]. The light of one whose \"emission\" is "
+             "above 0 no longer has its \"color\" but a spectrum of its own, white if none is given: to keep it as it was, give it "
+             "\"emission_spectrum\": {\"type\": \"color\", \"color\": [r, g, b]} with the numbers of its \"color\"");
+    // Compared as it is written, before it is made an int, which a large number would wrap to.
+    if (*version != Json(SHOT_JSON_VERSION))
         fail("Unsupported shot version (expected " + std::to_string(SHOT_JSON_VERSION) + ")");
-    return value;
 }
 
 Shot read_authored_shot(const Json& root) {
     reject_unknown_keys(root, {"version", "name", "camera", "canvas", "look", "trace",
                                "materials", "shapes", "lights", "sky", "groups"}, "shot");
-    read_version(root);
+    check_version(root);
     Shot shot;
     shot.name = read_required_string(root, "name", "shot");
     shot.camera = read_camera(require_key(root, "camera", "shot"), "camera");

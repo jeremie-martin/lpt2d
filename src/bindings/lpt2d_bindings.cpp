@@ -54,7 +54,8 @@ template <> struct type_caster<Vec2> {
     }
 };
 
-// A path's vertex is (x, y), (x, y, radius) or (x, y, "smooth"), as in the JSON.
+// A path's vertex is (x, y), (x, y, radius) or (x, y, "smooth"), and after the corner the surface
+// of the edge that sets out from it if it has its own, as in the JSON.
 template <> struct type_caster<PathVertex> {
     NB_TYPE_CASTER(PathVertex, const_name("PathVertex"))
 
@@ -62,10 +63,10 @@ template <> struct type_caster<PathVertex> {
         if (!isinstance<nb::tuple>(src) && !isinstance<nb::list>(src)) return false;
         nb::sequence seq = nb::borrow<nb::sequence>(src);
         const size_t n = nb::len(seq);
-        if (n != 2 && n != 3) return false;
+        if (n < 2 || n > 4) return false;
         try {
             value = PathVertex{{nb::cast<float>(seq[0]), nb::cast<float>(seq[1])}};
-            if (n == 3) {
+            if (n >= 3) {
                 nb::object corner = seq[2];
                 if (isinstance<nb::str>(corner)) {
                     if (nb::cast<std::string>(corner) != "smooth") return false;
@@ -74,11 +75,15 @@ template <> struct type_caster<PathVertex> {
                     value.radius = nb::cast<float>(corner);
                 }
             }
+            if (n == 4) value.surface_id = nb::cast<std::string>(seq[3]);
             return true;
         } catch (...) { return false; }
     }
 
     static handle from_cpp(const PathVertex& v, rv_policy, cleanup_list*) noexcept {
+        if (!v.surface_id.empty())
+            return v.smooth ? nb::make_tuple(v.at.x, v.at.y, "smooth", v.surface_id).release()
+                            : nb::make_tuple(v.at.x, v.at.y, v.radius, v.surface_id).release();
         if (v.smooth) return nb::make_tuple(v.at.x, v.at.y, "smooth").release();
         if (v.radius > 0.0f) return nb::make_tuple(v.at.x, v.at.y, v.radius).release();
         return nb::make_tuple(v.at.x, v.at.y).release();
@@ -557,13 +562,16 @@ NB_MODULE(_lpt2d, m) {
     // ── Shape types ──────────────────────────────────────────────
 
     nb::class_<Circle>(m, "Circle")
-        .def("__init__", [](Circle* c, std::string material_id, std::string id, Vec2 center, float radius) {
-            new (c) Circle{std::move(id), center, radius, require_non_empty_material_id(std::move(material_id))};
-        }, "material_id"_a, "id"_a = "", "center"_a = Vec2{}, "radius"_a = 0.1f)
+        .def("__init__", [](Circle* c, std::string material_id, std::string id, Vec2 center, float radius,
+                            std::string surface_id) {
+            new (c) Circle{std::move(id), center, radius, require_non_empty_material_id(std::move(material_id)),
+                           std::move(surface_id)};
+        }, "material_id"_a, "id"_a = "", "center"_a = Vec2{}, "radius"_a = 0.1f, "surface_id"_a = "")
         .def_rw("id", &Circle::id)
         .def_rw("center", &Circle::center)
         .def_rw("radius", &Circle::radius)
         .def_prop_rw("material_id", &shape_material_id<Circle>, &set_shape_material_id<Circle>)
+        .def_rw("surface_id", &Circle::surface_id)
         .def("__repr__", [](const Circle& c) {
             return "Circle(id='" + c.id + "', center=(" + std::to_string(c.center.x) + ", "
                    + std::to_string(c.center.y) + "), radius=" + std::to_string(c.radius) + ")";
@@ -594,31 +602,35 @@ NB_MODULE(_lpt2d, m) {
 
     nb::class_<Ellipse>(m, "Ellipse")
         .def("__init__", [](Ellipse* e, std::string material_id, std::string id, Vec2 center,
-                            float semi_a, float semi_b, float rotation) {
+                            float semi_a, float semi_b, float rotation, std::string surface_id) {
             new (e) Ellipse{std::move(id), center, semi_a, semi_b, rotation,
-                            require_non_empty_material_id(std::move(material_id))};
+                            require_non_empty_material_id(std::move(material_id)), std::move(surface_id)};
         }, "material_id"_a, "id"_a = "", "center"_a = Vec2{}, "semi_a"_a = 0.2f, "semi_b"_a = 0.1f,
-           "rotation"_a = 0.0f)
+           "rotation"_a = 0.0f, "surface_id"_a = "")
         .def_rw("id", &Ellipse::id)
         .def_rw("center", &Ellipse::center)
         .def_rw("semi_a", &Ellipse::semi_a)
         .def_rw("semi_b", &Ellipse::semi_b)
         .def_rw("rotation", &Ellipse::rotation)
-        .def_prop_rw("material_id", &shape_material_id<Ellipse>, &set_shape_material_id<Ellipse>);
+        .def_prop_rw("material_id", &shape_material_id<Ellipse>, &set_shape_material_id<Ellipse>)
+        .def_rw("surface_id", &Ellipse::surface_id);
 
     bind_list<Vertices>(m, "VertexList", nb::rv_policy::copy);
     nb::class_<Path>(m, "Path")
         .def("__init__", [](Path* p, std::string material_id, std::string id, std::vector<PathVertex> vertices,
-                            bool closed) {
-            new (p) Path{std::move(id), std::move(vertices), require_non_empty_material_id(std::move(material_id)), closed};
-        }, "material_id"_a, "id"_a = "", "vertices"_a = std::vector<PathVertex>{}, "closed"_a = false,
+                            bool closed, std::string surface_id) {
+            new (p) Path{std::move(id), std::move(vertices), require_non_empty_material_id(std::move(material_id)), closed,
+                         std::move(surface_id)};
+        }, "material_id"_a, "id"_a = "", "vertices"_a = std::vector<PathVertex>{}, "closed"_a = false, "surface_id"_a = "",
         "An outline through vertices, open or closed. A vertex is (x, y) for a sharp corner, "
         "(x, y, radius) for one cut by a circle of that radius, or (x, y, \"smooth\") for one the "
-        "outline curves past.")
+        "outline curves past. After the corner (a radius of 0 is a sharp one) a vertex can name the "
+        "surface of the edge that sets out from it, in place of the path's: (x, y, 0, \"silver\").")
         .def_rw("id", &Path::id)
         .def_rw("vertices", &Path::vertices)
         .def_rw("closed", &Path::closed)
-        .def_prop_rw("material_id", &shape_material_id<Path>, &set_shape_material_id<Path>);
+        .def_prop_rw("material_id", &shape_material_id<Path>, &set_shape_material_id<Path>)
+        .def_rw("surface_id", &Path::surface_id);
 
     // ── Light types ──────────────────────────────────────────────
     nb::enum_<LightSpectrumType>(m, "LightSpectrumType")
@@ -923,14 +935,24 @@ NB_MODULE(_lpt2d, m) {
     "close; `placed` is the transform of the group the shape is in. Empty for a circle and an ellipse, "
     "which are traced as themselves.");
 
-    m.def("tube", [](const Shape& line, float thickness) {
+    m.def("tube", [](const Shape& line, float thickness, const std::string& left, const std::string& right) {
         std::string error;
-        std::optional<Path> made = tube(line, thickness, &error);
+        std::optional<Path> made = tube(line, thickness, {left, right}, &error);
         if (!made) throw nb::value_error(error.c_str());
         return *made;
-    }, "line"_a, "thickness"_a,
+    }, "line"_a, "thickness"_a, "left"_a = "", "right"_a = "",
     "A bar of constant thickness along the line a shape is traced as: one closed path, with the line's id "
-    "and material. ValueError says why where there is none.");
+    "and material. `left` and `right` name the surface of the side on that hand as one goes along the line. ValueError says why where there is none.");
+
+    m.def("outline_surfaces", [](const Shape& shape, const Transform2D& placed) {
+        const Traced traced = trace_shape(shape, placed);
+        nb::list surfaces;
+        if (const Outline* outline = std::get_if<Outline>(&traced))
+            for (const OutlinePiece& p : outline->pieces) surfaces.append(nb::make_tuple(p.surface_from, p.surface_to));
+        return surfaces;
+    }, "shape"_a, "placed"_a = Transform2D{},
+    "For each piece of `trace_outline`, the surfaces its edges give it at its start and at its end: '' "
+    "is the shape's own, and two that differ are a corner along which the one gives way to the other.");
 
     m.def("normalize_scene", [](PyScene& given) {
         // Ids are all it gives: each goes to the object that had none.

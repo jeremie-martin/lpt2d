@@ -22,6 +22,7 @@ from anim import (
     Group,
     LightSpectrum,
     Look,
+    Path,
     PointLight,
     ProjectorLight,
     Segment,
@@ -345,6 +346,80 @@ def test_the_light_of_bodies_that_overlap_adds_up_before_it_is_fitted_to_the_dis
     fitted = shown(np.pi * blue, look), shown(np.pi * green, look)
     assert middle(emissive(1.0, spectrum=lit(450.0))) == pytest.approx(fitted[0], abs=1.0)
     assert middle(emissive(1.0, spectrum=lit(560.0))) == pytest.approx(fitted[1], abs=1.0)
+
+
+@pytest.mark.parametrize(
+    "other", [None, (0.2, 0.4, 1.0)], ids=["into glass", "into another colour"]
+)
+def test_an_edge_that_glows_fades_round_a_corner(other):
+    """The top of a block of glass glows, and round a corner gives way to the glass or to a side of
+    another colour. A stretch of surface of emission e gives a point that sees it under an angle a
+    the light e a / 2 in the colour of its emission, times the share there is of it: the smoothstep
+    of how far round the corner it is. The surfaces are mirrors of yet another colour, which counts for
+    nothing, and so does the glass."""
+    emission, radius, warm = 0.6, 0.5, (1.0, 0.5, 0.2)
+    base = mirror(0.9, color=(0.1, 1.0, 0.3))
+    materials = {
+        "g": glass(1.5, absorption=1.0, color=(0.2, 1.0, 0.4)),
+        "top": emissive(emission, base, color=warm),
+        "side": emissive(emission, base, color=other or (1.0, 1.0, 1.0)),
+    }
+    # The corner is an arc about (-0.2, -0.2), from the right side at angle 0 to the top at a right one.
+    side = (0.3, -0.8, 0.0, "side") if other else (0.3, -0.8)
+    block = Path("g", id="block", closed=True, vertices=[(-0.8, -0.8), side, (0.3, 0.3, radius, "top"), (-0.8, 0.3)])  # fmt: skip
+    image = light(make_shot([block], [], materials, rays=2_000_000, size=(80, 80)))
+
+    angle = (np.arange(2000) + 0.5) / 2000 * 0.5 * np.pi
+    x = angle / (0.5 * np.pi)
+    top = x * x * (3.0 - 2.0 * x)
+    flat = (np.arange(600) + 0.5) / 600 * 0.6
+    out = np.stack([np.cos(angle), np.sin(angle)], axis=1)
+    # Points of the surface, the way out there, the length each stands for, and how much of each surface.
+    stretches = [
+        (radius * out - 0.2, out, 0.5 * np.pi * radius / 2000, top),
+        (np.stack([flat - 0.8, np.full(600, 0.3)], axis=1), np.array([[0.0, 1.0]]), 0.001, np.ones(600)),
+        (np.stack([np.full(600, 0.3), flat - 0.8], axis=1), np.array([[1.0, 0.0]]), 0.001, np.zeros(600)),
+    ]  # fmt: skip
+
+    def expected(p):
+        seen = np.zeros(2)
+        for at, way, step, share in stretches:
+            d = p - at
+            under = np.maximum((d * way).sum(axis=1), 0.0) / (d * d).sum(axis=1) * step
+            seen += (under * share).sum(), (under * (1.0 - share)).sum()
+        colours = np.array([warm, other or (0.0, 0.0, 0.0)])
+        return 0.5 * emission * seen @ colours
+
+    centre = (np.arange(80) + 0.5) / 40.0 - 1.0
+    checked = 0
+    for row in range(0, 80, 5):  # squares of five by five pixels, the top row first
+        for column in range(0, 80, 5):
+            xs, ys = centre[column : column + 5], -centre[row : row + 5]
+            if xs[0] < 0.34 and ys[-1] < 0.34 and not np.hypot(xs[0] + 0.2, ys[-1] + 0.2) > 0.54:
+                continue  # the block, or left of it
+            want = np.mean([expected(np.array([x, y])) for x in xs for y in ys], axis=0)
+            got = image[row : row + 5, column : column + 5].mean(axis=(0, 1))
+            assert got == pytest.approx(want, rel=0.03, abs=0.004), (xs[2], ys[2])
+            checked += 1
+    assert checked > 100
+    assert not image[35:65, 12:40].any()  # none of it is sent into the glass
+
+
+def test_glass_does_not_show_the_glow_of_its_surface_and_what_glows_itself_does():
+    """What the inside shows is of the material inside: nothing for clear glass in a surface that
+    glows; pi e for a solid that glows; and for glass that glows under a silver coat, its own."""
+    glowing, look = emissive(0.5, color=(1.0, 0.5, 0.2)), Look(exposure=-3.0)
+
+    def middle(material, **surface):
+        disc = Circle(id="d", radius=0.5, material_id="m", **surface)
+        materials = {"m": material, "coat": glowing, "silver": mirror(1.0)}
+        return pixels(render(make_shot([disc], [], materials, rays=0, size=(60, 60), exposure=-3.0)))[25:35, 25:35]  # fmt: skip
+
+    assert not middle(glass(1.5), surface_id="coat").any()
+    lit = shown(np.pi * 0.5 * np.array([1.0, 0.5, 0.2]), look)
+    assert np.abs(middle(glowing) - lit).max() < 2.5
+    own = emissive(0.5, glass(1.5), color=(1.0, 0.5, 0.2))
+    assert np.abs(middle(own, surface_id="silver") - lit).max() < 2.5
 
 
 def test_a_wall_glows_in_one_colour_and_reflects_in_another():

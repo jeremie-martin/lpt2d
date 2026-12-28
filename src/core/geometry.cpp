@@ -339,13 +339,8 @@ bool contours_contain(const std::vector<std::vector<Vec2>>& contours, Vec2 p) {
 }
 
 float contours_area(const std::vector<std::vector<Vec2>>& contours) {
-    // From a point of each, in double precision: far from the origin the area is lost between products of coordinates.
     double twice = 0.0;
-    for (const std::vector<Vec2>& points : contours)
-        for (size_t i = 1; i + 1 < points.size(); ++i) {
-            const Vec2 o = points[0], a = points[i], b = points[i + 1];
-            twice += ((double)a.x - o.x) * ((double)b.y - o.y) - ((double)b.x - o.x) * ((double)a.y - o.y);
-        }
+    for (const std::vector<Vec2>& points : contours) twice += signed_area2(points, [](Vec2 p) { return p; });
     return (float)(0.5 * std::abs(twice));
 }
 

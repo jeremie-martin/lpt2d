@@ -15,6 +15,7 @@ from anim import (
     Ellipse,
     Look,
     Path,
+    PointLight,
     ProjectorLight,
     Sky,
     curve,
@@ -489,3 +490,123 @@ def test_random_corners_have_a_bar_exactly_where_it_meets_itself_nowhere():
         area = signed_area(sampled(bar, 100)[0])
         assert area == pytest.approx(covered(points, half, closed)[1], rel=1e-4)
     assert min(judged.values()) > 8
+
+
+# ── Bars of glass with another surface than their own ──
+
+HEAD_ON = 0.04  # what glass of 1.5 returns of light that meets it straight
+
+
+def lamp(x: float, y: float) -> PointLight:
+    return PointLight(id="lamp", position=[x, y])
+
+
+def radii(points: np.ndarray, centre=(0.0, 0.0)) -> np.ndarray:
+    return np.hypot(points[:, 0] - centre[0], points[:, 1] - centre[1])
+
+
+def test_a_silvered_ring_is_a_mirror_on_both_its_sides_and_glass_within():
+    """Light set out in its glass stays there, and falls as in that glass; light in its hole, or
+    outside, never enters."""
+    absorption = 0.7
+    ring = tube(Circle(material_id="line", center=(0.0, 0.0), radius=0.5), 0.2, "g", id="ring")
+    ring.surface_id = "silver"
+    materials = {"g": glass(1.5, absorption=absorption), "silver": mirror(1.0)}
+    for x, low, high in ((0.5, 0.4, 0.6), (0.1, 0.0, 0.4), (0.8, 0.6, math.inf)):
+        s = paths(make_shot([ring], [lamp(x, 0.0)], materials, bounces=6), 5_000)
+        r = np.concatenate([radii(s[:, 0:2]), radii(0.5 * (s[:, 0:2] + s[:, 2:4]))])
+        assert low - 1e-6 < r.min() and r.max() < high + 1e-6
+        lost = np.log(s[:, 4:7].sum(axis=1) / s[:, 7:10].sum(axis=1))
+        way = np.hypot(*(s[:, 2:4] - s[:, 0:2]).T)
+        assert lost == pytest.approx(way * (absorption if x == 0.5 else 0.0), abs=1e-3)
+
+
+@pytest.mark.parametrize("backwards", [False, True])
+def test_a_mirror_on_one_side_of_a_bar_is_on_that_side(backwards):
+    """Of a bent bar the left as one goes along it, lit from the centre of the bend: all light comes
+    back from the near side if that is silvered, and else from the far side, less what the glass
+    returned before."""
+    line = [(0.5 * math.cos(a), 0.5 * math.sin(a)) for a in (0.0, 1.0, 2.0)]
+    line[1] = (0.5 / math.cos(1.0) * math.cos(1.0), 0.5 / math.cos(1.0) * math.sin(1.0), "smooth")
+    near, far = ("right", "left") if backwards else ("left", "right")
+    line = line[::-1] if backwards else line
+    shown = {}
+    for side in (near, far):
+        bar = tube(line, 0.2, "g", id="bar", **{side: "silver"})
+        s = paths(make_shot([bar], [lamp(0.0, 0.0)], {"g": glass(1.5), "silver": mirror(1.0)}, bounces=3), 40_000)  # fmt: skip
+        first = s[radii(s[:, 0:2]) < 1e-6]
+        angle = np.arctan2(first[:, 3], first[:, 2])
+        s = s[np.isin(s[:, 11], first[(angle > 0.1) & (angle < 1.9), 11])]  # short of the ends
+        outwards = np.sum(headings(s) * s[:, 0:2], axis=1) > 1e-6
+        shown[side] = radii(s[:, 0:2]), radii(s[:, 2:4]), flux(s), outwards
+    start, end, _, outwards = shown[near]
+    assert end[start < 1e-6] == pytest.approx(0.4, abs=1e-5)
+    assert not outwards.any()  # nothing goes on beyond it
+    start, end, carried, _ = shown[far]
+    assert end[start < 1e-6] == pytest.approx(0.4, abs=1e-5)
+    entered = (np.abs(start - 0.4) < 1e-5) & (np.abs(end - 0.6) < 1e-5)
+    assert carried[entered].sum() / carried[start < 1e-6].sum() == pytest.approx(1.0 - HEAD_ON, abs=0.005)  # fmt: skip
+    turned = np.abs(start - 0.6) < 1e-5
+    assert turned.sum() > 10_000 and end[turned].max() < 0.4 + 1e-5
+
+
+def test_round_an_end_the_surface_of_a_side_gives_way_to_the_glass():
+    """From the centre of the half circle every ray meets it head on. Over the quarter next to the
+    silvered side the share of silver falls as the smoothstep of the angle; the other is glass."""
+    bar = tube([(-0.6, 0.0), (0.3, 0.0)], 0.4, "g", id="bar", left="silver")
+    s = paths(make_shot([bar], [lamp(0.3, 0.0)], {"g": glass(1.5), "silver": mirror(1.0)}, bounces=2), 200_000)  # fmt: skip
+    after = s[(np.abs(radii(s[:, 0:2], (0.3, 0.0)) - 0.2) < 1e-5) & (s[:, 0] > 0.3 + 1e-4)]
+    angle = np.arctan2(after[:, 1], after[:, 0] - 0.3)
+    back = np.sum(headings(after) * (after[:, 0:2] - (0.3, 0.0)), axis=1) < 0.0
+    bins = np.linspace(-0.5 * math.pi, 0.5 * math.pi, 17)
+    count, _ = np.histogram(angle, bins)
+    returned, _ = np.histogram(angle[back], bins)
+    x = np.clip(0.5 * (bins[1:] + bins[:-1]) / (0.5 * math.pi), 0.0, 1.0)
+    silver = x * x * (3.0 - 2.0 * x)
+    assert count.min() > 4_000
+    assert returned / count == pytest.approx(silver + (1.0 - silver) * HEAD_ON, abs=0.025)
+
+
+@pytest.mark.parametrize("order", [(0, 1), (1, 0)])
+@pytest.mark.parametrize(
+    ("within", "around", "returned"),
+    [({}, {}, 0.0), ({"right": "silver"}, {}, 1.0), ({}, {"left": "silver"}, 1.0)],
+    ids=["plain", "the inner one silvered outside", "the outer one silvered in its hole"],
+)
+def test_two_rings_that_touch_have_one_surface_between_them(within, around, returned, order):
+    """One round the other, of one glass, begun at different places: light from the centre goes
+    from the first into the second as if they were one, or meets the one mirror there is."""
+    lines = [Arc(material_id="line", radius=radius, angle_start=start, sweep=math.tau)
+             for radius, start in ((0.4, 0.0), (0.6, 0.3))]  # fmt: skip
+    rings = [tube(line, 0.2, "g", id=f"ring {i}", **sides)
+             for i, (line, sides) in enumerate(zip(lines, (within, around), strict=True))]  # fmt: skip
+    s = paths(make_shot([rings[i] for i in order], [lamp(0.0, 0.0)], {"g": glass(1.5), "silver": mirror(1.0)}, bounces=3), 20_000)  # fmt: skip
+    s = s[np.argsort(s[:, 11], kind="stable")].reshape(20_000, 3, -1)
+    s = s[radii(s[:, 1, 2:4]) > 0.31].reshape(
+        -1, s.shape[2]
+    )  # what the glass did not return at once
+    start, end = radii(s[:, 0:2]), radii(s[:, 2:4])
+    entered = np.abs(start - 0.3) < 1e-5
+    assert entered.sum() > 18_000
+    at_contact = np.abs(start - 0.5) < 1e-5
+    if returned:
+        assert end[entered] == pytest.approx(0.5, abs=1e-5)
+        assert end[at_contact].max() < 0.3 + 1e-5
+    else:  # it is one surface, and between two pieces of one glass there is nothing to see
+        carried = flux(s)
+        assert at_contact.sum() == entered.sum() and end[at_contact] == pytest.approx(0.7, abs=1e-5)
+        assert carried[at_contact].sum() == pytest.approx(carried[entered].sum(), rel=1e-5)
+
+
+def test_two_bars_side_by_side_bend_light_once():
+    """A beam goes at a slant through two bars that lie against each other: into the first and from
+    there straight into the second, by Snell's law for the two glasses."""
+    low = tube([(-0.7, 0.0), (0.6, 0.0)], 0.2, "low", id="low")
+    high = tube([(0.7, 0.2), (-0.5, 0.2)], 0.2, "high", id="high")
+    beam = ProjectorLight(id="b", position=[-0.3, -0.5], direction=[0.5, 1.0], source_radius=0.05, spread=0.0)  # fmt: skip
+    s = paths(make_shot([high, low], [beam], {"low": glass(1.4), "high": glass(1.8)}, bounces=4), 5_000)  # fmt: skip
+    sine = {y: headings(s[(np.abs(s[:, 1] - y) < 1e-6) & (s[:, 3] > s[:, 1] + 0.05)])[:, 0] for y in (-0.1, 0.1, 0.3)}  # fmt: skip
+    outside = 0.5 / math.hypot(0.5, 1.0)
+    for y, index in ((-0.1, 1.4), (0.1, 1.8), (0.3, 1.0)):
+        assert len(sine[y]) > 4_000
+        assert sine[y] == pytest.approx(outside / index, abs=1e-5)

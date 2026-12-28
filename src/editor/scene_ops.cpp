@@ -125,8 +125,9 @@ Selection ungroup_objects(Scene& scene, const Selection& selection) {
 Clipboard copy_objects(const Scene& scene, const Selection& selection) {
     Clipboard clip;
     const auto keep_material = [&](const Shape& shape) {
-        const std::string& id = shape_material_id(shape);
-        if (const Material* m = find_material(scene, id)) clip.materials[id] = *m;
+        for_each_material_id(shape, [&](const std::string& id) {
+            if (const Material* m = find_material(scene, id)) clip.materials[id] = *m;
+        });
     };
     for (const ObjectRef& ref : selection.items) {
         const Transform2D t = placement(scene, ref);
@@ -154,8 +155,9 @@ Selection paste_objects(Scene& scene, const Clipboard& clip, Vec2 at) {
         name_here[id] = name;
     }
     const auto rebind = [&](Shape& shape) {
-        if (const auto it = name_here.find(shape_material_id(shape)); it != name_here.end())
-            shape_material_id(shape) = it->second;
+        for_each_material_id(shape, [&](std::string& id) {
+            if (const auto it = name_here.find(id); it != name_here.end()) id = it->second;
+        });
     };
 
     Selection pasted;
@@ -191,7 +193,10 @@ void insert_vertex(Path& p, int after) {
     const int n = (int)p.vertices.size();
     if (after < 0 || after >= n || (!p.closed && after == n - 1)) return;
     const Vec2 middle = (p.vertices[after].at + p.vertices[(after + 1) % n].at) * 0.5f;
-    p.vertices.insert(p.vertices.begin() + after + 1, PathVertex{middle});
+    // The edge is two now, both with its surface.
+    PathVertex between{middle};
+    between.surface_id = p.vertices[after].surface_id;
+    p.vertices.insert(p.vertices.begin() + after + 1, std::move(between));
 }
 
 void remove_vertex(Path& p, int index) {

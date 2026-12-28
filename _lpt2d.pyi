@@ -132,6 +132,7 @@ class Circle:
         id: str = "",
         center: Vec2Like = (0.0, 0.0),
         radius: float = 0.10000000149011612,
+        surface_id: str = "",
     ) -> None: ...
     @property
     def id(self) -> str: ...
@@ -149,6 +150,10 @@ class Circle:
     def material_id(self) -> str: ...
     @material_id.setter
     def material_id(self, arg: str, /) -> None: ...
+    @property
+    def surface_id(self) -> str: ...
+    @surface_id.setter
+    def surface_id(self, arg: str, /) -> None: ...
     def __repr__(self) -> str: ...
 
 class Segment:
@@ -220,6 +225,7 @@ class Ellipse:
         semi_a: float = 0.20000000298023224,
         semi_b: float = 0.10000000149011612,
         rotation: float = 0.0,
+        surface_id: str = "",
     ) -> None: ...
     @property
     def id(self) -> str: ...
@@ -245,10 +251,21 @@ class Ellipse:
     def material_id(self) -> str: ...
     @material_id.setter
     def material_id(self, arg: str, /) -> None: ...
+    @property
+    def surface_id(self) -> str: ...
+    @surface_id.setter
+    def surface_id(self, arg: str, /) -> None: ...
 
 # A path's vertex: (x, y) is a sharp corner, (x, y, radius) one cut by a circle of that
-# radius, (x, y, "smooth") one the outline curves past.
-_PathVertex: TypeAlias = tuple[float, float] | tuple[float, float, float] | tuple[float, float, str]
+# radius, (x, y, "smooth") one the outline curves past. After the corner (a radius of 0 is a
+# sharp one) it can name the surface of the edge that sets out from it.
+_PathVertex: TypeAlias = (
+    tuple[float, float]
+    | tuple[float, float, float]
+    | tuple[float, float, str]
+    | tuple[float, float, float, str]
+    | tuple[float, float, str, str]
+)
 
 class _List(Generic[_T]):
     """The vertices of a path: what a Python list does, less sorting, adding and copying.
@@ -281,6 +298,7 @@ class Path:
         id: str = "",
         vertices: Sequence[Sequence[float | str]] = [],
         closed: bool = False,
+        surface_id: str = "",
     ) -> None: ...
     @property
     def id(self) -> str: ...
@@ -298,6 +316,10 @@ class Path:
     def material_id(self) -> str: ...
     @material_id.setter
     def material_id(self, arg: str, /) -> None: ...
+    @property
+    def surface_id(self) -> str: ...
+    @surface_id.setter
+    def surface_id(self, arg: str, /) -> None: ...
 
 class LightSpectrum:
     def __init__(self) -> None: ...
@@ -780,9 +802,15 @@ def trace_outline(
     """The pieces a shape is traced as, where the transform of its group puts it."""
     ...
 
-def tube(line: Shape, thickness: float) -> Path:
+def tube(line: Shape, thickness: float, left: str = ..., right: str = ...) -> Path:
     """A bar of constant thickness along the line a shape is traced as: one closed path, with the
-    line's id and material. ValueError says why where there is none."""
+    line's id and material, and these surfaces on the left and on the right as one goes along the line. ValueError
+    says why where there is none."""
+    ...
+
+def outline_surfaces(shape: Shape, placed: Transform2D = ...) -> list[tuple[str, str]]:
+    """For each piece of `trace_outline`, the surfaces its edges give it at its start and its end:
+    '' is the shape's own."""
     ...
 
 # Measures: docs/FRAME_ANALYSIS.md says what each means and what it cannot tell. What has no answer

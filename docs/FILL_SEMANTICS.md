@@ -1,9 +1,10 @@
 # Fill Semantics
 
 The fill of a closed shape is a faint light of its own: even over its inside,
-in its material's colour, and in that of its emission if it glows. It is drawn as flat triangles into a texture and
-added to the traced light at display. It is not traced: it lights nothing else,
-and `read_light()` does not hold it.
+in the colour of what it is made of (`material_id`, whatever its surface), and
+in that of its emission if it glows. It is drawn as flat triangles into a
+texture and added to the traced light at display. It is not traced: it lights
+nothing else, and `read_light()` does not hold it.
 
 ## A fill is light
 
@@ -34,7 +35,9 @@ It is part of the light: `trace.intensity` multiplies it as it does the rays, an
 it is added to theirs, and to that of bodies it overlaps, before the sum is
 brought into the colours a display can show. A blue line over a green one shows
 as both together do. `read_light()` and `--hdr` are what was traced and leave it
-out. Of glass the material inside says what the inside shows.
+out. Of a block of glass the material inside
+says what the inside shows: a `surface_id` that glows lights the scene and is not
+seen in the glass.
 
 `fill` adds the material's own `color` on top: a white material with a fill, in
 warm light, has a hotter and whiter core than what it sends out. For a core
@@ -63,7 +66,7 @@ turns about a point at all.
 ## Material interaction
 
 `Material.fill` multiplies the material's `color` (linear sRGB): a white
-material with `fill` 0.1 adds 0.1 to every channel, before exposure. Fill does not participate
-in ray tracing: no refraction, no secondary bounces from filled interiors. What
-a glowing shape sends out leaves from its outline and is the same whatever its
-fill.
+material with `fill` 0.1 adds 0.1 to every channel, before exposure. Fill does
+not participate in ray tracing: no refraction, no secondary bounces from filled
+interiors. What a glowing shape sends out leaves from its outline and is the
+same whatever its fill.
