@@ -299,3 +299,38 @@ def test_a_ring_is_glass_all_round_and_without_a_seam(centre):
     # Beyond the critical angle on the outside, it is held: no piece ends in air.
     assert len(s) == 200 * 60
     assert np.hypot(*(s[:, 2:4] - centre).T).max() < 0.55 + 2e-3
+
+
+@pytest.mark.parametrize("name", ["a", "z"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_coincident_coats_show_the_brighter_one_regardless_of_name_or_order(name, reverse):
+    disc = dict(center=(0, 0), radius=0.5, material_id="glass")
+    lamp = _lpt2d.Circle(id="lamp", surface_id=name, **disc)
+    dark = _lpt2d.Circle(id="dark", surface_id="black", **disc)
+    materials = {
+        "glass": _lpt2d.Material(kind="glass"),
+        name: emissive(1.0),
+        "black": _lpt2d.Material(kind="absorber"),
+    }
+
+    def power(shapes):
+        return flux(trace(make_shot(shapes, [], materials, bounces=1), 64)).sum()
+
+    alone = power([lamp])
+    assert alone > 0
+    assert power([dark, lamp] if reverse else [lamp, dark]) == pytest.approx(alone)
+
+
+def test_equal_glass_regions_choose_the_same_medium_in_either_order():
+    # From inside two coincident discs, refract once, from the higher index to air.
+    discs = [dict(type="circle", center=[0, 0], radius=1, material_id=m) for m in ("a", "b")]
+    for shapes in (discs, discs[::-1]):
+        s = paths(
+            {"a": glass(1.3), "b": glass(1.6)}, shapes, [beam((0, 0.25), (1, 0))], rays=64, depth=2
+        )
+        out = s[s[:, 2] > 1]
+        assert len(out) > 48
+        way = headings(out)
+        assert way[:, 0] * out[:, 1] - way[:, 1] * out[:, 0] == pytest.approx(
+            1.6 * out[:, 1], abs=1e-5
+        )

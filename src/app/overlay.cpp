@@ -176,9 +176,14 @@ void draw_scaffold(const Painter& paint, const App& app) {
             [&](const Path& p) {
                 if (std::all_of(p.vertices.begin(), p.vertices.end(), [](const PathVertex& v) { return v.sharp(); }))
                     return;
-                std::vector<Vec2> through;
-                for (const PathVertex& v : p.vertices) through.push_back(v.at);
-                paint.curve({{through}, p.closed}, col, 1.0f);
+                const PathContours boundary(p);
+                Curve through;
+                through.closed = p.closed;
+                for (const auto& contour : boundary.contours) {
+                    auto& points = through.contours.emplace_back();
+                    for (int i : contour) points.push_back(p.vertices[i].at);
+                }
+                paint.curve(through, col, 1.0f);
             },
             [&](const Arc& a) { paint.line(a.center, arc_mid_point(a), col); },
             [&](const auto&) {},

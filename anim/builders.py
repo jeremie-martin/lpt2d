@@ -520,7 +520,8 @@ def tube(
 
     *left* and *right* name the material of the surface of a side of a bar of glass, where that is
     not the glass itself, as one goes along the line: ``left="silver"``. Round an end it gives way
-    to the glass. A closed line goes counter-clockwise: its left is the side of the hole.
+    to the glass. A closed line, including one that repeats its first point at the end,
+    runs counter-clockwise. Its left is always the side of the hole.
 
     A line that bends on a radius of half the thickness or less, that comes within a thickness of
     itself, or that is too short between two corners has no such outline: ValueError says where. So

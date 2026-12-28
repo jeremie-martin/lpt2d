@@ -213,7 +213,7 @@ void lamps_tab(App& app) {
             }
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
                 ImGui::SetTooltip("%s\n%s", name.c_str(), source.kind == Source::Lamp ? "A light. Click to select it"
-                                  : source.kind == Source::Surface ? "A material that glows. Click to select what is made of it"
+                                  : source.kind == Source::Surface ? "A material that glows. Click to select shapes that use it on their body, coating or edges"
                                                                    : "Light the same from every side");
             ImGui::PopID();
             ImGui::PopID();

@@ -25,6 +25,15 @@
 // Lines through points. Of a shape that is closed, what its contours enclose together is its inside.
 using Contours = std::vector<std::vector<Vec2>>;
 
+// A path before its corners are rounded, by index of the vertex each edge sets out from.
+// A cut goes out and back between contours. Only the copy that starts a real edge owns
+// the corner. `joined` maps each duplicate on a cut to that vertex.
+struct PathContours {
+    std::vector<std::vector<int>> contours;
+    std::vector<int> joined;
+    explicit PathContours(const Path& path);
+};
+
 struct OutlinePiece {
     Vec2 p0, p1, p2;
     float w = 0.0f; // 0 for a straight piece from p0 to p2, which leaves p1 unused

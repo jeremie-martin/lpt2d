@@ -106,6 +106,11 @@ goes back to the frame, and back again to where the free view was.
   sky. Each has its brightness in stops, its colour, and a solo that shows its
   light alone in the preview. "Who lights the frame?" measures how much of the
   light in the frame each gives.
+- Click a glowing material in **Lamps** to select the shapes that use it,
+  including coatings and individual edges. **Separate** in **Materials**
+  gives the selection its own copy on every matching body, coating and edge.
+  A coating overridden on every edge still counts as a use in Materials.
+  It appears in Lamps only if it shines somewhere.
 - Press `1` for Scene, `2` for Lamps, `3` for Look and `4` for Shot. The
   Picture section below the tabs shows live lightness and hue histograms.
   `F1` lists the shortcuts.

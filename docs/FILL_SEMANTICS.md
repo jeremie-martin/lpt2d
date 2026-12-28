@@ -48,6 +48,11 @@ A glowing body of glass shows the same light over whatever is seen through it.
 An open shape has no inside and shows only the light it sends out. Bodies that
 overlap add up, as fills do.
 
+Exposure can change after drawing. Both the four samples of a pixel and
+their average use 32-bit floats when even one sample of a faint body or
+the sum of overlapping bodies could fall outside the normal range of
+16-bit floats. Otherwise the renderer keeps the smaller buffers.
+
 ## Shape support
 
 Every closed shape is filled: a circle, an ellipse, a closed path with

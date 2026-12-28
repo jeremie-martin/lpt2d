@@ -595,6 +595,45 @@ TEST(removing_a_group_member_leaves_a_top_level_namesake_alone) {
     ASSERT_EQ(g.scene.shapes.size(), (size_t)1);
 }
 
+TEST(a_ring_keeps_its_two_contours_when_edited) {
+    ObjectRef ref;
+    Scene scene = scene_with(*tube(regular_polygon(4, 1.0f), 0.2f, {"inside", "outside"}), &ref);
+    Shape& shape = *shape_at(scene, ref);
+    Path& p = std::get<Path>(shape);
+    const int n = (int)p.vertices.size();
+    const auto handles = handles_of(scene, {{ref}}, 0.1f);
+    REQUIRE_TRUE(!handles.empty());
+    const auto check_ring = [&] {
+        const Outline outline = trace_outline(shape);
+        REQUIRE_TRUE(outline.contours().size() == 2);
+        ASSERT_FALSE(contours_contain(outline.flatten(8), {0, 0}));
+        for (const auto& contour : outline.contours()) {
+            const std::string side = contour.data() == outline.pieces.data() ? "outside" : "inside";
+            for (const OutlinePiece& piece : contour) ASSERT_TRUE(piece.surface_from == side && piece.surface_to == side);
+        }
+    };
+    // The first point on the outside also ends it, where the path crosses to the hole.
+    const Vec2 moved = p.vertices.front().at + Vec2{0.02f, 0.0f};
+    drag_handle(scene, handles.front(), moved);
+    ASSERT_TRUE(p.vertices.front().at == moved);
+    check_ring();
+    ASSERT_EQ((int)handles.size(), n - 2);
+    insert_vertex(p, n - 1); // the cut back to the outside
+    ASSERT_EQ((int)p.vertices.size(), n);
+    insert_vertex(p, 0);
+    ASSERT_EQ((int)p.vertices.size(), n + 1);
+    check_ring();
+    // Rounding includes the first corner of the hole, where the cut arrives.
+    for (const Handle& h : handles_of(scene, {{ref}}, 0.1f))
+        if (h.kind == Handle::Point) set_corner(p, h.index, 0.03f, false);
+    check_ring();
+    const Outline rounded = trace_outline(shape);
+    const auto hole = rounded.contours().back();
+    ASSERT_EQ(std::count_if(hole.begin(), hole.end(), [](const OutlinePiece& piece) { return !piece.straight(); }), 4);
+    remove_vertex(p, 0);
+    check_ring();
+}
+
 TEST(path_vertex_edits_keep_each_corner_with_its_vertex_and_the_path_valid) {
     Path p = regular_polygon(4, 1.0f);
     set_corner(p, 1, 0.3f, false);
@@ -713,6 +752,48 @@ TEST(sources_are_the_lights_what_glows_and_the_sky) {
     ASSERT_FALSE(selected(scene, {{wall}}, lamp) || selected(scene, {{wall}}, neon));
     ASSERT_TRUE(objects_of(scene, neon).items == std::vector<ObjectRef>{grouped});
     ASSERT_TRUE(objects_of(scene, lamp).items == std::vector<ObjectRef>{grouped});
+}
+
+TEST(a_coating_and_grouped_edges_can_be_selected_and_separated) {
+    Scene scene;
+    scene.materials["neon"] = mat_emissive(1.0f);
+    scene.materials["glass"] = mat_glass(1.5f);
+    const ObjectRef disc = add_shape(scene, Circle{{}, {0, 0}, 1.0f, "glass", "neon"});
+    Path path = regular_polygon(4, 1.0f);
+    path.vertices[1].surface_id = path.vertices[2].surface_id = "neon";
+    const ObjectRef member = add_shape(scene, path);
+    const ObjectRef group = group_objects(scene, {{member, add_shape(scene, circle_at({3, 0}, 1.0f))}}).value();
+    const Source lamp{Source::Surface, {}, "neon"};
+    const Selection users = objects_of(scene, lamp);
+    ASSERT_TRUE(users.items == (std::vector<ObjectRef>{disc, group}));
+    ASSERT_TRUE(selected(scene, {{disc}}, lamp) && selected(scene, {{group}}, lamp));
+    ASSERT_EQ(shapes_wearing(scene, {{disc, group}}, "neon"), 2);
+    const std::string copy = separate_material(scene, {{group}}, "neon");
+    ASSERT_EQ(material_usage_count(scene, "neon"), 1);
+    ASSERT_TRUE(objects_of(scene, lamp).items == std::vector<ObjectRef>{disc});
+    ASSERT_TRUE(objects_of(scene, {Source::Surface, {}, copy}).items == std::vector<ObjectRef>{group});
+    const std::string coating = separate_material(scene, {{disc}}, "neon");
+    ASSERT_EQ(coating, *shape_surface_id(*shape_at(scene, disc)));
+    ASSERT_EQ(material_usage_count(scene, "neon"), 0);
+    ASSERT_EQ(material_usage_count(scene, "glass"), 3);
+}
+
+TEST(lamps_list_only_surfaces_left_on_the_outline_and_bodies_that_glow) {
+    Scene scene;
+    scene.materials["glass"] = mat_glass(1.5f);
+    scene.materials["neon"] = mat_emissive(1.0f);
+    scene.materials["black"] = mat_absorber();
+    Path ring = *tube(circle_at({0, 0}, 1.0f), 0.2f, {"black", "black"});
+    ring.surface_id = "neon";
+    ring.vertices.back().surface_id.clear(); // only the hidden cut inherits the default
+    const ObjectRef ref = add_shape(scene, ring);
+    ASSERT_EQ(material_usage_count(scene, "neon"), 1);
+    ASSERT_TRUE(sources(scene).empty());
+    scene.materials["glass"].emission = 0.5f;
+    const Source body{Source::Surface, {}, "glass"}, coat{Source::Surface, {}, "neon"};
+    ASSERT_TRUE(sources(scene) == std::vector<Source>{body});
+    std::get<Path>(*shape_at(scene, ref)).vertices.front().surface_id.clear();
+    ASSERT_TRUE(sources(scene) == (std::vector<Source>{body, coat}));
 }
 
 TEST(a_lamp_dimmed_keeps_its_colour_and_its_core) {

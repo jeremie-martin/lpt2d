@@ -160,6 +160,8 @@ struct GPUMaterial {
     float spectral_c0, spectral_c1, spectral_c2;
     float spectral; // 1 when anything about it depends on wavelength
     float sellmeier_b[3], sellmeier_c[3]; // ... or, with b[0] not 0, a Sellmeier formula (glass.h)
+
+    auto operator<=>(const GPUMaterial&) const = default;
 };
 static_assert(sizeof(GPUMaterial) == 72);
 
@@ -397,11 +399,16 @@ bool Renderer::create_framebuffers() {
         return false;
     }
 
-    // What the insides of shapes show (RGB16F, sampled in post-process)
+    return create_inside_buffers(GL_RGB16F);
+}
+
+// Accumulation and its resolve need the same range. Keep one multisample
+// buffer shared by the two passes, in the format the current scene needs.
+bool Renderer::create_inside_buffers(GLenum format) {
     for (InsideTarget* target : {&fill_target_, &bodies_target_}) {
         glGenTextures(1, &target->texture);
         glBindTexture(GL_TEXTURE_2D, target->texture);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB16F, width_, height_, 0, GL_RGB, GL_FLOAT, nullptr);
+        glTexImage2D(GL_TEXTURE_2D, 0, (GLint)format, width_, height_, 0, GL_RGB, GL_FLOAT, nullptr);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -419,7 +426,7 @@ bool Renderer::create_framebuffers() {
     // Multisample fill renderbuffer (4x MSAA for antialiased fill edges)
     glGenRenderbuffers(1, &fill_ms_rbo_);
     glBindRenderbuffer(GL_RENDERBUFFER, fill_ms_rbo_);
-    glRenderbufferStorageMultisample(GL_RENDERBUFFER, 4, GL_RGB16F, width_, height_);
+    glRenderbufferStorageMultisample(GL_RENDERBUFFER, 4, format, width_, height_);
 
     glGenFramebuffers(1, &fill_ms_fbo_);
     glBindFramebuffer(GL_FRAMEBUFFER, fill_ms_fbo_);
@@ -434,12 +441,20 @@ bool Renderer::create_framebuffers() {
     }
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    inside_format_ = format;
     return true;
 }
 
 void Renderer::delete_framebuffers() {
     if (fbo_) { glDeleteFramebuffers(1, &fbo_); fbo_ = 0; }
     if (display_fbo_) { glDeleteFramebuffers(1, &display_fbo_); display_fbo_ = 0; }
+    delete_inside_buffers();
+    if (float_texture_) { glDeleteTextures(1, &float_texture_); float_texture_ = 0; }
+    if (display_texture_) { glDeleteTextures(1, &display_texture_); display_texture_ = 0; }
+}
+
+void Renderer::delete_inside_buffers() {
+    inside_format_ = 0;
     for (InsideTarget* target : {&fill_target_, &bodies_target_}) {
         if (target->fbo) glDeleteFramebuffers(1, &target->fbo);
         if (target->texture) glDeleteTextures(1, &target->texture);
@@ -448,8 +463,6 @@ void Renderer::delete_framebuffers() {
     if (fill_ms_fbo_) { glDeleteFramebuffers(1, &fill_ms_fbo_); fill_ms_fbo_ = 0; }
     if (fill_ms_rbo_) { glDeleteRenderbuffers(1, &fill_ms_rbo_); fill_ms_rbo_ = 0; }
     if (fill_ms_stencil_) { glDeleteRenderbuffers(1, &fill_ms_stencil_); fill_ms_stencil_ = 0; }
-    if (float_texture_) { glDeleteTextures(1, &float_texture_); float_texture_ = 0; }
-    if (display_texture_) { glDeleteTextures(1, &display_texture_); display_texture_ = 0; }
 }
 
 bool Renderer::create_trace_shader(bool surfaces) {
@@ -602,9 +615,7 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
         const Material& material = resolve_material_id(id, scene.materials);
         const bool closed = shape_is_closed(shape);
         if (material.kind == MaterialKind::Glass && !closed) return;
-        bool glows = false;
-        for_each_material_id(shape, [&](const std::string& any) { glows = glows || resolve_material_id(any, scene.materials).emission > 0.0f; });
-        bodies.push_back({&shape, &material, material_of(id), closed, glows});
+        bodies.push_back({&shape, &material, material_of(id), closed, uses_emissive_material(shape, scene.materials)});
         traced.push_back(trace_shape(shape, placed));
     };
     for (const Shape& shape : scene.shapes) add_body(shape, {});
@@ -614,7 +625,10 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
 
     // The regions that glass fills. A ray holds those it is inside as bits and is in the lowest
     // one set (trace.comp), so they are numbered from the innermost out: the smaller inside the
-    // larger, and of two of one size, the later in the scene.
+    // larger. Break ties by index, then by the actual optical coefficients (including Sellmeier).
+    const auto medium_rank = [&](const Body& body) {
+        return std::tie(body.material->ior, gpu_materials[body.material_index]);
+    };
     std::vector<GPURegion> regions;
     {
         std::vector<uint32_t> order;
@@ -630,7 +644,7 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
         if (order.size() > kMaxRegions)
             throw std::runtime_error("Renderer: a scene can hold at most 1024 separate bodies of glass");
         std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
-            return bodies[a].area != bodies[b].area ? bodies[a].area < bodies[b].area : a > b;
+            return bodies[a].area != bodies[b].area ? bodies[a].area < bodies[b].area : medium_rank(bodies[a]) > medium_rank(bodies[b]);
         });
         for (const uint32_t i : order) {
             bodies[i].bound = kBoundsMedium | static_cast<uint32_t>(regions.size()) << 16;
@@ -646,11 +660,7 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
     // The surface a body has where a piece of its outline names `edge`: that, its own, or its material.
     static const std::string unnamed;
     const auto surface_id = [&](const Body& body, const std::string& edge) -> const std::string& {
-        const std::string& material_id = shape_material_id(*body.shape);
-        if (!body.closed || body.material->kind != MaterialKind::Glass) return material_id;
-        if (!edge.empty()) return edge;
-        const std::string* own = shape_surface_id(*body.shape);
-        return own && !own->empty() ? *own : material_id;
+        return effective_surface_id(*body.shape, *body.material, edge);
     };
     const auto surface_index_of = [&](const Body& body, const std::string& id) {
         if (id == shape_material_id(*body.shape)) return body.material_index;
@@ -731,11 +741,22 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
             const OutlinePiece* its = outline ? &outline->pieces[part.piece] : nullptr;
             layers.push_back({&bodies[part.shape], its, part.reversed, surface_word(bodies[part.shape], its, part.reversed)});
         }
+        // shown_surface keeps the first of otherwise equal layers. Prefer the brighter
+        // coating. Compare both ends in the layer's own direction, independent of which
+        // primitive represents the contact, including the part of a blended corner.
         const auto rank = [&](const Layer& l) {
-            const std::string &from = surface_id(*l.body, l.piece ? l.piece->surface_from : unnamed), &to = surface_id(*l.body, l.piece ? l.piece->surface_to : unnamed);
-            return std::tuple(l.body->area, l.reversed ? to : from, l.reversed ? from : to);
+            const auto coat = [&](const std::string& edge) {
+                const Material& m = resolve_material_id(surface_id(*l.body, edge), scene.materials);
+                return std::tie(m.emission, m.kind, m.reflectance, m.roughness, m.color, m.emission_spectrum);
+            };
+            const auto* p = l.piece;
+            return std::tuple(coat(p ? p->surface_from : unnamed), coat(p ? p->surface_to : unnamed),
+                              p ? p->part_from : 0.0f, p ? p->part_to : 1.0f, p ? p->arm : 0.5f,
+                              p && std::tie(p->p0.x, p->p0.y) < std::tie(p->p2.x, p->p2.y), medium_rank(*l.body));
         };
-        std::stable_sort(layers.begin(), layers.end(), [&](const Layer& a, const Layer& b) { return rank(a) < rank(b); });
+        std::sort(layers.begin(), layers.end(), [&](const Layer& a, const Layer& b) {
+            return a.body->area != b.body->area ? a.body->area < b.body->area : rank(a) > rank(b);
+        });
         const size_t first = regions.size() - num_regions_;
         if (kMaxRegions + first + layers.size() > 0xffffu)
             throw std::runtime_error("Renderer: too many bodies of the scene touch one another");
@@ -1011,9 +1032,17 @@ void Renderer::Insides::upload(const Scene& scene, const std::function<std::opti
     constexpr int kAround = 512;
     constexpr int kPerCurve = 64;
     std::vector<std::vector<Vertex>> fans;
+    // A pixel can hold all the bodies at once, or just one of four samples
+    // of the faintest. Stay in the normal range of half floats in both cases.
+    double most = 0.0;
+    wide = false;
     const auto add = [&](const Shape& shape, const Transform2D& transform) {
         const std::optional<Vec3> color = color_of(shape);
-        if (!color) return;
+        if (!color || !shape_is_closed(shape)) return;
+        most += std::max({std::abs(color->r), std::abs(color->g), std::abs(color->b)});
+        for (float c : {color->r, color->g, color->b})
+            if (c != 0.0f && std::abs(c) < 4.0f * 0x1p-14f) wide = true;
+        if (most > 65504.0) wide = true;
         const auto vertex = [&](Vec2 v) { return Vertex{{v.x, v.y}, {color->r, color->g, color->b}}; };
         const auto fan = [&](Vec2 center, Vec2 u, Vec2 v) {
             const auto at = [&](int i) {
@@ -1030,7 +1059,6 @@ void Renderer::Insides::upload(const Scene& scene, const std::function<std::opti
                 fan(e.center, along * e.semi_a, Vec2{-along.y, along.x} * e.semi_b);
             },
             [&](const Outline& outline) {
-                if (!outline.closed) return;
                 fans.emplace_back(); // of all its contours together: a hole's takes away the turn around it
                 for (const std::vector<Vec2>& boundary : outline.flatten(kPerCurve))
                     for (size_t i = 1; i + 1 < boundary.size(); ++i)
@@ -1135,8 +1163,12 @@ void Renderer::upload_fills(const Scene& scene, const Bounds& bounds, float inte
 }
 
 void Renderer::redraw_fills(const Bounds& bounds) {
+    const GLenum format = fills_.wide || bodies_.wide ? GL_RGB32F : GL_RGB16F;
+    if (inside_format_ != format) {
+        delete_inside_buffers();
+        if (!create_inside_buffers(format)) throw std::runtime_error("Renderer: cannot allocate buffers for shape interiors");
+    }
     const auto draw = [&](const Insides& insides, const InsideTarget& target) {
-        if (!fill_ms_fbo_ || !target.fbo) return;
         // With 4x multisampling, then into the texture the display stage reads.
         glBindFramebuffer(GL_FRAMEBUFFER, fill_ms_fbo_);
         draw_insides(insides, bounds, width_, height_);

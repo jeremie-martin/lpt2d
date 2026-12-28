@@ -463,14 +463,21 @@ const Material* find_material(const Scene& scene, std::string_view id) {
     return find_material(const_cast<Scene&>(scene), id);
 }
 
+bool shape_uses_material(const Shape& shape, std::string_view material_id) {
+    bool uses = false;
+    for_each_material_id(shape, [&](const std::string& id) { uses = uses || id == material_id; });
+    return uses;
+}
+
+bool uses_emissive_material(const Shape& shape, const MaterialMap& materials) {
+    bool glows = false;
+    for_each_material_id(shape, [&](const std::string& id) { glows = glows || resolve_material_id(id, materials).emission > 0.0f; });
+    return glows;
+}
+
 int material_usage_count(const Scene& scene, std::string_view material_id) {
     int count = 0;
-    if (material_id.empty()) return count;
-    for_each_shape(scene, [&](const Shape& shape) {
-        bool uses = false;
-        for_each_material_id(shape, [&](const std::string& id) { uses = uses || id == material_id; });
-        count += uses;
-    });
+    for_each_shape(scene, [&](const Shape& shape) { count += shape_uses_material(shape, material_id); });
     return count;
 }
 
@@ -551,6 +558,14 @@ std::string* shape_surface_id(Shape& s) {
     }, s);
 }
 const std::string* shape_surface_id(const Shape& s) { return shape_surface_id(const_cast<Shape&>(s)); }
+
+const std::string& effective_surface_id(const Shape& shape, const Material& body, const std::string& edge) {
+    if (body.kind == MaterialKind::Glass && shape_is_closed(shape)) {
+        if (!edge.empty()) return edge;
+        if (const auto* own = shape_surface_id(shape); own && !own->empty()) return *own;
+    }
+    return shape_material_id(shape);
+}
 
 void for_each_material_id(Shape& s, const std::function<void(std::string&)>& fn) {
     const auto give = [&](std::string& id) {

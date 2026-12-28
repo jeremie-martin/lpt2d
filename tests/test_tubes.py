@@ -610,3 +610,15 @@ def test_two_bars_side_by_side_bend_light_once():
     for y, index in ((-0.1, 1.4), (0.1, 1.8), (0.3, 1.0)):
         assert len(sine[y]) > 4_000
         assert sine[y] == pytest.approx(outside / index, abs=1e-5)
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_left_faces_the_hole_of_a_clockwise_ring(closed):
+    points = SQUARE[::-1]
+    if not closed:
+        points.append(points[0])
+    ring = tube(points, 0.2, "g", closed=closed, left="in", right="out")
+    pieces = _lpt2d.trace_outline(ring)[0]
+    for piece, surfaces in zip(pieces, _lpt2d.outline_surfaces(ring), strict=True):
+        side = "in" if max(abs(piece[0]), abs(piece[1])) < 0.5 else "out"
+        assert surfaces == (side, side)

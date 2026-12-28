@@ -841,8 +841,8 @@ float exit_distance(vec2 ro, vec2 rd) {
 // ── Media ───────────────────────────────────────────────────────────────
 
 // The regions the ray is inside, one bit each. The host numbers regions from
-// the innermost out (the smaller inside the larger; of two of one size, the
-// later in the scene), so the medium the ray is in, the smallest region
+// the innermost out (smaller first, equal areas by optical properties),
+// so the medium the ray is in, the smallest region
 // around it, is the lowest bit set, however many there are.
 //
 // They are found again every time the ray sets out, from what lies ahead of

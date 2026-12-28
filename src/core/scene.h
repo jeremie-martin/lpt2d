@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <compare>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -51,7 +52,7 @@ struct Vec3 {
     float r = 0, g = 0, b = 0;
     Vec3 operator*(float s) const { return {r * s, g * s, b * s}; }
 
-    bool operator==(const Vec3&) const = default;
+    auto operator<=>(const Vec3&) const = default;
 };
 
 // --- Spectra ---
@@ -80,7 +81,7 @@ struct SpectralLine {
     float width = 0.0f;        // nm across at half its height; 0 is a sharp line
     float weight = 1.0f;       // its share of the light, relative to the other lines'
 
-    bool operator==(const SpectralLine&) const = default;
+    auto operator<=>(const SpectralLine&) const = default;
 };
 inline constexpr size_t kMostSpectralLines = 16;
 
@@ -110,7 +111,7 @@ struct LightSpectrum {
     float temperature = 6500.0f;   // blackbody
     std::vector<SpectralLine> lines{{}}; // lines: from 1 to 16 of them
 
-    bool operator==(const LightSpectrum&) const = default;
+    auto operator<=>(const LightSpectrum&) const = default;
 };
 
 inline LightSpectrum light_spectrum_range(float wl_min = 380.0f, float wl_max = 780.0f) {
@@ -516,6 +517,9 @@ Light* find_light_in(std::vector<Light>& lights, std::string_view id);
 const Light* find_light_in(const std::vector<Light>& lights, std::string_view id);
 Material* find_material(Scene& scene, std::string_view id);
 const Material* find_material(const Scene& scene, std::string_view id);
+// Authored references, including defaults covered by edge overrides.
+bool shape_uses_material(const Shape& shape, std::string_view material_id);
+bool uses_emissive_material(const Shape& shape, const MaterialMap& materials);
 // How many shapes are bound to a material, as what they are made of or as a surface.
 int material_usage_count(const Scene& scene, std::string_view material_id);
 bool rename_material(Scene& scene, std::string_view old_id, std::string_view new_id, std::string* error = nullptr);
@@ -535,6 +539,8 @@ std::string& shape_material_id(Shape& s);
 // The surface of its own a shape has (empty: none), or nullptr for a kind that is always open.
 const std::string* shape_surface_id(const Shape& s);
 std::string* shape_surface_id(Shape& s);
+// The surface actually met on an outline piece, including the fallback from edge to coating to body.
+const std::string& effective_surface_id(const Shape& shape, const Material& body, const std::string& edge);
 // Every material id a shape holds that is not empty: its material's, its surface's, its edges'.
 void for_each_material_id(Shape& s, const std::function<void(std::string&)>& fn);
 void for_each_material_id(const Shape& s, const std::function<void(const std::string&)>& fn);
