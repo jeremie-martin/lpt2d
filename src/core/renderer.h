@@ -35,7 +35,8 @@ public:
     void clear();
 
     // Upload scene geometry, lights, and viewport transform to GPU
-    void upload_scene(const Scene& scene, const Bounds& bounds);
+    // Undrawn paths need the shot's frame for the sky, independent of the allocated raster.
+    void upload_scene(const Scene& scene, const Bounds& bounds, std::optional<Canvas> frame = {});
 
     // Update only the viewport transform (for pan/zoom without re-uploading geometry)
     void update_viewport(const Bounds& bounds);

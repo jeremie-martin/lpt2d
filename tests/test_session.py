@@ -63,3 +63,36 @@ def test_a_size_the_gpu_cannot_hold_is_refused_and_the_session_goes_on():
         assert bytes(session.render_shot(shot).pixels) == before
     finally:
         session.close()
+
+
+def test_sky_paths_depend_on_the_shot_canvas_only():
+    from anim import Camera2D, Sky
+
+    frame = make_shot(size=(64, 32)).to_cpp()
+    frame.camera = Camera2D(width=8)
+    frame.scene.sky = Sky(1)
+    session = _lpt2d.RenderSession(32, 32)
+    try:
+        # A sky enclosing an 8 x 4 frame starts just beyond the corners.
+        paths = session.trace_paths(frame, 64)
+        assert np.linalg.norm(paths[:, :2], axis=1) == pytest.approx(np.sqrt(20), rel=0.002)
+        session.resize(64, 32)
+        same = session.trace_paths(frame, 64)
+        assert np.array_equal(paths[paths[:, 11].argsort()], same[same[:, 11].argsort()])
+    finally:
+        session.close()
+
+
+def test_invalid_trace_is_refused_before_submission_or_save(tmp_path):
+    frame = make_shot(lights=[PointLight(id="lamp")], size=(16, 16), rays=1)
+    frame.trace.depth = 0
+    session = _lpt2d.RenderSession(16, 16)
+    try:
+        with pytest.raises(ValueError, match="trace.depth"):
+            session.render_shot(frame.to_cpp())
+        with pytest.raises(ValueError, match="trace.depth"):
+            session.trace_paths(frame.to_cpp(), 1)
+        with pytest.raises(RuntimeError, match="trace.depth"):
+            frame.save(tmp_path / "bad.json")
+    finally:
+        session.close()

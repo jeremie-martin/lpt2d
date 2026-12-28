@@ -37,8 +37,11 @@ struct Vec2 {
     float length() const { return std::sqrt(x * x + y * y); }
     float length_sq() const { return x * x + y * y; }
     Vec2 normalized() const {
-        float l = length();
-        return l > 0 ? Vec2{x / l, y / l} : Vec2{0, 0};
+        const float squared = length_sq();
+        if (std::isnormal(squared)) return *this / std::sqrt(squared);
+        // The components can be finite even when squaring them overflows or underflows.
+        const double l = std::hypot(double(x), double(y));
+        return l > 0 ? Vec2{float(x / l), float(y / l)} : Vec2{};
     }
     Vec2 perp() const { return {-y, x}; }
     Vec2 reflect(Vec2 n) const { return *this - n * (2.0f * dot(n)); }
@@ -664,6 +667,9 @@ struct TraceDefaults {
 
     bool operator==(const TraceDefaults&) const = default;
 };
+
+std::string framing_fault(const Camera2D& camera, const Canvas& canvas);
+std::string trace_fault(const TraceConfig& trace, int64_t rays);
 
 struct Shot {
     Scene scene;

@@ -78,6 +78,10 @@ bool LineSpace::init(int width, int height, Profiling profiling, int lmax) {
         std::cerr << "LineSpace: lmax must be a power of two from 2 to 128\n";
         return false;
     }
+    // The accumulation texture includes the border. Check before adding it or rounding the grid.
+    GLint side = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &side);
+    if (width > side - 2 * kMargin || height > side - 2 * kMargin) return false;
     // What it takes is worked out, and refused if the GPU has no buffer that large, before anything is made.
     width_ = width;
     height_ = height;

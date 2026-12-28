@@ -557,7 +557,7 @@ void Renderer::clear() {
 
 // ─── Scene upload ────────────────────────────────────────────────────
 
-void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
+void Renderer::upload_scene(const Scene& scene, const Bounds& bounds, std::optional<Canvas> frame) {
     std::vector<GPUCircle> circles;
     std::vector<GPUSegment> segs;
     std::vector<GPUConic> conics;
@@ -904,9 +904,10 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
         // since any of them changes the light that reaches a point, and what the frame shows.
         // The light inside is the power that comes in over twice the radius.
         // The image shows more than `bounds` where its shape is not theirs.
-        const ViewportXform view = viewport_xform(bounds, width_, height_);
+        const Canvas canvas = frame.value_or(Canvas{width_, height_});
+        const ViewportXform view = viewport_xform(bounds, canvas.width, canvas.height);
         const Vec2 shown_min = bounds.min - Vec2{view.offset_x, view.offset_y} / view.scale;
-        Bounds all{shown_min, shown_min + Vec2{(float)width_, (float)height_} / view.scale};
+        Bounds all{shown_min, shown_min + Vec2{(float)canvas.width, (float)canvas.height} / view.scale};
         const Bounds held = compute_bounds(scene, 0.0f);
         all.min = {std::min(held.min.x, all.min.x), std::min(held.min.y, all.min.y)};
         all.max = {std::max(held.max.x, all.max.x), std::max(held.max.y, all.max.y)};

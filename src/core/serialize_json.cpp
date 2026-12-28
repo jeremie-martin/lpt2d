@@ -129,16 +129,14 @@ float read_float(const Json& json, std::string_view context) {
     return json.get<float>();
 }
 
-int read_int(const Json& json, std::string_view context) {
-    if (!json.is_number_integer() && !json.is_number_unsigned())
+template <typename T = int>
+T read_int(const Json& json, std::string_view context) {
+    if (!json.is_number_integer())
         fail(std::string(context) + " must be an integer");
-    return json.get<int>();
-}
-
-int64_t read_int64(const Json& json, std::string_view context) {
-    if (!json.is_number_integer() && !json.is_number_unsigned())
-        fail(std::string(context) + " must be an integer");
-    return json.get<int64_t>();
+    const bool fits = json.is_number_unsigned() ? std::in_range<T>(json.get<uint64_t>())
+                                                : std::in_range<T>(json.get<int64_t>());
+    if (!fits) fail(std::string(context) + " is out of range");
+    return json.get<T>();
 }
 
 Vec2 read_vec2(const Json& json, std::string_view context) {
@@ -334,7 +332,7 @@ Shape read_shape(const Json& json, const std::map<std::string, Material>& materi
                 arc.center = read_vec2(require_key(json, "center", context), std::string(context) + ".center");
                 arc.radius = read_required_float(json, "radius", context);
                 arc.angle_start = normalize_angle(read_required_float(json, "angle_start", context));
-                arc.sweep = clamp_arc_sweep(read_required_float(json, "sweep", context));
+                arc.sweep = read_required_float(json, "sweep", context);
         return arc;
     }
     if (type == "ellipse") {
@@ -656,7 +654,7 @@ Json write_look(const Look& look) {
 TraceDefaults read_trace(const Json& json, std::string_view context) {
     reject_unknown_keys(json, {"rays", "batch", "depth", "intensity", "seed_mode"}, context);
     TraceDefaults trace;
-        trace.rays = read_int64(require_key(json, "rays", context), std::string(context) + ".rays");
+        trace.rays = read_int<int64_t>(require_key(json, "rays", context), std::string(context) + ".rays");
         trace.batch = read_int(require_key(json, "batch", context), std::string(context) + ".batch");
         trace.depth = read_int(require_key(json, "depth", context), std::string(context) + ".depth");
         trace.intensity = read_required_float(json, "intensity", context);
@@ -755,6 +753,8 @@ Shot read_authored_shot(const Json& root) {
     shot.canvas = read_canvas(require_key(root, "canvas", "shot"), "canvas");
     shot.look = read_look(require_key(root, "look", "shot"), "look");
     shot.trace = read_trace(require_key(root, "trace", "shot"), "trace");
+    if (auto why = framing_fault(shot.camera, shot.canvas); !why.empty()) fail(why);
+    if (auto why = trace_fault(shot.trace.to_trace_config(), shot.trace.rays); !why.empty()) fail(why);
     shot.scene = read_scene(root);
     return shot;
 }
@@ -838,6 +838,7 @@ std::optional<Shot> try_load_shot_json(const std::string& path, std::string* err
 }
 
 Shot load_shot_json(const std::string& path) {
-    if (auto shot = try_load_shot_json(path)) return *shot;
-    return {};
+    std::string error;
+    if (auto shot = try_load_shot_json(path, &error)) return std::move(*shot);
+    throw std::runtime_error(path + ": " + error);
 }

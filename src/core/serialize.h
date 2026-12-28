@@ -19,7 +19,7 @@ std::optional<Shot> try_load_shot_json(const std::string& path, std::string* err
 // Try to parse a shot from a JSON string in the current authored format.
 std::optional<Shot> try_load_shot_json_string(std::string_view json_content, std::string* error = nullptr);
 
-// Load shot from JSON file. Returns default shot on failure.
+// Load a shot or throw std::runtime_error with the path and cause.
 Shot load_shot_json(const std::string& path);
 
 // A look on its own, written as the "look" object of a shot is: what a look

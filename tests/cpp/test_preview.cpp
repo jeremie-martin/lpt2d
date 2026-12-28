@@ -576,3 +576,23 @@ TEST(light_shares_follow_the_sources_intensities) {
     ASSERT_TRUE(sky > 0.05f);
     ASSERT_NEAR(dimmed, surface * (1.0f - sky), 0.01f);
 }
+
+TEST(move_assignment_releases_only_the_old_sessions_resources) {
+    RenderSession destination(16, 16);
+    RenderSession source(16, 16);
+    Shot shot = small_shot("prism", 2000);
+    shot.canvas = {16, 16};
+    source.render_shot(shot);
+    const auto before = source.read_light();
+    REQUIRE_TRUE(*std::max_element(before.begin(), before.end()) > 0);
+    destination = std::move(source);
+    ASSERT_EQ(destination.read_light(), before);
+}
+
+TEST(the_line_space_border_must_fit_the_texture) {
+    RenderSession context(16, 16);
+    GLint side = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &side);
+    LineSpace space;
+    ASSERT_FALSE(space.init(side, 1, Profiling::Off));
+}
