@@ -867,6 +867,97 @@ TEST(a_coating_and_grouped_edges_can_be_selected_and_separated) {
     ASSERT_EQ(material_usage_count(scene, "glass"), 3);
 }
 
+TEST(material_rows_find_only_the_members_that_wear_it) {
+    Grouped g = grouped_square();
+    Scene& scene = g.scene;
+    scene.materials["gold"] = mat_emissive(1.0f);
+    Path& p = std::get<Path>(*shape_at(scene, g.member));
+    p.vertices[0].surface_id = p.vertices[1].surface_id = "gold";
+    const ObjectRef other = add_shape(scene, circle_at({10, 0}, 1), g.group.id);
+    const ObjectRef coated = add_shape(scene, Circle{{}, {0, 0}, 1, "glass", "gold"});
+    const ObjectRef body = add_shape(scene, Circle{{}, {2, 0}, 1, "gold"});
+    const Scene before = scene;
+    Selection linked = wearers(scene, "gold");
+    ASSERT_EQ(linked.items, (std::vector<ObjectRef>{coated, body, g.member}));
+    ASSERT_FALSE(linked.includes(other));
+    ASSERT_TRUE(linked.common_group().empty());
+    ASSERT_EQ(Selection{{g.member}}.common_group(), g.group.id);
+    ASSERT_FALSE(body_materials(scene, linked, "gold").conflict(MaterialKind::Diffuse));
+    ASSERT_TRUE(body_materials(scene, linked, "glass").conflict(MaterialKind::Diffuse));
+    ASSERT_TRUE(selected(scene, {{g.member}}, {Source::Surface, {}, "gold"}));
+    ASSERT_FALSE(selected(scene, {{other}}, {Source::Surface, {}, "gold"}));
+    const Vec2 at = world_vertex(g, 0);
+    ASSERT_EQ(pick_member(scene, at, 0.01f), g.member);
+    ASSERT_EQ(pick(scene, at, 0.01f), g.group);
+    ASSERT_EQ(scene, before);
+    // Extending this selection to the group must not move a member twice.
+    linked.add(g.group);
+    ASSERT_FALSE(linked.contains(g.member));
+    ASSERT_TRUE(linked.includes(g.member) && linked.includes(other));
+}
+
+TEST(material_users_in_the_frame_use_the_actual_world_contours) {
+    Scene scene;
+    scene.materials["wall"] = mat_diffuse(0.8f);
+    add_box_walls(scene, 2.6f, 1.9f, "wall");
+    const Bounds frame{{-1.78f, -1.0f}, {1.78f, 1.0f}};
+    Visibility visibility;
+    const auto seen = [&] { return in_frame(scene, wearers(scene, "wall"), frame, visibility); };
+    ASSERT_EQ(seen(), FramePresence::Outside);
+    const ObjectRef group = *group_objects(scene, wearers(scene, "wall"));
+    group_at(scene, group)->transform.translate.x = 2.6f;
+    ASSERT_EQ(seen(), FramePresence::Shown); // both endpoints outside, one wall crosses the frame
+    visibility.toggle(group.id);
+    ASSERT_EQ(seen(), FramePresence::Hidden);
+    group_at(scene, group)->transform.translate.x = 0.0f;
+    add_shape(scene, Segment{{}, {0, 4}, {4, 0}, "wall"}); // bounding box overlaps, segment misses
+    ASSERT_EQ(seen(), FramePresence::Outside);
+    Path ring = *tube(circle_at({}, 4.0f), 0.2f);
+    ring.material_id = "wall";
+    add_shape(scene, ring); // hole surrounds the frame
+    ASSERT_EQ(seen(), FramePresence::Outside);
+    const ObjectRef disc = add_shape(scene, Circle{{}, {}, 5, "wall"}); // surrounds the frame
+    ASSERT_EQ(seen(), FramePresence::Shown);
+    visibility.toggle(disc.id);
+    ASSERT_EQ(seen(), FramePresence::Hidden);
+}
+
+TEST(one_material_choice_applies_to_every_selected_body_or_none) {
+    Grouped g = grouped_square();
+    Scene& scene = g.scene;
+    scene.materials["silver"] = mat_mirror(0.8f);
+    scene.materials["blue"] = mat_glass(1.4f);
+    const auto wall = add_shape(scene, Segment{{}, {-1, 0}, {1, 0}, "silver"});
+    const auto spare = add_shape(scene, circle_at({}, 0.5f));
+    const Selection selection{{wall, g.group}};
+    const BodyMaterials mixed = body_materials(scene, selection);
+    ASSERT_EQ(mixed.count, 2); // skip the lamp
+    ASSERT_TRUE(mixed.common.empty());
+    const Scene before = scene;
+    ASSERT_FALSE(assign_material(scene, selection, "missing"));
+    ASSERT_FALSE(assign_material(scene, selection, "blue"));
+    ASSERT_EQ(scene, before);
+    ASSERT_TRUE(assign_material(scene, selection, "silver"));
+    ASSERT_EQ(body_materials(scene, selection).common, "silver");
+    ASSERT_EQ(shape_material_id(*shape_at(scene, spare)), "glass");
+    ASSERT_EQ(shapes_wearing(scene, selection, "silver"), 2);
+
+    scene = before;
+    std::get<Path>(*shape_at(scene, g.member)).vertices[0].surface_id = "silver";
+    const Scene coated = scene;
+    ASSERT_FALSE(assign_material(scene, {{spare, g.member}}, "silver"));
+    ASSERT_EQ(scene, coated);
+    cycle_materials(scene, {{wall, g.member}}, 1);
+    ASSERT_EQ(shape_material_id(*shape_at(scene, wall)), "silver"); // the others are glass
+    ASSERT_EQ(shape_material_id(*shape_at(scene, g.member)), "blue"); // skip silver to keep the edge
+    cycle_materials(scene, {{wall, g.member}}, -1);
+    ASSERT_EQ(scene, coated);
+    ASSERT_TRUE(assign_material(scene, {{g.member}}, "blue"));
+    ASSERT_EQ(shape_material_id(*shape_at(scene, g.member)), "blue");
+    ASSERT_EQ(body_materials(scene, {{g.group}}).surfaces, std::vector<std::string>{"silver"});
+    ASSERT_TRUE(scene_fault(scene).empty());
+}
+
 TEST(lamps_list_only_surfaces_left_on_the_outline_and_bodies_that_glow) {
     Scene scene;
     scene.materials["glass"] = mat_glass(1.5f);

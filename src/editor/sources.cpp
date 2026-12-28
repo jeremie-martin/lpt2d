@@ -89,33 +89,31 @@ LightSpectrum* spectrum_of(Scene& scene, const Source& source) {
 
 int shapes_wearing(const Scene& scene, const Selection& selection, std::string_view material) {
     int count = 0;
-    const auto look_at = [&](const Shape& shape) { count += shape_uses_material(shape, material); };
-    for (const ObjectRef& ref : selection.items) {
-        if (!ref.group.empty() && selection.contains({ObjectRef::Group, ref.group, {}})) continue;
-        if (const Shape* shape = shape_at(scene, ref)) look_at(*shape);
-        else if (const Group* group = group_at(scene, ref))
-            for (const Shape& member : group->shapes) look_at(member);
-    }
+    for_each_selected_shape(scene, selection, [&](const Shape& shape) { count += shape_uses_material(shape, material); });
     return count;
 }
 
 bool selected(const Scene& scene, const Selection& selection, const Source& source) {
     if (source.kind == Source::Surface) return shapes_wearing(scene, selection, source.material) > 0;
-    return source.kind == Source::Lamp && std::any_of(selection.items.begin(), selection.items.end(), [&](const ObjectRef& ref) {
-        return ref == source.light || (ref.kind == ObjectRef::Group && ref.id == source.light.group);
-    });
+    return source.kind == Source::Lamp && selection.includes(source.light);
+}
+
+Selection wearers(const Scene& scene, std::string_view material) {
+    Selection found;
+    const auto collect = [&](const std::vector<Shape>& shapes, const std::string& group) {
+        for (const Shape& shape : shapes)
+            if (shape_uses_material(shape, material)) found.items.push_back({ObjectRef::Shape, shape_id(shape), group});
+    };
+    collect(scene.shapes, {});
+    for (const Group& group : scene.groups) collect(group.shapes, group.id);
+    return found;
 }
 
 Selection objects_of(const Scene& scene, const Source& source) {
     Selection found;
-    const auto add = [&](const ObjectRef& object) { found.add(selectable(object, {})); };
-    if (source.kind == Source::Lamp) add(source.light);
-    if (source.kind != Source::Surface) return found;
-    for (const Shape& s : scene.shapes)
-        if (shape_uses_material(s, source.material)) add({ObjectRef::Shape, shape_id(s), {}});
-    for (const Group& g : scene.groups)
-        for (const Shape& s : g.shapes)
-            if (shape_uses_material(s, source.material)) add({ObjectRef::Shape, shape_id(s), g.id});
+    if (source.kind == Source::Lamp) found.add(selectable(source.light, {}));
+    if (source.kind == Source::Surface)
+        for (const ObjectRef& shape : wearers(scene, source.material).items) found.add(selectable(shape, {}));
     return found;
 }
 

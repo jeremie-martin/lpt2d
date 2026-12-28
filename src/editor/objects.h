@@ -40,6 +40,8 @@ struct Selection {
 
     bool empty() const { return items.empty(); }
     bool contains(const ObjectRef& ref) const;
+    bool includes(const ObjectRef& ref) const; // directly or through its group
+    std::string common_group() const; // empty for top-level or cross-group selections
     const ObjectRef* active() const { return items.empty() ? nullptr : &items.back(); }
     void clear() { items.clear(); }
     void set(const ObjectRef& ref) { items.assign(1, ref); }
@@ -51,6 +53,17 @@ struct Selection {
     // Forget objects that are no longer in the scene.
     void prune(const Scene& scene);
 };
+
+// Members of a selected group are included once.
+template <class SceneType, class Fn>
+void for_each_selected_shape(SceneType& scene, const Selection& selection, Fn&& fn) {
+    for (const ObjectRef& ref : selection.items) {
+        if (!ref.group.empty() && selection.contains({ObjectRef::Group, ref.group, {}})) continue;
+        if (auto* shape = shape_at(scene, ref)) fn(*shape);
+        else if (auto* group = group_at(scene, ref))
+            for (auto& member : group->shapes) fn(member);
+    }
+}
 
 // A shape or light as a polyline in world space. Curved pieces are sampled
 // finely enough that the difference cannot be seen or picked.
@@ -91,7 +104,11 @@ ObjectRef selectable(const ObjectRef& object, const std::string& editing_group);
 
 // The object under `p`: the one whose outline passes closest within `reach`,
 // otherwise the smallest closed shape that encloses `p`.
-ObjectRef pick(const Scene& scene, Vec2 p, float reach, const std::string& editing_group = {});
+// Hover and a material drop need the actual member even when a click selects its group.
+ObjectRef pick_member(const Scene& scene, Vec2 p, float reach, const std::string& editing_group = {});
+inline ObjectRef pick(const Scene& scene, Vec2 p, float reach, const std::string& editing_group = {}) {
+    return selectable(pick_member(scene, p, reach, editing_group), editing_group);
+}
 // Every selectable object that the stroke from `a` to `b` passes within `reach` of: what a drag
 // of the eraser takes. Outlines only: a stroke inside a shape does not touch it.
 std::vector<ObjectRef> pick_along(const Scene& scene, Vec2 a, Vec2 b, float reach, const std::string& editing_group = {});

@@ -84,26 +84,67 @@ void tool_icon(ImDrawList* dl, Tool tool, ImVec2 c, float s, ImU32 col) {
 
 // ─── Scene tab ──────────────────────────────────────────────────────────
 
-// Members and top-level objects are not selected together: a selection lives in one group, or in none.
+// Clicking a row in a different group starts a new selection there.
 void edit_in(App& app, const std::string& group) {
     if (group == app.editing_group) return;
     app.editing_group = group;
     app.selection.clear();
 }
 
-void object_row(App& app, const ObjectRef& ref, const char* kind) {
+// The two lists stay in place as the fields beneath them change.
+bool scene_row(const std::string& name, const std::string& detail, bool current, bool linked, const Material* swatch_of = nullptr) {
+    const float height = ImGui::GetFontSize();
+    const float width = ImGui::GetContentRegionAvail().x;
+    ImVec2 pos = ImGui::GetCursorScreenPos();
+    if (!swatch_of) pos.y += ImGui::GetStyle().FramePadding.y;
+    ImGuiSelectableFlags flags = linked ? ImGuiSelectableFlags_Highlight : ImGuiSelectableFlags_None;
+    if (!swatch_of) flags |= ImGuiSelectableFlags_AllowDoubleClick;
+    const bool clicked = ImGui::Selectable("##row", current, flags, {0, height});
+    if (!ImGui::IsItemVisible()) return clicked;
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    float x = pos.x;
+    if (swatch_of) {
+        const ImVec2 end{x + height, pos.y + height};
+        draw->AddRectFilled(pos, end, ImGui::GetColorU32(material_swatch(*swatch_of)), 2);
+        draw->AddRect(pos, end, ImGui::GetColorU32(ImGuiCol_Border), 2);
+        x += height + ImGui::GetStyle().ItemSpacing.x;
+    }
+    const std::string right = file_caption(detail, width * 0.43f);
+    const float at = pos.x + width - ImGui::CalcTextSize(right.c_str()).x;
+    const std::string left = file_caption(name, at - x - ImGui::GetStyle().ItemSpacing.x);
+    draw->AddText({x, pos.y}, ImGui::GetColorU32(ImGuiCol_Text), left.c_str());
+    draw->AddText({at, pos.y}, linked ? color::hovered : ImGui::GetColorU32(ImGuiCol_TextDisabled), right.c_str());
+    if ((name != left || detail != right) && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+        ImGui::SetTooltip("%s   %s", name.c_str(), detail.c_str());
+    return clicked;
+}
+
+// A click in the picture brings a clipped row into view. Hover never moves a list.
+void reveal_row() {
+    const float top = ImGui::GetWindowPos().y;
+    if (ImGui::GetItemRectMin().y < top || ImGui::GetItemRectMax().y > top + ImGui::GetWindowHeight()) ImGui::SetScrollHereY();
+}
+
+void object_row(App& app, const ObjectRef& ref, const std::string& kind, const Shape* shape = nullptr) {
     ImGui::PushID(ref.id.c_str());
     bool shown = app.visibility.shows(ref.id);
     if (ImGui::Checkbox("##shown", &shown)) app.visibility.toggle(ref.id);
+    const bool over_check = ImGui::IsItemHovered();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Shown in the preview. Hidden objects are still saved and exported.");
     ImGui::SameLine();
-    const std::string label = ref.id + "  (" + kind + ")";
-    if (ImGui::Selectable(label.c_str(), app.selection.contains(ref), ImGuiSelectableFlags_AllowDoubleClick)) {
+    const ObjectRef& hot = app.pointer.hovered;
+    const bool linked = hot == ref || (ref.kind == ObjectRef::Group && ref.id == hot.group) ||
+                        (shape && app.selection.empty() && !app.inspected_material.empty() && shape_uses_material(*shape, app.inspected_material));
+    const std::string name = shape ? ref.id + "  (" + kind + ")" : ref.id;
+    if (scene_row(name, shape ? shape_material_id(*shape) : kind, app.selection.contains(ref), linked)) {
         const ImGuiIO& io = ImGui::GetIO();
+        app.inspected_material.clear();
         edit_in(app, ref.group);
         app.selection.click(ref, io.KeyShift || io.KeyCtrl);
         if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) fit_selection(app);
     }
+    if (over_check || ImGui::IsItemHovered()) app.linked.set(ref);
+    if (app.pointer.reveal == ref) reveal_row();
     ImGui::PopID();
 }
 
@@ -113,26 +154,94 @@ void object_list(App& app) {
         ImGui::TextDisabled("The scene is empty. Add a shape or a light.");
         return;
     }
-    // Rows are collected first: clicking one may change the selection, never the scene.
-    for (const Light& l : scene.lights) object_row(app, {ObjectRef::Light, light_id(l), {}}, light_type_name(l).c_str());
-    for (const Shape& s : scene.shapes) object_row(app, {ObjectRef::Shape, shape_id(s), {}}, shape_type_name(s).c_str());
+    const auto rows = [&](const auto& objects, const std::string& group) {
+        for (const Light& l : objects.lights) object_row(app, {ObjectRef::Light, light_id(l), group}, light_type_name(l));
+        for (const Shape& s : objects.shapes) object_row(app, {ObjectRef::Shape, shape_id(s), group}, shape_type_name(s), &s);
+    };
+    rows(scene, {});
     for (const Group& g : scene.groups) {
         object_row(app, {ObjectRef::Group, g.id, {}}, "group");
         ImGui::Indent();
-        for (const Light& l : g.lights) object_row(app, {ObjectRef::Light, light_id(l), g.id}, light_type_name(l).c_str());
-        for (const Shape& s : g.shapes) object_row(app, {ObjectRef::Shape, shape_id(s), g.id}, shape_type_name(s).c_str());
+        rows(g, g.id);
         ImGui::Unindent();
     }
 }
 
+void inspect_material(App& app, const std::string& id) {
+    app.selection.clear();
+    app.material = app.inspected_material = id;
+}
+
+void material_list(App& app, const std::string& current) {
+    const Scene& scene = app.scene();
+    const Shape* reveal = shape_at(scene, app.pointer.reveal);
+    const Selection hot = app.pointer.hovered ? Selection{{app.pointer.hovered}} : app.linked;
+    if (app.selection.empty() && hot.empty() && !current.empty() && !ImGui::GetDragDropPayload())
+        app.linked = wearers(scene, current);
+    for (const auto& [id, material] : scene.materials) {
+        ImGui::PushID(id.c_str());
+        const int count = material_usage_count(scene, id);
+        const bool linked = shapes_wearing(scene, hot, id) > 0;
+        if (scene_row(id, count == 0 ? "Unused" : std::to_string(count) + (count == 1 ? " shape" : " shapes"),
+                      id == current, linked, &material))
+            inspect_material(app, id);
+        if (ImGui::IsItemHovered()) {
+            app.linked = wearers(scene, id);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+                ImGui::SetTooltip("%s   (%s)\nClick to inspect. Drag onto a shape to apply.", id.c_str(), material_kind_to_string(material.kind));
+        }
+        if (reveal && shape_material_id(*reveal) == id) reveal_row();
+        if (app.pointer.action == Pointer::Idle && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
+            ImGui::SetDragDropPayload(kMaterialPayload, id.c_str(), id.size() + 1);
+            ImGui::EndDragDropSource();
+        }
+        ImGui::PopID();
+    }
+}
+
 void scene_tab(App& app) {
-    section("Objects");
-    ImGui::BeginChild("objects", {0, 170 * app.dpi}, ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeY);
+    Scene& scene = app.scene();
+    const BodyMaterials bodies = body_materials(scene, app.selection);
+    if (!find_material(scene, app.inspected_material) ||
+        (!app.selection.empty() && std::find(bodies.surfaces.begin(), bodies.surfaces.end(), app.inspected_material) == bodies.surfaces.end()))
+        app.inspected_material.clear();
+    const ObjectRef previous = app.selection.empty() ? ObjectRef{} : *app.selection.active();
+    const auto inspected = app.inspected_material;
+    const float available = ImGui::GetContentRegionAvail().y;
+    const float height = std::clamp(available * 0.2f, 72 * app.dpi, 170 * app.dpi);
+    const auto start_list = [&](const char* name, float size) {
+        ImGui::SetNextWindowSizeConstraints({0, 60 * app.dpi}, {FLT_MAX, std::max(60 * app.dpi, available * 0.32f)});
+        ImGui::BeginChild(name, {0, size}, ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeY);
+    };
+    // Keep the names in sight even when the rows are far down the list.
+    const ObjectRef& hot = app.pointer.hovered;
+    const Shape* shape = shape_at(scene, hot);
+    const float space = ImGui::GetContentRegionAvail().x - 155 * app.dpi;
+    section(hot ? ("Objects    " + file_caption(hot.id, space)).c_str() : "Objects");
+    start_list("objects", height);
     object_list(app);
     ImGui::EndChild();
+
+    section(shape ? ("Materials    " + file_caption(shape_material_id(*shape), space)).c_str() : "Materials");
+    ImGui::SameLine(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("New").x - 2 * ImGui::GetStyle().FramePadding.x);
+    if (ImGui::SmallButton("New")) {
+        const auto id = next_scene_material_id(scene, "material");
+        scene.materials[id] = mat_glass(1.56f, 0.038f, 0.3f);
+        inspect_material(app, id);
+    }
+    if (!scene.materials.empty()) {
+        const float rows = (float)scene.materials.size() * ImGui::GetTextLineHeightWithSpacing();
+        start_list("materials", std::min(height, rows + 2 * ImGui::GetStyle().WindowPadding.y));
+        material_list(app, app.inspected_material.empty() ? bodies.common : app.inspected_material);
+        ImGui::EndChild();
+    }
+    if (app.pointer.reveal || inspected != app.inspected_material || (app.selection.active() && *app.selection.active() != previous))
+        ImGui::SetNextWindowScroll({-1, 0});
+    ImGui::BeginChild("properties");
+    ImGui::PushItemWidth(-140 * app.dpi);
     draw_properties(app);
-    draw_materials(app);
-    draw_sky(app);
+    ImGui::PopItemWidth();
+    ImGui::EndChild();
 }
 
 // ─── Lamps tab ──────────────────────────────────────────────────────────
@@ -166,8 +275,10 @@ void lamps_tab(App& app) {
     Scene& scene = app.scene();
     const std::vector<Source> all = sources(scene);
     section("Lamps");
-    if (all.empty()) ImGui::TextWrapped("Nothing shines in this scene. Add a light from the left, or give a material some emission in the Scene tab.");
+    if (all.empty()) ImGui::TextWrapped("Nothing shines in this scene. Add a light from the left, or turn up Emission under More in the Scene tab.");
     const float button = ImGui::GetFrameHeight();
+    const Selection hot{{app.pointer.hovered}}, clicked{{app.pointer.reveal}};
+    bool revealed = false;
     if (!all.empty() && ImGui::BeginTable("lamps", 4, ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupColumn("solo");
         ImGui::TableSetupColumn("colour");
@@ -181,6 +292,7 @@ void lamps_tab(App& app) {
             ImGui::TableNextRow();
 
             ImGui::TableNextColumn();
+            const ImVec2 start = ImGui::GetCursorScreenPos();
             const bool solo = app.visibility.solo == source;
             if (solo) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_SliderGrab));
             if (ImGui::Button("S", {button, button})) app.visibility.solo = solo ? std::nullopt : std::optional<Source>(source);
@@ -209,12 +321,25 @@ void lamps_tab(App& app) {
             label += file_caption(name, ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(label.c_str()).x);
             if (ImGui::Selectable(label.c_str(), selected(scene, app.selection, source)) && source.kind != Source::Sky) {
                 edit_in(app, {});
+                app.inspected_material.clear();
                 app.selection = objects_of(scene, source);
             }
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
                 ImGui::SetTooltip("%s\n%s", name.c_str(), source.kind == Source::Lamp ? "A light. Click to select it"
                                   : source.kind == Source::Surface ? "A material that glows. Click to select shapes that use it on their body, coating or edges"
                                                                    : "Light the same from every side");
+            const ImVec2 end{ImGui::GetItemRectMax().x, start.y + button};
+            const bool over = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(start, end, false);
+            if (over || selected(scene, hot, source))
+                ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImGuiCol_HeaderHovered));
+            if (over) {
+                if (source.kind == Source::Lamp) app.linked.set(source.light);
+                if (source.kind == Source::Surface) app.linked = wearers(scene, source.material);
+            }
+            if (!revealed && app.pointer.reveal && selected(scene, clicked, source)) {
+                reveal_row();
+                revealed = true;
+            }
             ImGui::PopID();
             ImGui::PopID();
             ImGui::PopID();
@@ -312,20 +437,22 @@ void shot_tab(App& app) {
     section("Trace");
     drag_count("Rays", shot.trace.rays, 1, 1'000'000'000'000);
     hint("Rays traced for the frame. The preview traces them a step at a time and stops when it has them all.");
-    ImGui::DragInt("Batch", &shot.trace.batch, 1000.0f, 1000, 4'000'000, "%d", ImGuiSliderFlags_AlwaysClamp);
-    hint("Rays per GPU dispatch in a final render (CLI, Python, Export). It does not change which rays are traced. "
-         "The preview sizes its own steps to stay responsive.");
     ImGui::DragInt("Depth", &shot.trace.depth, 0.2f, 1, 10'000, "%d", ImGuiSliderFlags_AlwaysClamp);
     hint("How many surfaces a ray may meet.");
     drag_intensity("Intensity", shot.trace.intensity);
-    const char* const seeds[] = {"Deterministic", "Decorrelated"};
-    combo_enum("Seed", shot.trace.seed_mode, seeds, 2);
-    hint("Deterministic: every frame uses the same random numbers. Decorrelated: each frame number has its own.");
+    if (ImGui::TreeNode("More")) {
+        ImGui::DragInt("Batch", &shot.trace.batch, 1000.0f, 1000, 4'000'000, "%d", ImGuiSliderFlags_AlwaysClamp);
+        hint("Rays per GPU dispatch in a final render (CLI, Python, Export). The preview sizes its own steps to stay responsive.");
+        const char* const seeds[] = {"Deterministic", "Decorrelated"};
+        combo_enum("Seed", shot.trace.seed_mode, seeds, 2);
+        hint("Deterministic uses the same random numbers for every frame. Decorrelated gives each frame its own.");
+        ImGui::InputInt("Frame number", &app.frame);
+        app.frame = std::max(app.frame, 0);
+        hint("Seeds a decorrelated trace. Exports use it too. The frame number is not saved.");
+        ImGui::TreePop();
+    }
 
     section("Preview (not saved)");
-    ImGui::InputInt("Frame number", &app.frame);
-    app.frame = std::max(app.frame, 0);
-    hint("The frame the shot is rendered as: it seeds a decorrelated trace. Exports use it too.");
     const char* const scales[] = {"Full size", "1/2", "1/4"};
     int scale = app.options.preview.divisor == 4 ? 2 : app.options.preview.divisor == 2 ? 1 : 0;
     if (ImGui::Combo("Preview size", &scale, scales, 3)) app.options.preview.divisor = 1 << scale;
@@ -703,6 +830,38 @@ void draw_picture(App& app) {
 
 } // namespace
 
+// Choose a material of the library. With `none`, what no material at all is called, that can be
+// chosen too: an empty id.
+bool material_combo(App& app, const char* label, std::string& material_id, const char* none, const BodyMaterials* bodies) {
+    const MaterialMap& library = app.scene().materials;
+    const char* shown = material_id.empty() ? (none ? none : "Mixed materials") : material_id.c_str();
+    if (!ImGui::BeginCombo(label, shown, ImGuiComboFlags_HeightLarge)) return false;
+    // Keep the popup open through the key press so Escape does not also clear the selection.
+    if (ImGui::IsKeyReleased(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+    bool changed = false;
+    if (none && ImGui::Selectable(none, material_id.empty())) {
+        material_id.clear();
+        changed = true;
+    }
+    for (const auto& [id, material] : library) {
+        ImGui::PushID(id.c_str());
+        const char* conflict = bodies ? bodies->conflict(material.kind) : nullptr;
+        ImGui::BeginDisabled(conflict != nullptr);
+        if (scene_row(id, {}, id == material_id, false, &material)) {
+            material_id = id;
+            changed = true;
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            app.linked = wearers(app.scene(), id);
+            if (conflict) ImGui::SetTooltip("%s", conflict);
+        }
+        ImGui::EndDisabled();
+        ImGui::PopID();
+    }
+    ImGui::EndCombo();
+    return changed;
+}
+
 void draw_tool_bar(App& app, float top, float bottom, float width) {
     const float pad = std::floor(5 * app.dpi), side = width - 2 * pad;
     ImGui::SetNextWindowPos({0, top});
@@ -741,6 +900,7 @@ void draw_tool_bar(App& app, float top, float bottom, float width) {
 }
 
 void draw_side_panel(App& app, float top, float bottom, float width) {
+    app.linked.clear();
     const ImVec2 display = ImGui::GetIO().DisplaySize;
     ImGui::SetNextWindowPos({display.x - width, top});
     ImGui::SetNextWindowSize({width, bottom - top});

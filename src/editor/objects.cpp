@@ -97,9 +97,26 @@ bool Selection::contains(const ObjectRef& ref) const {
     return std::find(items.begin(), items.end(), ref) != items.end();
 }
 
+bool Selection::includes(const ObjectRef& ref) const {
+    return contains(ref) || (!ref.group.empty() && contains({ObjectRef::Group, ref.group, {}}));
+}
+
+std::string Selection::common_group() const {
+    if (items.empty()) return {};
+    const auto& group = items.front().group;
+    for (const auto& ref : items)
+        if (ref.group != group) return {};
+    return group;
+}
+
 void Selection::remove(const ObjectRef& ref) { std::erase(items, ref); }
 
 void Selection::add(const ObjectRef& ref) {
+    // Selecting wearers can span groups. Never apply a gesture to a member twice.
+    if (ref.kind == ObjectRef::Group)
+        std::erase_if(items, [&](const ObjectRef& item) { return item.group == ref.id; });
+    else if (!ref.group.empty())
+        remove({ObjectRef::Group, ref.group, {}});
     remove(ref);
     items.push_back(ref);
 }
@@ -194,27 +211,25 @@ ObjectRef selectable(const ObjectRef& object, const std::string& editing_group) 
     return object.group == editing_group ? object : ObjectRef{};
 }
 
-ObjectRef pick(const Scene& scene, Vec2 p, float reach, const std::string& editing_group) {
+ObjectRef pick_member(const Scene& scene, Vec2 p, float reach, const std::string& editing_group) {
     ObjectRef near, around;
     float near_distance = reach, around_area = std::numeric_limits<float>::max();
     for_each_placed(scene,
         [&](const ObjectRef& object, const Traced& shape) {
-            const ObjectRef ref = selectable(object, editing_group);
-            if (!ref) return;
+            if (!editing_group.empty() && object.group != editing_group) return;
             const Curve curve = shape_curve(shape);
             if (const float d = distance(curve, p); d < near_distance) {
                 near_distance = d;
-                near = ref;
+                near = object;
             }
             if (encloses(curve, p))
                 if (const float area = contours_area(curve.contours); area < around_area) {
                     around_area = area;
-                    around = ref;
+                    around = object;
                 }
         },
         [&](const ObjectRef& object, const Light& light) {
-            const ObjectRef ref = selectable(object, editing_group);
-            if (!ref) return;
+            if (!editing_group.empty() && object.group != editing_group) return;
             // A projector is also picked at its position, which may lie off its aperture's outline.
             const Vec2 origin = std::visit(overloaded{[](const PointLight& l) { return l.position; },
                                                       [](const SegmentLight& l) { return l.a; },
@@ -222,7 +237,7 @@ ObjectRef pick(const Scene& scene, Vec2 p, float reach, const std::string& editi
             const float d = std::min(distance(light_curve(light), p), (p - origin).length());
             if (d < near_distance) {
                 near_distance = d;
-                near = ref;
+                near = object;
             }
         });
     return near ? near : around;
