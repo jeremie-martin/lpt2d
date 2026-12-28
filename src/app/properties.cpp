@@ -10,6 +10,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <utility>
 #include <variant>
 
 namespace {
@@ -107,10 +108,15 @@ void edit_spectrum(LightSpectrum& spectrum) {
     }
 }
 
-void edit_material_binding(App& app, std::string& material_id) {
+// Choose a material of the library. With `none`, what no material at all is called, that can be
+// chosen too: an empty id.
+void material_combo(App& app, const char* label, std::string& material_id, const char* none = nullptr) {
     const MaterialMap& library = app.scene().materials;
-    const bool known = library.contains(material_id);
-    if (ImGui::BeginCombo("Material", known ? material_id.c_str() : (material_id + " (missing)").c_str())) {
+    const std::string shown = none && material_id.empty()     ? none
+                              : library.contains(material_id) ? material_id
+                                                              : material_id + " (missing)";
+    if (ImGui::BeginCombo(label, shown.c_str())) {
+        if (none && ImGui::Selectable(none, material_id.empty())) material_id.clear();
         for (const auto& [id, material] : library) {
             ImGui::ColorButton("##swatch", material_swatch(material), ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoPicker,
                                {ImGui::GetFontSize(), ImGui::GetFontSize()});
@@ -119,14 +125,19 @@ void edit_material_binding(App& app, std::string& material_id) {
         }
         ImGui::EndCombo();
     }
-    if (!known) ImGui::TextColored(color::error, "No such material in the library; the shot cannot be saved.");
+}
+
+void edit_material_binding(App& app, std::string& material_id) {
+    material_combo(app, "Material", material_id);
+    if (!app.scene().materials.contains(material_id)) ImGui::TextColored(color::error, "No such material in the library; the shot cannot be saved.");
     else if (app.material != material_id) {
         ImGui::SameLine();
         if (ImGui::SmallButton("Edit")) app.material = material_id;
     }
 }
 
-void edit_path(Path& p) {
+// `edges`: whether its edges can have surfaces of their own.
+void edit_path(App& app, Path& p, bool edges) {
     if (ImGui::Checkbox("Closed", &p.closed)) settle(p);
     hint("A closed path with three vertices or more has an inside: glass fills it.");
     // One radius for every corner at once.
@@ -169,6 +180,12 @@ void edit_path(Path& p) {
         ImGui::BeginDisabled(n <= (p.closed ? 3 : 2));
         if (ImGui::SmallButton("x")) remove = i;
         ImGui::EndDisabled();
+        if (edges || !v.surface_id.empty()) {
+            ImGui::Indent();
+            ImGui::SetNextItemWidth(150 * ImGui::GetFontSize() / 15.0f);
+            material_combo(app, "to the next", v.surface_id, "the shape's surface");
+            ImGui::Unindent();
+        }
         ImGui::PopID();
     }
     hint("Sharp: the outline turns at the vertex. Round: the corner is cut by a circle. Smooth: the outline curves past "
@@ -179,6 +196,8 @@ void edit_path(Path& p) {
 }
 
 void edit_shape(App& app, Shape& shape) {
+    const Material* body = find_material(app.scene(), shape_material_id(shape));
+    const bool coatable = shape_is_closed(shape) && body && body->kind == MaterialKind::Glass;
     std::visit(overloaded{
         [&](Circle& c) {
             drag_vec2("Centre", c.center);
@@ -200,12 +219,23 @@ void edit_shape(App& app, Shape& shape) {
             ImGui::DragFloat("Semi-axis b", &e.semi_b, 0.002f, 0.01f, 1e6f, "%.4f", ImGuiSliderFlags_AlwaysClamp);
             drag_angle("Rotation", e.rotation);
         },
-        [&](Path& p) { edit_path(p); },
+        [&](Path& p) { edit_path(app, p, coatable); },
     }, shape);
     edit_material_binding(app, shape_material_id(shape));
     if (const Material* material = find_material(app.scene(), shape_material_id(shape));
         material && bounds_medium(*material) && !shape_is_closed(shape))
         ImGui::TextColored(color::error, "Glass fills a closed shape: on this open one it does nothing,\nand the shot cannot be saved.");
+    if (std::string* surface = shape_surface_id(shape); surface && (coatable || !surface->empty())) {
+        material_combo(app, "Surface", *surface, "the material's own");
+        hint("What light meets at the outline, when that is not the glass itself: a mirror silvers the block. Of a glass "
+             "only the roughness counts. The edges of a path can each have their own, under Vertices.");
+    }
+    if (!shape_is_closed(shape) || (body && body->kind != MaterialKind::Glass)) {
+        bool own = false;
+        const std::string& material_id = shape_material_id(shape);
+        for_each_material_id(std::as_const(shape), [&](const std::string& id) { own = own || &id != &material_id; });
+        if (own) ImGui::TextColored(color::error, "Only a closed shape of glass has a surface that is not its\nmaterial's: the shot cannot be saved.");
+    }
 }
 
 void edit_light(Light& light) {
