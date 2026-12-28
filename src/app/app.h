@@ -19,6 +19,7 @@
 #include "objects.h"
 #include "preview.h"
 #include "scene_ops.h"
+#include "thumbnails.h"
 #include "view.h"
 
 #include <functional>
@@ -93,15 +94,15 @@ struct ViewOptions {
     bool show_held = false; // show the held image instead of the current one
 };
 
-// A question that needs an answer before anything else: a path to type, or changes to give up.
+// A question that needs an answer before anything else: a path to type, or changes to save.
 struct Prompt {
-    enum Kind { None, Open, SaveAs, Export, SavePreset, Discard } kind = None;
-    std::string text;               // the path being typed, or the preset's name
+    enum Kind { None, Open, SaveAs, Version, Export, SavePreset, Unsaved } kind = None;
+    std::string text;               // the path, preset name or pending action
     std::string error;
-    std::function<void()> then;     // Discard: what to do once the changes are given up. SaveAs: once they are saved
+    std::function<void()> then;     // after saving or explicitly discarding changes
     bool opened = false;
     // The directory being browsed, as last listed.
-    std::string listed;
+    std::string listed, filter, replace;
     std::vector<std::string> directories, files;
 };
 
@@ -114,6 +115,8 @@ struct App {
     Document doc;
     int frame = 0; // the frame number the shot is rendered at; not part of the shot
     Preview preview;
+    Thumbnails thumbnails;
+    std::string held_label;
 
     Selection selection;
     std::string editing_group; // the group whose members are edited; empty at top level
@@ -174,18 +177,16 @@ void say(App& app, std::string message, bool error = false);
 
 // ─── commands.cpp ───────────────────────────────────────────────────────
 
+std::string shot_name(const App& app);
+void hold_image(App& app);
 void new_shot(App& app);
 bool open_shot(App& app, const std::string& name_or_path, std::string* error = nullptr);
-// Asks for a path if the document has none of its own; `then` runs once it is saved.
-void save_shot(App& app, std::function<void()> then = {});
-bool save_shot_as(App& app, const std::string& path, std::string* error = nullptr);
+// Save from a command or the unsaved question. A missing name leads to the browser.
+bool save_shot(App& app, SaveMode mode, std::string path = {});
 void export_frame(App& app, const std::string& path);
-std::string default_save_path(const App& app);     // never a built-in shot's own file
-std::string default_export_path(const App& app);
-// `path` as typed, with ~ and the extension its kind of file has.
-std::string completed_path(const std::string& path, const char* extension);
-// Run `action` now, or once the user agrees to lose unsaved changes.
-void unless_modified(App& app, std::function<void()> action);
+std::string expand_home(std::string path);
+// Run `action` now, or after saving or explicitly discarding unsaved changes.
+void unless_modified(App& app, std::string before, std::function<void()> action);
 // Ask for a path or a name, starting from `text`.
 void ask(App& app, Prompt::Kind kind, std::string text);
 
@@ -250,6 +251,10 @@ void frame_label_rect(const App& app, Vec2& min, Vec2& max);
 // ─── overlay.cpp ────────────────────────────────────────────────────────
 
 void draw_viewport(App& app, const Scene& outlined);
+
+// ─── browser.cpp ────────────────────────────────────────────────────────
+bool browse(App& app, float width);
+bool accept_file(App& app);
 
 // ─── panels.cpp ─────────────────────────────────────────────────────────
 

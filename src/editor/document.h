@@ -14,6 +14,11 @@
 #include <deque>
 #include <string>
 
+// New files and numbered versions are published only if their names are still free.
+enum class SaveMode { Create, Replace, Version };
+
+bool built_in_shot(const std::string& path);
+
 class Document {
 public:
     Shot shot;
@@ -36,8 +41,12 @@ public:
 
     // Whether the shot differs from the file (or from the shot it was opened as).
     bool modified() const { return !(shot == saved_); }
-    // Write the shot as authored JSON. Fails, leaving the file alone, if the scene is not valid.
-    bool save(const std::string& to, std::string* error = nullptr);
+    // A personal file name even for a built-in or an untitled shot.
+    std::string suggested_path() const;
+    // Only an explicitly confirmed replacement may overwrite an existing file.
+    bool save(std::string to, std::string* error = nullptr, SaveMode mode = SaveMode::Create);
+    // Write and switch to the next _vNNN.json, keeping the undo history.
+    bool save_version(std::string* error = nullptr);
 
 private:
     static constexpr size_t kMaxSteps = 200;

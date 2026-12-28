@@ -14,8 +14,6 @@
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
-#include <filesystem>
-#include <system_error>
 #include <utility>
 #include <variant>
 
@@ -198,15 +196,16 @@ void lamps_tab(App& app) {
 
             ImGui::TableNextColumn();
             const auto share = std::find_if(app.shares.begin(), app.shares.end(), [&](const LightShare& s) { return s.source == source; });
-            std::string label = name;
+            std::string label;
             if (share != app.shares.end()) {
                 char text[16];
                 std::snprintf(text, sizeof text, "%.0f %%  ", 100.0f * share->share);
-                label = text + label;
+                label = text;
                 const ImVec2 from = ImGui::GetCursorScreenPos();
                 ImGui::GetWindowDrawList()->AddRectFilled(from, {from.x + ImGui::GetContentRegionAvail().x * share->share, from.y + button}, IM_COL32(255, 210, 60, 45));
             }
             ImGui::AlignTextToFramePadding();
+            label += file_caption(name, ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(label.c_str()).x);
             if (ImGui::Selectable(label.c_str(), selected(scene, app.selection, source)) && source.kind != Source::Sky) {
                 edit_in(app, {});
                 app.selection = objects_of(scene, source);
@@ -252,7 +251,11 @@ void shot_tab(App& app) {
 
     section("Shot");
     input_text("Name", shot.name);
-    ImGui::TextDisabled("%s", app.doc.path.empty() ? "Not saved to a file yet" : app.doc.path.c_str());
+    if (app.doc.path.empty()) ImGui::TextDisabled("Not saved to a file yet");
+    else {
+        ImGui::TextDisabled("%s", file_caption(app.doc.path, ImGui::GetContentRegionAvail().x).c_str());
+        ImGui::SetItemTooltip("%s", app.doc.path.c_str());
+    }
 
     section("Canvas");
     int size[2] = {shot.canvas.width, shot.canvas.height};
@@ -426,51 +429,13 @@ void look_tab(App& app) {
     ImGui::SliderFloat("Opacity", &look.opacity, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 
     section("Compare");
-    if (ImGui::Button("Hold this image")) app.preview.hold();
+    ImGui::BeginDisabled(app.options.show_held);
+    if (ImGui::Button("Hold this image")) hold_image(app);
+    ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled(app.preview.held_texture() == 0);
     ImGui::Checkbox("Show the held image", &app.options.show_held);
     ImGui::EndDisabled();
-}
-
-// The directory the typed path is in, to pick from: its directories, and its files of the kind wanted.
-// A click fills the path in; a double click on a file accepts it, which is what this returns.
-bool browse(App& app, Prompt& prompt, const char* extension) {
-    namespace fs = std::filesystem;
-    std::error_code failed;
-    const fs::path typed(completed_path(prompt.text, ""));
-    fs::path directory = prompt.text.empty() || prompt.text.back() == '/' || fs::is_directory(typed, failed) ? typed : typed.parent_path();
-    if (directory.empty()) directory = ".";
-    if (prompt.listed != directory.string() || ImGui::IsWindowAppearing()) {
-        prompt.listed = directory.string();
-        prompt.directories.clear();
-        prompt.files.clear();
-        for (fs::directory_iterator it(directory, failed), end; !failed && it != end; it.increment(failed)) {
-            const std::string name = it->path().filename().string();
-            if (name.starts_with('.')) continue;
-            if (it->is_directory(failed)) prompt.directories.push_back(name);
-            else if (it->path().extension() == extension) prompt.files.push_back(name);
-        }
-        std::sort(prompt.directories.begin(), prompt.directories.end());
-        std::sort(prompt.files.begin(), prompt.files.end());
-    }
-    bool accepted = false;
-    ImGui::BeginChild("files", {560 * app.dpi, 230 * app.dpi}, ImGuiChildFlags_Borders);
-    std::string go;
-    if (ImGui::Selectable("../", false, ImGuiSelectableFlags_NoAutoClosePopups)) go = (fs::absolute(directory, failed) / "..").lexically_normal().string() + "/";
-    for (const std::string& name : prompt.directories)
-        if (ImGui::Selectable((name + "/").c_str(), false, ImGuiSelectableFlags_NoAutoClosePopups)) go = (directory / name).string() + "/";
-    for (const std::string& name : prompt.files) {
-        const std::string path = (directory / name).string();
-        if (ImGui::Selectable(name.c_str(), path == prompt.text, ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_NoAutoClosePopups)) {
-            go = path;
-            accepted = ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
-        }
-    }
-    if (prompt.directories.empty() && prompt.files.empty()) ImGui::TextDisabled("No %s files here", extension);
-    ImGui::EndChild();
-    if (!go.empty()) prompt.text = go;
-    return accepted;
 }
 
 std::string lower(std::string text) {
@@ -576,7 +541,8 @@ void bars(const float* heights, int count, float height, float dpi, Color&& colo
 
 // How light the picture is and what colours it holds, under whichever tab is open.
 void draw_picture(App& app) {
-    if (!ImGui::CollapsingHeader("Picture", ImGuiTreeNodeFlags_DefaultOpen)) return; // closed, nothing is measured
+    const char* title = app.options.show_held ? "Picture (current shot)###picture" : "Picture###picture";
+    if (!ImGui::CollapsingHeader(title, ImGuiTreeNodeFlags_DefaultOpen)) return; // closed, nothing is measured
     const Measures& m = app.preview.measures(app.options.stats);
     if (!m.tone) return;
     const Tone& tone = *m.tone;
@@ -722,11 +688,14 @@ void draw_status_bar(App& app, float height) {
         right = text;
     }
     if (!right.empty()) {
-        const float width = ImGui::CalcTextSize(right.c_str()).x;
-        ImGui::SameLine(std::max(ImGui::GetCursorPosX(), display.x - width - 14 * app.dpi));
-        if (speaking && app.message_is_error) ImGui::TextColored(color::error, "%s", right.c_str());
-        else if (speaking) ImGui::TextUnformatted(right.c_str());
-        else ImGui::TextDisabled("%s", right.c_str());
+        ImGui::SameLine(0, 14 * app.dpi);
+        const float space = ImGui::GetContentRegionAvail().x;
+        const std::string caption = file_caption(right, space);
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, space - ImGui::CalcTextSize(caption.c_str()).x));
+        if (speaking && app.message_is_error) ImGui::TextColored(color::error, "%s", caption.c_str());
+        else if (speaking) ImGui::TextUnformatted(caption.c_str());
+        else ImGui::TextDisabled("%s", caption.c_str());
+        if (caption != right) ImGui::SetItemTooltip("%s", right.c_str());
     }
     ImGui::End();
     ImGui::PopStyleVar();
@@ -766,9 +735,16 @@ void draw_prompt(App& app) {
         return;
     }
 
-    if (prompt.kind == Prompt::None) return;
-    const char* title = prompt.kind == Prompt::Open ? "Open" : prompt.kind == Prompt::SaveAs ? "Save As" : prompt.kind == Prompt::Export ? "Export PNG"
-                        : prompt.kind == Prompt::SavePreset ? "Save Look as Preset" : "Unsaved changes";
+    const char* title = nullptr;
+    switch (prompt.kind) {
+    case Prompt::None: return;
+    case Prompt::Open: title = "Open"; break;
+    case Prompt::SaveAs: title = "Save As"; break;
+    case Prompt::Version: title = "Save New Version"; break;
+    case Prompt::Export: title = "Export PNG"; break;
+    case Prompt::SavePreset: title = "Save Look as Preset"; break;
+    case Prompt::Unsaved: title = "Unsaved changes"; break;
+    }
     if (!prompt.opened) {
         ImGui::OpenPopup(title);
         prompt.opened = true;
@@ -778,86 +754,83 @@ void draw_prompt(App& app) {
         prompt = {}; // closed from outside
         return;
     }
-    bool close = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
-    if (prompt.kind == Prompt::Discard) {
-        ImGui::TextUnformatted("The shot has changes that are not saved.");
+    bool cancel = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+    bool done = false;
+    if (prompt.kind == Prompt::Unsaved) {
+        ImGui::PushTextWrapPos(520 * app.dpi);
+        ImGui::Text("Save changes to %s before %s?", shot_name(app).c_str(), prompt.text.c_str());
+        const bool own_file = !app.doc.path.empty() && !built_in_shot(app.doc.path);
+        if (own_file) {
+            ImGui::TextDisabled("Save replaces the current file.");
+            ImGui::SetItemTooltip("%s", app.doc.path.c_str());
+        } else ImGui::TextDisabled("Save will ask for a new file name.");
+        ImGui::PopTextWrapPos();
         ImGui::Spacing();
-        const bool save = ImGui::Button("Save");
+        if (ImGui::Button("Save")) done = save_shot(app, SaveMode::Replace);
         ImGui::SameLine();
-        if (ImGui::Button("Discard them") || save) {
-            std::function<void()> then = std::move(prompt.then);
-            prompt = {};
-            ImGui::CloseCurrentPopup();
-            ImGui::EndPopup();
-            if (save) save_shot(app, std::move(then));
-            else then();
-            return;
-        }
+        if (ImGui::Button("Save New Version")) done = save_shot(app, SaveMode::Version);
         ImGui::SameLine();
-        close |= ImGui::Button("Keep editing");
+        done |= ImGui::Button("Discard");
+        ImGui::SameLine();
+        cancel |= ImGui::Button("Cancel");
     } else {
         const bool preset = prompt.kind == Prompt::SavePreset;
-        if (preset) ImGui::Text("Name of the preset (a file in %s):", looks_directory().c_str());
-        else ImGui::TextUnformatted(prompt.kind == Prompt::Open ? "Shot file (JSON), or the name of a built-in shot:" : "File:");
-        ImGui::SetNextItemWidth(560 * app.dpi);
+        const bool opening = prompt.kind == Prompt::Open;
+        const bool version = prompt.kind == Prompt::Version;
+        if (version) ImGui::TextUnformatted("Choose a base name. The next available _vNNN.json will be added.");
+        else if (preset) ImGui::Text("Name of the preset (a file in %s):", looks_directory().c_str());
+        else ImGui::TextUnformatted(opening ? "Folder, shot file or built-in name" : "File");
+        const float width = std::min((opening ? 1110 : 640) * app.dpi, ImGui::GetIO().DisplaySize.x * 0.9f);
+        ImGui::SetNextItemWidth(width);
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         bool accept = input_text("##path", prompt.text, ImGuiInputTextFlags_EnterReturnsTrue);
-        const char* const extension = prompt.kind == Prompt::Export ? ".png" : ".json";
+        if (ImGui::IsItemEdited()) prompt.error.clear();
         if (preset) {
             if (std::any_of(app.presets.begin(), app.presets.end(), [&](const App::Preset& p) { return p.name == prompt.text; }))
                 ImGui::TextColored(color::warning, "Replaces the preset of that name.");
         } else {
-            accept |= browse(app, prompt, extension);
-            std::error_code failed;
-            if (prompt.kind != Prompt::Open && std::filesystem::is_regular_file(completed_path(prompt.text, extension), failed))
-                ImGui::TextColored(color::warning, "Replaces the file of that name.");
+            accept |= browse(app, width);
         }
-        if (!prompt.error.empty()) {
-            ImGui::PushTextWrapPos(560 * app.dpi);
-            ImGui::PushStyleColor(ImGuiCol_Text, color::error);
-            ImGui::TextUnformatted(prompt.error.c_str());
-            ImGui::PopStyleColor();
+        if (!prompt.replace.empty() && prompt.text != prompt.replace) {
+            prompt.replace.clear();
+            prompt.error.clear();
+        }
+        const bool replacing = !prompt.replace.empty();
+        if (replacing) {
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+            ImGui::TextColored(color::warning, "Replace the existing file %s?", prompt.replace.c_str());
             ImGui::PopTextWrapPos();
         }
-        accept |= ImGui::Button(preset ? "Save" : title);
+        const char* action = preset || prompt.kind == Prompt::SaveAs ? "Save" : title;
+        accept |= ImGui::Button(replacing ? "Replace" : action);
         ImGui::SameLine();
-        close |= ImGui::Button("Cancel");
-        if (accept && !prompt.text.empty()) {
-            std::error_code failed;
-            // The name of a built-in shot has no extension to complete.
-            const std::string path = preset ? prompt.text : completed_path(prompt.text, prompt.kind == Prompt::Open ? "" : extension);
-            bool ok = true;
-            std::function<void()> then;
-            if (!preset && std::filesystem::is_directory(completed_path(prompt.text, ""), failed)) {
-                ok = false;
-                prompt.error = prompt.kind == Prompt::Open ? "That is a folder: choose a shot in it" : "That is a folder: give the file a name";
-            } else if (prompt.kind == Prompt::Open) {
-                ok = open_shot(app, path, &prompt.error);
-            } else if (prompt.kind == Prompt::SaveAs) {
-                ok = save_shot_as(app, path, &prompt.error);
-                if (ok) then = std::move(prompt.then);
-            } else if (preset) {
-                ok = save_look_preset(app.doc.shot.look, path, &prompt.error);
-                if (ok) {
+        cancel |= ImGui::Button("Cancel");
+        if (accept && !cancel && !prompt.text.empty()) {
+            if (preset) {
+                done = save_look_preset(app.doc.shot.look, prompt.text, &prompt.error);
+                if (done) {
                     read_presets(app);
-                    say(app, "Saved the look as the preset " + path);
+                    say(app, "Saved the look as the preset " + prompt.text);
                 }
             } else {
-                export_frame(app, path);
+                done = accept_file(app);
             }
-            if (then) {
-                prompt = {};
-                ImGui::CloseCurrentPopup();
-                ImGui::EndPopup();
-                then();
-                return;
-            }
-            close |= ok;
         }
     }
-    if (close) {
-        prompt = {};
+    if (!prompt.error.empty()) {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 550 * app.dpi);
+        ImGui::TextColored(color::error, "%s", prompt.error.c_str());
+        ImGui::PopTextWrapPos();
+    }
+    // Opening a modified shot or saving an untitled one can lead to another question.
+    std::function<void()> then;
+    if (!prompt.opened || cancel || done) {
+        if (prompt.opened) {
+            if (done && !cancel) then = std::move(prompt.then);
+            prompt = {};
+        }
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndPopup();
+    if (then) then();
 }

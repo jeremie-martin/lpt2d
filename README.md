@@ -99,10 +99,40 @@ goes back to the frame, and back again to where the free view was.
   sky. Each has its brightness in stops, its colour, and a solo that shows its
   light alone in the preview. "Who lights the frame?" measures how much of the
   light in the frame each gives.
-- Save never writes over a built-in shot: it asks for a file of your own.
-- Shapes are outlined as they are traced. Export PNG writes the bytes the CLI
-  writes for the saved shot, whatever the viewport is looking at. F1 lists the
-  shortcuts.
+- Press `1` for Scene, `2` for Lamps, `3` for Look and `4` for Shot. The
+  Picture section below the tabs shows live lightness and hue histograms.
+  `F1` lists the shortcuts.
+- Shapes are outlined as they are traced. **Export PNG** (`Ctrl+E`) writes
+  the same frame as the CLI, even in free view or with a lamp soloed.
+
+### Opening, saving and comparing shots
+
+Choose **Shots** (`Ctrl+O`) to browse the current folder in pictures. A new
+shot starts in **Built-in shots**. Filter by filename and click a picture,
+or enter a folder, file path or built-in name. The pictures show the files
+on disk. The browser renders visible shots one at a time and caches the last
+96 pictures.
+
+**Save** (`Ctrl+S`) asks for a personal file for a new or built-in shot.
+**Save As** (`Ctrl+Shift+S`) lets you choose a different file. The browser
+expands `~` and adds a missing `.json` or `.png` extension. The editor asks
+before replacing a file and protects built-in shots even if you type their
+paths. If saving fails, your edits stay open.
+
+**Save New Version** (`Ctrl+Alt+S`) saves beside the current file and switches
+to the new version, keeping the shot name and undo history. If the folder
+contains `study.json` and `study_v002.json`, either gives you
+`study_v003.json`. A built-in shot gets its numbered version in your home
+folder. An untitled shot asks for a base name.
+
+The menu bar marks unsaved changes with `*`. **Copy Path** (`Ctrl+Shift+C`)
+copies the current file's absolute path. Before switching shots or quitting
+with changes, choose **Save**, **Save New Version**, **Discard** or **Cancel**.
+Saving continues the original action once the file is written.
+
+To compare versions, choose **Hold Image** (`Ctrl+H`), open another shot
+and press the backtick key to switch back and forth. The held image keeps
+its original label. Edits and saves always apply to the current shot.
 
 ## Test
 

@@ -164,6 +164,18 @@ void hint(const char* text) {
     }
 }
 
+// Keep the version at the end of a long file name in sight.
+std::string file_caption(const std::string& name, float width) {
+    if (ImGui::CalcTextSize(name.c_str()).x <= width) return name;
+    size_t first = 0;
+    width -= ImGui::CalcTextSize("...").x;
+    while (first < name.size() && ImGui::CalcTextSize(name.c_str() + first).x > width) {
+        ++first;
+        while (first < name.size() && (name[first] & 0xc0) == 0x80) ++first;
+    }
+    return "..." + name.substr(first);
+}
+
 std::string short_count(int64_t n) {
     char buf[32];
     if (n >= 1'000'000'000) std::snprintf(buf, sizeof buf, "%.2f G", (double)n * 1e-9);

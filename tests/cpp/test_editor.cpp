@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <variant>
 
 namespace {
@@ -135,6 +136,110 @@ TEST(document_refuses_to_save_an_invalid_scene) {
     ASSERT_TRUE(doc.modified());
 }
 
+TEST(document_only_replaces_a_file_after_confirmation) {
+    namespace fs = std::filesystem;
+    const fs::path dir = temp_json("lpt2d_test_replace");
+    REQUIRE_TRUE(fs::create_directory(dir));
+    const fs::path file = dir / "mine.json";
+    Document doc;
+    REQUIRE_TRUE(doc.save(file));
+    const Shot original = doc.shot;
+    doc.shot.name = "edited";
+    std::string error;
+    ASSERT_FALSE(doc.save(file, &error));
+    ASSERT_FALSE(error.empty());
+    ASSERT_FALSE(doc.save(dir / "missing" / "other.json", &error));
+    ASSERT_TRUE(doc.modified());
+    ASSERT_EQ(doc.path, file);
+    ASSERT_EQ(try_load_shot_json(file), original);
+    REQUIRE_TRUE(doc.save(file, &error, SaveMode::Replace));
+    ASSERT_EQ(try_load_shot_json(file), doc.shot);
+    ASSERT_FALSE(doc.modified());
+    REQUIRE_TRUE(doc.undo());
+    ASSERT_EQ(doc.shot, original);
+    ASSERT_TRUE(doc.modified());
+    fs::remove_all(dir);
+}
+
+TEST(document_recognises_a_link_to_a_built_in_shot) {
+    namespace fs = std::filesystem;
+    REQUIRE_TRUE(!get_builtin_scenes().empty());
+    const auto& builtin = get_builtin_scenes().front();
+    const fs::path link = temp_json("lpt2d_test_builtin_alias.json");
+    fs::create_symlink(builtin.path, link);
+    Document doc(load_builtin_scene(builtin), link);
+    ASSERT_TRUE(built_in_shot(builtin.path));
+    ASSERT_TRUE(built_in_shot(link));
+    ASSERT_FALSE(built_in_shot(doc.suggested_path()));
+    ASSERT_EQ(fs::path(doc.suggested_path()).filename(), link.filename());
+    fs::remove(link);
+}
+
+TEST(document_versions_branch_after_the_last_sibling_and_keep_history) {
+    namespace fs = std::filesystem;
+    const fs::path dir = temp_json("lpt2d_test_versions");
+    REQUIRE_TRUE(fs::create_directory(dir));
+    const fs::path base = dir / "two_blocks.json";
+    Document doc;
+    doc.shot.name = "Two blocks";
+    REQUIRE_TRUE(doc.save(base));
+    const Shot original = doc.shot;
+    doc.shot.look.exposure = 2.0f;
+    REQUIRE_TRUE(doc.save_version());
+    ASSERT_EQ(doc.path, dir / "two_blocks_v001.json");
+    const Shot first = doc.shot;
+    ASSERT_FALSE(doc.modified());
+    doc.shot.look.exposure = 3.0f;
+    REQUIRE_TRUE(doc.undo());
+    ASSERT_FALSE(doc.modified());
+    REQUIRE_TRUE(doc.undo());
+    ASSERT_EQ(doc.shot, original);
+    ASSERT_TRUE(doc.modified());
+
+    // Gaps stay gaps. Neither unrelated file names nor much larger numbers on other shots count.
+    fs::copy_file(base, dir / "two_blocks_v009.json");
+    std::ofstream(dir / "two_blocks_v100_notes.json") << "notes";
+    std::ofstream(dir / "two_blocks_v012.png") << "picture";
+    std::ofstream(dir / "two_blocks2_v999.json") << "another shot";
+    doc.shot.look.exposure = -1.0f;
+    REQUIRE_TRUE(doc.save_version());
+    ASSERT_EQ(doc.path, dir / "two_blocks_v010.json");
+    const Shot latest = doc.shot;
+    ASSERT_EQ(try_load_shot_json(doc.path), latest);
+    ASSERT_EQ(try_load_shot_json(base), original);
+    ASSERT_EQ(try_load_shot_json(dir / "two_blocks_v001.json"), first);
+    ASSERT_EQ(try_load_shot_json(dir / "two_blocks_v009.json"), original);
+
+    doc.shot.scene.shapes.push_back(circle_at({}, 0.4f)); // missing material
+    std::string error;
+    ASSERT_FALSE(doc.save_version(&error));
+    ASSERT_FALSE(doc.save(doc.path, &error, SaveMode::Replace));
+    ASSERT_TRUE(doc.modified());
+    ASSERT_EQ(doc.path, dir / "two_blocks_v010.json");
+    ASSERT_FALSE(fs::exists(dir / "two_blocks_v011.json"));
+    ASSERT_EQ(try_load_shot_json(doc.path), latest);
+    fs::remove_all(dir);
+}
+
+TEST(document_concurrent_versions_never_replace_another_file) {
+    namespace fs = std::filesystem;
+    const fs::path dir = temp_json("lpt2d_test_concurrent");
+    REQUIRE_TRUE(fs::create_directory(dir));
+    Document a({}, dir / "block_v999.json");
+    Document b = a;
+    a.shot.name = "left";
+    b.shot.name = "right";
+    auto other = std::async(std::launch::async, [&] { return a.save_version(); });
+    REQUIRE_TRUE(b.save_version());
+    REQUIRE_TRUE(other.get());
+    ASSERT_TRUE(a.path != b.path);
+    ASSERT_TRUE(fs::exists(dir / "block_v1000.json"));
+    ASSERT_TRUE(fs::exists(dir / "block_v1001.json"));
+    ASSERT_EQ(try_load_shot_json(a.path), a.shot);
+    ASSERT_EQ(try_load_shot_json(b.path), b.shot);
+    fs::remove_all(dir);
+}
+
 // Every authored field of every committed scene comes back from a save as it went in,
 // and saving changes nothing in the document.
 TEST(document_saves_built_in_shots_unchanged) {
@@ -142,7 +247,7 @@ TEST(document_saves_built_in_shots_unchanged) {
     for (const BuiltinScene& entry : get_builtin_scenes()) {
         Document doc(load_builtin_scene(entry));
         const Shot before = doc.shot;
-        REQUIRE_TRUE(doc.save(path));
+        REQUIRE_TRUE(doc.save(path, nullptr, SaveMode::Replace));
         ASSERT_TRUE(doc.shot == before);
         std::string error;
         const auto reloaded = try_load_shot_json(path, &error);

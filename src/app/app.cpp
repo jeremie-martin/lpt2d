@@ -64,10 +64,11 @@ void frame(App& app) {
     draw_stats_window(app);
     draw_shortcuts_window(app);
     draw_context_menus(app);
+    const bool prompting = app.prompt.kind != Prompt::None;
     draw_prompt(app);
 
     // Input. Edits made above and here change the shot in place; the document turns them into undo steps.
-    handle_shortcuts(app);
+    if (!prompting) handle_shortcuts(app);
     app.selection.prune(app.scene());
     app.visibility.prune(app.scene());
     if (!find_group(app.scene(), app.editing_group)) app.editing_group.clear();
@@ -77,7 +78,11 @@ void frame(App& app) {
         filtered = visible_scene(app.scene(), Visibility{app.visibility.hidden, std::nullopt});
         outlined = &filtered;
     }
-    if (!app.preview.rendering_final()) update_viewport(app, *outlined);
+    if (!app.preview.rendering_final() && !prompting && app.prompt.kind == Prompt::None) {
+        if (app.options.show_held && !io.WantCaptureMouse && (ImGui::IsMouseClicked(0) || io.MouseWheel != 0))
+            app.options.show_held = false;
+        update_viewport(app, *outlined);
+    }
     app.selection.prune(app.scene());
     app.doc.settle(ImGui::GetTime(), app.editing());
     if (!app.shares.empty()) { // measured on another shot than this one: no longer its shares
@@ -116,6 +121,8 @@ void frame(App& app) {
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     glfwSwapBuffers(app.window);
     set_title(app);
+    if (app.prompt.kind != Prompt::Open) app.thumbnails.cancel();
+    else if (app.thumbnails.render_one()) glfwPostEmptyEvent();
 }
 
 } // namespace
@@ -165,10 +172,9 @@ int run_app(const AppConfig& config) {
             App& dropped_on = *static_cast<App*>(glfwGetWindowUserPointer(w));
             if (count < 1) return;
             const std::string path = paths[0];
-            unless_modified(dropped_on, [&dropped_on, path] {
-                std::string error;
-                if (!open_shot(dropped_on, path, &error)) say(dropped_on, error, true);
-            });
+            if (dropped_on.prompt.kind != Prompt::None || dropped_on.preview.rendering_final()) return;
+            std::string error;
+            if (!open_shot(dropped_on, path, &error)) say(dropped_on, error, true);
         });
 
         std::string error;
@@ -187,10 +193,10 @@ int run_app(const AppConfig& config) {
                 // what follows by itself: an edit settling into an undo step, a message expiring).
                 const bool tracing = app.preview.rendering_final() || (!app.preview.complete() && !app.options.preview.paused);
                 if (tracing) glfwPollEvents();
-                else glfwWaitEventsTimeout(0.25);
+                else glfwWaitEventsTimeout(app.prompt.kind == Prompt::None ? 0.25 : 0.04);
                 if (glfwWindowShouldClose(window)) {
                     glfwSetWindowShouldClose(window, GLFW_FALSE);
-                    unless_modified(app, [&app] { app.quit = true; });
+                    unless_modified(app, "quitting", [&app] { app.quit = true; });
                 }
                 frame(app);
             }

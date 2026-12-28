@@ -65,7 +65,6 @@ void show_document(App& app, Shot shot, std::string path) {
     app.material.clear();
     app.selection_wears.clear();
     app.frame = 0;
-    app.preview.release_held();
     app.options.show_held = false;
     app.free_view = false;
     app.free_camera.reset();
@@ -85,60 +84,84 @@ void new_shot(App& app) {
     show_document(app, std::move(shot), {});
 }
 
+std::string shot_name(const App& app) {
+    if (!app.doc.path.empty()) return fs::path(app.doc.path).filename().string();
+    return app.doc.shot.name.empty() ? "untitled" : app.doc.shot.name;
+}
+
+void hold_image(App& app) {
+    if (!app.preview.texture() || app.options.show_held) return;
+    app.preview.hold();
+    app.held_label = shot_name(app) + (app.doc.modified() ? " *" : "");
+    say(app, "Held " + app.held_label + "   Press ` to compare");
+}
+
 bool open_shot(App& app, const std::string& name_or_path, std::string* error) {
     for (const BuiltinScene& entry : get_builtin_scenes())
         if (entry.name == name_or_path) return open_shot(app, entry.path, error);
-    std::string why;
-    auto shot = try_load_shot_json(name_or_path, &why);
-    if (!shot) {
-        if (error) *error = why.empty() ? "Cannot open " + name_or_path : why;
+    std::error_code ec;
+    fs::path path = fs::absolute(expand_home(name_or_path), ec);
+    if (!ec && !path.has_extension() && !fs::exists(path, ec)) path += ".json";
+    if (ec || !fs::is_regular_file(path, ec)) {
+        if (error) *error = "Cannot open " + name_or_path;
         return false;
     }
-    show_document(app, std::move(*shot), name_or_path);
+    std::optional<Shot> shot;
+    try {
+        shot = try_load_shot_json(path, error);
+    } catch (const std::ios_base::failure& e) {
+        if (error) *error = e.what();
+    }
+    if (!shot) return false;
+    const bool dirty = app.doc.modified();
+    unless_modified(app, "opening " + path.filename().string(), [&app, path, dirty, loaded = std::move(*shot)]() mutable {
+        // The user may just have saved over the very file they chose to open.
+        std::error_code ignored;
+        if (dirty && !app.doc.modified() && fs::equivalent(path, app.doc.path, ignored)) return;
+        show_document(app, std::move(loaded), path);
+    });
     return true;
 }
 
-bool save_shot_as(App& app, const std::string& path, std::string* error) {
+std::string expand_home(std::string path) {
+    if (const char* home = std::getenv("HOME"); home && *home && (path == "~" || path.starts_with("~/"))) path.replace(0, 1, home);
+    return path;
+}
+
+bool save_shot(App& app, SaveMode mode, std::string path) {
+    Prompt& prompt = app.prompt;
+    std::error_code ec;
+    const bool version = mode == SaveMode::Version;
+    const bool current = path.empty();
+    if (current) {
+        path = app.doc.path;
+        if (path.empty() || (!version && built_in_shot(path))) {
+            auto then = std::move(prompt.then);
+            ask(app, version ? Prompt::Version : Prompt::SaveAs, app.doc.suggested_path());
+            prompt.then = std::move(then);
+            return false;
+        }
+        // The unsaved question explicitly offers replacement. A plain Ctrl+S still needs consent.
+        if (mode == SaveMode::Create && fs::exists(path, ec)) {
+            ask(app, Prompt::SaveAs, path);
+            prompt.replace = path;
+            return false;
+        }
+    } else {
+        const fs::path absolute = fs::absolute(path, ec);
+        if (ec) {
+            prompt.error = "Cannot save " + path + ": " + ec.message();
+            return false;
+        }
+        path = absolute.string();
+    }
+
     std::string why;
-    if (!app.doc.save(path, &why)) {
-        if (error) *error = why;
-        say(app, why, true);
-        return false;
-    }
-    say(app, "Saved " + path);
-    return true;
-}
-
-// Built-in shots are there to start from: saving over one would lose it for good.
-static bool has_own_file(const App& app) {
-    const std::vector<BuiltinScene>& shipped = get_builtin_scenes();
-    std::error_code failed;
-    return !app.doc.path.empty() &&
-           std::none_of(shipped.begin(), shipped.end(), [&](const BuiltinScene& s) { return fs::equivalent(s.path, app.doc.path, failed); });
-}
-
-void save_shot(App& app, std::function<void()> then) {
-    if (!has_own_file(app)) {
-        ask(app, Prompt::SaveAs, default_save_path(app));
-        app.prompt.then = std::move(then);
-    } else if (save_shot_as(app, app.doc.path) && then) {
-        then();
-    }
-}
-
-std::string default_save_path(const App& app) {
-    if (has_own_file(app)) return app.doc.path;
-    std::error_code failed;
-    return (fs::current_path(failed) / (app.doc.shot.name.empty() ? std::string("shot") : app.doc.shot.name)).string() + ".json";
-}
-
-std::string default_export_path(const App& app) { return fs::path(default_save_path(app)).replace_extension(".png").string(); }
-
-std::string completed_path(const std::string& path, const char* extension) {
-    std::string full = path;
-    if (const char* home = std::getenv("HOME"); home && (full == "~" || full.starts_with("~/"))) full.replace(0, 1, home);
-    if (*extension && fs::path(full).extension() != extension) full += extension;
-    return full;
+    const bool saved = version && current ? app.doc.save_version(&why) : app.doc.save(path, &why, mode);
+    if (saved) say(app, "Saved " + app.doc.path);
+    else if (prompt.kind != Prompt::None) prompt.error = why;
+    else say(app, why, true);
+    return saved;
 }
 
 void export_frame(App& app, const std::string& path) {
@@ -151,12 +174,11 @@ void export_frame(App& app, const std::string& path) {
     }
 }
 
-void unless_modified(App& app, std::function<void()> action) {
+void unless_modified(App& app, std::string before, std::function<void()> action) {
     if (!app.doc.modified()) {
         action();
     } else {
-        app.prompt = {};
-        app.prompt.kind = Prompt::Discard;
+        ask(app, Prompt::Unsaved, std::move(before));
         app.prompt.then = std::move(action);
     }
 }
@@ -370,23 +392,28 @@ void show_tab(App& app) {
 
 constexpr ImGuiKeyChord Ctrl = ImGuiMod_Ctrl, Shift = ImGuiMod_Shift, Alt = ImGuiMod_Alt;
 
-const char* default_open_path(const App& app) {
-    static std::string scenes; // where the built-in shots are
-    if (!app.doc.path.empty()) return app.doc.path.c_str();
-    if (scenes.empty() && !get_builtin_scenes().empty()) scenes = fs::path(get_builtin_scenes().front().path).parent_path().string() + "/";
-    return scenes.c_str();
+void browse_shots(App& app) {
+    ask(app, Prompt::Open, app.doc.path.empty() ? std::string(LPT2D_SCENES_DIR) + "/" : app.doc.path);
+}
+
+void new_version(App& app) { save_shot(app, SaveMode::Version); }
+
+void copy_path(App& app) {
+    ImGui::SetClipboardText(app.doc.path.c_str());
+    say(app, "Copied " + app.doc.path);
 }
 
 const Command kCommands[] = {
-    {"File", "New", "Ctrl+N", Ctrl | ImGuiKey_N, [](App& app) { unless_modified(app, [&app] { new_shot(app); }); }},
-    {"File", "Open...", "Ctrl+O", Ctrl | ImGuiKey_O,
-     [](App& app) { unless_modified(app, [&app] { ask(app, Prompt::Open, default_open_path(app)); }); }},
-    {"File", "Save", "Ctrl+S", Ctrl | ImGuiKey_S, [](App& app) { save_shot(app); }, nullptr, nullptr, true},
-    {"File", "Save As...", "Ctrl+Shift+S", Ctrl | Shift | ImGuiKey_S,
-     [](App& app) { ask(app, Prompt::SaveAs, default_save_path(app)); }},
-    {"File", "Export PNG...", "Ctrl+E", Ctrl | ImGuiKey_E, [](App& app) { ask(app, Prompt::Export, default_export_path(app)); }, nullptr,
-     nullptr, true},
-    {"File", "Quit", "Ctrl+Q", Ctrl | ImGuiKey_Q, [](App& app) { unless_modified(app, [&app] { app.quit = true; }); }, nullptr, nullptr, true},
+    {"File", "New", "Ctrl+N", Ctrl | ImGuiKey_N, [](App& app) { unless_modified(app, "starting a new shot", [&app] { new_shot(app); }); }},
+    {"File", "Open...", "Ctrl+O", Ctrl | ImGuiKey_O, browse_shots},
+    {"File", "Save", "Ctrl+S", Ctrl | ImGuiKey_S, [](App& app) { save_shot(app, SaveMode::Create); }, nullptr, nullptr, true},
+    {"File", "Save New Version", "Ctrl+Alt+S", Ctrl | Alt | ImGuiKey_S, new_version},
+    {"File", "Save As...", "Ctrl+Shift+S", Ctrl | Shift | ImGuiKey_S, [](App& app) { ask(app, Prompt::SaveAs, app.doc.suggested_path()); }},
+    {"File", "Copy Shot Path", "Ctrl+Shift+C", Ctrl | Shift | ImGuiKey_C, copy_path,
+     [](const App& app) { return !app.doc.path.empty(); }},
+    {"File", "Export PNG...", "Ctrl+E", Ctrl | ImGuiKey_E,
+     [](App& app) { ask(app, Prompt::Export, fs::path(app.doc.suggested_path()).replace_extension(".png").string()); }, nullptr, nullptr, true},
+    {"File", "Quit", "Ctrl+Q", Ctrl | ImGuiKey_Q, [](App& app) { unless_modified(app, "quitting", [&app] { app.quit = true; }); }, nullptr, nullptr, true},
 
     {"Edit", "Undo", "Ctrl+Z", Ctrl | ImGuiKey_Z, undo, [](const App& app) { return app.doc.can_undo(); }},
     {"Edit", "Redo", "Ctrl+Shift+Z", Ctrl | Shift | ImGuiKey_Z, redo, [](const App& app) { return app.doc.can_redo(); }},
@@ -424,11 +451,8 @@ const Command kCommands[] = {
     {"View", "Measure Light Shares", "", 0, measure_light_shares},
     {"View", "Pause Preview", "Space", ImGuiKey_Space, [](App& app) { app.options.preview.paused = !app.options.preview.paused; }, nullptr,
      [](const App& app) { return app.options.preview.paused; }, true},
-    {"View", "Hold Image for Comparison", "Ctrl+H", Ctrl | ImGuiKey_H,
-     [](App& app) {
-         app.preview.hold();
-         say(app, "Image held; ` switches between it and the current one");
-     }},
+    {"View", "Hold Image for Comparison", "Ctrl+H", Ctrl | ImGuiKey_H, hold_image,
+     [](const App& app) { return app.preview.texture() && !app.options.show_held; }},
     {"View", "Show Held Image", "`", ImGuiKey_GraveAccent, toggle<&ViewOptions::show_held>,
      [](const App& app) { return app.preview.held_texture() != 0; }, is_on<&ViewOptions::show_held>},
     {"View", "Side Panel", "Tab", ImGuiKey_Tab, toggle<&ViewOptions::panel>, nullptr, is_on<&ViewOptions::panel>, true},
@@ -479,22 +503,7 @@ void menu_items(App& app, const char* menu, std::initializer_list<std::string_vi
 
 void draw_menu_bar(App& app) {
     if (!ImGui::BeginMainMenuBar()) return;
-    if (ImGui::BeginMenu("File")) {
-        if (ImGui::BeginMenu("Open Built-in")) {
-            for (const BuiltinScene& entry : get_builtin_scenes())
-                if (ImGui::MenuItem(entry.name.c_str())) {
-                    const std::string path = entry.path;
-                    unless_modified(app, [&app, path] {
-                        std::string error;
-                        if (!open_shot(app, path, &error)) say(app, error, true);
-                    });
-                }
-            ImGui::EndMenu();
-        }
-        draw_menu(app, "File");
-        ImGui::EndMenu();
-    }
-    for (const char* menu : {"Edit", "View", "Tools"})
+    for (const char* menu : {"File", "Edit", "View", "Tools"})
         if (ImGui::BeginMenu(menu)) {
             draw_menu(app, menu);
             if (std::string_view(menu) == "Tools") {
@@ -503,6 +512,33 @@ void draw_menu_bar(App& app) {
             }
             ImGui::EndMenu();
         }
+    ImGui::Separator();
+    if (ImGui::Button("Shots")) browse_shots(app);
+    ImGui::SetItemTooltip("Browse shots in this folder   Ctrl+O");
+    if (ImGui::Button("Save New Version")) new_version(app);
+    ImGui::SetItemTooltip("Save and switch to a new numbered file   Ctrl+Alt+S");
+    ImGui::Separator();
+    ImGui::Text("Current   %s%s", file_caption(shot_name(app), 300 * app.dpi).c_str(), app.doc.modified() ? " *" : "");
+    if (!app.doc.path.empty()) {
+        ImGui::SetItemTooltip("%s", app.doc.path.c_str());
+        if (ImGui::SmallButton("Copy Path")) copy_path(app);
+        ImGui::SetItemTooltip("Copy the full path   Ctrl+Shift+C");
+    }
+    ImGui::Separator();
+    if (!app.preview.held_texture()) {
+        if (ImGui::SmallButton("Hold Image")) hold_image(app);
+        ImGui::SetItemTooltip("Keep this image while editing or opening another shot   Ctrl+H");
+    } else {
+        ImGui::Text("Held   %s", file_caption(app.held_label, 240 * app.dpi).c_str());
+        ImGui::SetItemTooltip("%s", app.held_label.c_str());
+        if (ImGui::SmallButton(app.options.show_held ? "Show current  [`]" : "Show held  [`]"))
+            app.options.show_held = !app.options.show_held;
+        if (ImGui::SmallButton("x##release")) {
+            app.preview.release_held();
+            app.options.show_held = false;
+        }
+        ImGui::SetItemTooltip("Release held image");
+    }
     ImGui::EndMainMenuBar();
 }
 
@@ -566,15 +602,21 @@ void handle_shortcuts(App& app) {
 
 void draw_shortcuts_window(App& app) {
     if (!app.options.shortcuts) return;
-    ImGui::SetNextWindowSize({560 * app.dpi, 640 * app.dpi}, ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize({std::min(720 * app.dpi, app.view.size.x), std::min(820 * app.dpi, app.view.size.y)}, ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos({app.view.origin.x + 0.5f * app.view.size.x, app.view.origin.y + 0.5f * app.view.size.y}, ImGuiCond_FirstUseEver, {0.5f, 0.5f});
     if (ImGui::Begin("Shortcuts", &app.options.shortcuts)) {
+        const auto begin_table = [&](const char* name) {
+            if (!ImGui::BeginTable(name, 2, ImGuiTableFlags_RowBg)) return false;
+            ImGui::TableSetupColumn("Keys", ImGuiTableColumnFlags_WidthFixed, 184 * app.dpi);
+            ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthStretch);
+            return true;
+        };
         const auto row = [](const char* keys, const char* what) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             ImGui::TextUnformatted(keys);
             ImGui::TableNextColumn();
-            ImGui::TextUnformatted(what);
+            ImGui::TextWrapped("%s", what);
         };
         const char* menu = nullptr; // commands without a menu are listed with the one before them
         bool table = false;
@@ -583,7 +625,7 @@ void draw_shortcuts_window(App& app) {
                 if (table) ImGui::EndTable();
                 menu = c.menu;
                 section(menu);
-                table = ImGui::BeginTable(menu, 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit);
+                table = begin_table(menu);
             }
             if (table && c.chord) row(c.keys, c.name);
         }
@@ -592,7 +634,7 @@ void draw_shortcuts_window(App& app) {
             ImGui::EndTable();
         }
         section("Pointer");
-        if (ImGui::BeginTable("pointer", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
+        if (begin_table("pointer")) {
             row("Wheel", "Zoom about the pointer: a free view, which 0 leaves for the frame");
             row("Middle or right drag", "Pan");
             row("Right click", "Menu of what can be done there");
@@ -604,7 +646,7 @@ void draw_shortcuts_window(App& app) {
             row("Drag a handle", "Reshape the selected object, or the frame");
             row("During G / R / S", "X or Y: along one axis.  Shift: in steps.  Digits: type the value.");
             row("", "Click or Enter: accept.  Esc or right click: abandon.");
-            row("Placing a polygon or path", "Click: add a point.  Enter or double click: finish.  Backspace: remove the last.");
+            row("Placing a path", "Click: add a point.  Enter or double click: finish.  Backspace: remove the last.");
             row("Placing anything else", "Drag from its centre or first end. Hold Shift to keep the tool.");
             row("Erasing", "Click an object or drag across several. Esc or right click: put them back.");
             ImGui::EndTable();
