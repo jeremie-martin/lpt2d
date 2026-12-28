@@ -14,6 +14,17 @@ This repo treats authored shot JSON as a strict `version: 18` format.
 - Format changes land as explicit repo-wide migrations across scenes, tests,
   examples, and docs.
 
+### From version 17 to 18
+
+- The light a material sends out is no longer of its `color`. A material of
+  version 17 whose `emission` is above 0 and whose `color` is not white has to
+  say so to shine as before, or it turns **white**:
+  `"emission_spectrum": {"type": "color", "color": [r, g, b]}` with the numbers
+  of its `color`. In Python, `emissive(1.0, base)` becomes
+  `emissive(1.0, base, color=...)`.
+- The inside of a closed shape that glows shows its light: a `fill` that stood
+  in for that can go.
+
 ## Committed Scene Conventions
 
 Committed files in [`scenes/`](../scenes) follow one
@@ -25,7 +36,8 @@ normalized authored model:
 - every shape binds to that library through `material_id`
 - authored JSON keeps explicit `camera`, `canvas`, `look`, `trace`,
   `materials`, `shapes`, `lights`, and `groups` blocks
-- `look`, `trace`, and material objects store their full canonical field sets
+- `look`, `trace`, and material objects store their full canonical field sets; the
+  `emission_spectrum` of a material is written only where it is not even white
 - authored `trace` includes `seed_mode`
 
 ## Materials
@@ -102,8 +114,10 @@ Every kind also has `emission` and `fill`.
 In Python: `glass()`, `mirror()`, `splitter()`, `diffuse()`, `absorber()` and
 `emissive()` in `anim`, each taking `color` as a name, three numbers or
 nothing for white. `emissive(emission, base, color=...)` is the base made to
-glow in that colour, or in any `spectrum=LightSpectrum.lamp("neon")`; the base
-keeps its own. `glass(1.62, dispersion=0.017)` is a glass of its own,
+glow in that colour, or in any `spectrum=LightSpectrum.lamp("neon")`. The base
+keeps its own colour for what it reflects and gives none of it to the light:
+`emissive(1.0, diffuse(0.8, color="red"))` is a red wall that shines **white**,
+and `emissive(1.0, diffuse(0.8, color="red"), color="red")` one that shines red. `glass(1.62, dispersion=0.017)` is a glass of its own,
 `glass("N-BK7")` a real one; `glasses()` lists the names and
 `material.index(nm)` is the index at a wavelength.
 

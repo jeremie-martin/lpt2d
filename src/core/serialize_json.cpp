@@ -701,6 +701,11 @@ int read_version(const Json& root) {
     if (!version || (!version->is_number_integer() && !version->is_number_unsigned()))
         fail("Unsupported shot version");
     const int value = version->get<int>();
+    if (value == 17)
+        fail("Unsupported shot version 17 (expected 18). To bring it to 18, set \"version\" to 18 and look at each "
+             "material whose \"emission\" is above 0: its light no longer has the material's \"color\" but a spectrum of "
+             "its own, white if none is given. To keep the light as it was, give it \"emission_spectrum\": "
+             "{\"type\": \"color\", \"color\": [r, g, b]} with the numbers of its \"color\"");
     if (value != SHOT_JSON_VERSION)
         fail("Unsupported shot version (expected " + std::to_string(SHOT_JSON_VERSION) + ")");
     return value;

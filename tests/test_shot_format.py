@@ -292,6 +292,10 @@ def test_a_scene_that_means_nothing_is_refused_not_rendered(damage, message):
         (lambda d: d.pop("version"), "Unsupported shot version"),
         (lambda d: d.pop("camera"), "requires key: camera"),
         (lambda d: d.update(version=16), "Unsupported shot version"),
+        (
+            lambda d: d.update(version=17),
+            "version 17 .* spectrum of its own, white if none is given",
+        ),
         (lambda d: d["look"].pop("depth"), "requires key: depth"),
         *(
             (lambda d, key=key: d["look"].update({key: 1.0}), f"unknown key in look: {key}")
@@ -482,7 +486,7 @@ def test_cli_refuses_bad_input_and_writes_nothing(tmp_path):
     bad, output = tmp_path / "bad.json", tmp_path / "out.png"
     good = json.dumps(saved(full_shot(), tmp_path / "a.json"))
     for text, message in [
-        (good.replace('"version": 18', '"version": 17'), "Unsupported shot version"),
+        (good.replace('"version": 18', '"version": 17'), 'give it "emission_spectrum"'),
         (good + " trailing", "Invalid JSON"),
     ]:
         bad.write_text(text)

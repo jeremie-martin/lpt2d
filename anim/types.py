@@ -136,7 +136,8 @@ def emissive(
     """`base` (an absorber if none is given), glowing: `emission` per unit length of its surface.
 
     Its light is white, of a `color`, or of any `spectrum`: `LightSpectrum.lamp("neon")`. The base
-    keeps its own colour for what it reflects and for its fill. The inside of a closed shape shows
+    keeps its own colour for what it reflects and for its fill, and gives none of it to the light:
+    `emissive(1.0, diffuse(0.8, color="red"))` is a red wall that shines white. The inside of a closed shape shows
     as bright as its surface, in the colour of its light; a `fill` of the base adds to that.
     """
     if color is not None and spectrum is not None:
