@@ -11,10 +11,11 @@ against a second model of the same scene written here in double precision:
   through    no piece passes through a surface on its way
   events     where one piece follows another, the turn is one the surface's
              material allows: a mirror reflection, Snell's law between the two
-             media the pieces are actually in, straight on through a splitter,
-             or any direction off a rough or
-             matte surface but never through it; an absorber gives back only
-             what its surface reflects
+             media the pieces are actually in (straight on, if they are one),
+             or any direction off a rough or matte surface but never through
+             it; an absorber gives back nothing. A block of glass can have
+             another surface, all round or along some edges, and round a
+             corner between two the turn is one that either allows
   energy     a scene that absorbs nothing gives back all the light it was sent
   images     the image is finite and non-negative, and holds the light of the
              pieces that were traced for it: their lengths inside the frame
@@ -125,6 +126,18 @@ def random_corner(rng, most: float) -> list:
     return [] if kind == "sharp" else ["smooth"] if kind == "smooth" else [float(rng.uniform(0.05, 1.0) * most)]
 
 
+def coat(rng, shape: dict) -> None:
+    """Give some blocks of glass a surface that is not their own, and some edges one of theirs."""
+    surfaces = ["mirror", "half", "matte", "black", "rough", "glass0"]
+    if rng.random() < 0.25:
+        shape["surface_id"] = str(rng.choice(surfaces))
+    if shape["type"] == "path" and rng.random() < 0.4:
+        shape["vertices"] = [
+            v + ([] if len(v) == 3 else [0.0]) + [str(rng.choice(surfaces))] if rng.random() < 0.5 else v
+            for v in shape["vertices"]
+        ]
+
+
 def open_shape(rng, material_id) -> dict:
     kind = rng.choice(["segment", "arc", "curve", "line"])
     p = rng.uniform(-1.0, 1.0, (5, 2))
@@ -165,6 +178,8 @@ def random_scene(seed: int) -> dict:
         if glowing:
             material_id, glowing = "glow", False
         shape = closed_shape(rng, centre, radius, material_id)
+        if material_id.startswith("glass"):
+            coat(rng, shape)
         shapes.append(shape)
         if material_id.startswith("glass"):
             hosts.append((centre, radius, shape, material_id))
@@ -245,6 +260,7 @@ class Primitive:
     kind: str  # circle, ellipse, line, conic
     shape: int
     data: tuple
+    surfaces: tuple  # the materials' fields: one, or the two it goes between along a corner
 
     def conic_point(self, u):
         p0, p1, p2, w = self.data
@@ -364,17 +380,17 @@ class Model:
                 count += np.nan_to_num(t, nan=-1.0) > 0.0
         return count % 2 == 1
 
-    def index_at(self, x, nm: float = 587.5618):
-        """The refractive index of the medium each point is in, for light of a wavelength: that
+    def index_at(self, x, wavelengths):
+        """The refractive index of the medium each point is in, for light of each wavelength: that
         of the smallest glass shape around it."""
         best_area = np.full(len(x), np.inf)
-        ior = np.ones(len(x))
+        ior = np.ones((len(wavelengths), len(x)))
         for shape, material in enumerate(self.materials):
             if not self.closed[shape] or material["type"] != "glass":
                 continue
             inside = self.contains(shape, x) & (self.area[shape] < best_area)
             best_area = np.where(inside, self.area[shape], best_area)
-            ior = np.where(inside, index_of(material, nm), ior)
+            ior = np.where(inside, np.array([[index_of(material, nm)] for nm in wavelengths]), ior)
         return ior
 
 
@@ -383,22 +399,26 @@ def build_model(doc: dict, shot) -> Model:
     for index, shape in enumerate(shot.scene.shapes):
         authored = doc["shapes"][index]
         model.materials.append(doc["materials"][authored["material_id"]])
+        own = authored.get("surface_id", authored["material_id"])
+        surface = (doc["materials"][own],)
         if authored["type"] == "circle":
-            model.primitives.append(Primitive("circle", index, (np.array(authored["center"]), authored["radius"])))
+            model.primitives.append(Primitive("circle", index, (np.array(authored["center"]), authored["radius"]), surface))
             model.closed.append(True)
             model.area.append(math.pi * authored["radius"] ** 2)
             continue
         if authored["type"] == "ellipse":
             model.primitives.append(Primitive("ellipse", index, (np.array(authored["center"]), authored["semi_a"],
-                                                                 authored["semi_b"], authored["rotation"])))  # fmt: skip
+                                                                 authored["semi_b"], authored["rotation"]), surface))  # fmt: skip
             model.closed.append(True)
             model.area.append(math.pi * authored["semi_a"] * authored["semi_b"])
             continue
         pieces, closed = _lpt2d.trace_outline(shape)
         twice_area = 0.0
-        for x0, y0, x1, y1, x2, y2, w in pieces:
+        for (x0, y0, x1, y1, x2, y2, w), ends in zip(pieces, _lpt2d.outline_surfaces(shape), strict=True):
+            surface = tuple(doc["materials"][name] for name in sorted({end or own for end in ends}))
             p0, p1, p2 = np.array([x0, y0]), np.array([x1, y1]), np.array([x2, y2])
-            prim = Primitive("line", index, (p0, p2)) if w == 0.0 else Primitive("conic", index, (p0, p1, p2, w))
+            data = (p0, p2) if w == 0.0 else (p0, p1, p2, w)
+            prim = Primitive("line" if w == 0.0 else "conic", index, data, surface)
             model.primitives.append(prim)
             along = np.stack([p0, p2]) if w == 0.0 else prim.conic_point(np.linspace(0.0, 1.0, 513))
             twice_area += float(np.sum(along[:-1, 0] * along[1:, 1] - along[1:, 0] * along[:-1, 1]))
@@ -518,8 +538,12 @@ def check_paths(doc: dict, shot, pieces: np.ndarray) -> dict:
     result["sharp"] = int(sharp.sum())
     b, a = b[~sharp], a[~sharp]
     n, d_in, d_out = normal[b], heading[b], heading[a]
-    material = [model.materials[model.primitives[o].shape] for o in owner[b]]
-    kinds = np.array([kind_of(m) for m in material])
+    # The kinds of surface each turn may be the work of: two, along a corner between two.
+    found = [{kind_of(m) for m in prim.surfaces} for prim in model.primitives]
+    kinds = {
+        kind: np.array([kind in found[o] for o in owner[b]], dtype=bool)
+        for kind in ("glow", "black", "matte", "glass", "half", "rough", "mirror")
+    }
     cos_in, cos_out = (d_in * n).sum(axis=1), (d_out * n).sum(axis=1)
     reflected = cos_in * cos_out < 0.0
     mirrored = d_in - 2.0 * cos_in[:, None] * n
@@ -533,24 +557,23 @@ def check_paths(doc: dict, shot, pieces: np.ndarray) -> dict:
             # The piece that arrives, then where the one that follows it goes.
             result["examples"][name] = np.concatenate([pieces[b[which], :4], pieces[a[which], 2:4]], axis=1)
 
-    # An opaque surface still reflects by its own index, as a mirror does, when that differs
-    # from the index of the medium it is in; an absorber gives back nothing else.
-    count("leaves an absorber other than by reflection", (kinds == "black") & ~(reflected & specular))
-    count("passes through an opaque surface", ~reflected & np.isin(kinds, ["mirror", "rough", "matte"]))
-    count("mirror reflection off the law", reflected & (kinds == "mirror") & ~specular)
-    count("glass reflection off the law", reflected & (kinds == "glass") & ~specular)
-    # A splitter reflects as a mirror does or lets the ray go straight on.
-    straight = ~reflected & (np.abs(cross(d_in, d_out)) < TURN)
-    count("splitter neither reflects nor lets through", (kinds == "half") & ~(straight | (reflected & specular)))
-    refracted = ~reflected & (kinds == "glass")
+    # A turn is wrong when none of the surfaces it can have met makes it.
+    any_way = kinds["glow"]
+    back_any_way = any_way | kinds["matte"] | kinds["rough"]
+    count("reflection off the law", reflected & ~specular & ~back_any_way)
+    returning = kinds["mirror"] | kinds["glass"] | kinds["half"]
+    count("leaves an absorber", reflected & specular & ~returning & ~back_any_way)
+    count("passes through an opaque surface", ~reflected & ~(any_way | kinds["glass"] | kinds["half"]))
+    refracted = ~reflected & (kinds["glass"] | kinds["half"]) & ~any_way
     if refracted.any():
         r = np.nonzero(refracted)[0]
         mid_in, mid_out = 0.5 * (start[b[r]] + end[b[r]]), 0.5 * (start[a[r]] + end[a[r]])
         sin_in, sin_out = cross(n[r], d_in[r]), cross(n[r], d_out[r])
-        # Between the reddest and the bluest light.
-        lo = model.index_at(mid_in, 780.0) * sin_in - model.index_at(mid_out, 780.0) * sin_out
-        hi = model.index_at(mid_in, 380.0) * sin_in - model.index_at(mid_out, 380.0) * sin_out
-        count("refraction off Snell's law", (np.minimum(lo, hi) > TURN) | (np.maximum(lo, hi) < -TURN), r)
+        # For light of some wavelength. Between two glasses that both disperse the law need not be
+        # furthest off at the ends of the spectrum.
+        nm = np.linspace(380.0, 780.0, 17)
+        off = model.index_at(mid_in, nm) * sin_in - model.index_at(mid_out, nm) * sin_out
+        count("refraction off Snell's law", (off.min(axis=0) > TURN) | (off.max(axis=0) < -TURN), r)
         result["refractions"] = int(len(r))
     result["events"] = int(len(b))
 
@@ -562,14 +585,18 @@ def check_paths(doc: dict, shot, pieces: np.ndarray) -> dict:
     return result
 
 
+def used_materials(doc: dict) -> set:
+    edges = [v[3] for s in doc["shapes"] for v in s.get("vertices", []) if len(v) == 4]
+    return {s[key] for s in doc["shapes"] for key in ("material_id", "surface_id") if key in s} | set(edges)
+
+
 def lossless(doc: dict) -> bool:
-    used = {s["material_id"] for s in doc["shapes"]}
     return all(
         (m["type"] == "glass" and m["absorption"] == 0.0)
         or (m["type"] == "mirror" and m["reflectance"] >= 1.0)
         or m["type"] == "splitter"
         for name, m in doc["materials"].items()
-        if name in used
+        if name in used_materials(doc)
     )
 
 
@@ -592,8 +619,7 @@ def check_images(doc, shot) -> dict:
     # What the pieces amount to: each gives its colour times its length inside the frame, per
     # unit of area and per ray, times the light of all the lamps. A shape that shines adds light
     # by its length, which is not worked out here: such scenes are not compared.
-    used = {shape["material_id"] for shape in doc["shapes"]}
-    if any(doc["materials"][name]["emission"] > 0.0 for name in used):
+    if any(doc["materials"][name]["emission"] > 0.0 for name in used_materials(doc)):
         return out
     start, step = pieces[:, 0:2], pieces[:, 2:4] - pieces[:, 0:2]
     low, high = np.zeros(len(pieces)), np.ones(len(pieces))
