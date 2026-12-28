@@ -1,10 +1,10 @@
 # Authored Format
 
-This repo treats authored shot JSON as a strict `version: 17` format.
+This repo treats authored shot JSON as a strict `version: 18` format.
 
 ## Policy
 
-- Python and C++ writers always emit authored JSON as `version: 17`, and
+- Python and C++ writers always emit authored JSON as `version: 18`, and
   loaders accept nothing else.
 - A loader refuses what it does not understand: an unknown key, a missing
   one, a number outside its range (an index below 1, a share outside 0 to 1,
@@ -75,8 +75,12 @@ Every kind also has `emission` and `fill`.
   direction. Roughness belongs to a surface: where a glass meets more of the
   same glass there is none, and a splitter lets through unturned what it does
   not reflect.
-- `emission` is light the surface of the shape sends out, per unit of length,
-  in the material's colour (`GLOSSARY.md`).
+- `emission` is light the surface of the shape sends out, per unit of length
+  (`GLOSSARY.md`). Its `emission_spectrum` is any a light can have; left out,
+  it is even and white. It has nothing to do with `color`, which is what the
+  material does to light that falls on it: a white tube can shine red, and a
+  wall can glow in one colour and reflect in another. The inside of a closed
+  shape that glows shows as bright as its surface (`FILL_SEMANTICS.md`).
 - `fill` adds light evenly over the inside of closed shapes (`FILL_SEMANTICS.md`).
 
 ```json
@@ -97,7 +101,9 @@ Every kind also has `emission` and `fill`.
 
 In Python: `glass()`, `mirror()`, `splitter()`, `diffuse()`, `absorber()` and
 `emissive()` in `anim`, each taking `color` as a name, three numbers or
-nothing for white. `glass(1.62, dispersion=0.017)` is a glass of its own,
+nothing for white. `emissive(emission, base, color=...)` is the base made to
+glow in that colour, or in any `spectrum=LightSpectrum.lamp("neon")`; the base
+keeps its own. `glass(1.62, dispersion=0.017)` is a glass of its own,
 `glass("N-BK7")` a real one; `glasses()` lists the names and
 `material.index(nm)` is the index at a wavelength.
 

@@ -217,41 +217,6 @@ std::string index_fault(const Material& m) {
     return {};
 }
 
-} // namespace
-
-std::string material_fault(const Material& m) {
-    std::string kind;
-    switch (m.kind) {
-        case MaterialKind::Glass:
-            kind = first_of({index_fault(m), out_of("absorption", m.absorption, 0.0f, kMost, ">= 0"),
-                             color_fault("color", m.color),
-                             out_of("roughness", m.roughness, 0.0f, 1.0f, "between 0 and 1")});
-            break;
-        case MaterialKind::Mirror:
-        case MaterialKind::Splitter:
-            kind = first_of({out_of("reflectance", m.reflectance, 0.0f, 1.0f, "between 0 and 1"), color_fault("color", m.color),
-                             out_of("roughness", m.roughness, 0.0f, 1.0f, "between 0 and 1")});
-            break;
-        case MaterialKind::Diffuse:
-            kind = first_of({out_of("reflectance", m.reflectance, 0.0f, 1.0f, "between 0 and 1"), color_fault("color", m.color)});
-            break;
-        case MaterialKind::Absorber: break;
-    }
-    return first_of({kind, out_of("emission", m.emission, 0.0f, kMost, ">= 0"), out_of("fill", m.fill, 0.0f, kMost, ">= 0")});
-}
-
-std::string look_fault(const Look& look) {
-    return first_of({out_of("exposure", look.exposure, -kMost, kMost, "finite"),
-                     out_of("depth", look.depth, 0.0f, kMost, ">= 0"), out_of("color", look.color, 0.0f, kMost, ">= 0"),
-                     above_zero("white", look.white), above_zero("white_softness", look.white_softness),
-                     out_of("glow", look.glow, 0.0f, kMost, ">= 0"),
-                     out_of("glow_spread", look.glow_spread, 0.0f, 1.0f, "between 0 and 1"),
-                     color_fault("background", {look.background[0], look.background[1], look.background[2]}),
-                     out_of("opacity", look.opacity, 0.0f, 1.0f, "between 0 and 1")});
-}
-
-namespace {
-
 std::string spectrum_fault(const LightSpectrum& s) {
     switch (s.type) {
         case LightSpectrumType::Range:
@@ -280,6 +245,39 @@ std::string spectrum_fault(const LightSpectrum& s) {
 }
 
 } // namespace
+
+std::string material_fault(const Material& m) {
+    std::string kind;
+    switch (m.kind) {
+        case MaterialKind::Glass:
+            kind = first_of({index_fault(m), out_of("absorption", m.absorption, 0.0f, kMost, ">= 0"),
+                             color_fault("color", m.color),
+                             out_of("roughness", m.roughness, 0.0f, 1.0f, "between 0 and 1")});
+            break;
+        case MaterialKind::Mirror:
+        case MaterialKind::Splitter:
+            kind = first_of({out_of("reflectance", m.reflectance, 0.0f, 1.0f, "between 0 and 1"), color_fault("color", m.color),
+                             out_of("roughness", m.roughness, 0.0f, 1.0f, "between 0 and 1")});
+            break;
+        case MaterialKind::Diffuse:
+            kind = first_of({out_of("reflectance", m.reflectance, 0.0f, 1.0f, "between 0 and 1"), color_fault("color", m.color)});
+            break;
+        case MaterialKind::Absorber: break;
+    }
+    const std::string emitted = spectrum_fault(m.emission_spectrum);
+    return first_of({kind, out_of("emission", m.emission, 0.0f, kMost, ">= 0"), emitted.empty() ? emitted : "emission_" + emitted,
+                     out_of("fill", m.fill, 0.0f, kMost, ">= 0")});
+}
+
+std::string look_fault(const Look& look) {
+    return first_of({out_of("exposure", look.exposure, -kMost, kMost, "finite"),
+                     out_of("depth", look.depth, 0.0f, kMost, ">= 0"), out_of("color", look.color, 0.0f, kMost, ">= 0"),
+                     above_zero("white", look.white), above_zero("white_softness", look.white_softness),
+                     out_of("glow", look.glow, 0.0f, kMost, ">= 0"),
+                     out_of("glow_spread", look.glow_spread, 0.0f, 1.0f, "between 0 and 1"),
+                     color_fault("background", {look.background[0], look.background[1], look.background[2]}),
+                     out_of("opacity", look.opacity, 0.0f, 1.0f, "between 0 and 1")});
+}
 
 std::string light_fault(const Light& light) {
     return std::visit([&](const auto& l) {

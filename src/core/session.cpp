@@ -134,7 +134,7 @@ RenderResult RenderSession::render_frame(const Scene& scene, const Bounds& bound
     impl_->has_current_frame = false;
 
     r.upload_scene(scene, bounds);
-    r.upload_fills(scene, bounds);
+    r.upload_fills(scene, bounds, trace_cfg.intensity);
     r.clear();
 
     for (FrameTrace frame(r, trace_cfg, total_rays); !frame.done();)

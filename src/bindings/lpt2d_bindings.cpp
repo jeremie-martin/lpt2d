@@ -472,15 +472,16 @@ NB_MODULE(_lpt2d, m) {
     nb::class_<Material>(m, "Material")
         .def("__init__", [](Material* mat, const std::string& kind, float ior, float dispersion, float absorption,
                             float reflectance, float roughness, Vec3 color, float emission, float fill,
-                            const std::string& glass) {
+                            const std::string& glass, nb::object emission_spectrum) {
             const auto parsed = parse_material_kind(kind);
             if (!parsed) throw nb::value_error(("invalid material kind: " + kind).c_str());
             Material made{*parsed, ior, dispersion, absorption, reflectance, roughness, color, emission, fill};
+            made.emission_spectrum = parse_light_spectrum_arg(emission_spectrum);
             if (!glass.empty()) name_glass(made, glass);
             new (mat) Material(std::move(made));
         }, "kind"_a = "diffuse", "ior"_a = 1.5f, "dispersion"_a = 0.0f, "absorption"_a = 0.0f,
            "reflectance"_a = 1.0f, "roughness"_a = 0.0f, "color"_a = Vec3{1.0f, 1.0f, 1.0f}, "emission"_a = 0.0f,
-           "fill"_a = 0.0f, "glass"_a = "")
+           "fill"_a = 0.0f, "glass"_a = "", "emission_spectrum"_a = nb::none())
         .def_prop_rw("kind",
             [](const Material& mat) { return material_kind_to_string(mat.kind); },
             [](Material& mat, const std::string& kind) {
@@ -505,6 +506,7 @@ NB_MODULE(_lpt2d, m) {
         .def_rw("roughness", &Material::roughness)
         .def_rw("color", &Material::color)
         .def_rw("emission", &Material::emission)
+        .def_rw("emission_spectrum", &Material::emission_spectrum)
         .def_rw("fill", &Material::fill)
         .def("__eq__", &Material::operator==)
         .def("__repr__", [](const Material& mat) {

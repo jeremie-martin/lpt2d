@@ -77,7 +77,7 @@ void Preview::restart(const Shot& shot, const Scene& scene, int frame, const std
     aspect_ = shot.canvas.aspect();
 
     renderer_.upload_scene(scene_, camera_);
-    renderer_.upload_fills(scene_, camera_);
+    renderer_.upload_fills(scene_, camera_, trace_.intensity);
     renderer_.clear();
     trace_seconds_ = 0.0;
     shown_rays_ = -1;

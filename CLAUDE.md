@@ -91,7 +91,7 @@ the creation of the session.
 
 ## Current Repo Truth
 
-- Authored shot JSON is strict `version: 17`. A material is one of five kinds
+- Authored shot JSON is strict `version: 18`. A material is one of five kinds
   (`MaterialKind`) with a colour in linear sRGB; `gpu_material()` in
   `renderer.cpp` is the only place a kind becomes numbers for the tracer.
 - Committed scene JSON uses named materials plus `material_id` bindings.
@@ -128,6 +128,9 @@ the creation of the session.
   and not carried from one piece of its path to the next (`trace.comp`,
   "Media"): media nest as deep as shapes do. A scene holds at most 1024
   separate bodies of them.
+- What glows (`emission`) shines in its own `emission_spectrum`, not in its
+  `color`, and a closed shape's inside shows `pi * emission` of it
+  (`body_glow`, `docs/FILL_SEMANTICS.md`).
 - One closed `Path` can have a hole: an edge gone along twice, there and back,
   is no surface (`drop_cuts` in `outline.cpp`). `tube()` makes its rings so.
 - A scene stands in a `sky`: light the same from every side, its intensity the

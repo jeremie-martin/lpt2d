@@ -12,7 +12,7 @@ import math
 
 import numpy as np
 import pytest
-from _render import exact_light, flux, headings, light, make_shot, paths
+from _render import exact_light, flux, headings, light, make_shot, paths, pixels, render, shown
 
 import _lpt2d
 from anim import (
@@ -21,11 +21,13 @@ from anim import (
     Ellipse,
     Group,
     LightSpectrum,
+    Look,
     PointLight,
     ProjectorLight,
     Segment,
     SegmentLight,
     Sky,
+    TraceDefaults,
     Transform2D,
     absorber,
     diffuse,
@@ -267,6 +269,82 @@ def test_extended_sources_shine_on_both_sides(shape):
     above, below = flux(leaving[up]).sum(), flux(leaving[~up]).sum()
     assert above > 0.1 * rays
     assert above == pytest.approx(below, rel=0.02)
+
+
+def test_light_beside_a_glowing_bar_is_pi_e_over_2_and_its_body_shows_twice_that():
+    """A surface of emission e sends e / 2 per radian every way outwards, so at a point that sees it
+    under an angle a the light is e a / 2: pi e / 2 right beside a long one. Its body shows as
+    bright as that from every side: pi e, in the unit of the light beside it, and as much more
+    when the light is traced at twice the intensity."""
+    emission, half_length, half_width = 0.7, 0.9, 0.2
+    bar = rectangle((0.0, 0.0), 2 * half_width, 2 * half_length, "glowing")
+    glowing = {"glowing": emissive(emission, color=(1.0, 0.5, 0.2))}
+    shot = make_shot([bar], [], glowing, rays=1_000_000, size=(100, 100), exposure=-3.0)
+    image = light(shot)
+    colour = np.array([1.0, 0.5, 0.2])
+    beside = image[45:55, 62:66].mean(axis=0)  # the columns from x = 0.24 to 0.32, about y = 0
+    away = np.array([0.05, 0.07, 0.09, 0.11])
+    expected = np.outer(emission * np.arctan(half_length / away), colour)
+    assert beside == pytest.approx(expected, rel=0.02)
+    assert not image[20:80, 42:58].any()  # the light that is traced leaves the body dark
+
+    look = Look(exposure=-3.0)
+    for intensity in (1.0, 2.0):
+        shot.trace = TraceDefaults(rays=0, intensity=intensity)
+        body = pixels(render(shot))[20:80, 42:58].reshape(-1, 3)
+        expected = shown(np.pi * emission * intensity * colour, look)
+        # Rounding, the dither, and the fit of the colour's spectrum.
+        assert np.abs(body - expected).max() < 2.5
+
+
+def test_a_fill_adds_its_own_colour_to_a_glowing_body():
+    """A white body in warm light: its core is hotter and whiter than what it sends out."""
+    warm, look = np.array([1.0, 0.4, 0.1]), Look(exposure=-3.0)
+    glowing = {"g": emissive(0.5, diffuse(0.9, fill=1.2), color=tuple(warm))}
+    disc = Circle(id="d", center=[0.0, 0.0], radius=0.5, material_id="g")
+    body = pixels(render(make_shot([disc], [], glowing, rays=0, exposure=-3.0)))[60:100, 60:100]
+    expected = shown(np.pi * 0.5 * warm + 1.2, look)
+    assert np.abs(body - expected).max() < 2.5
+
+
+def test_the_body_of_a_neon_tube_has_the_colour_of_its_light():
+    """The lines of neon are outside the display's gamut: the body goes into it as the light does."""
+    spectrum = LightSpectrum.lamp("neon")
+    glowing = {"g": emissive(1.0, spectrum=spectrum)}
+    disc = Circle(id="d", center=[0.0, 0.0], radius=0.5, material_id="g")
+    lamp = PointLight(id="l", position=[0.0, 0.0], spectrum=spectrum)
+    around = light(make_shot([], [lamp], {}, rays=400_000)).sum(axis=(0, 1))
+    white = light(make_shot([], [PointLight(id="l", position=[0.0, 0.0])], {}, rays=400_000))
+    colour = around / white.sum(axis=(0, 1))
+    assert colour.min() < -0.01
+    body = pixels(render(make_shot([disc], [], glowing, rays=0, exposure=-3.0)))[60:100, 60:100]
+    assert np.abs(body - shown(np.pi * colour, Look(exposure=-3.0))).max() < 2.5
+
+
+def test_a_wall_glows_in_one_colour_and_reflects_in_another():
+    """What leaves the wall itself is of its emission's spectrum, what it scatters of a white lamp of
+    its own colour."""
+    blue, red = (0.1, 0.2, 1.0), (1.0, 0.2, 0.1)
+    to_rgb = np.array(_lpt2d.wxyz_to_rgb())
+    wall = Segment(id="w", a=[-1.0, 0.0], b=[1.0, 0.0], material_id="m")
+
+    def colour(pieces):
+        rgb = (pieces[:, 4:7] @ to_rgb.T).sum(axis=0)
+        return rgb / rgb.max()
+
+    glow = emissive(1.0, diffuse(1.0, color=red), color=blue)
+    own = paths(make_shot([wall], [], {"m": glow}), 50_000)
+    assert colour(own) == pytest.approx(np.array(blue), abs=0.01)
+    lamp = PointLight(id="l", position=[0.0, 0.5])
+    s = paths(make_shot([wall], [lamp], {"m": diffuse(1.0, color=red)}), 50_000)
+    assert colour(s[np.abs(s[:, 1]) < 1e-6]) == pytest.approx(np.array(red), abs=0.02)
+    # Both at once: the lamp's light off the wall is what the wall alone does not account for.
+    both = paths(make_shot([wall], [lamp], {"m": glow}), 200_000)
+    leaving = (both[np.abs(both[:, 1]) < 1e-6][:, 4:7] @ to_rgb.T).sum(axis=0) / 200_000
+    lit = math.atan2(1.0, 0.5) / math.pi  # the share of the lamp's rays that meet the wall
+    # 3 of light in all: 2 from the two units of wall (1 per unit of length), 1 from the lamp.
+    expected = (2.0 * np.array(blue) + lit * np.array(red)) / 3.0
+    assert leaving == pytest.approx(expected, abs=0.01)
 
 
 BEAM = ProjectorLight(

@@ -1,7 +1,7 @@
 # Fill Semantics
 
 The fill of a closed shape is a faint light of its own: even over its inside,
-in its material's colour. It is drawn as flat triangles into a texture and
+in its material's colour, and in that of its emission if it glows. It is drawn as flat triangles into a texture and
 added to the traced light at display. It is not traced: it lights nothing else,
 and `read_light()` does not hold it.
 
@@ -14,6 +14,32 @@ fill brighter than white glows and goes to white as light does.
 
 A white material with `fill` 0.25 at an exposure of -2.5 is a dark grey. A look
 that is 1.5 stops brighter wants about a third of the fill for the same grey.
+
+## A body that glows
+
+A closed shape whose material has `emission` shows the light of its own surface
+inside, with nothing to set by hand: `pi * emission`, in the colour of its
+`emission_spectrum`, added to its fill.
+
+A surface of emission e sends e / 2 per radian in every direction outwards.
+Right beside it that light comes from half of all directions: `pi e / 2`
+(`tests/test_light_sources.py`). A point inside a body that glows has the same
+brightness on every side, so twice that. A lamp alone in the dark is
+therefore a stop brighter than the light that touches its flat or round sides,
+at any emission, exposure and size. Where its own light comes back to it, in the
+hollow of a bend or between bright walls, what is around it comes nearer to
+`pi e` and never passes it: only another lamp makes the air brighter than the
+body. It is part of the light, so `trace.intensity` multiplies it
+as it does the rays.
+
+`fill` adds the material's own `color` on top: a white material with a fill, in
+warm light, has a hotter and whiter core than what it sends out. For a core
+narrower than the body, lay a thinner shape along the same line, with a fill
+and no emission: `tube(line, 0.03, "core")` in `tube(line, 0.08, "neon")`.
+
+A glowing body of glass shows the same light over whatever is seen through it.
+An open shape has no inside and shows only the light it sends out. Bodies that
+overlap add up, as fills do.
 
 ## Shape support
 
@@ -34,5 +60,6 @@ turns about a point at all.
 
 `Material.fill` multiplies the material's `color` (linear sRGB): a white
 material with `fill` 0.1 adds 0.1 to every channel, before exposure. Fill does not participate
-in ray tracing: no emission, no refraction, no secondary bounces from filled
-interiors.
+in ray tracing: no refraction, no secondary bounces from filled interiors. What
+a glowing shape sends out leaves from its outline and is the same whatever its
+fill.

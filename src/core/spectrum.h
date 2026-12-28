@@ -25,10 +25,25 @@ const float* wxyz_to_rgb_matrix();
 // (1, 1, 1) over the visible range.
 Vec3 wavelength_to_rgb(float nm);
 
-// Bring a linear sRGB colour with negative components into the gamut by
-// moving it towards grey of the same luminance, as the display shader does.
+// Bring a linear sRGB colour with negative components into the gamut by moving it towards grey of
+// the same luminance, gently from near its edge on, as the display shader does (intoGamut).
 Vec3 to_srgb_gamut(Vec3 rgb);
 
 // What a black body at `kelvin` radiates at a wavelength, per unit wavelength,
 // up to a constant factor.
 double blackbody_radiance(double nm, double kelvin);
+
+// The colour of all the light of a spectrum together, in white-normalised XYZ, and what the
+// spectrum is multiplied by for an intensity to be the power emitted: 1, but for a black body.
+struct LightColour {
+    float level;
+    Vec3 whole;
+};
+LightColour light_colour(const LightSpectrum& spectrum);
+
+// The light inside a closed shape of a material that glows, linear sRGB in the gamut, in the unit
+// of RenderSession::read_light(). A surface of emission e sends e / 2 per radian in every
+// direction outwards (Lambert, in the plane), so that right outside it, where light comes from
+// half of all directions, there is pi e / 2. A body that glows is as bright from every side of a
+// point inside it as its surface is from outside: pi e. Nothing for one that does not glow.
+Vec3 body_glow(const Material& m);

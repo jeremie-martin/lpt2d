@@ -1,5 +1,6 @@
 #include "spectrum.h"
 #include "color.h"
+#include "lamp.h"
 
 #include <algorithm>
 #include <array>
@@ -118,17 +119,70 @@ Vec3 wavelength_to_rgb(float nm) {
 }
 
 Vec3 to_srgb_gamut(Vec3 rgb) {
-    const float low = std::min({rgb.r, rgb.g, rgb.b});
-    if (low >= 0.0f)
-        return rgb;
-    const float lum = std::max(0.2126f * rgb.r + 0.7152f * rgb.g + 0.0722f * rgb.b, 0.0f);
-    const float keep = lum / (lum - low);
-    return {std::max(lum + (rgb.r - lum) * keep, 0.0f), std::max(lum + (rgb.g - lum) * keep, 0.0f),
-            std::max(lum + (rgb.b - lum) * keep, 0.0f)};
+    const float grey = std::max(0.2126f * rgb.r + 0.7152f * rgb.g + 0.0722f * rgb.b, 0.0f);
+    const float share = (grey - std::min({rgb.r, rgb.g, rgb.b})) / std::max(grey, 1e-12f);
+    constexpr float kEase = 0.7f;
+    const float keep = share <= kEase ? 1.0f : (1.0f - (1.0f - kEase) * std::exp((kEase - share) / (1.0f - kEase))) / share;
+    const auto moved = [&](float c) { return std::max(grey + (c - grey) * keep, 0.0f); };
+    return {moved(rgb.r), moved(rgb.g), moved(rgb.b)};
 }
 
 double blackbody_radiance(double nm, double kelvin) {
     // Planck's law per unit wavelength, without the constant factor: only its shape is used.
     const double c2 = 1.438776877e7; // h c / k, in nm K
     return 1.0 / (std::pow(nm * 1e-3, 5.0) * std::expm1(c2 / (nm * kelvin)));
+}
+
+LightColour light_colour(const LightSpectrum& spectrum) {
+    if (spectrum.type == LightSpectrumType::Lines) {
+        // The tracer draws its wavelengths from the lines themselves, each in proportion to
+        // its share: the colour of all of them is the mean over each bell, which it holds
+        // to the visible range as the tracer does.
+        double colour[3] = {0.0, 0.0, 0.0};
+        for (size_t i = 0; i < spectrum.lines.size(); ++i) {
+            const double nm = spectrum.lines[i].wavelength, sigma = line_sigma(spectrum.lines[i]);
+            const int steps = sigma > 0.0 ? 801 : 1;
+            double mean[3] = {0.0, 0.0, 0.0}, all = 0.0;
+            for (int k = 0; k < steps; ++k) {
+                const double z = steps > 1 ? -5.0 + 10.0 * k / (steps - 1) : 0.0;
+                const double density = std::exp(-0.5 * z * z);
+                const Vec3 c = wavelength_to_wxyz((float)std::clamp(nm + sigma * z, 380.0, 780.0));
+                all += density;
+                mean[0] += density * c.r; mean[1] += density * c.g; mean[2] += density * c.b;
+            }
+            for (int c = 0; c < 3; ++c) colour[c] += line_share(spectrum, i) * mean[c] / all;
+        }
+        return {1.0f, {(float)colour[0], (float)colour[1], (float)colour[2]}};
+    }
+    // What the light emits at each wavelength of its range, and the colour
+    // of all of it together: the mean, which is what the tracer's
+    // wavelengths average to. An even spectrum emits 1 everywhere, a colour
+    // what a filter of that colour lets through of it, and a black body is
+    // brought to 1 on average over the visible range, so that a light's
+    // intensity is the power it emits whatever its temperature.
+    constexpr int kSteps = 400;
+    const bool range = spectrum.type == LightSpectrumType::Range;
+    const float first = range ? spectrum.wavelength_min : 380.0f, last = range ? spectrum.wavelength_max : 780.0f;
+    const SpectralCoeffs coeffs = rgb_to_spectral(spectrum.color);
+    double sum[3] = {0.0, 0.0, 0.0};
+    double power = 0.0;
+    for (int i = 0; i < kSteps; ++i) {
+        const float nm = first + (last - first) * ((float)i + 0.5f) / (float)kSteps;
+        const Vec3 c = wavelength_to_wxyz(nm);
+        const double e = spectrum.type == LightSpectrumType::Color       ? spectral_response(nm, coeffs)
+                         : spectrum.type == LightSpectrumType::Blackbody ? blackbody_radiance(nm, spectrum.temperature)
+                                                                         : 1.0;
+        power += e;
+        sum[0] += e * c.r; sum[1] += e * c.g; sum[2] += e * c.b;
+    }
+    const double level = spectrum.type == LightSpectrumType::Blackbody ? kSteps / power : 1.0;
+    return {(float)level, {(float)(sum[0] / kSteps * level), (float)(sum[1] / kSteps * level), (float)(sum[2] / kSteps * level)}};
+}
+
+Vec3 body_glow(const Material& m) {
+    if (!(m.emission > 0.0f)) return {};
+    const Vec3 w = light_colour(m.emission_spectrum).whole;
+    const float* to_rgb = wxyz_to_rgb_matrix();
+    const auto row = [&](int r) { return to_rgb[3 * r] * w.r + to_rgb[3 * r + 1] * w.g + to_rgb[3 * r + 2] * w.b; };
+    return to_srgb_gamut({row(0), row(1), row(2)}) * (PI * m.emission);
 }

@@ -121,22 +121,34 @@ def diffuse(reflectance: float, *, color: ColorSpec = None, fill: float = 0.0) -
     return Material(kind="diffuse", reflectance=reflectance, color=resolve_color(color), fill=fill)
 
 
-def absorber() -> Material:
+def absorber(*, fill: float = 0.0) -> Material:
     """Stops all light."""
-    return Material(kind="absorber")
+    return Material(kind="absorber", fill=fill)
 
 
-def emissive(emission: float, base: Material | None = None, *, color: ColorSpec = None) -> Material:
-    """`base` (an absorber if none is given), glowing: `emission` per unit length of its surface, in its colour."""
+def emissive(
+    emission: float,
+    base: Material | None = None,
+    *,
+    color: ColorSpec = None,
+    spectrum: LightSpectrum | None = None,
+) -> Material:
+    """`base` (an absorber if none is given), glowing: `emission` per unit length of its surface.
+
+    Its light is white, of a `color`, or of any `spectrum`: `LightSpectrum.lamp("neon")`. The base
+    keeps its own colour for what it reflects and for its fill. The inside of a closed shape shows
+    as bright as its surface, in the colour of its light; a `fill` of the base adds to that.
+    """
+    if color is not None and spectrum is not None:
+        raise ValueError("the light has a color or a spectrum, not both")
+    if color is not None:
+        spectrum = LightSpectrum.colored(resolve_color(color))
     base = base if base is not None else absorber()
-    m = Material(
+    return Material(
         kind=base.kind, ior=base.ior, dispersion=base.dispersion, absorption=base.absorption,
         reflectance=base.reflectance, roughness=base.roughness, color=base.color, emission=emission,
-        fill=base.fill, glass=base.glass,
+        fill=base.fill, glass=base.glass, emission_spectrum=spectrum,
     )  # fmt: skip
-    if color is not None:
-        m.color = resolve_color(color)
-    return m
 
 
 # ─── Type aliases ────────────────────────────────────────────────

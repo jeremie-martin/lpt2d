@@ -29,7 +29,7 @@
 namespace {
 
 using Json = nlohmann::ordered_json;
-constexpr int SHOT_JSON_VERSION = 17;
+constexpr int SHOT_JSON_VERSION = 18;
 
 [[noreturn]] void fail(std::string message) { throw std::runtime_error(std::move(message)); }
 
@@ -196,6 +196,9 @@ Vec3 read_color(const Json& json, std::string_view context) {
 
 Json color_json(Vec3 c) { return Json::array({c.r, c.g, c.b}); }
 
+LightSpectrum read_light_spectrum(const Json& json, std::string_view context);
+Json write_light_spectrum(const LightSpectrum& spectrum);
+
 // Each kind of material is written with the fields that mean something for
 // it, and read with exactly those.
 Material read_material(const Json& json, std::string_view context) {
@@ -210,11 +213,11 @@ Material read_material(const Json& json, std::string_view context) {
         case MaterialKind::Glass:
             // A glass of the catalogue by its name, or any other by its two numbers.
             if (json.contains("glass")) {
-                reject_unknown_keys(json, {"type", "glass", "absorption", "color", "roughness", "emission", "fill"}, context);
+                reject_unknown_keys(json, {"type", "glass", "absorption", "color", "roughness", "emission", "emission_spectrum", "fill"}, context);
                 const std::string name = read_required_string(json, "glass", context);
                 if (!set_glass(m, name)) fail(std::string(context) + ": " + unknown_glass(name));
             } else {
-                reject_unknown_keys(json, {"type", "ior", "dispersion", "absorption", "color", "roughness", "emission", "fill"},
+                reject_unknown_keys(json, {"type", "ior", "dispersion", "absorption", "color", "roughness", "emission", "emission_spectrum", "fill"},
                                     context);
                 m.ior = read_required_float(json, "ior", context);
                 m.dispersion = read_required_float(json, "dispersion", context);
@@ -225,21 +228,24 @@ Material read_material(const Json& json, std::string_view context) {
             break;
         case MaterialKind::Mirror:
         case MaterialKind::Splitter:
-            reject_unknown_keys(json, {"type", "reflectance", "color", "roughness", "emission", "fill"}, context);
+            reject_unknown_keys(json, {"type", "reflectance", "color", "roughness", "emission", "emission_spectrum", "fill"}, context);
             m.reflectance = read_required_float(json, "reflectance", context);
             color();
             m.roughness = read_required_float(json, "roughness", context);
             break;
         case MaterialKind::Diffuse:
-            reject_unknown_keys(json, {"type", "reflectance", "color", "emission", "fill"}, context);
+            reject_unknown_keys(json, {"type", "reflectance", "color", "emission", "emission_spectrum", "fill"}, context);
             m.reflectance = read_required_float(json, "reflectance", context);
             color();
             break;
         case MaterialKind::Absorber:
-            reject_unknown_keys(json, {"type", "emission", "fill"}, context);
+            reject_unknown_keys(json, {"type", "emission", "emission_spectrum", "fill"}, context);
             break;
     }
     m.emission = read_required_float(json, "emission", context);
+    // Left out, it is the even white of LightSpectrum.
+    if (const Json* spectrum = find_key(json, "emission_spectrum"))
+        m.emission_spectrum = read_light_spectrum(*spectrum, std::string(context) + ".emission_spectrum");
     m.fill = read_required_float(json, "fill", context);
     return m;
 }
@@ -273,6 +279,7 @@ Json write_material(const Material& m) {
             break;
     }
     json["emission"] = m.emission;
+    if (m.emission_spectrum != LightSpectrum{}) json["emission_spectrum"] = write_light_spectrum(m.emission_spectrum);
     json["fill"] = m.fill;
     return json;
 }

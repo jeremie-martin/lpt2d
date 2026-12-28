@@ -79,7 +79,7 @@ of the motion: an exposure found from the median of the lit pixels follows
 the lamp when the lamp is in the frame, and left the chamber of `shafts.py`
 black.
 
-## Four ways a body shows
+## Five ways a body shows
 
 The same four shapes under the same lamp and sky:
 
@@ -93,7 +93,11 @@ The same four shapes under the same lamp and sky:
   (`examples/python/jade_drop.py`);
 - **frosted glass** (`roughness=1.0`, a little `absorption`): light goes in
   every way at its surface, and the body shows as a soft volume, brighter
-  towards the lamp, with nothing sharp in or behind it.
+  towards the lamp, with nothing sharp in or behind it;
+- **glowing** (`emission` on any material): a lamp with a body, a stop brighter
+  than its own light beside it; between pale walls the room comes up to it and
+  it fades into the light, as in a white room. Over white it turns white as all light does;
+  for a colour that stays in the tube, keep `pi * emission * 2^exposure` near 1.
 
 ## Exposure, and a spectrum
 

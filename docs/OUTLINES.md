@@ -146,4 +146,5 @@ A shape whose material has `emission > 0` shines from its outline itself:
 every point of it equally (power `emission` per unit length), in proportion to
 the cosine of the angle to the normal (Lambert), to the outside of a closed
 shape and to both sides of an open one. Its rays start on the surface and
-leave it like any ray that has just been there.
+leave it like any ray that has just been there. What the inside of a closed one
+shows is in [FILL_SEMANTICS.md](FILL_SEMANTICS.md).

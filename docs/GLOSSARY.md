@@ -49,7 +49,8 @@ consistently across C++, Python, JSON, shaders, GUI, and documentation.
 | **Light** | Union type of all light variants. |
 | **intensity** | Total emitted power of a light source whose spectrum is a range, a black body or lines; of the white light behind the filter when it is a colour. |
 | **sky** | Scene field: light the same from every side, `intensity` at any point of empty space, with a light's `spectrum`. It has no place; 0 is none. |
-| **emission** | Material field: power per unit length that the surface of a shape gives off, evenly along it and by Lambert's law, outwards from a closed shape and on both sides of an open one. |
+| **emission** | Material field: power per unit length that the surface of a shape gives off, evenly along it and by Lambert's law, outwards from a closed shape and on both sides of an open one. The inside of a closed one shows `pi * emission` ([FILL_SEMANTICS.md](FILL_SEMANTICS.md)). |
+| **emission_spectrum** | Material field: the spectrum of that light, as a light's; even white when left out. It is not `color`. |
 
 ## Materials
 
@@ -161,7 +162,7 @@ Of a picture as displayed; [FRAME_ANALYSIS.md](FRAME_ANALYSIS.md) has the defini
 
 | Term | Definition |
 |------|-----------|
-| **version** | Integer. Current: **17**. Anything else is rejected. |
+| **version** | Integer. Current: **18**. Anything else is rejected. |
 | **Authored format** | Full explicit field sets for all blocks. No sparse keys in committed scenes. |
 | **Named materials** | Top-level `materials` map. Shapes reference via `material_id`. |
 

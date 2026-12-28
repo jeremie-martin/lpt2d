@@ -48,6 +48,8 @@ def full_shot() -> Shot:
             materials={
                 "glass": Material(kind="glass", ior=1.5, dispersion=0.25, color=(0.5, 0.75, 1.0), fill=0.25),
                 "steel": Material(kind="mirror", reflectance=0.75, roughness=0.25),
+                "neon": Material(kind="diffuse", reflectance=0.5, color=(0.25, 0.5, 1.0), emission=2.0, fill=0.5,
+                                 emission_spectrum=LightSpectrum.of_lines([(640.0, 0.0, 1.0), (585.0, 4.0, 0.5)])),
             },
             shapes=[
                 Circle(id="circle", center=[-0.5, 0.0], radius=0.25, **m),
@@ -120,6 +122,11 @@ def test_everything_survives_a_round_trip(tmp_path):
         "type": "glass", "ior": 1.5, "dispersion": 0.25, "absorption": 0.0, "color": [0.5, 0.75, 1.0],
         "roughness": 0.0, "emission": 0.0, "fill": 0.25,
     }  # fmt: skip
+    # The light of a material that glows is written when it is not the even white of any light.
+    assert data["materials"]["neon"] == {
+        "type": "diffuse", "reflectance": 0.5, "color": [0.25, 0.5, 1.0], "emission": 2.0,
+        "emission_spectrum": {"type": "lines", "lines": [[640.0, 0.0, 1.0], [585.0, 4.0, 0.5]]}, "fill": 0.5,
+    }  # fmt: skip
     assert data["groups"][0]["transform"]["scale"] == [1.0, 2.0]
     assert data["camera"] == {"center": [0.5, 0.25], "width": 3.0}
     assert data["look"] == {
@@ -186,7 +193,7 @@ def test_a_sky_is_saved_with_its_scene(tmp_path):
 def test_defaults_are_written_out(tmp_path):
     """A file states every value it relies on, so changing a default cannot change a saved shot."""
     data = saved(Shot(name="empty"), tmp_path / "a.json")
-    assert data["version"] == 17
+    assert data["version"] == 18
     fields = {n for n in dir(_lpt2d.Look()) if not n.startswith("_")}
     assert set(data["look"]) == {n for n in fields if not callable(getattr(_lpt2d.Look(), n))}
     assert set(data["trace"]) == {"rays", "batch", "depth", "intensity", "seed_mode"}
@@ -475,7 +482,7 @@ def test_cli_refuses_bad_input_and_writes_nothing(tmp_path):
     bad, output = tmp_path / "bad.json", tmp_path / "out.png"
     good = json.dumps(saved(full_shot(), tmp_path / "a.json"))
     for text, message in [
-        (good.replace('"version": 17', '"version": 16'), "Unsupported shot version"),
+        (good.replace('"version": 18', '"version": 17'), "Unsupported shot version"),
         (good + " trailing", "Invalid JSON"),
     ]:
         bad.write_text(text)

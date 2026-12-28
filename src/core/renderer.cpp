@@ -603,7 +603,7 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
         const auto shines = [&](PrimitiveKind kind, size_t index, float length, int interior) {
             if (authored.emission > 0.0f && length > 0.0f)
                 emitters.push_back({kind << 28 | (uint32_t)index, length, authored.emission * length, interior,
-                                    light_spectrum_color(authored.color)});
+                                    authored.emission_spectrum});
         };
         std::visit(overloaded{
             [&](const Circle& c) {
@@ -678,60 +678,9 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
             }
         }
 
-        // What the light emits at each wavelength of its range, and the colour
-        // of all of it together: the mean, which is what the tracer's
-        // wavelengths average to. An even spectrum emits 1 everywhere, a colour
-        // what a filter of that colour lets through of it, and a black body is
-        // brought to 1 on average over the visible range, so that a light's
-        // intensity is the power it emits whatever its temperature.
-        constexpr int kSteps = 400;
-        const auto shape = [&](float nm) -> double {
-            switch (spectrum.type) {
-                case LightSpectrumType::Color: return spectral_response(nm, coeffs);
-                case LightSpectrumType::Blackbody: return blackbody_radiance(nm, kelvin);
-                case LightSpectrumType::Range:
-                case LightSpectrumType::Lines: break;
-            }
-            return 1.0;
-        };
-        if (spectrum.type == LightSpectrumType::Lines) {
-            // The tracer draws its wavelengths from the lines themselves, each in proportion to
-            // its share: the colour of all of them is the mean over each bell, which it holds
-            // to the visible range as the tracer does.
-            double colour[3] = {0.0, 0.0, 0.0};
-            for (size_t i = 0; i < spectrum.lines.size(); ++i) {
-                const double nm = spectrum.lines[i].wavelength, sigma = line_sigma(spectrum.lines[i]);
-                const int steps = sigma > 0.0 ? 801 : 1;
-                double mean[3] = {0.0, 0.0, 0.0}, all = 0.0;
-                for (int k = 0; k < steps; ++k) {
-                    const double z = steps > 1 ? -5.0 + 10.0 * k / (steps - 1) : 0.0;
-                    const double density = std::exp(-0.5 * z * z);
-                    const Vec3 c = wavelength_to_wxyz((float)std::clamp(nm + sigma * z, 380.0, 780.0));
-                    all += density;
-                    mean[0] += density * c.r; mean[1] += density * c.g; mean[2] += density * c.b;
-                }
-                for (int c = 0; c < 3; ++c) colour[c] += line_share(spectrum, i) * mean[c] / all;
-            }
-            gl.level = 1.0f;
-            for (int c = 0; c < 3; ++c) gl.whole[c] = (float)colour[c];
-            total += intensity;
-            cum_weights.push_back(total);
-            gpu_lights.push_back(gl);
-            return;
-        }
-        double sum[3] = {0.0, 0.0, 0.0};
-        double power = 0.0;
-        for (int i = 0; i < kSteps; ++i) {
-            const float nm = gl.wavelength_min + (gl.wavelength_max - gl.wavelength_min) * ((float)i + 0.5f) / (float)kSteps;
-            const Vec3 c = wavelength_to_wxyz(nm);
-            const double e = shape(nm);
-            power += e;
-            sum[0] += e * c.r; sum[1] += e * c.g; sum[2] += e * c.b;
-        }
-        const double level = spectrum.type == LightSpectrumType::Blackbody ? kSteps / power : 1.0;
-        gl.level = (float)level;
-        for (int c = 0; c < 3; ++c)
-            gl.whole[c] = (float)(sum[c] / kSteps * level);
+        const LightColour colour = light_colour(spectrum);
+        gl.level = colour.level;
+        gl.whole[0] = colour.whole.r; gl.whole[1] = colour.whole.g; gl.whole[2] = colour.whole.b;
 
         total += intensity;
         cum_weights.push_back(total);
@@ -1059,11 +1008,13 @@ void Renderer::draw_insides(const Insides& insides, const Bounds& bounds, int wi
     glDisable(GL_BLEND);
 }
 
-void Renderer::upload_fills(const Scene& scene, const Bounds& bounds) {
+void Renderer::upload_fills(const Scene& scene, const Bounds& bounds, float intensity) {
     fills_.upload(scene, [&](const Shape& shape) -> std::optional<Vec3> {
         const Material& mat = resolve_material_id(shape_material_id(shape), scene.materials);
-        if (mat.fill <= 0.0f) return std::nullopt;
-        return Vec3{mat.color.r * mat.fill, mat.color.g * mat.fill, mat.color.b * mat.fill};
+        const Vec3 glow = body_glow(mat) * intensity;
+        const Vec3 shows{mat.color.r * mat.fill + glow.r, mat.color.g * mat.fill + glow.g, mat.color.b * mat.fill + glow.b};
+        if (!(shows.r > 0.0f || shows.g > 0.0f || shows.b > 0.0f)) return std::nullopt;
+        return shows;
     });
     redraw_fills(bounds);
 }

@@ -8,6 +8,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -51,6 +52,93 @@ struct Vec3 {
     bool operator==(const Vec3&) const = default;
 };
 
+// --- Spectra ---
+
+// What a light emits at each wavelength:
+//   Range      evenly between two wavelengths (the same one twice: a laser);
+//   Color      the smooth spectrum that looks `color` (linear sRGB);
+//   Blackbody  what a body at `temperature` kelvin radiates (a candle is
+//              1900, a filament 2800, the sun 5800);
+//   Lines      light about a few wavelengths, as a gas discharge, a laser or
+//              a diode emits: each line its wavelength, how wide it is and
+//              its share of the light (`lines`; lamp.h has real ones).
+// A light's intensity is the power it emits when its spectrum is a range, a
+// black body or lines, whatever the range, the temperature or the lines. A
+// colour is white light through a filter: a darker colour is a dimmer light.
+enum class LightSpectrumType : int {
+    Range,
+    Color,
+    Blackbody,
+    Lines,
+};
+
+// One line of a spectrum of lines: a bell about one wavelength.
+struct SpectralLine {
+    float wavelength = 589.0f; // nm
+    float width = 0.0f;        // nm across at half its height; 0 is a sharp line
+    float weight = 1.0f;       // its share of the light, relative to the other lines'
+
+    bool operator==(const SpectralLine&) const = default;
+};
+inline constexpr size_t kMostSpectralLines = 16;
+
+inline std::optional<LightSpectrumType> parse_light_spectrum_type(const std::string& s) {
+    if (s == "range") return LightSpectrumType::Range;
+    if (s == "color") return LightSpectrumType::Color;
+    if (s == "blackbody") return LightSpectrumType::Blackbody;
+    if (s == "lines") return LightSpectrumType::Lines;
+    return std::nullopt;
+}
+
+inline const char* light_spectrum_type_to_string(LightSpectrumType type) {
+    switch (type) {
+        case LightSpectrumType::Range: return "range";
+        case LightSpectrumType::Color: return "color";
+        case LightSpectrumType::Blackbody: return "blackbody";
+        case LightSpectrumType::Lines: return "lines";
+    }
+    return "range";
+}
+
+struct LightSpectrum {
+    LightSpectrumType type = LightSpectrumType::Range;
+    float wavelength_min = 380.0f; // range
+    float wavelength_max = 780.0f;
+    Vec3 color{1.0f, 1.0f, 1.0f};  // color
+    float temperature = 6500.0f;   // blackbody
+    std::vector<SpectralLine> lines{{}}; // lines: from 1 to 16 of them
+
+    bool operator==(const LightSpectrum&) const = default;
+};
+
+inline LightSpectrum light_spectrum_range(float wl_min = 380.0f, float wl_max = 780.0f) {
+    LightSpectrum s;
+    s.wavelength_min = wl_min;
+    s.wavelength_max = wl_max < wl_min ? wl_min : wl_max;
+    return s;
+}
+
+inline LightSpectrum light_spectrum_color(Vec3 color) {
+    LightSpectrum s;
+    s.type = LightSpectrumType::Color;
+    s.color = color;
+    return s;
+}
+
+inline LightSpectrum light_spectrum_blackbody(float kelvin) {
+    LightSpectrum s;
+    s.type = LightSpectrumType::Blackbody;
+    s.temperature = kelvin;
+    return s;
+}
+
+inline LightSpectrum light_spectrum_lines(std::vector<SpectralLine> lines) {
+    LightSpectrum s;
+    s.type = LightSpectrumType::Lines;
+    s.lines = std::move(lines);
+    return s;
+}
+
 // --- Materials ---
 //
 // What a surface does to a ray, and what the inside of a shape does to it.
@@ -79,8 +167,10 @@ struct Vec3 {
 // surface does.
 //
 // Any material can also glow (`emission`: light sent per unit length of its
-// surface, in its colour) and be shown filled in the picture (`fill`: how
-// much light, in its colour; see docs/FILL_SEMANTICS.md).
+// surface, of the spectrum `emission_spectrum`, whatever its colour) and be
+// shown filled in the picture (`fill`: how much light, in its colour). The
+// inside of a closed shape that glows shows as bright as its surface is
+// (docs/FILL_SEMANTICS.md).
 
 enum class MaterialKind : int { Glass, Mirror, Splitter, Diffuse, Absorber };
 
@@ -115,6 +205,7 @@ struct Material {
     float emission = 0.0f;
     float fill = 0.0f;
     std::string glass{}; // glass: a name from the catalogue (glass.h), or none
+    LightSpectrum emission_spectrum{};
 
     bool operator==(const Material&) const = default;
 };
@@ -134,8 +225,9 @@ inline Material mat_splitter(float reflectance, float roughness = 0.0f) {
 }
 inline Material mat_diffuse(float reflectance) { return {.kind = MaterialKind::Diffuse, .reflectance = reflectance}; }
 inline Material mat_absorber() { return {.kind = MaterialKind::Absorber}; }
-inline Material mat_emissive(float emission, Material base = mat_absorber()) {
+inline Material mat_emissive(float emission, Material base = mat_absorber(), LightSpectrum spectrum = {}) {
     base.emission = emission;
+    base.emission_spectrum = std::move(spectrum);
     return base;
 }
 
@@ -281,91 +373,6 @@ inline std::string path_fault(const Path& p) {
 using Shape = std::variant<Circle, Segment, Arc, Ellipse, Path>;
 
 // --- Lights ---
-
-// What a light emits at each wavelength:
-//   Range      evenly between two wavelengths (the same one twice: a laser);
-//   Color      the smooth spectrum that looks `color` (linear sRGB);
-//   Blackbody  what a body at `temperature` kelvin radiates (a candle is
-//              1900, a filament 2800, the sun 5800);
-//   Lines      light about a few wavelengths, as a gas discharge, a laser or
-//              a diode emits: each line its wavelength, how wide it is and
-//              its share of the light (`lines`; lamp.h has real ones).
-// A light's intensity is the power it emits when its spectrum is a range, a
-// black body or lines, whatever the range, the temperature or the lines. A
-// colour is white light through a filter: a darker colour is a dimmer light.
-enum class LightSpectrumType : int {
-    Range,
-    Color,
-    Blackbody,
-    Lines,
-};
-
-// One line of a spectrum of lines: a bell about one wavelength.
-struct SpectralLine {
-    float wavelength = 589.0f; // nm
-    float width = 0.0f;        // nm across at half its height; 0 is a sharp line
-    float weight = 1.0f;       // its share of the light, relative to the other lines'
-
-    bool operator==(const SpectralLine&) const = default;
-};
-inline constexpr size_t kMostSpectralLines = 16;
-
-inline std::optional<LightSpectrumType> parse_light_spectrum_type(const std::string& s) {
-    if (s == "range") return LightSpectrumType::Range;
-    if (s == "color") return LightSpectrumType::Color;
-    if (s == "blackbody") return LightSpectrumType::Blackbody;
-    if (s == "lines") return LightSpectrumType::Lines;
-    return std::nullopt;
-}
-
-inline const char* light_spectrum_type_to_string(LightSpectrumType type) {
-    switch (type) {
-        case LightSpectrumType::Range: return "range";
-        case LightSpectrumType::Color: return "color";
-        case LightSpectrumType::Blackbody: return "blackbody";
-        case LightSpectrumType::Lines: return "lines";
-    }
-    return "range";
-}
-
-struct LightSpectrum {
-    LightSpectrumType type = LightSpectrumType::Range;
-    float wavelength_min = 380.0f; // range
-    float wavelength_max = 780.0f;
-    Vec3 color{1.0f, 1.0f, 1.0f};  // color
-    float temperature = 6500.0f;   // blackbody
-    std::vector<SpectralLine> lines{{}}; // lines: from 1 to 16 of them
-
-    bool operator==(const LightSpectrum&) const = default;
-};
-
-inline LightSpectrum light_spectrum_range(float wl_min = 380.0f, float wl_max = 780.0f) {
-    LightSpectrum s;
-    s.wavelength_min = wl_min;
-    s.wavelength_max = wl_max < wl_min ? wl_min : wl_max;
-    return s;
-}
-
-inline LightSpectrum light_spectrum_color(Vec3 color) {
-    LightSpectrum s;
-    s.type = LightSpectrumType::Color;
-    s.color = color;
-    return s;
-}
-
-inline LightSpectrum light_spectrum_blackbody(float kelvin) {
-    LightSpectrum s;
-    s.type = LightSpectrumType::Blackbody;
-    s.temperature = kelvin;
-    return s;
-}
-
-inline LightSpectrum light_spectrum_lines(std::vector<SpectralLine> lines) {
-    LightSpectrum s;
-    s.type = LightSpectrumType::Lines;
-    s.lines = std::move(lines);
-    return s;
-}
 
 struct PointLight {
     std::string id;

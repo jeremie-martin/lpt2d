@@ -40,8 +40,9 @@ public:
     // Update only the viewport transform (for pan/zoom without re-uploading geometry)
     void update_viewport(const Bounds& bounds);
 
-    // Triangulate and render filled shape interiors into the fill texture
-    void upload_fills(const Scene& scene, const Bounds& bounds);
+    // Render the insides of shapes into the fill texture: the fill of each, and the light of the
+    // ones that glow, which is multiplied by `intensity` (TraceConfig) as the traced light is
+    void upload_fills(const Scene& scene, const Bounds& bounds, float intensity);
 
     // Re-render cached fill geometry with updated viewport (for pan/zoom)
     void redraw_fills(const Bounds& bounds);

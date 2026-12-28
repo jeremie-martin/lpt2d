@@ -326,7 +326,8 @@ void edit_material(Material& m) {
     }
     ImGui::SeparatorText("Also");
     ImGui::SliderFloat("Emission", &m.emission, 0.0f, 10.0f, "%.3f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
-    hint("Light its surface sends out, per unit of length, in its colour.");
+    hint("Light its surface sends out, per unit of length. The inside of a closed shape shows as bright as its surface.");
+    if (m.emission > 0.0f) edit_spectrum(m.emission_spectrum);
     ImGui::SliderFloat("Fill", &m.fill, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
     hint("Paints the inside of closed shapes of this material into the image, in its colour.");
 }
