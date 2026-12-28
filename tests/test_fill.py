@@ -152,3 +152,23 @@ def test_fills_of_shapes_that_overlap_add_up() -> None:
     assert drawn.max() > 0.59  # somewhere all three
     # Near 0.6 a level is 0.004 of light, and the dither moves each of the four images by up to 1.5.
     assert np.abs(drawn - alone).max() <= 0.02
+
+
+def test_a_plate_with_two_holes_is_filled_beside_them_only() -> None:
+    """Both holes are reached from one corner of the plate: what is filled is the plate less the
+    two, 98 of its 100 squares."""
+    corners = [(0, 0), (1, 1), (1, 2), (2, 2), (2, 1), (1, 1), (0, 0), (4, 1), (4, 2), (5, 2), (5, 1), (4, 1),
+               (0, 0), (10, 0), (10, 10), (0, 10)]  # fmt: skip
+    plate = Path(
+        "m", id="plate", vertices=[(x / 5 - 1, y / 5 - 1) for x, y in corners], closed=True
+    )
+    shot = make_shot([plate], [], {"m": diffuse(0.5)}, size=(200, 200))
+    session = _lpt2d.RenderSession(200, 200)
+    try:
+        inside = np.array(session.region(shot.to_cpp(), shape="plate")).reshape(200, 200) > 0
+    finally:
+        session.close()
+    expected = np.ones((200, 200), dtype=bool)
+    for x in (1, 4):  # pictures are top row first
+        expected[200 - 40 : 200 - 20, 20 * x : 20 * x + 20] = False
+    assert (inside == expected).all()

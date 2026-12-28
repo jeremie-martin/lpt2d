@@ -55,8 +55,8 @@ struct Selection {
 // A shape or light as a polyline in world space. Curved pieces are sampled
 // finely enough that the difference cannot be seen or picked.
 struct Curve {
-    std::vector<Vec2> points;
-    bool closed = false; // the last point joins the first and the curve encloses an area
+    std::vector<std::vector<Vec2>> contours; // one, but for a shape with holes
+    bool closed = false; // the last point of each joins its first, and together they enclose an area
 };
 
 // A shape as it is traced (trace_shape), as points.

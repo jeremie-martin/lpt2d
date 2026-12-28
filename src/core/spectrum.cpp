@@ -119,12 +119,13 @@ Vec3 wavelength_to_rgb(float nm) {
 }
 
 Vec3 to_srgb_gamut(Vec3 rgb) {
-    const float grey = std::max(0.2126f * rgb.r + 0.7152f * rgb.g + 0.0722f * rgb.b, 0.0f);
-    const float share = (grey - std::min({rgb.r, rgb.g, rgb.b})) / std::max(grey, 1e-12f);
-    constexpr float kEase = 0.7f;
-    const float keep = share <= kEase ? 1.0f : (1.0f - (1.0f - kEase) * std::exp((kEase - share) / (1.0f - kEase))) / share;
-    const auto moved = [&](float c) { return std::max(grey + (c - grey) * keep, 0.0f); };
-    return {moved(rgb.r), moved(rgb.g), moved(rgb.b)};
+    const float low = std::min({rgb.r, rgb.g, rgb.b});
+    if (low >= 0.0f)
+        return rgb;
+    const float lum = std::max(0.2126f * rgb.r + 0.7152f * rgb.g + 0.0722f * rgb.b, 0.0f);
+    const float keep = lum / (lum - low);
+    return {std::max(lum + (rgb.r - lum) * keep, 0.0f), std::max(lum + (rgb.g - lum) * keep, 0.0f),
+            std::max(lum + (rgb.b - lum) * keep, 0.0f)};
 }
 
 double blackbody_radiance(double nm, double kelvin) {
@@ -184,5 +185,5 @@ Vec3 body_glow(const Material& m) {
     const Vec3 w = light_colour(m.emission_spectrum).whole;
     const float* to_rgb = wxyz_to_rgb_matrix();
     const auto row = [&](int r) { return to_rgb[3 * r] * w.r + to_rgb[3 * r + 1] * w.g + to_rgb[3 * r + 2] * w.b; };
-    return to_srgb_gamut({row(0), row(1), row(2)}) * (PI * m.emission);
+    return Vec3{row(0), row(1), row(2)} * (PI * m.emission);
 }

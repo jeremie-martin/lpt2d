@@ -314,6 +314,7 @@ void Renderer::shutdown() {
     glow_.shutdown();
     measurer_.reset();
     fills_.drop();
+    bodies_.drop();
     delete_framebuffers();
 
     auto del_prog = [](GLuint& p) {
@@ -388,21 +389,23 @@ bool Renderer::create_framebuffers() {
         return false;
     }
 
-    // Fill texture (RGB16F for shape interior fills, sampled in post-process)
-    glGenTextures(1, &fill_texture_);
-    glBindTexture(GL_TEXTURE_2D, fill_texture_);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB16F, width_, height_, 0, GL_RGB, GL_FLOAT, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    // What the insides of shapes show (RGB16F, sampled in post-process)
+    for (InsideTarget* target : {&fill_target_, &bodies_target_}) {
+        glGenTextures(1, &target->texture);
+        glBindTexture(GL_TEXTURE_2D, target->texture);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB16F, width_, height_, 0, GL_RGB, GL_FLOAT, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
-    glGenFramebuffers(1, &fill_fbo_);
-    glBindFramebuffer(GL_FRAMEBUFFER, fill_fbo_);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, fill_texture_, 0);
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-        std::cerr << "Fill FBO incomplete\n";
-        return false;
+        glGenFramebuffers(1, &target->fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, target->fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target->texture, 0);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            std::cerr << "Fill FBO incomplete\n";
+            return false;
+        }
     }
 
     // Multisample fill renderbuffer (4x MSAA for antialiased fill edges)
@@ -429,13 +432,16 @@ bool Renderer::create_framebuffers() {
 void Renderer::delete_framebuffers() {
     if (fbo_) { glDeleteFramebuffers(1, &fbo_); fbo_ = 0; }
     if (display_fbo_) { glDeleteFramebuffers(1, &display_fbo_); display_fbo_ = 0; }
-    if (fill_fbo_) { glDeleteFramebuffers(1, &fill_fbo_); fill_fbo_ = 0; }
+    for (InsideTarget* target : {&fill_target_, &bodies_target_}) {
+        if (target->fbo) glDeleteFramebuffers(1, &target->fbo);
+        if (target->texture) glDeleteTextures(1, &target->texture);
+        *target = {};
+    }
     if (fill_ms_fbo_) { glDeleteFramebuffers(1, &fill_ms_fbo_); fill_ms_fbo_ = 0; }
     if (fill_ms_rbo_) { glDeleteRenderbuffers(1, &fill_ms_rbo_); fill_ms_rbo_ = 0; }
     if (fill_ms_stencil_) { glDeleteRenderbuffers(1, &fill_ms_stencil_); fill_ms_stencil_ = 0; }
     if (float_texture_) { glDeleteTextures(1, &float_texture_); float_texture_ = 0; }
     if (display_texture_) { glDeleteTextures(1, &display_texture_); display_texture_ = 0; }
-    if (fill_texture_) { glDeleteTextures(1, &fill_texture_); fill_texture_ = 0; }
 }
 
 bool Renderer::create_trace_shader() {
@@ -471,7 +477,8 @@ bool Renderer::create_pp_shader() {
     pp_program_ = link_program(v, f);
     if (!pp_program_) return false;
     const auto at = [&](const char* name) { return glGetUniformLocation(pp_program_, name); };
-    pp_loc_ = {.light = at("uLight"), .to_light = at("uToLight"), .fill = at("uFill"), .exposure = at("uExposure"),
+    pp_loc_ = {.light = at("uLight"), .to_light = at("uToLight"), .fill = at("uFill"),
+               .bodies = at("uBodies"), .any_glows = at("uAnyGlows"), .exposure = at("uExposure"),
                .depth = at("uDepth"), .color = at("uColor"), .white = at("uWhite"), .white_softness = at("uWhiteSoftness"),
                .spread = at("uSpread"), .glow = at("uGlow"), .background = at("uBackground"), .opacity = at("uOpacity"),
                .excess = at("uExcess")};
@@ -547,6 +554,9 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
     for (const Group& group : scene.groups)
         for (const Shape& shape : group.shapes)
             placed.push_back({&shape, trace_shape(shape, group.transform)});
+    std::vector<Traced*> traced;
+    for (Placed& one : placed) traced.push_back(&one.traced);
+    join_ends(traced);
 
     // The regions that media fill, for a ray to find which it starts inside.
     std::vector<GPURegion> regions;
@@ -557,7 +567,7 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
         float length;
         float intensity;
         int32_t interior;
-        LightSpectrum spectrum;
+        const Material* material;
     };
     std::vector<Emitter> emitters;
 
@@ -590,20 +600,14 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
             const float area = std::visit(overloaded{
                 [](const Circle& c) { return PI * c.radius * c.radius; },
                 [](const Ellipse& e) { return PI * e.semi_a * e.semi_b; },
-                [](const Outline& outline) {
-                    const std::vector<Vec2> points = outline.flatten(64);
-                    float twice = 0.0f;
-                    for (size_t i = 0, j = points.size() - 1; i < points.size(); j = i++)
-                        twice += points[j].x * points[i].y - points[i].x * points[j].y;
-                    return std::abs(twice) * 0.5f;
-                },
+                [](const Outline& outline) { return contours_area(outline.flatten(64)); },
             }, one.traced);
             regions[region] = {material, area};
         }
         const auto shines = [&](PrimitiveKind kind, size_t index, float length, int interior) {
             if (authored.emission > 0.0f && length > 0.0f)
                 emitters.push_back({kind << 28 | (uint32_t)index, length, authored.emission * length, interior,
-                                    authored.emission_spectrum});
+                                    &authored});
         };
         std::visit(overloaded{
             [&](const Circle& c) {
@@ -651,11 +655,8 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
 
     last_upload_bounds_ = bounds;
 
-    // What every kind of light shares: its spectrum and its share of the rays. A light that is
-    // off has none and is left out: the tracer chooses among lights that shine.
-    const auto add_light = [&](GPULight gl, const LightSpectrum& spectrum, float intensity) {
-        if (!(intensity > 0.0f))
-            return;
+    // The numbers of a light that are its spectrum's.
+    const auto set_spectrum = [&](GPULight& gl, const LightSpectrum& spectrum) {
         gl.wavelength_min = spectrum.type == LightSpectrumType::Range ? spectrum.wavelength_min : 380.0f;
         gl.wavelength_max = spectrum.type == LightSpectrumType::Range ? spectrum.wavelength_max : 780.0f;
         gl.spectrum_type = static_cast<uint32_t>(spectrum.type);
@@ -681,7 +682,10 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
         const LightColour colour = light_colour(spectrum);
         gl.level = colour.level;
         gl.whole[0] = colour.whole.r; gl.whole[1] = colour.whole.g; gl.whole[2] = colour.whole.b;
-
+    };
+    // Every light has its share of the rays. One that is off has none and is left out: the tracer
+    // chooses among lights that shine.
+    const auto add_light = [&](const GPULight& gl, float intensity) {
         total += intensity;
         cum_weights.push_back(total);
         gpu_lights.push_back(gl);
@@ -715,7 +719,10 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
                 spectrum = l.spectrum;
             },
         }, light);
-        add_light(gl, spectrum, std::visit([](const auto& l) { return l.intensity; }, light));
+        const float intensity = std::visit([](const auto& l) { return l.intensity; }, light);
+        if (!(intensity > 0.0f)) continue;
+        set_spectrum(gl, spectrum);
+        add_light(gl, intensity);
     }
     if (scene.sky.intensity > 0.0f) {
         // The sky comes in through a circle around everything, evenly along it and by Lambert's
@@ -726,10 +733,9 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
         const ViewportXform view = viewport_xform(bounds, width_, height_);
         const Vec2 shown_min = bounds.min - Vec2{view.offset_x, view.offset_y} / view.scale;
         Bounds all{shown_min, shown_min + Vec2{(float)width_, (float)height_} / view.scale};
-        if (const Bounds held = compute_bounds(scene, 0.0f); held.min.x <= held.max.x && held.min.y <= held.max.y) {
-            all.min = {std::min(held.min.x, all.min.x), std::min(held.min.y, all.min.y)};
-            all.max = {std::max(held.max.x, all.max.x), std::max(held.max.y, all.max.y)};
-        }
+        const Bounds held = compute_bounds(scene, 0.0f);
+        all.min = {std::min(held.min.x, all.min.x), std::min(held.min.y, all.min.y)};
+        all.max = {std::max(held.max.x, all.max.x), std::max(held.max.y, all.max.y)};
         const Vec2 centre = (all.min + all.max) * 0.5f;
         const float radius = (all.max - centre).length() * 1.001f;
         GPULight gl{};
@@ -737,41 +743,19 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
         gl.from = -1;
         gl.pos_a[0] = centre.x; gl.pos_a[1] = centre.y;
         gl.source_radius = radius;
-        add_light(gl, scene.sky.spectrum, scene.sky.intensity * 2.0f * radius);
+        set_spectrum(gl, scene.sky.spectrum);
+        add_light(gl, scene.sky.intensity * 2.0f * radius);
     }
+    std::map<const Material*, GPULight> glows; // a spectrum takes far longer to work out than a piece to add
     for (const Emitter& e : emitters) {
-        GPULight gl{};
+        const auto [found, added] = glows.try_emplace(e.material);
+        if (added) set_spectrum(found->second, e.material->emission_spectrum);
+        GPULight gl = found->second;
         gl.type = 3;
         gl.from = (int32_t)e.prim;
         gl.interior = e.interior;
         gl.length = e.length;
-        add_light(gl, e.spectrum, e.intensity);
-    }
-
-    // Ends of pieces from different shapes that were meant to be one point,
-    // such as two mirrors that meet in a corner, differ by rounding. They are made the
-    // same point, so that the tracer treats the join like one within a shape.
-    {
-        std::vector<float*> ends; // each the x of an (x, y) pair
-        for (GPUSegment& g : segs) {
-            ends.push_back(g.a);
-            ends.push_back(g.b);
-        }
-        for (GPUConic& g : conics) {
-            ends.push_back(g.p0);
-            ends.push_back(g.p2);
-        }
-        float size = 0.0f;
-        for (const float* e : ends)
-            size = std::max({size, std::abs(e[0]), std::abs(e[1])});
-        const float rounding = 8.0f * std::numeric_limits<float>::epsilon() * size;
-        std::sort(ends.begin(), ends.end(), [](const float* a, const float* b) { return a[0] < b[0]; });
-        for (size_t i = 0; i < ends.size(); ++i)
-            for (size_t j = i + 1; j < ends.size() && ends[j][0] - ends[i][0] <= rounding; ++j)
-                if (std::abs(ends[j][1] - ends[i][1]) <= rounding) {
-                    ends[j][0] = ends[i][0];
-                    ends[j][1] = ends[i][1];
-                }
+        add_light(gl, e.intensity);
     }
 
     // The runs of pieces a ray is tried against before the pieces themselves. A conic arc lies
@@ -925,12 +909,11 @@ void Renderer::Insides::upload(const Scene& scene, const std::function<std::opti
             },
             [&](const Outline& outline) {
                 if (!outline.closed) return;
-                const std::vector<Vec2> boundary = outline.flatten(kPerCurve);
-                if (boundary.size() < 3) return;
-                fans.emplace_back();
-                for (size_t i = 1; i + 1 < boundary.size(); ++i)
-                    for (Vec2 v : {boundary[0], boundary[i], boundary[i + 1]})
-                        fans.back().push_back(vertex(v));
+                fans.emplace_back(); // of all its contours together: a hole's takes away the turn around it
+                for (const std::vector<Vec2>& boundary : outline.flatten(kPerCurve))
+                    for (size_t i = 1; i + 1 < boundary.size(); ++i)
+                        for (Vec2 v : {boundary[0], boundary[i], boundary[i + 1]})
+                            fans.back().push_back(vertex(v));
             },
         }, trace_shape(shape, transform));
     };
@@ -1009,27 +992,39 @@ void Renderer::draw_insides(const Insides& insides, const Bounds& bounds, int wi
 }
 
 void Renderer::upload_fills(const Scene& scene, const Bounds& bounds, float intensity) {
+    const auto material = [&](const Shape& shape) -> const Material& {
+        return resolve_material_id(shape_material_id(shape), scene.materials);
+    };
     fills_.upload(scene, [&](const Shape& shape) -> std::optional<Vec3> {
-        const Material& mat = resolve_material_id(shape_material_id(shape), scene.materials);
-        const Vec3 glow = body_glow(mat) * intensity;
-        const Vec3 shows{mat.color.r * mat.fill + glow.r, mat.color.g * mat.fill + glow.g, mat.color.b * mat.fill + glow.b};
-        if (!(shows.r > 0.0f || shows.g > 0.0f || shows.b > 0.0f)) return std::nullopt;
-        return shows;
+        const Material& mat = material(shape);
+        const Vec3 fill = mat.color * mat.fill;
+        if (!(fill.r > 0.0f || fill.g > 0.0f || fill.b > 0.0f)) return std::nullopt;
+        return fill;
+    });
+    std::map<const Material*, Vec3> glows;
+    bodies_.upload(scene, [&](const Shape& shape) -> std::optional<Vec3> {
+        const Material& mat = material(shape);
+        if (!(mat.emission > 0.0f)) return std::nullopt;
+        const auto [found, added] = glows.try_emplace(&mat);
+        if (added) found->second = body_glow(mat) * intensity;
+        return found->second;
     });
     redraw_fills(bounds);
 }
 
 void Renderer::redraw_fills(const Bounds& bounds) {
-    if (!fill_ms_fbo_ || !fill_fbo_) return;
-
-    // With 4x multisampling, then into the texture the display stage reads.
-    glBindFramebuffer(GL_FRAMEBUFFER, fill_ms_fbo_);
-    draw_insides(fills_, bounds, width_, height_);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, fill_ms_fbo_);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fill_fbo_);
-    glBlitFramebuffer(0, 0, width_, height_, 0, 0, width_, height_,
-                      GL_COLOR_BUFFER_BIT, GL_LINEAR);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    const auto draw = [&](const Insides& insides, const InsideTarget& target) {
+        if (!fill_ms_fbo_ || !target.fbo) return;
+        // With 4x multisampling, then into the texture the display stage reads.
+        glBindFramebuffer(GL_FRAMEBUFFER, fill_ms_fbo_);
+        draw_insides(insides, bounds, width_, height_);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, fill_ms_fbo_);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, target.fbo);
+        glBlitFramebuffer(0, 0, width_, height_, 0, 0, width_, height_, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    };
+    draw(fills_, fill_target_);
+    if (!bodies_.empty()) draw(bodies_, bodies_target_); // read only when there are any
 }
 
 std::vector<uint8_t> Renderer::region(const Scene& scene, const Bounds& bounds, int width, int height,
@@ -1242,7 +1237,9 @@ void Renderer::update_display(const Look& look, float frame_height) {
     glUniform1fv(pp_loc_.glow, Glow::kCount, Glow::weights(look).data());
     glUniform1i(pp_loc_.light, 0);
     glUniform1i(pp_loc_.fill, 1);
-    constexpr int kFirstSpread = 2;
+    glUniform1i(pp_loc_.bodies, 2);
+    glUniform1i(pp_loc_.any_glows, !bodies_.empty());
+    constexpr int kFirstSpread = 3;
     std::array<GLint, Glow::kCount> units;
     std::iota(units.begin(), units.end(), kFirstSpread);
     glUniform1iv(pp_loc_.spread, Glow::kCount, units.data());
@@ -1254,7 +1251,9 @@ void Renderer::update_display(const Look& look, float frame_height) {
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, float_texture_);
         glActiveTexture(GL_TEXTURE1);
-        glBindTexture(GL_TEXTURE_2D, fill_texture_);
+        glBindTexture(GL_TEXTURE_2D, fill_target_.texture);
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D, bodies_target_.texture);
         glBindVertexArray(pp_vao_);
         glDrawArrays(GL_TRIANGLES, 0, 3);
         glBindVertexArray(0);

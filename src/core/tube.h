@@ -19,12 +19,16 @@
 #include <optional>
 #include <string>
 
+// Both are proved of every bar, all along the outline as it is traced and in single precision, and so
+// is that it nowhere meets itself.
 // How far the outline may be from half a thickness from the line, as a share of the thickness.
 inline constexpr float kTubeTolerance = 1e-4f;
-// How far its direction may be from that of the line beside it, in radians.
+// How far its direction may be from that of the line beside it, in radians; about a corner that turns
+// by less than 0.1, a tenth of that turn.
 inline constexpr float kTubeTurnTolerance = 1e-3f;
 
 // `line` is any shape: what counts is the line it is traced as. The path has its id and material.
 // Nothing, and why in `error`, where there is no such bar: the line bends tighter than half the
-// thickness, or comes within a thickness of itself.
+// thickness, comes within a thickness of itself, or is too short beside a corner; or floats are too
+// coarse, where it lies, for the two tolerances above.
 std::optional<Path> tube(const Shape& line, float thickness, std::string* error = nullptr);

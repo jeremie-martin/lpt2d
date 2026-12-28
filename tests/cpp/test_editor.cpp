@@ -12,6 +12,7 @@
 #include "scene_ops.h"
 #include "scenes.h"
 #include "serialize.h"
+#include "tube.h"
 
 #include <algorithm>
 #include <cmath>
@@ -223,7 +224,8 @@ TEST(a_smooth_regular_polygon_is_picked_and_bounded_as_its_inscribed_circle) {
 
 TEST(curves_of_arcs_and_paths_lie_on_the_shape) {
     const Arc arc{{}, {0.5f, -0.25f}, 2.0f, 0.3f, 4.0f, "glass"};
-    for (Vec2 p : shape_curve(trace_shape(arc)).points) ASSERT_NEAR((p - arc.center).length(), arc.radius, 1e-4f);
+    const Curve traced = shape_curve(trace_shape(arc));
+    for (Vec2 p : traced.contours[0]) ASSERT_NEAR((p - arc.center).length(), arc.radius, 1e-4f);
     const Path curve{{}, {{{0, 0}}, {{1, 2}, 0.0f, true}, {{2, 0}}}, "glass", false};
     // The curve past a smooth vertex is the conic of weight w, the sine of half the angle there:
     // its top is w / (1 + w) of the way to the vertex, which is itself off the curve.
@@ -271,6 +273,21 @@ TEST(pick_respects_groups) {
     const auto found = pick_in(scene, {{0.4f, -0.1f}, {0.6f, 0.1f}});
     REQUIRE_TRUE(found.size() == 1);
     ASSERT_TRUE(found[0] == group);
+}
+
+// The cut by which a ring goes round its hole is no line of it: nothing is picked or erased there.
+TEST(a_ring_is_not_picked_by_its_cut) {
+    ObjectRef ref;
+    const Scene scene = scene_with(*tube(circle_at({0, 0}, 0.5f), 0.4f), &ref);
+    int crossed = 0;
+    for (int i = 0; i < 360; ++i) { // strokes within the ring, all round
+        const float a = TWO_PI * (float)i / 360.0f, b = TWO_PI * (float)(i + 1) / 360.0f;
+        crossed += !pick_along(scene, Vec2{std::cos(a), std::sin(a)} * 0.5f, Vec2{std::cos(b), std::sin(b)} * 0.5f, 0.01f, "").empty();
+        ASSERT_TRUE(pick(scene, Vec2{std::cos(a), std::sin(a)} * 0.5f, 0.01f, "") == ref); // but it is all round inside
+    }
+    ASSERT_EQ(crossed, 0);
+    ASSERT_TRUE(!pick(scene, {0.0f, 0.0f}, 0.01f, ""));
+    ASSERT_TRUE(pick_along(scene, {0.0f, 0.0f}, {1.0f, 0.1f}, 0.01f, "").size() == 1);
 }
 
 // ─── Handles and gestures through a group's transform ───────────────────

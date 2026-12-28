@@ -9,7 +9,9 @@ out vec4 FragColor;
 
 uniform sampler2D uLight;    // accumulated light in white-normalised XYZ, top row first
 uniform mat3 uToLight;       // from that to light as RenderSession::read_light() gives it
-uniform sampler2D uFill;     // what the bodies' insides add to it
+uniform sampler2D uBodies;   // what the insides of bodies that glow add to that, in the same colours
+uniform bool uAnyGlows;      // whether there are any
+uniform sampler2D uFill;     // the fills, in colours the display can show
 uniform float uExposure;     // 2^stops
 uniform float uDepth;
 uniform float uColor;
@@ -43,7 +45,9 @@ vec3 intoGamut(vec3 light) {
 // steps that follow can square.
 vec3 exposed() {
     vec2 at = vec2(TexCoord.x, 1.0 - TexCoord.y);
-    vec3 c = (intoGamut(uToLight * texture(uLight, at).rgb) + texture(uFill, at).rgb) * uExposure;
+    vec3 light = uToLight * texture(uLight, at).rgb;
+    if (uAnyGlows) light += texture(uBodies, at).rgb; // all the light together, and then into the gamut
+    vec3 c = (intoGamut(light) + texture(uFill, at).rgb) * uExposure;
     return min(mix(c, vec3(0.0), isnan(c)), 1e10);
 }
 

@@ -26,11 +26,13 @@ struct Painter {
     void line(Vec2 a, Vec2 b, ImU32 col, float thickness = 1.0f) const { dl->AddLine(at(a), at(b), col, thickness * dpi); }
 
     void curve(const Curve& curve, ImU32 col, float thickness) const {
-        if (curve.points.size() < 2) return;
         std::vector<ImVec2> screen;
-        screen.reserve(curve.points.size());
-        for (Vec2 p : curve.points) screen.push_back(at(p));
-        dl->AddPolyline(screen.data(), (int)screen.size(), col, curve.closed ? ImDrawFlags_Closed : ImDrawFlags_None, thickness * dpi);
+        for (const std::vector<Vec2>& points : curve.contours) {
+            if (points.size() < 2) continue;
+            screen.clear();
+            for (Vec2 p : points) screen.push_back(at(p));
+            dl->AddPolyline(screen.data(), (int)screen.size(), col, curve.closed ? ImDrawFlags_Closed : ImDrawFlags_None, thickness * dpi);
+        }
     }
 
     void light(const Light& light, ImU32 col, float thickness) const {
@@ -176,7 +178,7 @@ void draw_scaffold(const Painter& paint, const App& app) {
                     return;
                 std::vector<Vec2> through;
                 for (const PathVertex& v : p.vertices) through.push_back(v.at);
-                paint.curve({through, p.closed}, col, 1.0f);
+                paint.curve({{through}, p.closed}, col, 1.0f);
             },
             [&](const Arc& a) { paint.line(a.center, arc_mid_point(a), col); },
             [&](const auto&) {},

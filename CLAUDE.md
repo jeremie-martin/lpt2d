@@ -129,10 +129,12 @@ the creation of the session.
   "Media"): media nest as deep as shapes do. A scene holds at most 1024
   separate bodies of them.
 - What glows (`emission`) shines in its own `emission_spectrum`, not in its
-  `color`, and a closed shape's inside shows `pi * emission` of it
-  (`body_glow`, `docs/FILL_SEMANTICS.md`).
+  `color`, and a closed shape's inside shows `pi * emission` of it, added to the
+  rays' light before the gamut (`body_glow`, `docs/FILL_SEMANTICS.md`).
 - One closed `Path` can have a hole: an edge gone along twice, there and back,
-  is no surface (`drop_cuts` in `outline.cpp`). `tube()` makes its rings so.
+  is no surface (`drop_cuts` in `outline.cpp`), and what is left are contours:
+  go through `Outline::contours()` or `flatten()`, never from one to the next.
+  `tube()` makes its rings so.
 - A scene stands in a `sky`: light the same from every side, its intensity the
   light at any point of empty space. It is no `Light`: it has no place or id.
   A perfect mirror is not seen under it (`tests/test_light_sources.py`).

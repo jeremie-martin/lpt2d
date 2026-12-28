@@ -18,8 +18,12 @@
 
 #include "scene.h"
 
+#include <span>
 #include <variant>
 #include <vector>
+
+// Lines through points. Of a shape that is closed, what its contours enclose together is its inside.
+using Contours = std::vector<std::vector<Vec2>>;
 
 struct OutlinePiece {
     Vec2 p0, p1, p2;
@@ -33,15 +37,16 @@ struct OutlinePiece {
 struct Outline {
     std::vector<OutlinePiece> pieces;
     // A closed outline runs counter-clockwise: its inside is on the left of every piece. It is one
-    // loop, or several where its path goes out to a hole and back along the same cut: the cut is
-    // left out, and a hole's loop runs clockwise.
+    // contour, or several, one after another, where its path goes out to a hole and back along the
+    // same cut: the cut is left out, and a hole's contour runs clockwise.
     bool closed = false;
 
     float length() const;
-    // Points along the outline, `per_curve` to a conic arc; a closed outline's first point is not repeated.
-    // They go over to a hole and back along the same line, so what they enclose is what the outline does.
-    std::vector<Vec2> flatten(int per_curve) const;
-    // The box that just holds it.
+    // Its pieces by contour, each contour ending where it starts; all of them, for an open outline.
+    std::vector<std::span<const OutlinePiece>> contours() const;
+    // Points along each contour, `per_curve` to a conic arc; the first of a closed one is not repeated.
+    Contours flatten(int per_curve) const;
+    // The box that just holds it; with no pieces its min is above its max.
     Bounds bounds() const;
 };
 
@@ -67,3 +72,9 @@ using Traced = std::variant<Circle, Ellipse, Outline>;
 Traced trace_shape(const Shape& shape, const Transform2D& placed = {});
 
 Bounds traced_bounds(const Traced& traced);
+
+// Ends of pieces from different shapes that were meant to be one point, such as two mirrors that
+// meet in a corner, differ by rounding. They are made the same point, so that the tracer treats the
+// join like one within a shape. Two points of one shape are never made one: there they are two
+// because its author, or tube(), has them so, and a slit between them is a slit to everything else.
+void join_ends(std::span<Traced* const> shapes);

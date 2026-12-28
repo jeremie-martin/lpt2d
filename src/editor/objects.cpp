@@ -39,9 +39,12 @@ void grow(std::optional<Bounds>& all, const std::optional<Bounds>& b) {
 
 template <class Fn>
 void for_each_edge(const Curve& curve, Fn&& fn) {
-    const size_t n = curve.points.size();
-    for (size_t i = 0; i + 1 < n; ++i) fn(curve.points[i], curve.points[i + 1]);
-    if (curve.closed && n > 2) fn(curve.points[n - 1], curve.points[0]);
+    for (const std::vector<Vec2>& points : curve.contours) {
+        const size_t n = points.size();
+        for (size_t i = 0; i + 1 < n; ++i) fn(points[i], points[i + 1]);
+        if (curve.closed && n > 2) fn(points[n - 1], points[0]);
+        if (n == 1) fn(points[0], points[0]);
+    }
 }
 
 } // namespace
@@ -122,20 +125,20 @@ void Selection::prune(const Scene& scene) {
 Curve shape_curve(const Traced& traced) {
     return std::visit(overloaded{
         [](const Circle& c) {
-            Curve curve{{}, true};
+            Curve curve{{{}}, true};
             for (int i = 0; i < kRoundPoints; ++i) {
                 const float a = TWO_PI * (float)i / kRoundPoints;
-                curve.points.push_back(c.center + Vec2{std::cos(a), std::sin(a)} * c.radius);
+                curve.contours[0].push_back(c.center + Vec2{std::cos(a), std::sin(a)} * c.radius);
             }
             return curve;
         },
         [](const Ellipse& e) {
-            Curve curve{{}, true};
+            Curve curve{{{}}, true};
             const float cr = std::cos(e.rotation), sr = std::sin(e.rotation);
             for (int i = 0; i < kRoundPoints; ++i) {
                 const float a = TWO_PI * (float)i / kRoundPoints;
                 const float x = e.semi_a * std::cos(a), y = e.semi_b * std::sin(a);
-                curve.points.push_back(e.center + Vec2{x * cr - y * sr, x * sr + y * cr});
+                curve.contours[0].push_back(e.center + Vec2{x * cr - y * sr, x * sr + y * cr});
             }
             return curve;
         },
@@ -145,35 +148,36 @@ Curve shape_curve(const Traced& traced) {
 
 Curve light_curve(const Light& light) {
     return std::visit(overloaded{
-        [](const PointLight& l) { return Curve{{l.position}, false}; },
-        [](const SegmentLight& l) { return Curve{{l.a, l.b}, false}; },
+        [](const PointLight& l) { return Curve{{{l.position}}, false}; },
+        [](const SegmentLight& l) { return Curve{{{l.a, l.b}}, false}; },
         [](const ProjectorLight& l) {
-            if (!(l.source_radius > 0.0f)) return Curve{{l.position}, false};
+            if (!(l.source_radius > 0.0f)) return Curve{{{l.position}}, false};
             if (l.source == ProjectorSource::Ball) return shape_curve(Circle{{}, l.position, l.source_radius, {}});
             const Vec2 across = l.direction.normalized().perp() * l.source_radius;
-            return Curve{{l.position - across, l.position + across}, false};
+            return Curve{{{l.position - across, l.position + across}}, false};
         },
     }, light);
 }
 
 float distance(const Curve& curve, Vec2 p) {
     float best = std::numeric_limits<float>::max();
-    if (curve.points.size() == 1) best = (p - curve.points[0]).length();
     for_each_edge(curve, [&](Vec2 a, Vec2 b) { best = std::min(best, segment_distance(p, a, b)); });
     return best;
 }
 
-bool encloses(const Curve& curve, Vec2 p) { return curve.closed && outline_contains(curve.points, p); }
+bool encloses(const Curve& curve, Vec2 p) { return curve.closed && contours_contain(curve.contours, p); }
 
 std::optional<Bounds> bounds(const Curve& curve) {
     std::optional<Bounds> all;
-    for (Vec2 p : curve.points) grow(all, Bounds{p, p});
+    for (const std::vector<Vec2>& points : curve.contours)
+        for (Vec2 p : points) grow(all, Bounds{p, p});
     return all;
 }
 
 bool touches(const Curve& curve, const Bounds& rect) {
-    for (Vec2 p : curve.points)
-        if (inside(rect, p)) return true;
+    for (const std::vector<Vec2>& points : curve.contours)
+        for (Vec2 p : points)
+            if (inside(rect, p)) return true;
     const Vec2 corners[4] = {rect.min, {rect.max.x, rect.min.y}, rect.max, {rect.min.x, rect.max.y}};
     bool hit = false;
     for_each_edge(curve, [&](Vec2 a, Vec2 b) {
@@ -203,7 +207,7 @@ ObjectRef pick(const Scene& scene, Vec2 p, float reach, const std::string& editi
                 near = ref;
             }
             if (encloses(curve, p))
-                if (const float area = outline_area(curve.points); area < around_area) {
+                if (const float area = contours_area(curve.contours); area < around_area) {
                     around_area = area;
                     around = ref;
                 }
@@ -233,7 +237,7 @@ std::vector<ObjectRef> pick_along(const Scene& scene, Vec2 a, Vec2 b, float reac
     const auto consider = [&](const ObjectRef& object, const Curve& curve) {
         const ObjectRef ref = selectable(object, editing_group);
         if (!ref || std::find(found.begin(), found.end(), ref) != found.end()) return;
-        bool hit = curve.points.size() == 1 && segment_distance(curve.points[0], a, b) < reach;
+        bool hit = false;
         for_each_edge(curve, [&](Vec2 p, Vec2 q) { hit = hit || near(p, q); });
         if (hit) found.push_back(ref);
     };
@@ -283,9 +287,8 @@ Bounds scene_bounds(const Scene& scene) {
 }
 
 Bounds camera_bounds(const Shot& shot) {
-    const bool empty = shot.scene.shapes.empty() && shot.scene.lights.empty() && shot.scene.groups.empty();
     // The fallback is the renderer's own (RenderSession::render_shot), so that the frame is the one it renders.
-    return shot.camera.resolve(shot.canvas.aspect(), empty ? Bounds{{-1, -1}, {1, 1}} : compute_bounds(shot.scene));
+    return shot.camera.resolve(shot.canvas.aspect(), compute_bounds(shot.scene));
 }
 
 Bounds frame_bounds(const Shot& shot) {

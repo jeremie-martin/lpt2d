@@ -3,9 +3,11 @@
 #include "outline.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <span>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -15,7 +17,7 @@
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
-constexpr double kEighth = kPi / 4.0;
+constexpr double kQuarter = kPi / 2.0;
 
 struct Point {
     double x = 0.0, y = 0.0;
@@ -32,6 +34,10 @@ double turn_between(Point a, Point b) { return std::atan2(cross(a, b), dot(a, b)
 
 struct Fault : std::runtime_error {
     using std::runtime_error::runtime_error;
+};
+
+struct TooCoarse : Fault { // for the fit that was tried
+    using Fault::Fault;
 };
 
 std::string text(const char* format, double a, double b, double c = 0.0, double d = 0.0) {
@@ -109,7 +115,7 @@ struct Side {
     std::vector<Step> steps;
 
     void arc(Point centre, double radius, Point from, double sweep, Point end) { // from: the direction it starts in
-        const int parts = std::max(1, (int)std::ceil(std::abs(sweep) / kEighth - 1e-9));
+        const int parts = std::max(1, (int)std::ceil(std::abs(sweep) / kQuarter - 1e-9));
         const double part = sweep / parts, reach = radius / std::cos(0.5 * part), first = std::atan2(from.y, from.x);
         Step step{{}, end};
         for (int i = 0; i < parts; ++i) {
@@ -135,51 +141,75 @@ struct Side {
 };
 
 struct Builder {
-    double half; // the thickness
+    double half;  // the thickness
+    double share; // of the tolerance the fit may take: what is left is for the rounding of the vertices
 
-    // One piece of the line offset to its left (side 1) or right (-1), from u0 to u1.
-    void offset(const Piece& piece, double u0, double u1, Point ahead0, Point ahead1, double side, Side& out, int depth = 0) const {
-        const Point end = piece.at(u1) + left_of(ahead1) * (side * half);
-        if (piece.w == 0.0) {
-            out.steps.push_back({{}, end});
+    // The conic from beside one place of a piece of the line to beside another, that leaves and
+    // arrives as the side does and has the weight a path gives it, if it is near enough to the side.
+    std::optional<Piece> fitted(const Piece& piece, double u0, double u1, Point ahead0, Point ahead1, double side) const {
+        const Point start = piece.at(u0) + left_of(ahead0) * (side * half), end = piece.at(u1) + left_of(ahead1) * (side * half);
+        const double turn = turn_between(ahead0, ahead1), sine = std::sin(turn);
+        const double reach = cross(end - start, ahead1) / sine, rest = cross(ahead0, end - start) / sine;
+        if (!(std::abs(turn) < 1.6) || !(reach > 0.0) || !(rest > 0.0)) return std::nullopt;
+        const Piece fit{start, start + ahead0 * reach, end, std::cos(0.5 * turn)};
+        for (int i = 1; i < 8; ++i) {
+            const double v = i / 8.0;
+            const Point p = fit.at(v);
+            const double u = piece.nearest(p, u0, u1);
+            if (std::abs(length(p - piece.at(u)) - half) > share * kTubeTolerance * 2.0 * half ||
+                std::abs(turn_between(piece.along(u), fit.along(v))) > share * kTubeTurnTolerance)
+                return std::nullopt;
+        }
+        return fit;
+    }
+
+    // One piece of the line offset to its left (side 1) or right (-1), from u0 to u1: in arcs as
+    // long as they can be, a short one having hardly a direction once its ends are rounded.
+    void offset(const Piece& piece, double u0, double u1, Point ahead0, Point ahead1, double side, Side& out) const {
+        const auto beside = [&](double u, Point ahead) { return piece.at(u) + left_of(ahead) * (side * half); };
+        const auto ahead = [&](double u) { return u == u0 ? ahead0 : u == u1 ? ahead1 : unit(piece.along(u)); };
+        if (piece.w == 0.0 || std::abs(turn_between(ahead0, ahead1)) < 1e-9) { // straight, if only to rounding
+            out.steps.push_back({{}, beside(u1, ahead1)});
             return;
         }
-        const Point start = piece.at(u0) + left_of(ahead0) * (side * half);
-        for (int i = 0; i <= 8; ++i) {
-            const double u = u0 + (u1 - u0) * i / 8.0, bend = side * piece.curvature(u);
-            if (bend * half > 0.999) {
+        for (int i = 0; i <= 64; ++i) {
+            const double u = u0 + (u1 - u0) * i / 64.0, bend = side * piece.curvature(u);
+            if (bend * half >= 1.0) {
                 const Point p = piece.at(u);
                 throw Fault(text("the line bends on a radius of %.4g near (%.4g, %.4g), and its inner side needs more than "
                                  "half the thickness, %.4g", 1.0 / bend, p.x, p.y, half));
             }
         }
-        // The conic that leaves and arrives as the side does, of the weight a path gives it.
-        const double turn = turn_between(ahead0, ahead1), sine = std::sin(turn);
-        const double reach = cross(end - start, ahead1) / sine, rest = cross(ahead0, end - start) / sine;
-        const bool splits = depth < 16;
-        if (std::abs(turn) < 1.2 && reach > 0.0 && rest > 0.0) {
-            const Piece fitted{start, start + ahead0 * reach, end, std::cos(0.5 * turn)};
-            bool good = true;
-            for (int i = 1; i < 8 && good; ++i) {
-                const double v = i / 8.0;
-                const Point p = fitted.at(v);
-                const double u = piece.nearest(p, u0, u1);
-                // Half of what is promised, which leaves room for the rounding of the vertices.
-                good = std::abs(length(p - piece.at(u)) - half) <= 0.5 * kTubeTolerance * 2.0 * half &&
-                       std::abs(turn_between(piece.along(u), fitted.along(v))) <= 0.5 * kTubeTurnTolerance;
+        const auto fit = [&](double from, double to) { return fitted(piece, from, to, ahead(from), ahead(to), side); };
+        std::vector<double> places{u0};
+        while (places.back() < u1) {
+            const double from = places.back();
+            double lo = from, hi = u1;
+            if (!fit(from, u1)) {
+                for (int i = 0; i < 12; ++i) {
+                    const double middle = 0.5 * (lo + hi);
+                    (fit(from, middle) ? lo : hi) = middle;
+                }
+                if (lo == from) lo = u1; // nothing fits, not even the least of it: the proof will say so
+            } else {
+                lo = u1;
             }
-            if (good || !splits) {
-                out.steps.push_back({{fitted.p1}, end});
-                return;
-            }
-        } else if (!splits || std::abs(turn) < 1e-9) {
-            out.steps.push_back({{}, end}); // straight, to rounding
-            return;
+            places.push_back(lo);
         }
-        const double middle = 0.5 * (u0 + u1);
-        const Point ahead = unit(piece.along(middle));
-        offset(piece, u0, middle, ahead0, ahead, side, out, depth + 1);
-        offset(piece, middle, u1, ahead, ahead1, side, out, depth + 1);
+        // The last one is what was left over: it takes as much of the one before it as makes the two alike, or can.
+        if (const size_t n = places.size(); n > 2)
+            for (double taken : {0.5, 0.35, 0.2, 0.1}) {
+                const double from = places[n - 3], middle = places[n - 2] + (0.5 * (from + u1) - places[n - 2]) * 2.0 * taken;
+                if (middle >= places[n - 2] || !fit(from, middle) || !fit(middle, u1)) continue;
+                places[n - 2] = middle;
+                break;
+            }
+        for (size_t i = 1; i < places.size(); ++i) {
+            const std::optional<Piece> arc = fit(places[i - 1], places[i]);
+            Side::Step step{{}, beside(places[i], ahead(places[i]))};
+            if (arc) step.controls.push_back(arc->p1);
+            out.steps.push_back(std::move(step));
+        }
     }
 
     // The side of a run from one place along it to another, in pieces: 2.5 is the middle of the third.
@@ -196,6 +226,17 @@ struct Builder {
             offset(run.pieces[i], a - (double)i, b - (double)i, ahead(a), ahead(b), side, out);
         }
         return out;
+    }
+
+    // Outside a corner that hardly turns, between straight pieces, their sides meet in a point that is
+    // no farther from the corner than the tolerance allows: there is no need of an arc too short to
+    // have a direction once its ends are rounded. Moves `at` there.
+    bool mitre(const Run& before, const Run& after, double turn, double side, Point& at) const {
+        if (before.pieces.back().w != 0.0 || after.pieces.front().w != 0.0) return false;
+        const double over = 1.0 / std::cos(0.5 * turn);
+        if (half * (over - 1.0) > 0.5 * kTubeTolerance * 2.0 * half) return false;
+        at = after.pieces.front().p0 + left_of(unit(before.ahead.back() + after.ahead.front())) * (side * half * over);
+        return true;
     }
 
     // Inside a corner the sides of the two runs that meet there end where they cross: where the side
@@ -232,7 +273,232 @@ Outline line_of(const Shape& shape) {
     return trace_outline(shape);
 }
 
-Path build(const Shape& shape, double thickness) {
+// ─── Proof ──────────────────────────────────────────────────────────────
+//
+// What is promised is shown of the outline as it is traced, of all of it and not of samples: a
+// conic arc lies in the triangle of its three points, and no farther from its chord than p1 is
+// times w / (1 + w), so that a bound holds for the whole of a stretch, and a stretch for which it
+// says nothing yet is halved.
+
+struct Weighted { // a point times its weight
+    double x, y, w;
+    Point at() const { return {x / w, y / w}; }
+};
+Weighted blend(Weighted a, double s, Weighted b, double t) { return {a.x * s + b.x * t, a.y * s + b.y * t, a.w * s + b.w * t}; }
+
+struct Stretch { // of a piece, by the three points of its own
+    Weighted a, b, c;
+
+    static Stretch of(const Piece& p) {
+        if (p.w == 0.0) return {{p.p0.x, p.p0.y, 1.0}, {0.5 * (p.p0.x + p.p2.x), 0.5 * (p.p0.y + p.p2.y), 1.0}, {p.p2.x, p.p2.y, 1.0}};
+        return {{p.p0.x, p.p0.y, 1.0}, {p.p1.x * p.w, p.p1.y * p.w, p.w}, {p.p2.x, p.p2.y, 1.0}};
+    }
+    Weighted mixed(double s, double t) const {
+        return blend(blend(a, (1.0 - s) * (1.0 - t), b, s * (1.0 - t) + t * (1.0 - s)), 1.0, c, s * t);
+    }
+    Stretch part(double from, double to) const { return {mixed(from, from), mixed(from, to), mixed(to, to)}; }
+    std::pair<Stretch, Stretch> halves() const { return {part(0.0, 0.5), part(0.5, 1.0)}; }
+    std::array<Point, 3> points() const { return {a.at(), b.at(), c.at()}; }
+    // No point of it is farther from its chord than this.
+    double rise() const {
+        const Point p = a.at(), along = c.at() - p, to = b.at() - p;
+        const double all = dot(along, along);
+        const double off = length(to - along * (all > 0.0 ? std::clamp(dot(to, along) / all, 0.0, 1.0) : 0.0));
+        const double w = b.w / std::sqrt(a.w * c.w);
+        return off * w / (1.0 + w);
+    }
+    // Its direction, times something positive: the coefficients of (1-u)^2, 2u(1-u) and u^2.
+    std::array<Point, 3> ahead() const {
+        const auto from_to = [](Weighted p, Weighted q) { return Point{p.w * q.x - q.w * p.x, p.w * q.y - q.w * p.y}; };
+        return {from_to(a, b), from_to(a, c) * 0.5, from_to(b, c)};
+    }
+};
+
+double to_segment(Point p, Point a, Point b) {
+    const Point along = b - a;
+    const double all = dot(along, along);
+    return length(p - a - along * (all > 0.0 ? std::clamp(dot(p - a, along) / all, 0.0, 1.0) : 0.0));
+}
+
+double between_chords(const Stretch& one, const Stretch& other) {
+    const Point a = one.a.at(), b = one.c.at(), c = other.a.at(), d = other.c.at();
+    if ((cross(b - a, c - a) > 0.0) != (cross(b - a, d - a) > 0.0) && (cross(d - c, a - c) > 0.0) != (cross(d - c, b - c) > 0.0))
+        return 0.0;
+    return std::min({to_segment(a, c, d), to_segment(b, c, d), to_segment(c, a, b), to_segment(d, a, b)});
+}
+
+// Whether no point of the one is nearer to one of the other than `least`; what is within `trifle` of that is nearer.
+bool clear_of(const Stretch& one, const Stretch& other, double least, double trifle) {
+    const double gap = between_chords(one, other), a = one.rise(), b = other.rise();
+    if (gap - a - b >= least) return true;
+    if (gap + a + b < least || a + b < trifle) return false;
+    if (a > b) {
+        const auto [first, second] = one.halves();
+        return clear_of(first, other, least, trifle) && clear_of(second, other, least, trifle);
+    }
+    const auto [first, second] = other.halves();
+    return clear_of(one, first, least, trifle) && clear_of(one, second, least, trifle);
+}
+
+// Whether two stretches have no point in common: some line passes between their triangles, or
+// between those of their halves.
+bool apart(const Stretch& one, const Stretch& other, int splits = 80) {
+    const std::array<Point, 3> p = one.points(), q = other.points();
+    for (int i = 0; i < 6; ++i) {
+        const std::array<Point, 3>& own = i < 3 ? p : q;
+        const Point edge = own[(size_t)(i % 3 + 1) % 3] - own[(size_t)i % 3];
+        for (const Point axis : {edge, left_of(edge)}) {
+            const auto [p_low, p_high] = std::minmax({dot(p[0], axis), dot(p[1], axis), dot(p[2], axis)});
+            const auto [q_low, q_high] = std::minmax({dot(q[0], axis), dot(q[1], axis), dot(q[2], axis)});
+            if (p_high < q_low || q_high < p_low) return true;
+        }
+    }
+    if (splits == 0) return false;
+    const auto size = [](const std::array<Point, 3>& t) { return std::max(length(t[1] - t[0]), length(t[2] - t[1])); };
+    const bool first = size(p) > size(q);
+    const auto [a, b] = (first ? one : other).halves();
+    const Stretch& whole = first ? other : one;
+    return apart(a, whole, splits - 1) && apart(b, whole, splits - 1);
+}
+
+// The same of two of which the second starts where the first ends, but for that point.
+bool only_joined(const Stretch& one, const Stretch& next, int splits = 40) {
+    const Point p = next.a.at();
+    const std::array<Point, 2> back{one.a.at() - p, one.b.at() - p}, on{next.b.at() - p, next.c.at() - p};
+    const Point across = unit(unit(on[0]) + unit(on[1])) - unit(unit(back[0]) + unit(back[1]));
+    if (std::max(dot(back[0], across), dot(back[1], across)) < 0.0 && std::min(dot(on[0], across), dot(on[1], across)) > 0.0)
+        return true;
+    if (splits == 0) return false;
+    const auto [far, near] = one.halves();
+    const auto [soon, later] = next.halves();
+    return only_joined(near, soon, splits - 1) && apart(far, next) && apart(near, later);
+}
+
+// A piece of the outline beside the place of the line it is half the thickness from.
+struct Beside {
+    const Piece& side;
+    const Piece& line;
+    Stretch side_all, line_all;
+    bool about_point; // that place is one point, an end or a corner
+    double half, turn; // turn: the tangent of how far the directions may differ
+
+    // Whether that holds between two places of the side, `u0` and `u1` being the nearest of the line.
+    bool holds(double v0, double u0, double v1, double u1, int splits = 40) const {
+        const double most = half * (1.0 + 2.0 * kTubeTolerance), least = half * (1.0 - 2.0 * kTubeTolerance);
+        const double d0 = length(side.at(v0) - line.at(u0)), d1 = length(side.at(v1) - line.at(u1));
+        if (std::max(d0, d1) > most || std::min(d0, d1) < least) return false;
+        const Stretch s = side_all.part(v0, v1), l = line_all.part(u0, u1);
+        bool good = std::max(d0, d1) + s.rise() + l.rise() <= most;
+        std::array<Point, 3> own = s.ahead(), other = l.ahead();
+        if (about_point) {
+            const Point p = line.at(u0);
+            const auto across = [&](Weighted q) { return left_of({q.x - p.x * q.w, q.y - p.y * q.w}); };
+            other = {across(s.a), across(s.b), across(s.c)};
+        } else if (!(u1 != u0)) {
+            other.fill(line.along(u0));
+        }
+        // turn * dot - |cross| as polynomials of degree 4: positive all along if their coefficients are.
+        const auto product = [&](auto&& of) {
+            return std::array<double, 5>{of(own[0], other[0]), 0.5 * (of(own[0], other[1]) + of(own[1], other[0])),
+                                         (of(own[0], other[2]) + 4.0 * of(own[1], other[1]) + of(own[2], other[0])) / 6.0,
+                                         0.5 * (of(own[1], other[2]) + of(own[2], other[1])), of(own[2], other[2])};
+        };
+        const std::array<double, 5> along = product(dot), off = product(cross);
+        const double way = along[0] < 0.0 ? -1.0 : 1.0; // beside the line, or back along it
+        for (size_t i = 0; i < 5; ++i) {
+            const bool within = turn * way * along[i] >= std::abs(off[i]);
+            if (!within && (i == 0 || i == 4)) return false; // the directions at the ends
+            good = good && within;
+        }
+        if (good || splits == 0) return good;
+        const double v = 0.5 * (v0 + v1), u = about_point ? u0 : line.nearest(side.at(v));
+        return holds(v0, u0, v, u, splits - 1) && holds(v, u, v1, u1, splits - 1);
+    }
+};
+
+// That the outline of `path` as it is traced is a bar along the line, or a Fault that says where it is not.
+void prove(const Path& path, const std::vector<Piece>& line, double half, size_t contours) {
+    const Outline traced = trace_outline(path);
+    std::vector<Piece> sides;
+    for (const OutlinePiece& p : traced.pieces) sides.push_back({{p.p0.x, p.p0.y}, {p.p1.x, p.p1.y}, {p.p2.x, p.p2.y}, p.w});
+    std::vector<Stretch> all, along;
+    for (const Piece& p : sides) all.push_back(Stretch::of(p));
+    for (const Piece& p : line) along.push_back(Stretch::of(p));
+
+    const auto meets_itself = [&](Point p) {
+        return Fault(text("the line comes within its thickness, %.4g, of itself near (%.4g, %.4g): the bar would run into itself",
+                          2.0 * half, p.x, p.y));
+    };
+    const double least = half * (1.0 - 2.0 * kTubeTolerance), trifle = 1e-3 * half * kTubeTolerance;
+    struct Box {
+        Point low, high;
+    };
+    const auto box_of = [](const Piece& p) {
+        const Point m = p.w == 0.0 ? p.p0 : p.p1;
+        return Box{{std::min({p.p0.x, m.x, p.p2.x}), std::min({p.p0.y, m.y, p.p2.y})},
+                   {std::max({p.p0.x, m.x, p.p2.x}), std::max({p.p0.y, m.y, p.p2.y})}};
+    };
+    const auto near = [](const Box& a, const Box& b, double reach) {
+        return a.low.x - b.high.x <= reach && b.low.x - a.high.x <= reach && a.low.y - b.high.y <= reach && b.low.y - a.high.y <= reach;
+    };
+    std::vector<Box> boxes;
+    for (const Piece& p : sides) boxes.push_back(box_of(p));
+    // Throws where a place of the line is nearer to the outline than half the thickness, by the tolerance and `more`.
+    const auto keep_clear = [&](double more) {
+        for (size_t k = 0; k < line.size(); ++k) {
+            const Box box = box_of(line[k]);
+            for (size_t i = 0; i < sides.size(); ++i)
+                if (near(boxes[i], box, half) && !clear_of(all[i], along[k], least - more, trifle)) throw meets_itself(sides[i].at(0.5));
+        }
+    };
+
+    // Each piece is half the thickness from the place of the line it goes along, and has its direction.
+    for (size_t i = 0; i < sides.size(); ++i) {
+        const Point middle = sides[i].at(0.5);
+        size_t nearest = 0;
+        double u = 0.0, least = std::numeric_limits<double>::max();
+        for (size_t k = 0; k < line.size(); ++k) {
+            if (!(line[k].at_least(middle) < least)) continue;
+            const double at = line[k].nearest(middle);
+            if (const double d = length(line[k].at(at) - middle); d < least) least = d, nearest = k, u = at;
+        }
+        const Piece& own = line[nearest];
+        const bool about_point = u < 1e-9 || u > 1.0 - 1e-9;
+        const Point p = own.at(u), start = sides[i].p0, end = sides[i].p2;
+        const double swept = std::abs(turn_between(start - p, end - p));
+        // About a corner that turns little the direction turns quickly: a tenth of the way is near enough.
+        const double turn = about_point && swept < 0.1 ? std::max((double)kTubeTurnTolerance, 0.1 * swept) : (double)kTubeTurnTolerance;
+        const Beside beside{sides[i], own, all[i], along[nearest], about_point, half, std::tan(turn)};
+        if (beside.holds(0.0, about_point ? u : own.nearest(start), 1.0, about_point ? u : own.nearest(end))) continue;
+        const float far = (float)std::max(std::abs(middle.x), std::abs(middle.y));
+        const double rounding = std::nextafter(far, INFINITY) - far;
+        keep_clear(4.0 * rounding); // another part of the line may be what is wrong here
+        throw TooCoarse(text("a bar %.4g thick cannot be traced near (%.4g, %.4g): coordinates there are rounded to %.1g, which is "
+                         "too coarse for its thickness or for a side that turns so tightly", 2.0 * half, middle.x, middle.y, rounding));
+    }
+
+    // No other place of the line is nearer, and no two pieces of the outline meet but where one ends and the next starts.
+    keep_clear(0.0);
+    size_t first = 0;
+    const std::vector<std::span<const OutlinePiece>> loops = traced.contours();
+    std::vector<size_t> next(sides.size());
+    for (const std::span<const OutlinePiece>& loop : loops) {
+        for (size_t i = 0; i < loop.size(); ++i) next[first + i] = first + (i + 1) % loop.size();
+        first += loop.size();
+    }
+    for (size_t i = 0; i < sides.size(); ++i)
+        for (size_t j = i + 1; j < sides.size(); ++j) {
+            if (!near(boxes[i], boxes[j], 0.0)) continue;
+            const bool good = next[i] == j   ? only_joined(all[i], all[j])
+                              : next[j] == i ? only_joined(all[j], all[i])
+                                             : apart(all[i], all[j]);
+            if (!good) throw meets_itself(sides[j].at(0.5));
+        }
+    // Sides that touch all along are gone from the outline, and with them the gap between two parts of the bar.
+    if (loops.size() != contours) throw meets_itself(sides.front().p0);
+}
+
+Path build(const Shape& shape, double thickness, double share) {
     if (!(thickness > 0.0) || !std::isfinite(thickness)) throw Fault("the thickness must be positive");
     if (const std::string fault = shape_fault(shape); !fault.empty()) throw Fault(fault);
     const Outline line = line_of(shape);
@@ -277,7 +543,7 @@ Path build(const Shape& shape, double thickness) {
     }
     const bool cornered = closed && corner(count - 1); // where it closes
 
-    const Builder make{0.5 * thickness};
+    const Builder make{0.5 * thickness, share};
     const double half = make.half;
     const auto side_of_line = [&](double side) {
         // How much of each run is cut off by the corner before it and by the one after it.
@@ -287,7 +553,7 @@ Path build(const Shape& shape, double thickness) {
             if (i + 1 == n && !cornered) break;
             const size_t next = (i + 1) % n;
             turn[i] = turn_between(runs[i].ahead.back(), runs[next].ahead.front());
-            if (std::abs(turn[i]) > kPi - 1e-3) {
+            if (std::abs(turn[i]) > kPi - 1e-7) {
                 const Point p = runs[next].pieces.front().p0;
                 throw Fault(text("the line folds back on itself at (%.4g, %.4g)", p.x, p.y));
             }
@@ -307,12 +573,14 @@ Path build(const Shape& shape, double thickness) {
                 all = std::move(part);
             } else {
                 // The sides of the two runs meet in one point; an arc about the corner ends where the next side starts.
-                if (turn[i - 1] * side < 0.0)
+                if (turn[i - 1] * side < 0.0 && make.mitre(runs[i - 1], runs[i], turn[i - 1], side, part.start))
+                    all.steps.back().end = part.start;
+                else if (turn[i - 1] * side < 0.0)
                     all.arc(runs[i].pieces.front().p0, half, left_of(runs[i - 1].ahead.back()) * side, turn[i - 1], part.start);
                 all.steps.insert(all.steps.end(), part.steps.begin(), part.steps.end());
             }
         }
-        if (cornered && turn[n - 1] * side < 0.0)
+        if (cornered && turn[n - 1] * side < 0.0 && !make.mitre(runs[n - 1], runs[0], turn[n - 1], side, all.start))
             all.arc(runs[0].pieces.front().p0, half, left_of(runs[n - 1].ahead.back()) * side, turn[n - 1], all.start);
         if (closed) all.steps.back().end = all.start;
         return all;
@@ -334,35 +602,7 @@ Path build(const Shape& shape, double thickness) {
         right.write(path.vertices, false);
     }
 
-    // The outline as it is traced has to be half the thickness from the line and nowhere nearer: it is nearer
-    // where the bar meets itself. And it goes round every place of the line once: twice, where the
-    // line goes over the very same places again.
-    std::vector<Point> middles;
-    for (const Piece& piece : pieces) middles.push_back(piece.at(0.5));
-    std::vector<int> turns(pieces.size(), 0);
-    for (const OutlinePiece& traced : trace_outline(path).pieces) {
-        const int steps = std::clamp((int)std::ceil(8.0 * traced.length() / half), 8, 100000);
-        for (int i = 0; i < steps; ++i) {
-            const Vec2 at = traced.at((float)i / (float)steps);
-            const Point p{at.x, at.y};
-            const Vec2 then = i + 1 < steps ? traced.at((float)(i + 1) / (float)steps) : traced.p2;
-            for (size_t k = 0; k < middles.size(); ++k) {
-                const Point m = middles[k];
-                if ((at.y > m.y) != (then.y > m.y) && (cross(Point{then.x, then.y} - p, m - p) > 0.0) == (then.y > at.y))
-                    turns[k] += then.y > at.y ? 1 : -1;
-            }
-            const double rounding = 5e-7 * (std::abs(p.x) + std::abs(p.y));
-            double least = std::numeric_limits<double>::max();
-            for (const Piece& piece : pieces)
-                if (piece.at_least(p) < std::min(least, half + rounding)) least = std::min(least, length(piece.at(piece.nearest(p)) - p));
-            if (least < half - kTubeTolerance * thickness - rounding)
-                throw Fault(text("the line comes within its thickness, %.4g, of itself near (%.4g, %.4g): the bar would run into itself",
-                                 thickness, p.x, p.y));
-        }
-    }
-    for (size_t k = 0; k < middles.size(); ++k)
-        if (turns[k] != 1)
-            throw Fault(text("the line goes over the same places twice near (%.4g, %.4g)", middles[k].x, middles[k].y));
+    prove(path, pieces, half, closed ? 2 : 1);
     return path;
 }
 
@@ -370,7 +610,17 @@ Path build(const Shape& shape, double thickness) {
 
 std::optional<Path> tube(const Shape& line, float thickness, std::string* error) {
     try {
-        Path path = build(line, thickness);
+        // A closer fit takes more and shorter pieces, whose directions rounding turns more: where the one
+        // in the middle is not good enough, a looser or a closer one may be.
+        const auto made = [&] {
+            for (double share : {0.5, 0.8})
+                try {
+                    return build(line, thickness, share);
+                } catch (const TooCoarse&) {
+                }
+            return build(line, thickness, 0.2);
+        };
+        Path path = made();
         path.id = shape_id(line);
         path.material_id = shape_material_id(line);
         return path;

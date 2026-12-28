@@ -502,7 +502,9 @@ def tube(
     fills the ring, a mirror reflects outside and in the hole, and light shines both ways.
 
     A line that bends on a radius of half the thickness or less, that comes within a thickness of
-    itself, or that is too short between two corners has no such outline: ValueError says where.
+    itself, or that is too short between two corners has no such outline: ValueError says where. So
+    it does where single precision is too coarse: for a bar thinner than some 1/1000 of its distance
+    from the origin, or whose inner side turns on a smaller radius than that.
     """
     if not isinstance(line, (Path, Segment, Arc, Circle, Ellipse)):
         if closed:

@@ -178,10 +178,82 @@ TEST(a_cut_gone_along_twice_is_no_part_of_an_outline) {
     ASSERT_TRUE(outline.closed);
     REQUIRE_TRUE(outline.pieces.size() == 8);
     ASSERT_NEAR(outline.length(), 16.0f + 8.0f, 1e-5f);
-    const std::vector<Vec2> points = shape_outline(frame);
-    ASSERT_NEAR(outline_area(points), 16.0f - 4.0f, 1e-5f);
-    ASSERT_TRUE(outline_contains(points, {0.5f, 0.4f}) && outline_contains(points, {3.5f, 2.0f}));
-    ASSERT_TRUE(!outline_contains(points, {2.0f, 2.1f}));
+    const Contours points = outline.flatten(1);
+    REQUIRE_TRUE(points.size() == 2);
+    ASSERT_NEAR(contours_area(points), 16.0f - 4.0f, 1e-5f);
+    ASSERT_TRUE(contours_contain(points, {0.5f, 0.4f}) && contours_contain(points, {3.5f, 2.0f}));
+    ASSERT_TRUE(!contours_contain(points, {2.0f, 2.1f}));
+}
+
+// Two holes reached from the same corner, and one inside the other's detour: each its own contour,
+// every one ending where it starts, and what they enclose the plate less the holes.
+TEST(holes_that_share_a_corner_stay_holes) {
+    const auto at = [](std::initializer_list<Vec2> points) {
+        Path p{"plate", {}, "m", true};
+        for (Vec2 v : points) p.vertices.push_back({v});
+        return p;
+    };
+    const Path shared = at({{0, 0}, {1, 1}, {1, 2}, {2, 2}, {2, 1}, {1, 1}, {0, 0}, {4, 1}, {4, 2}, {5, 2}, {5, 1}, {4, 1},
+                            {0, 0}, {10, 0}, {10, 10}, {0, 10}});
+    // To one hole, round half of it, from its far corner to the next, and back the same way.
+    const Path chained = at({{0, 0}, {1, 1}, {1, 2}, {2, 2}, {4, 4}, {4, 5}, {5, 5}, {5, 4}, {4, 4}, {2, 2}, {2, 1}, {1, 1},
+                             {0, 0}, {10, 0}, {10, 10}, {0, 10}});
+    for (const Path& plate : {shared, chained})
+        for (float x : {1.0f, -1.0f}) { // and mirrored
+            Transform2D placed;
+            placed.scale = {x, 1.0f};
+            const Outline outline = std::get<Outline>(trace_shape(plate, placed));
+            REQUIRE_TRUE(outline.pieces.size() == 12);
+            const auto contours = outline.contours();
+            REQUIRE_TRUE(contours.size() == 3);
+            for (const auto& contour : contours) {
+                ASSERT_TRUE(contour.size() == 4);
+                for (size_t i = 0; i < contour.size(); ++i) ASSERT_TRUE(contour[i].p2 == contour[(i + 1) % 4].p0);
+            }
+            const Contours points = outline.flatten(1);
+            ASSERT_NEAR(contours_area(points), 98.0f, 1e-4f);
+            ASSERT_TRUE(contours_contain(points, {3.0f * x, 2.0f}) && !contours_contain(points, {1.5f * x, 1.4f}));
+        }
+}
+
+// Far from the origin the area is the same.
+TEST(an_area_does_not_depend_on_where_it_is) {
+    const Contours square{{{8000.0f, 8000.0f}, {8000.125f, 8000.0f}, {8000.125f, 8000.125f}, {8000.0f, 8000.125f}}};
+    ASSERT_NEAR(contours_area(square), 0.015625f, 1e-7f);
+}
+
+// What goes out and back along the same edges is not there: it neither takes room nor leaves the scene without any.
+TEST(a_path_that_cancels_itself_has_no_bounds) {
+    Scene scene;
+    const Path nothing{"nothing", {{{-50, 0}}, {{0, 0}}, {{-50, 0}}}, "m", true};
+    const Path spur{"spur", {{{0, 0}}, {{1, 0}}, {{9, 0}}, {{1, 0}}, {{1, 1}}, {{0, 1}}}, "m", true};
+    scene.shapes = {nothing, spur};
+    const Bounds loose = compute_bounds(scene, 0.0f);
+    scene.shapes.clear();
+    scene.groups.push_back({"g", {}, {nothing, spur}, {}});
+    const Bounds grouped = compute_bounds(scene, 0.0f);
+    for (const Bounds& b : {loose, grouped}) {
+        ASSERT_NEAR(b.min.x, 0.0f, 1e-6f);
+        ASSERT_NEAR(b.max.x, 1.0f, 1e-6f);
+        ASSERT_NEAR(b.max.y, 1.0f, 1e-6f);
+    }
+    scene.groups[0].shapes = {nothing}; // and alone it leaves the frame of an empty scene
+    for (const Bounds& b : {compute_bounds(scene), compute_bounds(Scene{})})
+        ASSERT_TRUE(b.min == Vec2(-1.0f, -1.0f) && b.max == Vec2(1.0f, 1.0f));
+}
+
+// Ends of two shapes that differ by rounding are made one point; two points of one shape stay two,
+// also where another shape has an end near both.
+TEST(ends_are_joined_between_shapes_and_not_within_one) {
+    const float hair = 3e-7f;
+    Traced slit = trace_outline(Path{"slit", {{{0, 0}}, {{1, 1}}, {{hair, 0}}, {{1, -1}}}, "m", false});
+    Traced wall = trace_outline(Segment{"wall", {2.0f * hair, 0.0f}, {-1.0f, 0.0f}, "m"});
+    Traced* const all[] = {&slit, &wall};
+    join_ends(all);
+    const Outline &a = std::get<Outline>(slit), &b = std::get<Outline>(wall);
+    ASSERT_TRUE(!(a.pieces[0].p0 == a.pieces[1].p2));
+    ASSERT_TRUE(a.pieces[1].p2 == a.pieces[2].p0);
+    ASSERT_TRUE(b.pieces[0].p0 == a.pieces[0].p0 || b.pieces[0].p0 == a.pieces[1].p2);
 }
 
 TEST(a_tube_follows_its_line_or_says_why_not) {

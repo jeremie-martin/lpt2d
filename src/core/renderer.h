@@ -40,7 +40,7 @@ public:
     // Update only the viewport transform (for pan/zoom without re-uploading geometry)
     void update_viewport(const Bounds& bounds);
 
-    // Render the insides of shapes into the fill texture: the fill of each, and the light of the
+    // Render what the insides of shapes show: the fill of each, and apart from it the light of the
     // ones that glow, which is multiplied by `intensity` (TraceConfig) as the traced light is
     void upload_fills(const Scene& scene, const Bounds& bounds, float intensity);
 
@@ -168,9 +168,10 @@ private:
 
     // --- Fill pass (shape interiors) ---
     GLuint fill_program_ = 0;
-    Insides fills_;
-    GLuint fill_fbo_ = 0;         // Resolve target (regular texture for post-process sampling)
-    GLuint fill_texture_ = 0;     // GL_RGB16F, sampled in postprocess.frag
+    Insides fills_, bodies_;      // the fills, in colours of the display, and the light of bodies that glow, in any
+    struct InsideTarget {         // each resolved into a texture of its own, sampled in postprocess.frag
+        GLuint fbo = 0, texture = 0; // GL_RGB16F
+    } fill_target_, bodies_target_;
     GLuint fill_ms_fbo_ = 0;      // Multisample render target (4x MSAA)
     GLuint fill_ms_rbo_ = 0;      // GL_RGB16F multisample renderbuffer
     GLuint fill_ms_stencil_ = 0;  // and its stencil: the turns an outline makes about each sample
@@ -195,7 +196,7 @@ private:
 
     // Uniforms of the display stage
     struct {
-        GLint light, to_light, fill, exposure, depth, color, white, white_softness, spread, glow, background, opacity, excess;
+        GLint light, to_light, fill, bodies, any_glows, exposure, depth, color, white, white_softness, spread, glow, background, opacity, excess;
     } pp_loc_{};
 
     bool create_framebuffers();

@@ -28,9 +28,13 @@ brightness on every side, so twice that. A lamp alone in the dark is
 therefore a stop brighter than the light that touches its flat or round sides,
 at any emission, exposure and size. Where its own light comes back to it, in the
 hollow of a bend or between bright walls, what is around it comes nearer to
-`pi e` and never passes it: only another lamp makes the air brighter than the
-body. It is part of the light, so `trace.intensity` multiplies it
-as it does the rays.
+`pi e`; other lamps can make the air brighter than the body.
+
+It is part of the light: `trace.intensity` multiplies it as it does the rays, and
+it is added to theirs, and to that of bodies it overlaps, before the sum is
+brought into the colours a display can show. A blue line over a green one shows
+as both together do. `read_light()` and `--hdr` are what was traced and leave it
+out. Of glass the material inside says what the inside shows.
 
 `fill` adds the material's own `color` on top: a white material with a fill, in
 warm light, has a hotter and whiter core than what it sends out. For a core

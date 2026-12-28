@@ -147,15 +147,7 @@ Bounds shape_bounds(const Shape& s) {
                               return Bounds{e.center - Vec2{hx, hy}, e.center + Vec2{hx, hy}};
                           },
                           [](const Path& path) {
-                              // A cut corner lies inside the triangle of its vertex and the two cuts.
-                              if (path.vertices.empty()) return Bounds{{0, 0}, {0, 0}};
-                              float inf = std::numeric_limits<float>::max();
-                              Vec2 lo{inf, inf}, hi{-inf, -inf};
-                              for (const PathVertex& v : path.vertices) {
-                                  lo.x = std::min(lo.x, v.at.x); lo.y = std::min(lo.y, v.at.y);
-                                  hi.x = std::max(hi.x, v.at.x); hi.y = std::max(hi.y, v.at.y);
-                              }
-                              return Bounds{lo, hi};
+                              return trace_outline(path).bounds();
                           },
                       },
                       s);
@@ -208,11 +200,14 @@ Bounds compute_bounds(const Scene& scene, float padding) {
         hi.y = std::max(hi.y, p.y);
     };
 
-    for (const auto& shape : scene.shapes) {
-        Bounds b = shape_bounds(shape);
+    const auto expand_by = [&](const Traced& traced) {
+        const Bounds b = traced_bounds(traced);
+        if (!(b.min.x <= b.max.x)) return; // nothing of it is left to trace
         expand(b.min);
         expand(b.max);
-    }
+    };
+    for (const auto& shape : scene.shapes)
+        expand_by(trace_shape(shape));
 
     for (const auto& light : scene.lights) {
         Bounds b = light_bounds(light);
@@ -221,11 +216,8 @@ Bounds compute_bounds(const Scene& scene, float padding) {
     }
 
     for (const auto& group : scene.groups) {
-        for (const auto& shape : group.shapes) {
-            Bounds b = traced_bounds(trace_shape(shape, group.transform));
-            expand(b.min);
-            expand(b.max);
-        }
+        for (const auto& shape : group.shapes)
+            expand_by(trace_shape(shape, group.transform));
         for (const auto& light : group.lights) {
             Light wl = transform_light(light, group.transform);
             Bounds b = light_bounds(wl);
@@ -234,6 +226,7 @@ Bounds compute_bounds(const Scene& scene, float padding) {
         }
     }
 
+    if (lo.x > hi.x) return {{-1, -1}, {1, 1}};
     Vec2 size = hi - lo;
     float pad = std::max(size.x, size.y) * padding;
     return {lo - Vec2{pad, pad}, hi + Vec2{pad, pad}};
@@ -334,50 +327,26 @@ Light transform_light(const Light& l, const Transform2D& t) {
 
 // ─── Interior ────────────────────────────────────────────────────
 
-std::vector<Vec2> shape_outline(const Shape& s) {
-    constexpr int kRound = 96; // points around a circle or an ellipse
-    constexpr int kCurve = 12; // points along one curved piece of an outline
-    return std::visit(overloaded{
-        [&](const Circle& c) {
-            std::vector<Vec2> out;
-            for (int i = 0; i < kRound; ++i) {
-                const float a = TWO_PI * static_cast<float>(i) / kRound;
-                out.push_back(c.center + Vec2{std::cos(a), std::sin(a)} * c.radius);
-            }
-            return out;
-        },
-        [&](const Ellipse& e) {
-            std::vector<Vec2> out;
-            const float cr = std::cos(e.rotation), sr = std::sin(e.rotation);
-            for (int i = 0; i < kRound; ++i) {
-                const float a = TWO_PI * static_cast<float>(i) / kRound;
-                const float x = e.semi_a * std::cos(a), y = e.semi_b * std::sin(a);
-                out.push_back(e.center + Vec2{x * cr - y * sr, x * sr + y * cr});
-            }
-            return out;
-        },
-        [&](const auto&) {
-            const Outline outline = trace_outline(s);
-            return outline.closed ? outline.flatten(kCurve) : std::vector<Vec2>{};
-        },
-    }, s);
-}
-
-bool outline_contains(const std::vector<Vec2>& outline, Vec2 p) {
+bool contours_contain(const std::vector<std::vector<Vec2>>& contours, Vec2 p) {
     bool inside = false;
-    for (size_t i = 0, j = outline.size() - 1; i < outline.size(); j = i++) {
-        const Vec2 a = outline[i], b = outline[j];
-        if ((a.y > p.y) != (b.y > p.y) && p.x < a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y))
-            inside = !inside;
-    }
+    for (const std::vector<Vec2>& points : contours)
+        for (size_t i = 0, j = points.size() - 1; i < points.size(); j = i++) {
+            const Vec2 a = points[i], b = points[j];
+            if ((a.y > p.y) != (b.y > p.y) && p.x < a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y))
+                inside = !inside;
+        }
     return inside;
 }
 
-float outline_area(const std::vector<Vec2>& outline) {
-    float twice = 0.0f;
-    for (size_t i = 0, j = outline.size() - 1; i < outline.size(); j = i++)
-        twice += outline[j].x * outline[i].y - outline[i].x * outline[j].y;
-    return std::abs(twice) * 0.5f;
+float contours_area(const std::vector<std::vector<Vec2>>& contours) {
+    // From a point of each, in double precision: far from the origin the area is lost between products of coordinates.
+    double twice = 0.0;
+    for (const std::vector<Vec2>& points : contours)
+        for (size_t i = 1; i + 1 < points.size(); ++i) {
+            const Vec2 o = points[0], a = points[i], b = points[i + 1];
+            twice += ((double)a.x - o.x) * ((double)b.y - o.y) - ((double)b.x - o.x) * ((double)a.y - o.y);
+        }
+    return (float)(0.5 * std::abs(twice));
 }
 
 // ─── Perimeter ───────────────────────────────────────────────────

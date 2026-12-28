@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <map>
 #include <variant>
 
@@ -22,25 +23,40 @@ void append_line(Outline& out, Vec2 a, Vec2 b) {
 
 // A closed outline that goes along a straight piece and later back along the very same one has
 // nothing between the two: they are no part of its boundary, and rays do not meet them. It is how
-// one path goes round a hole: out to it, round it the other way, and back.
+// one path goes round a hole: out to it, round it the other way, and back. What is left is put in
+// the order it is joined in, one contour after another.
 void drop_cuts(std::vector<OutlinePiece>& pieces) {
     using Ends = std::array<float, 4>;
+    const size_t n = pieces.size();
     std::map<Ends, std::vector<size_t>> open; // the straight pieces so far that nothing has gone back along
-    std::vector<bool> dropped(pieces.size(), false);
-    for (size_t i = 0; i < pieces.size(); ++i) {
+    std::vector<size_t> back(n, n);           // of a piece gone along both ways, the one the other way
+    bool cut = false;
+    for (size_t i = 0; i < n; ++i) {
         const OutlinePiece& p = pieces[i];
         if (!p.straight())
             continue;
-        const auto back = open.find({p.p2.x, p.p2.y, p.p0.x, p.p0.y});
-        if (back == open.end() || back->second.empty()) {
+        const auto out = open.find({p.p2.x, p.p2.y, p.p0.x, p.p0.y});
+        if (out == open.end() || out->second.empty()) {
             open[{p.p0.x, p.p0.y, p.p2.x, p.p2.y}].push_back(i);
         } else {
-            dropped[i] = dropped[back->second.back()] = true;
-            back->second.pop_back();
+            back[i] = out->second.back();
+            back[back[i]] = i;
+            out->second.pop_back();
+            cut = true;
         }
     }
-    size_t i = 0;
-    std::erase_if(pieces, [&](const OutlinePiece&) { return dropped[i++]; });
+    if (!cut)
+        return;
+    // Where a piece would go on along a cut, the outline goes on from the cut's other side.
+    std::vector<OutlinePiece> kept;
+    std::vector<bool> placed(n, false);
+    for (size_t first = 0; first < n; ++first)
+        for (size_t i = first; back[i] == n && !placed[i];) {
+            placed[i] = true;
+            kept.push_back(pieces[i]);
+            do i = (i + 1) % n; while (back[i] < n && (i = back[i], true));
+        }
+    pieces = std::move(kept);
 }
 
 Outline path_outline(const Path& authored) {
@@ -189,21 +205,34 @@ float Outline::length() const {
     return sum;
 }
 
-std::vector<Vec2> Outline::flatten(int per_curve) const {
-    std::vector<Vec2> points;
-    const int steps = std::max(1, per_curve);
-    for (size_t k = 0; k < pieces.size(); ++k) {
-        const OutlinePiece& p = pieces[k];
-        const int count = p.straight() ? 1 : steps;
-        for (int i = 0; i < count; ++i)
-            points.push_back(p.at((float)i / (float)count));
-        // Over a cut to the next loop, and on the way back over the same points.
-        if (closed && !same(p.p2, pieces[(k + 1) % pieces.size()].p0))
-            points.push_back(p.p2);
+std::vector<std::span<const OutlinePiece>> Outline::contours() const {
+    std::vector<std::span<const OutlinePiece>> all;
+    if (!closed) {
+        if (!pieces.empty()) all.emplace_back(pieces);
+        return all;
     }
-    if (!closed && !pieces.empty())
-        points.push_back(pieces.back().p2);
-    return points;
+    for (size_t first = 0, i = 0; i < pieces.size(); ++i)
+        if (same(pieces[i].p2, pieces[first].p0) || i + 1 == pieces.size()) {
+            all.emplace_back(pieces.data() + first, i + 1 - first);
+            first = i + 1;
+        }
+    return all;
+}
+
+Contours Outline::flatten(int per_curve) const {
+    Contours all;
+    const int steps = std::max(1, per_curve);
+    for (const std::span<const OutlinePiece> contour : contours()) {
+        std::vector<Vec2>& points = all.emplace_back();
+        for (const OutlinePiece& p : contour) {
+            const int count = p.straight() ? 1 : steps;
+            for (int i = 0; i < count; ++i)
+                points.push_back(p.at((float)i / (float)count));
+        }
+        if (!closed)
+            points.push_back(contour.back().p2);
+    }
+    return all;
 }
 
 Bounds Outline::bounds() const {
@@ -242,6 +271,45 @@ Bounds Outline::bounds() const {
         }
     }
     return box;
+}
+
+void join_ends(std::span<Traced* const> shapes) {
+    // The points where pieces of a shape end, each with all the ends that are that very point.
+    struct End {
+        Vec2 at;
+        size_t shape;
+        std::vector<Vec2*> all;
+        bool joined = false;
+    };
+    std::vector<End> ends;
+    float size = 0.0f;
+    for (size_t s = 0; s < shapes.size(); ++s) {
+        Outline* outline = std::get_if<Outline>(shapes[s]);
+        if (!outline) continue;
+        std::map<std::array<float, 2>, size_t> known;
+        for (OutlinePiece& piece : outline->pieces)
+            for (Vec2* p : {&piece.p0, &piece.p2}) {
+                size = std::max({size, std::abs(p->x), std::abs(p->y)});
+                const auto [it, added] = known.try_emplace({p->x, p->y}, ends.size());
+                if (added) ends.push_back({*p, s, {}});
+                ends[it->second].all.push_back(p);
+            }
+    }
+    const float rounding = 8.0f * std::numeric_limits<float>::epsilon() * size;
+    std::stable_sort(ends.begin(), ends.end(), [](const End& a, const End& b) { return a.at.x < b.at.x; });
+    std::vector<size_t> here; // the shapes that have an end at the point of the one being gone through
+    for (size_t i = 0; i < ends.size(); ++i) {
+        if (ends[i].joined) continue;
+        here.assign(1, ends[i].shape);
+        for (size_t j = i + 1; j < ends.size() && ends[j].at.x - ends[i].at.x <= rounding; ++j) {
+            End& other = ends[j];
+            if (other.joined || !(std::abs(other.at.y - ends[i].at.y) <= rounding)) continue;
+            if (std::find(here.begin(), here.end(), other.shape) != here.end()) continue;
+            here.push_back(other.shape);
+            other.joined = true;
+            for (Vec2* p : other.all) *p = ends[i].at;
+        }
+    }
 }
 
 Traced trace_shape(const Shape& shape, const Transform2D& placed) {

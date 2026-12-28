@@ -321,6 +321,32 @@ def test_the_body_of_a_neon_tube_has_the_colour_of_its_light():
     assert np.abs(body - shown(np.pi * colour, Look(exposure=-3.0))).max() < 2.5
 
 
+def test_the_light_of_bodies_that_overlap_adds_up_before_it_is_fitted_to_the_display():
+    """A blue and a green line, each outside what the display can show: two bodies one over the
+    other show as one body of both lines does, and not as the two colours the display makes of them."""
+    look = Look(exposure=-3.0)
+
+    def middle(*glowing) -> np.ndarray:
+        discs = [
+            Circle(id=f"d{i}", center=[0.0, 0.0], radius=0.5, material_id=f"m{i}")
+            for i in range(len(glowing))
+        ]
+        materials = {f"m{i}": m for i, m in enumerate(glowing)}
+        shot = make_shot(discs, [], materials, rays=0, size=(60, 60), exposure=look.exposure)
+        return pixels(render(shot))[25:35, 25:35].reshape(-1, 3).mean(axis=0)
+
+    def lit(*wavelengths) -> LightSpectrum:
+        return LightSpectrum.of_lines([(nm, 0.0, 1.0) for nm in wavelengths])
+
+    blue, green = (np.array(_lpt2d.wavelength_to_rgb(nm)) for nm in (450.0, 560.0))
+    both = middle(emissive(1.0, spectrum=lit(450.0)), emissive(1.0, spectrum=lit(560.0)))
+    assert both == pytest.approx(shown(np.pi * (blue + green), look), abs=1.0)
+    assert both == pytest.approx(middle(emissive(2.0, spectrum=lit(450.0, 560.0))), abs=0.5)
+    fitted = shown(np.pi * blue, look), shown(np.pi * green, look)
+    assert middle(emissive(1.0, spectrum=lit(450.0))) == pytest.approx(fitted[0], abs=1.0)
+    assert middle(emissive(1.0, spectrum=lit(560.0))) == pytest.approx(fitted[1], abs=1.0)
+
+
 def test_a_wall_glows_in_one_colour_and_reflects_in_another():
     """What leaves the wall itself is of its emission's spectrum, what it scatters of a white lamp of
     its own colour."""

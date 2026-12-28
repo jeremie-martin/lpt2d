@@ -25,8 +25,8 @@ const float* wxyz_to_rgb_matrix();
 // (1, 1, 1) over the visible range.
 Vec3 wavelength_to_rgb(float nm);
 
-// Bring a linear sRGB colour with negative components into the gamut by moving it towards grey of
-// the same luminance, gently from near its edge on, as the display shader does (intoGamut).
+// Bring a linear sRGB colour with negative components into the gamut by
+// moving it towards grey of the same luminance, as the display shader does.
 Vec3 to_srgb_gamut(Vec3 rgb);
 
 // What a black body at `kelvin` radiates at a wavelength, per unit wavelength,
@@ -41,8 +41,9 @@ struct LightColour {
 };
 LightColour light_colour(const LightSpectrum& spectrum);
 
-// The light inside a closed shape of a material that glows, linear sRGB in the gamut, in the unit
-// of RenderSession::read_light(). A surface of emission e sends e / 2 per radian in every
+// The light inside a closed shape of a material that glows, in linear sRGB and the unit of
+// RenderSession::read_light(). As there, a component can be negative: the light of bodies that
+// overlap adds up first, and is brought into the gamut when it is displayed. A surface of emission e sends e / 2 per radian in every
 // direction outwards (Lambert, in the plane), so that right outside it, where light comes from
 // half of all directions, there is pi e / 2. A body that glows is as bright from every side of a
 // point inside it as its surface is from outside: pi e. Nothing for one that does not glow.

@@ -26,6 +26,7 @@ Bounds light_bounds(const Light& l);
 
 // ─── Scene bounds ─────────────────────────────────────────────────
 
+// Of all that is traced and all lights; -1 to 1 where there is nothing.
 Bounds compute_bounds(const Scene& scene, float padding = 0.05f);
 
 // ─── Transform helpers ───────────────────────────────────────────
@@ -39,12 +40,10 @@ Light transform_light(const Light& l, const Transform2D& t);
 
 // ─── Interior ────────────────────────────────────────────────────
 
-// The boundary of a shape that encloses an area, as it is traced, as a closed
-// polyline; empty for shapes that do not (segments, arcs, single curves, open paths).
-std::vector<Vec2> shape_outline(const Shape& s);
-// Whether `p` lies inside the area a closed outline encloses (even-odd rule).
-bool outline_contains(const std::vector<Vec2>& outline, Vec2 p);
-float outline_area(const std::vector<Vec2>& outline);
+// Whether `p` lies inside what closed contours enclose together (even-odd rule), and how much
+// that is, a hole's contour running the other way than the one around it.
+bool contours_contain(const std::vector<std::vector<Vec2>>& contours, Vec2 p);
+float contours_area(const std::vector<std::vector<Vec2>>& contours);
 
 // ─── Perimeter ───────────────────────────────────────────────────
 
