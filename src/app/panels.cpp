@@ -211,7 +211,7 @@ void scene_tab(App& app) {
     Scene& scene = app.scene();
     const BodyMaterials bodies = body_materials(scene, app.selection);
     if (!find_material(scene, app.inspected_material) ||
-        (!app.selection.empty() && shapes_wearing(scene, app.selection, app.inspected_material) == 0))
+        (!app.selection.empty() && !bodies.worn.contains(app.inspected_material)))
         app.inspected_material.clear();
     const ObjectRef previous = app.selection.empty() ? ObjectRef{} : *app.selection.active();
     const auto inspected = app.inspected_material;
@@ -267,7 +267,7 @@ void lamp_color(LightSpectrum& spectrum) {
     }
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Its colour. Click to change it");
     if (!ImGui::BeginPopup("colour")) return;
-    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();
+    if (ImGui::IsKeyReleased(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
     ImGui::PushItemWidth(15 * ImGui::GetFontSize());
     if (ImGui::ColorPicker3("##picker", picked, ImGuiColorEditFlags_NoSidePreview | ImGuiColorEditFlags_NoInputs)) set_color(spectrum, unswatch(picked));
     ImGui::TextDisabled("Hue and strength: brightness has its slider.");
@@ -473,6 +473,14 @@ void shot_tab(App& app) {
 // ─── Look tab ───────────────────────────────────────────────────────────
 
 // Both menus try a whole look. Only a click goes into the document and undo history.
+bool begin_look_menu(const char* label, const char* current, ImGuiComboFlags flags = 0) {
+    if (!ImGui::BeginCombo(label, current, flags)) return false;
+    if (!ImGui::IsKeyReleased(ImGuiKey_Escape)) return true;
+    ImGui::CloseCurrentPopup();
+    ImGui::EndCombo();
+    return false;
+}
+
 void look_option(App& app, const char* name, const Look& trial, float height = 0) {
     if (ImGui::Selectable(name, trial == app.doc.shot.look, 0, {0, height}))
         apply_look(app, trial, name);
@@ -500,7 +508,7 @@ void style_picker(App& app) {
         if (option.style == look.style) current = option.name;
     }
     ImGui::SetNextWindowSizeConstraints({width, 0}, {FLT_MAX, FLT_MAX});
-    if (!ImGui::BeginCombo("Film style", current)) return;
+    if (!begin_look_menu("Film style", current)) return;
     for (const auto& option : options) {
         Look trial = look;
         trial.style = option.style;
@@ -528,7 +536,7 @@ void preset_picker(App& app) {
     const Look& look = app.doc.shot.look;
     if (app.presets.empty()) read_presets(app);
     const auto current = std::find_if(app.presets.begin(), app.presets.end(), [&](const App::Preset& p) { return p.look == look; });
-    if (!ImGui::BeginCombo("Preset", current != app.presets.end() ? current->name.c_str() : "Custom", ImGuiComboFlags_HeightLarge))
+    if (!begin_look_menu("Preset", current != app.presets.end() ? current->name.c_str() : "Custom", ImGuiComboFlags_HeightLarge))
         return;
     if (ImGui::IsWindowAppearing()) read_presets(app);
     for (const App::Preset& preset : app.presets) {
@@ -1135,12 +1143,7 @@ void draw_prompt(App& app) {
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         bool accept = input_text("##path", prompt.text, ImGuiInputTextFlags_EnterReturnsTrue);
         if (ImGui::IsItemEdited()) prompt.error.clear();
-        if (preset) {
-            if (std::any_of(app.presets.begin(), app.presets.end(), [&](const App::Preset& p) { return p.name == prompt.text; }))
-                ImGui::TextColored(color::warning, "Replaces the preset of that name.");
-        } else {
-            accept |= browse(app, width);
-        }
+        if (!preset) accept |= browse(app, width);
         if (!prompt.replace.empty() && prompt.text != prompt.replace) {
             prompt.replace.clear();
             prompt.error.clear();
@@ -1148,7 +1151,7 @@ void draw_prompt(App& app) {
         const bool replacing = !prompt.replace.empty();
         if (replacing) {
             ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
-            ImGui::TextColored(color::warning, "Replace the existing file %s?", prompt.replace.c_str());
+            ImGui::TextColored(color::warning, "Replace the existing %s %s?", preset ? "preset" : "file", prompt.replace.c_str());
             ImGui::PopTextWrapPos();
         }
         const char* action = preset || prompt.kind == Prompt::SaveAs ? "Save" : title;
@@ -1156,14 +1159,10 @@ void draw_prompt(App& app) {
         ImGui::SameLine();
         cancel |= ImGui::Button("Cancel");
         if (accept && !cancel && !prompt.text.empty()) {
-            if (preset) {
-                done = save_look_preset(app.doc.shot.look, prompt.text, &prompt.error);
-                if (done) {
-                    read_presets(app);
-                    say(app, "Saved the look as the preset " + prompt.text);
-                }
-            } else {
-                done = accept_file(app);
+            done = accept_file(app);
+            if (preset && done) {
+                read_presets(app);
+                say(app, "Saved the look as the preset " + prompt.text);
             }
         }
     }

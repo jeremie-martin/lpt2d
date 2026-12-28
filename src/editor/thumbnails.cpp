@@ -16,10 +16,9 @@ Thumbnails::Tile::~Tile() {
 }
 
 const Thumbnails::Tile* Thumbnails::find(const std::filesystem::path& path) {
-    std::error_code ec;
     for (auto it = cache_.begin(); it != cache_.end(); ++it) {
         if (it->path != path) continue;
-        if (it->modified != std::filesystem::last_write_time(path, ec)) {
+        if (it->stamp != file_stamp(path)) {
             cache_.erase(it);
             break;
         }
@@ -35,9 +34,9 @@ bool Thumbnails::render_one() {
     if (cache_.size() == 96) cache_.pop_back();
     Tile& tile = cache_.emplace_front();
     tile.path = std::exchange(pending_, {});
-    std::error_code ec;
-    tile.modified = std::filesystem::last_write_time(tile.path, ec);
+    tile.stamp = file_stamp(tile.path);
     try {
+        if (!tile.stamp) throw std::runtime_error("Cannot read " + tile.path.string());
         auto shot = try_load_shot_json(tile.path.string(), &tile.error);
         if (!shot) return true;
         const Canvas& canvas = shot->canvas;

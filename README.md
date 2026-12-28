@@ -105,8 +105,9 @@ goes back to the frame, and back again to where the free view was.
   the curve or wheels. Double-click a control to reset it. Ctrl-click a slider
   to type a value. See [Finishing a picture](docs/PICTURES.md#finishing-a-picture).
 - Look presets are whole looks kept as files in `looks/`. The Look tab lists
-  them and saves the current look as a new one. Hover to preview a preset.
-  Only choosing it changes the shot, and you can undo that choice.
+  them and saves the current look as a new one. Hover to preview a preset
+  or film style. Press Esc to stop previewing or click to apply it in one
+  undo step. Saving over a preset asks for confirmation.
 - The Lamps tab lists all that gives light: lights, materials that glow, the
   sky. Each has its brightness in stops, its colour, and a solo that shows its
   light alone in the preview. "Who lights the frame?" measures each source's
@@ -123,10 +124,13 @@ goes back to the frame, and back again to where the free view was.
   material for new shapes. **Select 4 shapes**, for example, selects all
   four users. If they are outside the frame, press `F` to see them and `0`
   to return. Drag a material row onto a shape to give it that material.
+  Esc cancels the drag. A drop changes just that shape in one undo step.
 - Select a shape to edit its material in **Properties**. Shift-click more
   shapes and choose a material from **Apply to … shapes** to change their
-  bodies together. Coatings and edge materials stay in place. If the
-  selection wears several materials, click one in the list to edit it.
+  bodies together. Coatings and edge materials stay in place. Click a
+  material name below the picker to edit its fields. `N` and `Shift+N`
+  cycle each selected shape, including group members, through compatible
+  body materials.
   **Separate** gives the selection its own copy wherever it uses that
   material. **More** holds emission and fill, plus Duplicate and Delete
   when inspecting a library row. Press Esc to return to the sky controls.
@@ -155,8 +159,9 @@ paths. If a render or save fails, your edits stay open. You can still save
 a shot that exceeds the renderer's limits.
 
 Shots, presets and exports are written beside their destination and published
-only after writing succeeds. If a new file appears at the chosen PNG path
-during export, it stays intact. Export again to confirm replacement.
+only after writing succeeds. Choose a direct file path for PNGs and presets.
+The editor refuses to replace symbolic links for either. If the destination
+changes while the frame renders, export again to confirm replacement.
 
 **Save New Version** (`Ctrl+Alt+S`) saves beside the current file and switches
 to the new version, keeping the shot name and undo history. If the folder
@@ -176,13 +181,16 @@ Version**, or choose **Save**, **Discard** or **Cancel**. Saving continues
 the original action once the file is written.
 
 Right-click a tile and choose **Compare with This**, or use **Compare**
-in the menu bar to pick a version, **Last Saved** (before your edits) or
-**Another Shot**. The reference renders in the background at preview size
+in the menu bar to pick a version, **Last Saved** or **Another Shot**.
+**Last Saved** uses the shot as you opened or last saved it. **Another Shot**
+reads the file from disk, even if you choose the open file. The reference
+renders in the background at preview size
 with its own ray count and look. The green label names the reference and
 the blue one names the current shot. Edits and saves apply to the current shot.
 
 - Drag the divider to wipe between pictures, or choose **Side by side**.
-- Zoom with the wheel and drag to pan both pictures. `0` resets the comparison.
+- Zoom with the wheel and drag to pan both pictures. `0` resets zoom, pan
+  and the divider while keeping the chosen layout.
 - Hold the backtick key to see the reference alone. Release to return.
 - Press Esc or click **End Compare** to go back to editing the picture.
 

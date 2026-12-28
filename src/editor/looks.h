@@ -22,7 +22,9 @@ const std::string& looks_directory();
 // The presets in `directory`, by name. Files that are not looks are listed too: loading one says what is wrong with it.
 std::vector<LookPreset> look_presets(const std::string& directory = looks_directory());
 std::optional<Look> load_look(const std::string& path, std::string* error = nullptr);
-// Write `look` as the preset `name`, replacing the one of that name. A name is
+// Resolve a preset name for confirmation or saving. Invalid names return an empty path.
+std::string look_preset_path(const std::string& name, std::string* error, const std::string& directory = looks_directory());
+// Write `look` as the preset `name`, optionally replacing an existing preset. A name is
 // letters, digits, spaces, '-' and '_': it becomes a file name and nothing else.
 bool save_look_preset(const Look& look, const std::string& name, std::string* error = nullptr,
-                      const std::string& directory = looks_directory());
+                      const std::string& directory = looks_directory(), bool replace = true);

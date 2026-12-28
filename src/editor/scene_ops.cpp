@@ -37,22 +37,23 @@ const char* BodyMaterials::conflict(MaterialKind kind) const {
     return nullptr;
 }
 
+void BodyMaterials::include(const Shape& shape) {
+    const auto& id = shape_material_id(shape);
+    if (count++ == 0) common = id;
+    else if (common != id) common.clear();
+    open |= !shape_is_closed(shape);
+    for_each_material_id(shape, [&](const std::string& material) {
+        const bool surface = &material != &id;
+        coated |= surface;
+        worn[material] |= surface;
+    });
+}
+
 BodyMaterials body_materials(const Scene& scene, const Selection& selection, std::string_view only) {
     BodyMaterials bodies;
     for_each_selected_shape(scene, selection, [&](const Shape& shape) {
-        const auto& id = shape_material_id(shape);
-        if (!only.empty() && id != only) return;
-        if (bodies.count++ == 0) bodies.common = id;
-        else if (bodies.common != id) bodies.common.clear();
-        bodies.open |= !shape_is_closed(shape);
-        for_each_material_id(shape, [&](const std::string& surface) {
-            if (&surface == &id) return;
-            bodies.coated = true;
-            if (std::find(bodies.surfaces.begin(), bodies.surfaces.end(), surface) == bodies.surfaces.end())
-                bodies.surfaces.push_back(surface);
-        });
+        if (only.empty() || shape_material_id(shape) == only) bodies.include(shape);
     });
-    std::erase(bodies.surfaces, bodies.common);
     return bodies;
 }
 
@@ -67,19 +68,19 @@ bool assign_material(Scene& scene, const Selection& selection, const std::string
 void cycle_materials(Scene& scene, const Selection& selection, int step) {
     const MaterialMap& library = scene.materials;
     if (library.empty()) return;
-    for (const ObjectRef& ref : selection.items)
-        if (Shape* shape = shape_at(scene, ref)) {
-            const BodyMaterials body = body_materials(scene, {{ref}});
-            auto it = library.find(shape_material_id(*shape));
-            for (size_t i = 0; i < library.size(); ++i) {
-                if (it == library.end()) it = library.begin();
-                else if (step > 0) it = std::next(it) == library.end() ? library.begin() : std::next(it);
-                else it = it == library.begin() ? std::prev(library.end()) : std::prev(it);
-                if (body.conflict(it->second.kind)) continue;
-                shape_material_id(*shape) = it->first;
-                break;
-            }
+    for_each_selected_shape(scene, selection, [&](Shape& shape) {
+        BodyMaterials body;
+        body.include(shape);
+        auto it = library.find(shape_material_id(shape));
+        for (size_t i = 0; i < library.size(); ++i) {
+            if (it == library.end()) it = library.begin();
+            else if (step > 0) it = std::next(it) == library.end() ? library.begin() : std::next(it);
+            else it = it == library.begin() ? std::prev(library.end()) : std::prev(it);
+            if (body.conflict(it->second.kind)) continue;
+            shape_material_id(shape) = it->first;
+            break;
         }
+    });
 }
 
 std::string separate_material(Scene& scene, const Selection& selection, std::string material) {

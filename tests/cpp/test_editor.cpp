@@ -177,6 +177,28 @@ TEST(document_recognises_a_link_to_a_built_in_shot) {
     fs::remove(link);
 }
 
+TEST(staging_does_not_publish_over_a_concurrent_writer) {
+    namespace fs = std::filesystem;
+    const fs::path dir = temp_json("lpt2d_concurrent_replace");
+    REQUIRE_TRUE(fs::create_directory(dir));
+    const auto target = dir / "picture.png";
+    for (bool existing : {false, true}) {
+        if (existing) std::ofstream(target) << "old";
+        std::string error;
+        const bool saved = write_file(target, [&](std::ostream& out) {
+            out << "staged";
+            std::ofstream(dir / "other") << "other";
+            fs::rename(dir / "other", target);
+        }, &error, SaveMode::Replace);
+        ASSERT_FALSE(saved);
+        ASSERT_FALSE(error.empty());
+        std::string contents;
+        std::getline(std::ifstream(target), contents);
+        ASSERT_EQ(contents, "other");
+    }
+    fs::remove_all(dir);
+}
+
 TEST(document_versions_branch_after_the_last_sibling_and_keep_history) {
     namespace fs = std::filesystem;
     const fs::path dir = temp_json("lpt2d_test_versions");
@@ -947,14 +969,17 @@ TEST(one_material_choice_applies_to_every_selected_body_or_none) {
     const Scene coated = scene;
     ASSERT_FALSE(assign_material(scene, {{spare, g.member}}, "silver"));
     ASSERT_EQ(scene, coated);
-    cycle_materials(scene, {{wall, g.member}}, 1);
+    cycle_materials(scene, selection, 1); // a selected group includes its shapes
     ASSERT_EQ(shape_material_id(*shape_at(scene, wall)), "silver"); // the others are glass
     ASSERT_EQ(shape_material_id(*shape_at(scene, g.member)), "blue"); // skip silver to keep the edge
-    cycle_materials(scene, {{wall, g.member}}, -1);
+    cycle_materials(scene, selection, -1);
     ASSERT_EQ(scene, coated);
     ASSERT_TRUE(assign_material(scene, {{g.member}}, "blue"));
     ASSERT_EQ(shape_material_id(*shape_at(scene, g.member)), "blue");
-    ASSERT_EQ(body_materials(scene, {{g.group}}).surfaces, std::vector<std::string>{"silver"});
+    const auto worn = body_materials(scene, {{g.group}}).worn;
+    ASSERT_EQ(worn.size(), (size_t)2);
+    ASSERT_TRUE(worn.contains("silver") && worn.at("silver"));
+    ASSERT_TRUE(worn.contains("blue") && !worn.at("blue"));
     ASSERT_TRUE(scene_fault(scene).empty());
 }
 
@@ -1115,6 +1140,8 @@ TEST(look_presets_are_files_in_a_directory) {
     ASSERT_FALSE(save_look_preset(none, "none", &error, dir.string()));
     ASSERT_TRUE(error.find("white must be > 0") != std::string::npos);
     ASSERT_TRUE(save_look_preset(warm, "warm", &error, dir.string()));
+    ASSERT_FALSE(save_look_preset(cold, "warm", &error, dir.string(), false));
+    ASSERT_EQ(load_look(dir / "warm.json"), warm);
     ASSERT_TRUE(save_look_preset(cold, "a cold one", &error, dir.string()));
     ASSERT_TRUE(save_look_preset(cold, "warm", &error, dir.string())); // replaces it
     for (const char* bad : {"", "../escape", "a/b", "dot.json", " padded"}) {
@@ -1135,6 +1162,12 @@ TEST(look_presets_are_files_in_a_directory) {
     ASSERT_FALSE(save_look_preset(warm, "full", &error, dir.string()));
     ASSERT_TRUE(!error.empty());
     ASSERT_EQ(std::filesystem::read_symlink(dir / "full.json"), "/dev/full");
+    const auto shot = dir / "study.json";
+    REQUIRE_TRUE(save_shot_json(Shot{}, shot));
+    std::filesystem::create_symlink(shot, dir / "linked.json");
+    ASSERT_FALSE(save_look_preset(warm, "linked", &error, dir.string()));
+    ASSERT_FALSE(save_look_preset(warm, "study", &error, dir.string()));
+    ASSERT_EQ(try_load_shot_json(shot), Shot{});
     std::filesystem::remove_all(dir);
 }
 

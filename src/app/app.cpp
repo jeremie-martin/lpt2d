@@ -152,11 +152,13 @@ void update_preview(App& app, const Scene& scene) {
     }
     // Also a frame with nothing to trace, complete as soon as it was requested.
     if (app.pending_export.path.empty() || app.preview.rendering_final()) return;
-    const auto [path, mode] = std::exchange(app.pending_export, {});
+    const auto [path, mode, confirmed] = std::exchange(app.pending_export, {});
     const auto pixels = app.preview.take_final();
     const Canvas& canvas = app.doc.shot.canvas;
     std::string error;
-    if (built_in_shot(path)) say(app, "Built-in shots are read-only. Choose another destination.", true);
+    if (mode == SaveMode::Replace && (!confirmed || file_stamp(path) != confirmed))
+        say(app, "Export cancelled: the destination changed on disk. Export again to confirm replacement.", true);
+    else if (built_in_shot(path)) say(app, "Built-in shots are read-only. Choose another destination.", true);
     else if (pixels.empty()) say(app, "Export failed: no image", true);
     else if (!export_png(path, pixels.data(), canvas.width, canvas.height, mode, &error)) say(app, "Export failed: " + error, true);
     else say(app, "Exported " + path);

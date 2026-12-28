@@ -309,7 +309,10 @@ void update_viewport(App& app, const Scene& outlined) {
         }
         p.hovered = target;
         ImGui::SetTooltip("Give %s to %s", id.c_str(), target.id.c_str());
-        if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) && assign_material(app.scene(), one, id)) {
+        if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+            app.doc.commit();
+            if (!assign_material(app.scene(), one, id)) return;
+            app.doc.commit();
             app.editing_group = target.group;
             app.selection = one;
             app.inspected_material.clear();

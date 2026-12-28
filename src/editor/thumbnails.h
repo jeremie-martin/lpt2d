@@ -1,6 +1,7 @@
 #pragma once
 
 #include "renderer.h"
+#include "staged_file.h"
 
 #include <filesystem>
 #include <list>
@@ -12,7 +13,7 @@ class Thumbnails {
 public:
     struct Tile {
         std::filesystem::path path;
-        std::filesystem::file_time_type modified;
+        std::optional<FileStamp> stamp;
         unsigned texture = 0;
         int width = 0, height = 0;
         std::string error;

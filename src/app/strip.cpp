@@ -10,6 +10,11 @@ namespace fs = std::filesystem;
 
 namespace {
 
+void set_paired(App& app, bool paired) {
+    app.comparison.view.side_by_side(paired, app.free_view ? app.view.size : app.frame_area,
+                                     app.free_view ? app.view.size.x / app.view.size.y : app.doc.shot.canvas.aspect());
+}
+
 void compare(App& app, const fs::path& file) {
     std::string error;
     if (!compare_with(app, file, &error)) say(app, error, true);
@@ -17,26 +22,26 @@ void compare(App& app, const fs::path& file) {
 
 void version_menu(App& app, const fs::path& file) {
     if (!ImGui::BeginPopupContextItem()) return;
-    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();
+    if (ImGui::IsKeyReleased(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
     const bool current = file == app.doc.path;
     ImGui::TextDisabled("%s", file.filename().c_str());
     ImGui::Separator();
     if (app.comparison.path == file) {
         if (ImGui::MenuItem("End Comparison", "Esc")) end_comparison(app);
     } else if (ImGui::MenuItem(current ? "Compare with Last Saved" : "Compare with This")) {
-        compare(app, file);
+        if (current) compare_last_saved(app);
+        else compare(app, file);
     }
     if (can_rename_version(app.doc, file)) {
         ImGui::Separator();
         const bool rename = ImGui::MenuItem("Rename...");
         if (rename || (can_trash_version(app.doc, file) && ImGui::MenuItem("Move to Trash..."))) {
-            std::error_code ec;
-            const auto modified = fs::last_write_time(file, ec);
-            if (ec) say(app, "Cannot read " + file.string(), true);
+            const auto stamp = file_stamp(file);
+            if (!stamp) say(app, "Cannot read " + file.string(), true);
             else {
                 ask(app, rename ? Prompt::Rename : Prompt::Trash, file.stem());
                 app.prompt.version_file = file;
-                app.prompt.version_time = modified;
+                app.prompt.confirmed = stamp;
             }
         }
     }
@@ -168,8 +173,7 @@ bool version_prompt(App& app, bool& cancel) {
     ImGui::SameLine();
     cancel |= ImGui::Button("Cancel");
     if (cancel || !accept) return false;
-    std::error_code ec;
-    if (fs::last_write_time(file, ec) != prompt.version_time || ec) {
+    if (!prompt.confirmed || file_stamp(file) != prompt.confirmed) {
         prompt.error = "This file changed on disk. Cancel and choose the version again.";
         return false;
     }
@@ -190,8 +194,7 @@ void draw_compare_menu(App& app) {
         bool paired = comparison.view.paired;
         if (ImGui::RadioButton("Wipe", !paired)) paired = false;
         if (ImGui::RadioButton("Side by side", paired)) paired = true;
-        comparison.view.side_by_side(paired, app.free_view ? app.view.size : app.frame_area,
-                                     app.free_view ? app.view.size.x / app.view.size.y : app.doc.shot.canvas.aspect());
+        set_paired(app, paired);
         ImGui::TextDisabled("Hold ` for reference");
         return;
     }
@@ -199,8 +202,8 @@ void draw_compare_menu(App& app) {
     if (ImGui::Button("Compare")) ImGui::OpenPopup("compare");
     ImGui::SetItemTooltip("Compare with the last save, a version or another shot");
     if (ImGui::BeginPopup("compare")) {
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();
-        if (ImGui::MenuItem("Last Saved", nullptr, false, !app.doc.path.empty())) compare(app, app.doc.path);
+        if (ImGui::IsKeyReleased(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+        if (ImGui::MenuItem("Last Saved", nullptr, false, !app.doc.path.empty())) compare_last_saved(app);
         if (app.strip.files.size() > 1) {
             ImGui::Separator();
             for (const auto& file : app.strip.files) {
@@ -229,7 +232,12 @@ void update_comparison(App& app) {
     const bool over = !io.WantCaptureMouse && app.view.contains(vec(io.MousePos));
     const Vec2 at = vec(io.MousePos) - app.view.origin;
     const Vec2 size = app.view.size;
-    const bool divider = !view.paired && !reference_only() && std::abs(at.x - view.split * size.x) < 14 * app.dpi;
+    const bool single = !app.reference.texture() || reference_only();
+    const bool divider = !single && !view.paired && std::abs(at.x - view.split * size.x) < 14 * app.dpi;
+    // Backtick temporarily fills the window. Apply motion in the pane that is
+    // actually on screen, then keep the corresponding pan in side-by-side units.
+    const bool full = single && view.paired && ((over && io.MouseWheel) || comparison.panning);
+    if (full) set_paired(app, false);
     if (over && io.MouseWheel) view.zoom_about(at, size, std::pow(1.15f, io.MouseWheel));
     if (over && ImGui::IsMouseClicked(0) && divider) comparison.wiping = true;
     comparison.wiping &= ImGui::IsMouseDown(0);
@@ -240,6 +248,7 @@ void update_comparison(App& app) {
     } else if (over && (ImGui::IsMouseClicked(1) || ImGui::IsMouseClicked(2) || (ImGui::IsMouseClicked(0) && !divider))) {
         comparison.panning = true;
     }
+    if (full) set_paired(app, true);
     if (comparison.wiping || (over && divider)) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
     else if (comparison.panning) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
 }

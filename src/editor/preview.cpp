@@ -210,6 +210,7 @@ std::vector<uint8_t> Preview::pixels() {
 }
 
 const Measures& Preview::measures(bool whole) {
+    if (!texture()) return measures_;
     const bool missing = whole && !measured_whole_ && shown_number_ > 0;
     if (missing || (measured_number_ != shown_number_ && now_seconds() - measured_at_ >= kMeasureSeconds)) {
         measures_ = measurer_.measure(shown_.texture, shown_.width, shown_.height, {.tone = true, .color = true, .detail = whole, .edges = whole});
@@ -288,8 +289,14 @@ std::vector<uint8_t> Preview::take_final() {
     return final_ ? std::vector<uint8_t>{} : std::move(final_pixels_);
 }
 
+void Preview::invalidate() {
+    if (const unsigned image = take_texture()) glDeleteTextures(1, &image);
+}
+
 unsigned Preview::take_texture() {
     stale_ = true;
+    measures_ = {};
+    measured_at_ = 0;
     return std::exchange(shown_, {}).texture;
 }
 

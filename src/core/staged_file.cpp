@@ -10,9 +10,16 @@
 #include <format>
 #include <fstream>
 #include <iostream>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace fs = std::filesystem;
+
+std::optional<FileStamp> file_stamp(const fs::path& file) {
+    struct stat info;
+    if (stat(file.c_str(), &info) != 0 || !S_ISREG(info.st_mode)) return {};
+    return FileStamp{info.st_dev, info.st_ino, info.st_size, info.st_ctim.tv_sec, info.st_ctim.tv_nsec};
+}
 
 FileVersion version_of(const fs::path& file) {
     std::string stem = file.stem().string();
@@ -59,16 +66,15 @@ std::error_code publish_version(const fs::path& folder, const fs::path& staged, 
     return ec;
 }
 
-std::error_code replace_file(const fs::path& staged, const fs::path& target) {
+std::error_code replace_file(const fs::path& staged, const fs::path& target, const FileStamp& original) {
     std::error_code ec;
     const auto status = fs::symlink_status(target, ec);
-    if (ec && ec != std::errc::no_such_file_or_directory) return ec;
-    if (fs::exists(status)) {
-        if (!fs::is_regular_file(status)) return std::make_error_code(std::errc::invalid_argument);
-        if (access(target.c_str(), W_OK) != 0) return {errno, std::generic_category()};
-        fs::permissions(staged, status.permissions(), ec);
-        if (ec) return ec;
-    }
+    if (ec) return ec;
+    if (!fs::is_regular_file(status)) return std::make_error_code(std::errc::invalid_argument);
+    if (access(target.c_str(), W_OK) != 0) return {errno, std::generic_category()};
+    fs::permissions(staged, status.permissions(), ec);
+    if (ec) return ec;
+    if (file_stamp(target) != original) throw std::runtime_error("Destination changed while writing " + target.string());
     fs::rename(staged, target, ec);
     return ec;
 }
@@ -79,7 +85,11 @@ StagedFile::StagedFile(const std::string& path, SaveMode mode) : mode_(mode), ta
     if (path.empty() || path.find('\0') != std::string::npos) throw std::invalid_argument("Invalid output path");
     if (mode == SaveMode::Replace) {
         if (fs::is_symlink(target_)) target_ = fs::canonical(target_);
-        if (fs::exists(target_) && !fs::is_regular_file(target_)) throw std::runtime_error("Not a regular file: " + path);
+        original_ = file_stamp(target_);
+        if (!original_) {
+            if (fs::exists(target_)) throw std::runtime_error("Not a regular file: " + path);
+            mode_ = SaveMode::Create;
+        }
     }
     const fs::path dir = target_.has_parent_path() ? target_.parent_path() : ".";
     std::string pattern = (dir / ".lpt2d-XXXXXX").string();
@@ -98,7 +108,7 @@ std::string StagedFile::publish() {
     std::error_code ec;
     switch (mode_) {
     case SaveMode::Create: ec = publish_new(file_, target_); break;
-    case SaveMode::Replace: ec = replace_file(file_, target_); break;
+    case SaveMode::Replace: ec = replace_file(file_, target_, *original_); break;
     case SaveMode::Version: ec = publish_version(file_.parent_path().parent_path(), file_, target_); break;
     }
     if (ec) throw std::system_error(ec, target_.string());

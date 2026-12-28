@@ -347,7 +347,7 @@ void draw_comparison(const Painter& paint, const App& app) {
         }
     }
     std::string name = std::filesystem::path(comparison.path).filename();
-    if (comparison.path == app.doc.path) name += "   Last saved";
+    if (comparison.path == app.doc.path) name += comparison.last_saved ? "   Last saved" : "   On disk";
     if (!reference.complete()) name += "   Rendering " + std::to_string((int)(100 * reference.progress())) + "%";
     const float width = size.x * 0.5f - 28 * s;
     // Keep names close to the pictures even when two wide frames sit in tall panes.

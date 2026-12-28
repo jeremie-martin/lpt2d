@@ -73,7 +73,7 @@ public:
 
     // Whether the renderer is set up.
     bool ready() const { return ready_; }
-    // The image so far, mip-mapped, with its top row at v = 1. Zero until the first update.
+    // The image so far, mip-mapped, with its top row at v = 1. Zero until a successful update.
     unsigned texture() const { return shown_.texture; }
     int width() const { return width_; }
     int height() const { return height_; }
@@ -113,7 +113,7 @@ public:
     // Give the final frame up. What was traced of it stays: the preview goes on from there.
     void cancel_final() { final_.reset(); }
     // A failed submission may have changed only part of the renderer's state.
-    void invalidate() { stale_ = true; }
+    void invalidate();
     float final_progress() const;
     // The finished frame: RGB8, top row first. Empty until it is done; handed over once.
     std::vector<uint8_t> take_final();
