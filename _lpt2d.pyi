@@ -392,6 +392,30 @@ class PointLight:
     @spectrum.setter
     def spectrum(self, arg: LightSpectrum, /) -> None: ...
 
+class NeonLight:
+    def __init__(
+        self,
+        id: str = "",
+        vertices: Sequence[Sequence[float | str]] = [],
+        closed: bool = False,
+        width: float = 0.022,
+        intensity: float = 0.4,
+        glow: float = 2.5,
+        reach: float = 0.45,
+        spectrum: LightSpectrum | None = None,
+    ) -> None: ...
+    id: str
+    closed: bool
+    width: float
+    intensity: float
+    glow: float
+    reach: float
+    spectrum: LightSpectrum
+    @property
+    def vertices(self) -> VertexList: ...
+    @vertices.setter
+    def vertices(self, arg: Sequence[Sequence[float | str]], /) -> None: ...
+
 class SegmentLight:
     def __init__(
         self,
@@ -496,7 +520,7 @@ class Transform2D:
     ) -> Transform2D: ...
 
 _Shape: TypeAlias = Circle | Segment | Arc | Ellipse | Path
-_Light: TypeAlias = PointLight | SegmentLight | ProjectorLight
+_Light: TypeAlias = PointLight | SegmentLight | ProjectorLight | NeonLight
 
 class Group:
     """Shapes and lights placed together by one transform. Its lists are Python lists of
@@ -590,12 +614,12 @@ class Scene:
     def find_shape(
         self, entity_id: str
     ) -> Circle | Segment | Arc | Ellipse | Path | None: ...
-    def find_light(self, entity_id: str) -> PointLight | SegmentLight | ProjectorLight | None: ...
+    def find_light(self, entity_id: str) -> PointLight | SegmentLight | ProjectorLight | NeonLight | None: ...
     def find_group(self, entity_id: str) -> Group | None: ...
     def require_shape(
         self, entity_id: str
     ) -> Circle | Segment | Arc | Ellipse | Path: ...
-    def require_light(self, entity_id: str) -> PointLight | SegmentLight | ProjectorLight: ...
+    def require_light(self, entity_id: str) -> PointLight | SegmentLight | ProjectorLight | NeonLight: ...
     def require_group(self, entity_id: str) -> Group: ...
     def require_material(self, material_id: str) -> Material: ...
 

@@ -1152,3 +1152,31 @@ TEST(shipped_look_presets_load) {
     }
     ASSERT_TRUE(neutral);
 }
+
+TEST(neon_picks_the_stretched_arc_and_moves_by_its_controls) {
+    NeonLight lamp{"sign", {{{0, 0}}, {{1, 0}, 0.5f}, {{1, 1}}}};
+    Scene scene;
+    const Transform2D placed{{3, 4}, 0, {-2, 1}};
+    scene.groups.push_back({"shop", placed, {}, {lamp}});
+    const ObjectRef ref{ObjectRef::Light, lamp.id, "shop"};
+    const float q = 0.5f / std::sqrt(2.0f);
+    const Vec2 on = placed.apply({0.5f + q, 0.5f - q});
+    ASSERT_EQ(pick(scene, on, 0.005f, "shop"), ref);
+    ASSERT_FALSE((bool)pick(scene, placed.apply({1, 0}), 0.01f, "shop"));
+    const Bounds box = compute_bounds(scene, 0);
+    ASSERT_EQ(box.min, Vec2(1, 4));
+    ASSERT_EQ(box.max, Vec2(3, 5));
+    const auto handles = handles_of(scene, {{ref}}, 0.05f);
+    REQUIRE_TRUE(handles.size() == 3);
+    ASSERT_EQ(handles[1].kind, Handle::Control);
+    ASSERT_EQ(handles[1].position, placed.apply({1, 0}));
+    drag_handle(scene, handles[0], {4, 4});
+    ASSERT_EQ(std::get<NeonLight>(*light_at(scene, ref)).vertices[0].at, Vec2(-0.5f, 0));
+    Gesture gesture;
+    gesture.kind = Gesture::Move;
+    gesture.before = scene;
+    apply_gesture(scene, gesture, {{ref}}, {.delta = {1, 2}});
+    const auto moved = handles_of(scene, {{ref}}, 0.05f);
+    ASSERT_EQ(moved[0].position, Vec2(5, 6));
+    ASSERT_EQ(moved[2].position, Vec2(2, 7));
+}

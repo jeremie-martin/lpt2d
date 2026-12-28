@@ -164,6 +164,7 @@ Bounds light_bounds(const Light& l) {
                                   {std::max(light.a.x, light.b.x), std::max(light.a.y, light.b.y)},
                               };
                           },
+                          [](const NeonLight& light) { return trace_outline(light.path()).bounds(); },
                           [](const ProjectorLight& light) {
                               if (light.source == ProjectorSource::Ball) {
                                   float r = light.source_radius;
@@ -200,29 +201,25 @@ Bounds compute_bounds(const Scene& scene, float padding) {
         hi.y = std::max(hi.y, p.y);
     };
 
-    const auto expand_by = [&](const Traced& traced) {
-        const Bounds b = traced_bounds(traced);
+    const auto expand_by = [&](Bounds b) {
         if (!(b.min.x <= b.max.x)) return; // nothing of it is left to trace
         expand(b.min);
         expand(b.max);
     };
     for (const auto& shape : scene.shapes)
-        expand_by(trace_shape(shape));
+        expand_by(traced_bounds(trace_shape(shape)));
 
-    for (const auto& light : scene.lights) {
-        Bounds b = light_bounds(light);
-        expand(b.min);
-        expand(b.max);
-    }
+    for (const auto& light : scene.lights)
+        expand_by(light_bounds(light));
 
     for (const auto& group : scene.groups) {
         for (const auto& shape : group.shapes)
-            expand_by(trace_shape(shape, group.transform));
+            expand_by(traced_bounds(trace_shape(shape, group.transform)));
         for (const auto& light : group.lights) {
-            Light wl = transform_light(light, group.transform);
-            Bounds b = light_bounds(wl);
-            expand(b.min);
-            expand(b.max);
+            if (const auto* neon = std::get_if<NeonLight>(&light))
+                expand_by(traced_bounds(trace_shape(neon->path(), group.transform)));
+            else
+                expand_by(light_bounds(transform_light(light, group.transform)));
         }
     }
 
@@ -288,6 +285,17 @@ Light transform_light(const Light& l, const Transform2D& t) {
             SegmentLight r = sl;
             r.a = t.apply(sl.a);
             r.b = t.apply(sl.b);
+            return r;
+        },
+        [&](const NeonLight& neon) -> Light {
+            NeonLight r = neon;
+            const float size = std::sqrt(std::abs(t.scale.x * t.scale.y));
+            r.width *= size;
+            r.reach *= size;
+            for (PathVertex& v : r.vertices) {
+                v.at = t.apply(v.at);
+                v.radius *= size;
+            }
             return r;
         },
         [&](const ProjectorLight& pl) -> Light {

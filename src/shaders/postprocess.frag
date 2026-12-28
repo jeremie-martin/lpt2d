@@ -9,7 +9,7 @@ out vec4 FragColor;
 
 uniform sampler2D uLight;    // accumulated light in white-normalised XYZ, top row first
 uniform mat3 uToLight;       // from that to light as RenderSession::read_light() gives it
-uniform sampler2D uBodies;   // what the insides of bodies that glow add to that, in the same colours
+uniform sampler2D uBodies;   // what glowing bodies and neon add to that, in the same colours
 uniform bool uAnyGlows;      // whether there are any
 uniform sampler2D uFill;     // the fills, in colours the display can show
 uniform vec3 uExposure;      // 2^stops including white balance

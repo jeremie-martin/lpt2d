@@ -576,3 +576,26 @@ TEST(light_shares_follow_the_sources_intensities) {
     ASSERT_TRUE(sky > 0.05f);
     ASSERT_NEAR(dimmed, surface * (1.0f - sky), 0.01f);
 }
+
+TEST(neon_preview_without_rays_and_export_match_the_session) {
+    Shot shot;
+    shot.canvas = {320, 180};
+    shot.camera.bounds = Bounds{{-1.6f, -0.9f}, {1.6f, 0.9f}};
+    shot.trace.rays = 50'000;
+    NeonLight sign{"sign", {{{-1, 0}}, {{0, 1}, 0, true}, {{1, 0}}}};
+    sign.spectrum = light_spectrum_color({1, 0, 0});
+    sign.intensity = 0;
+    shot.scene.lights = {sign};
+    RenderSession session(320, 180);
+    const RenderResult unlit = session.render_shot(shot);
+    PreviewContext ctx;
+    REQUIRE_TRUE(ctx.preview.has_value());
+    ctx.use();
+    ctx.preview->update(shot, shot.scene, 0);
+    ASSERT_EQ(ctx.preview->rays(), 0);
+    ASSERT_EQ(ctx.preview->pixels(), unlit.pixels);
+    std::get<NeonLight>(shot.scene.lights[0]).intensity = 0.5f;
+    const RenderResult lit = session.render_shot(shot);
+    ASSERT_TRUE(lit.pixels != unlit.pixels);
+    ASSERT_EQ(ctx.final_frame(shot), lit.pixels);
+}

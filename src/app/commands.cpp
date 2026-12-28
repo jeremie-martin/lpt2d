@@ -40,6 +40,8 @@ const ToolInfo kTools[kToolCount] = {
                  "Enter or a double click leaves it open. Backspace takes one back"},
     {"Point light", "", "Click where it goes"},
     {"Segment light", "", "Drag from one end to the other"},
+    {"Neon", "", "Click along its line, and drag at a point for the line to curve past it. Enter or a double click ends it; "
+                 "click the first point to make a ring. Backspace takes one back"},
     {"Projector", "", "Drag from where it stands towards where it points"},
 };
 

@@ -180,10 +180,14 @@ LightColour light_colour(const LightSpectrum& spectrum) {
     return {(float)level, {(float)(sum[0] / kSteps * level), (float)(sum[1] / kSteps * level), (float)(sum[2] / kSteps * level)}};
 }
 
-Vec3 body_glow(const Material& m) {
-    if (!(m.emission > 0.0f)) return {};
-    const Vec3 w = light_colour(m.emission_spectrum).whole;
+Vec3 spectrum_rgb(const LightSpectrum& spectrum) {
+    const Vec3 w = light_colour(spectrum).whole;
     const float* to_rgb = wxyz_to_rgb_matrix();
     const auto row = [&](int r) { return to_rgb[3 * r] * w.r + to_rgb[3 * r + 1] * w.g + to_rgb[3 * r + 2] * w.b; };
-    return Vec3{row(0), row(1), row(2)} * (PI * m.emission);
+    return {row(0), row(1), row(2)};
+}
+
+Vec3 body_glow(const Material& m) {
+    if (!(m.emission > 0.0f)) return {};
+    return spectrum_rgb(m.emission_spectrum) * (PI * m.emission);
 }

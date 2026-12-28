@@ -74,8 +74,10 @@ struct Curve {
 
 // A shape as it is traced (trace_shape), as points.
 Curve shape_curve(const Traced& traced);
-// A light's emitting geometry: a point, a segment, or a projector's aperture.
+// A light's emitting geometry, including the centre line of a neon.
 Curve light_curve(const Light& world_light);
+// For picking and drawing, follow a curve even where stretching changes its corners.
+Light placed_light(const Light& light, const Transform2D& placed);
 
 float distance(const Curve& curve, Vec2 p);
 bool encloses(const Curve& curve, Vec2 p);
@@ -93,7 +95,7 @@ void for_each_placed(const Scene& scene, OnShape&& on_shape, OnLight&& on_light)
         for (const Shape& s : g.shapes)
             on_shape(ObjectRef{ObjectRef::Shape, shape_id(s), g.id}, trace_shape(s, g.transform));
         for (const Light& l : g.lights)
-            on_light(ObjectRef{ObjectRef::Light, light_id(l), g.id}, transform_light(l, g.transform));
+            on_light(ObjectRef{ObjectRef::Light, light_id(l), g.id}, placed_light(l, g.transform));
     }
 }
 

@@ -19,6 +19,8 @@ set(SHADER_FILES
     ${SHADER_DIR}/trace.comp
     ${SHADER_DIR}/fill.vert
     ${SHADER_DIR}/fill.frag
+    ${SHADER_DIR}/neon.vert
+    ${SHADER_DIR}/neon.frag
     ${SHADER_DIR}/postprocess.vert
     ${SHADER_DIR}/postprocess.frag
     ${SHADER_DIR}/aces2.glsl
@@ -63,6 +65,7 @@ add_library(lpt2d-core STATIC
     src/core/gl_shader_utils.cpp
     src/core/linespace.cpp
     src/core/glow.cpp
+    src/core/neon.cpp
 )
 
 target_include_directories(lpt2d-core PUBLIC

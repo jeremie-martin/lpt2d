@@ -74,6 +74,14 @@ void tool_icon(ImDrawList* dl, Tool tool, ImVec2 c, float s, ImU32 col) {
             dl->AddLine(at(x, 3.5f), at(x, 7.5f), col, t);
         }
         break;
+    case Tool::NeonLight: // a bent line and its halo
+        dl->PathLineTo(at(-7, -4));
+        dl->PathBezierCubicCurveTo(at(-3, 9), at(3, -9), at(7, 4));
+        dl->PathStroke((col & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, 80), ImDrawFlags_None, 6.0f * s);
+        dl->PathLineTo(at(-7, -4));
+        dl->PathBezierCubicCurveTo(at(-3, 9), at(3, -9), at(7, 4));
+        dl->PathStroke(col, ImDrawFlags_None, t);
+        break;
     case Tool::ProjectorLight:
         dl->AddCircleFilled(at(-7, 0), 3.0f * s, col);
         dl->AddLine(at(-4, -1.5f), at(8, -6.5f), col, t);

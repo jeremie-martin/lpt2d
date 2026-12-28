@@ -233,6 +233,7 @@ Candidate candidate(const App& app, std::span<const Vec2> world_points, bool clo
     case Tool::Arc: c.shape = Arc{{}, p, std::max(length, 1e-3f), normalize_angle(std::atan2(d.y, d.x) - 0.5f * PI), PI, {}}; break;
     case Tool::Ellipse: c.shape = Ellipse{{}, p, std::max(std::abs(d.x), 1e-3f), std::max(std::abs(d.y), 1e-3f), 0.0f, {}}; break;
     case Tool::Path:
+    case Tool::NeonLight:
         // Through its points in turn: a corner at each, or a curve past those marked smooth.
         if (pts.size() >= 2) {
             const std::vector<char>& smooth = app.pointer.smooth;
@@ -242,7 +243,14 @@ Candidate candidate(const App& app, std::span<const Vec2> world_points, bool clo
                 const bool end = !path.closed && (i == 0 || i + 1 == pts.size()); // an open path ends where it ends
                 path.vertices.push_back({pts[i], 0.0f, !end && i < smooth.size() && smooth[i] != 0});
             }
-            c.shape = path;
+            if (app.tool == Tool::Path) c.shape = std::move(path);
+            else {
+                NeonLight light;
+                light.vertices = std::move(path.vertices);
+                light.closed = path.closed;
+                light.spectrum = light_spectrum_color({0.39f, 0.72f, 1.0f}); // a white halo would hardly show
+                c.light = std::move(light);
+            }
         }
         break;
     case Tool::PointLight: c.light = PointLight{{}, q}; break;
