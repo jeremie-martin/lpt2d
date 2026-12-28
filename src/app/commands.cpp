@@ -170,6 +170,8 @@ bool save_shot(App& app, SaveMode mode, std::string path) {
         if (mode == SaveMode::Create && fs::exists(path, ec)) {
             ask(app, Prompt::SaveAs, path);
             prompt.replace = path;
+            prompt.changed_on_disk = try_load_shot_json(path, &prompt.error) != app.doc.last_saved();
+            prompt.error.clear();
             return false;
         }
     } else {

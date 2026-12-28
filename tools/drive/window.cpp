@@ -392,7 +392,7 @@ GLFWwindow* glfwCreateWindow(int width, int height, const char* title, GLFWmonit
     EGLint count = 0;
     if (!eglChooseConfig(d.display, wanted, &config, 1, &count) || count == 0) return nullptr;
     const EGLint version[] = {EGL_CONTEXT_MAJOR_VERSION, 4, EGL_CONTEXT_MINOR_VERSION, 3, EGL_CONTEXT_OPENGL_PROFILE_MASK,
-                              EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT, EGL_CONTEXT_OPENGL_DEBUG, EGL_TRUE, EGL_NONE};
+                              EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT, EGL_NONE};
     const EGLint size[] = {EGL_WIDTH, kLargest, EGL_HEIGHT, kLargest, EGL_NONE};
     d.context = eglCreateContext(d.display, config, EGL_NO_CONTEXT, version);
     d.surface = eglCreatePbufferSurface(d.display, config, size);

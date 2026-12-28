@@ -144,7 +144,7 @@ void edit_path(App& app, Path& p, bool edges) {
         ImGui::PushID(i);
         ImGui::SetNextItemWidth(150 * ImGui::GetFontSize() / 15.0f);
         Vec2 point = v.at;
-        if (ImGui::DragFloat2("##at", &point.x, 0.005f, 0.0f, 0.0f, "%.4f")) move_vertex(p, i, point);
+        if (drag_vec2("##at", point)) move_vertex(p, i, point);
         ImGui::BeginDisabled(end); // an end has no corner
         ImGui::SameLine();
         ImGui::SetNextItemWidth(72 * ImGui::GetFontSize() / 15.0f);

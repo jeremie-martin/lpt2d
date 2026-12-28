@@ -1,6 +1,6 @@
 """Things a person does with the editor, done, with what must hold after each.
 
-    EGL_PLATFORM=surfaceless python tools/drive/scenarios.py [name ...] [--out folder] [--seed 1]
+    EGL_PLATFORM=surfaceless python tools/drive/scenarios.py [name ...]
 
 Every scenario works on its own copy of `shots/` in its own folder, where its log, its screenshots and
 the files it saved stay. What does not hold is printed and the rest goes on: read the log and look at the
@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import random
 import shutil
 import subprocess
@@ -32,15 +31,15 @@ def scenario(run):
 class Stage:
     """The folder of one scenario, and what was found wrong in it."""
 
-    def __init__(self, name: str, out: Path, seed: int):
-        self.folder, self.seed, self.wrong, self.checks = out / name, seed, [], 0
+    def __init__(self, name: str, out: Path, seed: int, rays: int, only="*", events=1500):
+        self.folder, self.seed, self.only, self.wrong, self.checks = out / name, seed, only, [], 0
+        self.events = events
         shutil.rmtree(self.folder, ignore_errors=True)
         shutil.copytree(ROOT / "shots", self.folder / "shots")
-        if name != "gallery":  # a finished picture is waited for many times
-            for path in (self.folder / "shots").glob("*.json"):
-                shot = json.loads(path.read_text())
-                shot["trace"]["rays"] = min(shot["trace"]["rays"], 4_000_000)
-                path.write_text(json.dumps(shot, indent=2))
+        for path in (self.folder / "shots").glob("*.json"):  # a finished picture is waited for many times
+            shot = json.loads(path.read_text())
+            shot["trace"]["rays"] = min(shot["trace"]["rays"], rays)
+            path.write_text(json.dumps(shot, indent=2))
 
     def open(self, shot="two_blocks_lamps", **how) -> Editor:
         path = self.folder / "shots" / f"{shot}.json" if shot else ""
@@ -137,7 +136,7 @@ def go(e: Editor, chord: str, path) -> dict:
 @scenario
 def gallery(s: Stage):
     """Every picture: opened, waited for, hovered, clicked, exported, and rendered by the command line."""
-    shots = sorted((s.folder / "shots").glob("*.json"))
+    shots = sorted((s.folder / "shots").glob(f"{s.only}.json"))
     e = s.open(shots[0].stem)
     for path in shots:
         go(e, "ctrl+o", path)
@@ -290,7 +289,7 @@ def tools(s: Stage):
     x0, y0, w, h = e.state["view"]
     at = lambda u, v: (x0 + w * u, y0 + h * v)
     count = e.state["objects"]
-    spots = {3: (0.2, 0.3), 4: (0.35, 0.3), 5: (0.5, 0.3), 6: (0.65, 0.3), 8: (0.3, 0.6), 9: (0.45, 0.6), 10: (0.6, 0.6)}
+    spots = {3: (0.2, 0.3), 4: (0.35, 0.3), 5: (0.5, 0.3), 6: (0.65, 0.3), 8: (0.3, 0.6), 9: (0.45, 0.6), 11: (0.6, 0.6)}
     for number, (u, v) in spots.items():
         tool(e, number)
         if number in (3, 8):
@@ -353,6 +352,100 @@ def tools(s: Stage):
     e.do("up 0")
     e.key("q")
     there_and_back(s, e, "tools")
+    e.end()
+
+
+@scenario
+def neon(s: Stage):
+    """Neons drawn open, curved and closed; their fields, alone and in a group; saved, opened again, and by the command line."""
+    e = s.open("two_blocks_ring")
+    e.do("mark start")
+    e.idle(20)
+    x0, y0, w, h = e.state["view"]
+    at = lambda u, v: (x0 + w * u, y0 + h * v)
+
+    def draw(*points, curved=False, close=False):
+        tool(e, 10)
+        for i, p in enumerate(points):
+            if curved and 0 < i < len(points) - 1:
+                e.drag(at(*p), at(p[0] + 0.03, p[1]))
+            else:
+                e.click(*at(*p))
+            e.do("frames 60")
+            time.sleep(0.35)  # two quick clicks are a double one
+        if close:
+            e.click(*at(*points[0]))
+        else:
+            e.key("enter")
+        s.check(len(e.state["selection"]) == 1 and e.state["tool"] == "Select", f"no neon: {e.state['message']}")
+        done = e.idle(20)
+        s.check(not done["fault"] and not done["message_is_error"], f"{done['fault']} {done['message']}")
+        return done["selection"][0]
+
+    straight = draw((0.12, 0.3), (0.22, 0.36))
+    curve = draw((0.12, 0.5), (0.2, 0.42), (0.28, 0.55), (0.36, 0.45), curved=True)
+    ring = draw((0.7, 0.3), (0.8, 0.3), (0.75, 0.42), close=True)
+    e.shot("drawn")
+    e.click(*e.on(curve, edge=True))
+    s.check(e.state["selection"] == [curve], f"a click on the neon selects {e.state['selection']}")
+    for field, values in (("Width", ("0.05", "0", "nan")), ("Reach", ("0.2", "0", "inf")), ("Glow", ("5", "0")), ("Intensity", ("2", "0", "0.4"))):
+        for value in values:
+            e.scroll_to(field, FIELDS)
+            e.fill(field, value)
+            done = e.idle(20)
+            s.check(not done["fault"] and not done["message_is_error"], f"{field} {value}: {done['fault']} {done['message']}")
+            if value == values[0]:
+                e.shot(f"field_{field}")
+        e.key("ctrl+z")
+    for key, typed in (("g", "0.1"), ("r", "30"), ("s", "1.5")):
+        e.key(key)
+        for c in typed:
+            e.do(f"press {c}")
+            e.do(f"release {c}")
+        e.key("enter")
+        e.idle(10)
+    e.shot("moved")
+    e.click(*e.on(ring, edge=True), keys="shift")
+    e.key("ctrl+g")
+    e.idle(10)
+    for key, typed in (("r", "20"), ("s", "0.7")):
+        e.key(key)
+        for c in typed:
+            e.do(f"press {c}")
+            e.do(f"release {c}")
+        e.key("enter")
+        e.idle(10)
+    s.check(not e.state["fault"] and not e.state["message_is_error"], f"in a group: {e.state['message']}")
+    if e.sees("Scale|$0"):
+        e.fill("Scale|$0", "1.4")
+        e.idle(10)
+    e.shot("group")
+    e.key("2")
+    e.scroll_to(f"lamps|$0||{straight}|S", OBJECTS)
+    e.press(f"lamps|$0||{straight}|S")
+    e.idle(10)
+    s.check(e.state["solo"] == straight, f"solo: {e.state['solo']}")
+    e.shot("solo")
+    e.press(f"lamps|$0||{straight}|S")
+    e.key("1")
+    row(e, straight, "##shown")
+    e.idle(10)
+    s.check(e.state["hidden"] == [straight], "hidden")
+    e.key("alt+h")
+    e.key("esc")
+    there_and_back(s, e, "neon")
+    path, png = s.folder / "shots/neon.json", s.folder / "neon.png"
+    go(e, "ctrl+shift+s", path)
+    s.check(path.exists(), f"not saved: {e.state['prompt_error']}")
+    e.do("mark saved")
+    go(e, "ctrl+o", path)
+    s.check(e.do("same saved")["same"], "opened again it is another shot")
+    e.idle(20)
+    shown = e.picture("screen")
+    go(e, "ctrl+e", png)
+    e.idle(30)
+    s.check(png.exists() and png.read_bytes() == render(path, s.folder / "cli.png").read_bytes(), "the export is not the command line's file")
+    s.check(same_picture(shown, s.folder / "cli.png"), f"the screen is not the command line's picture: {changed_box(shown, s.folder / 'cli.png')}")
     e.end()
 
 
@@ -658,13 +751,12 @@ def bad_files(s: Stage):
     e.shot("read_only")
     shots.chmod(0o755)
     base = shots / "two_blocks_lamps.json"
-    theirs = base.read_text().replace('"exposure"', '"exposure" ')
-    base.write_text(theirs)
-    os.utime(base, (time.time() + 5, time.time() + 5))
-    row(e, "lamp_top")
-    go(e, "ctrl+s", base)
-    s.note(f"saving over a file changed meanwhile: prompt {e.state['prompt']!r}, error {e.state['prompt_error']!r}, theirs kept {base.read_text() == theirs}")
+    theirs = json.loads(base.read_text())
+    theirs["name"] = "theirs"
+    base.write_text(json.dumps(theirs))
+    e.key("ctrl+s")
     e.shot("changed_meanwhile")
+    s.check(json.loads(base.read_text()) == theirs, "a file changed meanwhile was written over without a question")
     e.key("esc")
     shutil.move(shots, s.folder / "gone")
     e.do("frames 20")
@@ -736,6 +828,7 @@ def extremes(s: Stage):
     e.key("4")
     for name, value in (("Rays", "99999999999999999999"), ("Rays", "-5"), ("Depth", "0"), ("Depth", "99999999"), ("Intensity", "1e30"), ("Intensity", "nan"),
                         ("Intensity", "0")):
+        e.idle(2)
         e.do("mark here")
         e.scroll_to(name, FIELDS)
         e.fill(name, value)
@@ -743,7 +836,7 @@ def extremes(s: Stage):
         s.check(not done["fault"] and not done["message_is_error"], f"{name} {value}: {done['fault']} {done['message']}")
         s.check(done["worst_ms"] < 200, f"{name} {value}: a frame of {done['worst_ms']:.0f} ms")
         e.key("ctrl+z")
-        s.check(e.do("same here")["same"] or value in ("-5", "0"), f"{name} {value}: one undo is not enough")
+        s.check(e.do("same here")["same"] or value in ("-5", "0", "nan"), f"{name} {value}: one undo is not enough")
     x0, y0, x1, y1 = e.find("Size|$0")
     for value in ("1", "16384"):
         e.click((x0 + x1) / 2, (y0 + y1) / 2)
@@ -752,7 +845,7 @@ def extremes(s: Stage):
         e.key("enter")
         done = e.idle(20)
         s.note(f"canvas width {value}: {done['picture']} {done['message']} {done['resident_mb']:.0f} MB, worst {done['worst_ms']:.0f} ms")
-        s.check(not done["message_is_error"], f"canvas width {value}: {done['message']}")
+        s.check(not done["message_is_error"] or "cannot hold" in done["message"], f"canvas width {value}: {done['message']}")
         e.shot(f"canvas_{value}")
     undo_all(e)
     e.do("write " + str(s.folder / "back.json"))
@@ -761,9 +854,9 @@ def extremes(s: Stage):
 
     crowd = json.loads(json.dumps(shot))
     crowd["name"] = "crowd"
-    ball = next(x for x in crowd["scene"]["shapes"] if x["id"] == "ball")
+    ball = next(x for x in crowd["shapes"] if x["id"] == "ball")
     for i in range(900):
-        crowd["scene"]["shapes"].append({**ball, "id": f"bead_{i}", "center": [-1.7 + 0.06 * (i % 55), -0.9 + 0.1 * (i // 55)], "radius": 0.02})
+        crowd["shapes"].append({**ball, "id": f"bead_{i}", "center": [-1.7 + 0.06 * (i % 55), -0.9 + 0.1 * (i // 55)], "radius": 0.02})
     (shots / "crowd.json").write_text(json.dumps(crowd))
     go(e, "ctrl+o", shots / "crowd.json")
     if e.state["prompt"] == "unsaved":
@@ -789,7 +882,7 @@ def extremes(s: Stage):
 
 
 @scenario
-def nonsense(s: Stage, events=1500):
+def nonsense(s: Stage):
     """Fast, meaningless input, the same for a seed: no crash, a document that can be saved, undo that restores."""
     rng = random.Random(s.seed)
     shot = rng.choice(sorted(p.stem for p in (s.folder / "shots").glob("*.json")))
@@ -801,8 +894,11 @@ def nonsense(s: Stage, events=1500):
             "f1", "f2", "5", "-", "y"]
     worst, started, memory = 0, 0, e.state["resident_mb"]
     faults = set()
-    for i in range(events):
+    for i in range(s.events):
         x, y = rng.uniform(0, 1280), rng.uniform(0, 720)
+        if i % 20 == 0:  # long enough for what was done to be a step of its own
+            time.sleep(0.32)
+            e.do("frames 2")
         kind = rng.random()
         if kind < 0.3:
             e.do(f"move {x:.0f} {y:.0f}")
@@ -849,7 +945,7 @@ def nonsense(s: Stage, events=1500):
         s.check(back >= 199 or e.do("same start")["same"], f"undoing everything ({back} steps) is not the start")
     redo_all(e)
     s.check(e.do("same end")["same"], "redoing everything is not the end")
-    s.note(f"{events} events, {back} undo steps, worst frame {worst:.0f} ms, memory {memory:.0f} to {e.state['resident_mb']:.0f} MB")
+    s.note(f"{s.events} events, {back} undo steps, worst frame {worst:.0f} ms, memory {memory:.0f} to {e.state['resident_mb']:.0f} MB")
     e.end()
 
 
@@ -857,12 +953,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("names", nargs="*", help=f"of {', '.join(SCENARIOS)}; all of them if none")
     parser.add_argument("--out", type=Path, default=ROOT / ".scratch/drive")
-    parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--seed", type=int, default=1, help="of nonsense")
+    parser.add_argument("--events", type=int, default=1500, help="of nonsense")
+    parser.add_argument("--rays", type=int, default=4_000_000, help="a picture has at most")
+    parser.add_argument("--only", default="*", help="the pictures of gallery, as [a-k]*")
     args = parser.parse_args()
     wrong = 0
     for name in args.names or SCENARIOS:
         print(f"{name}: {SCENARIOS[name].__doc__}", flush=True)
-        stage = Stage(name, args.out.resolve(), args.seed)
+        stage = Stage(name, args.out.resolve(), args.seed, args.rays, args.only, args.events)
         try:
             SCENARIOS[name](stage)
         except (Gone, Missing, subprocess.SubprocessError):

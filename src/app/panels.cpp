@@ -1140,12 +1140,14 @@ void draw_prompt(App& app) {
         }
         if (!prompt.replace.empty() && prompt.text != prompt.replace) {
             prompt.replace.clear();
+            prompt.changed_on_disk = false;
             prompt.error.clear();
         }
         const bool replacing = !prompt.replace.empty();
         if (replacing) {
             ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
             ImGui::TextColored(color::warning, "Replace the existing file %s?", prompt.replace.c_str());
+            if (prompt.changed_on_disk) ImGui::TextColored(color::error, "It has changed on disk since it was opened: those changes would be lost.");
             ImGui::PopTextWrapPos();
         }
         const char* action = preset || prompt.kind == Prompt::SaveAs ? "Save" : title;
