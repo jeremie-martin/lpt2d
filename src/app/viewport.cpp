@@ -163,13 +163,12 @@ void transform_keys(App& app) {
     Gesture& g = app.pointer.gesture;
     if (ImGui::IsKeyPressed(ImGuiKey_X, false)) { g.only_x = !g.only_x; g.only_y = false; }
     if (ImGui::IsKeyPressed(ImGuiKey_Y, false)) { g.only_y = !g.only_y; g.only_x = false; }
-    for (int k = 0; k <= 9; ++k)
-        if (ImGui::IsKeyPressed((ImGuiKey)(ImGuiKey_0 + k)) || ImGui::IsKeyPressed((ImGuiKey)(ImGuiKey_Keypad0 + k)))
-            g.typed += (char)('0' + k);
-    if ((ImGui::IsKeyPressed(ImGuiKey_Period) || ImGui::IsKeyPressed(ImGuiKey_KeypadDecimal)) && g.typed.find('.') == std::string::npos)
-        g.typed += '.';
-    if (ImGui::IsKeyPressed(ImGuiKey_Minus) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract))
-        g.typed = g.typed.starts_with('-') ? g.typed.substr(1) : "-" + g.typed;
+    // What is typed and not which keys: they differ from one keyboard to another.
+    for (const ImWchar c : ImGui::GetIO().InputQueueCharacters) {
+        if (c >= '0' && c <= '9') g.typed += (char)c;
+        else if ((c == '.' || c == ',') && g.typed.find('.') == std::string::npos) g.typed += '.';
+        else if (c == '-') g.typed = g.typed.starts_with('-') ? g.typed.substr(1) : "-" + g.typed;
+    }
     if (ImGui::IsKeyPressed(ImGuiKey_Backspace) && !g.typed.empty()) g.typed.pop_back();
 }
 

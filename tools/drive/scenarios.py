@@ -220,6 +220,71 @@ def selecting(s: Stage):
 
 
 @scenario
+def keyboard(s: Stage):
+    """After each kind of action, on an English and on a French keyboard: 0 brings the frame back and Ctrl+Z takes the edit back."""
+    e = s.open()
+    e.do("mark start")
+    x0, y0, width, height = e.state["view"]
+    middle = x0 + width / 2, y0 + height / 2
+
+    def field(tab, label, how):
+        def act():
+            e.key(tab)
+            if tab == "1":
+                row(e, "lamp_left")
+            left, top, right, bottom = e.find(label)
+            at = left + 0.3 * (right - left), (top + bottom) / 2
+            if how == "dragged":
+                e.drag(at, (at[0] + 40, at[1]))
+            elif how == "double click":
+                e.click(*at, double=True)
+            else:  # typed into and left so
+                e.click(*at, keys="" if label == "Id" else "ctrl")
+                e.key("ctrl+a")
+                e.type("0.7")
+        return act
+
+    def moved():
+        x, y = e.on("lamp_left")
+        e.drag((x, y), (x + 40, y + 10))
+
+    actions = {
+        "a lamp moved": moved,
+        "a lamp clicked": lambda: e.click(*e.on("lamp_left")),
+        "a row clicked": lambda: (e.key("1"), row(e, "lamp_top")),
+        "a disc drawn": lambda: (tool(e, 3), e.drag(middle, (middle[0] + 40, middle[1]))),
+        "the menu of a lamp left": lambda: (e.click(*e.on("lamp_left"), button=1), e.key("esc")),
+        "a comparison ended": lambda: (e.press("Compare"), e.press("Last Saved"), e.key("esc")),
+    }
+    for tab, label in (("3", "Exposure"), ("1", "Intensity"), ("1", "Id")):
+        for how in ("dragged", "double click", "typed"):
+            actions[f"{label} {how}"] = field(tab, label, how)
+    for keys in ("english", "french"):
+        e.do(f"keyboard {keys}")
+        for zero in ("0", "shift+0"):
+            for name, act in actions.items():
+                act()
+                if zero == "0":
+                    e.move(*middle)
+                    e.do("wheel 2")
+                    e.do("frames 2")
+                else:
+                    e.drag(middle, (middle[0] + 60, middle[1]), button=1)
+                s.check(e.state["free_view"], f"{keys}, {name}: the view does not move")
+                e.key(zero)
+                s.check(not e.state["free_view"], f"{keys}, {name}: {zero} does not bring the frame back")
+                e.idle(1)
+                undo_all(e)
+                s.check(e.do("same start")["same"], f"{keys}, {name}: Ctrl+Z does not take it back")
+                e.key("esc")
+                e.key("esc")
+        for number, tab in enumerate(("scene", "lamps", "look", "shot"), 1):
+            e.key(str(number))
+            s.check(e.state["tab"] == tab, f"{keys}: {number} does not open the tab {tab}")
+    e.end()
+
+
+@scenario
 def materials(s: Stage):
     """A material changed, shared, separated, dragged; the picture changes inside what wears it and nowhere else."""
     e = s.open()

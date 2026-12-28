@@ -658,8 +658,13 @@ void handle_shortcuts(App& app) {
     ImGuiKeyChord mods = io.KeyMods;
     for (const ImGuiKey mod : {ImGuiMod_Ctrl, ImGuiMod_Shift, ImGuiMod_Alt})
         if (ImGui::IsKeyReleased(mod)) mods |= mod;
+    // On some keyboards a digit is typed with Shift.
+    const auto held = [&](ImGuiKeyChord chord) {
+        const int key = chord & ~ImGuiMod_Mask_;
+        return key >= ImGuiKey_0 && key <= ImGuiKey_9 ? mods & ~ImGuiMod_Shift : mods;
+    };
     for (const Command& c : kCommands)
-        if (c.chord && (c.chord & ImGuiMod_Mask_) == mods && ImGui::IsKeyPressed((ImGuiKey)(c.chord & ~ImGuiMod_Mask_), false)) {
+        if (c.chord && (c.chord & ImGuiMod_Mask_) == held(c.chord) && ImGui::IsKeyPressed((ImGuiKey)(c.chord & ~ImGuiMod_Mask_), false)) {
             if (!c.enabled || c.enabled(app)) c.run(app);
             return;
         }

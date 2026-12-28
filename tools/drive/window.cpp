@@ -38,6 +38,7 @@ struct GLFWwindow {
     int width = 0, height = 0;
     double x = -1, y = -1;
     std::set<int> keys;
+    bool french = false; // the letters and the digit row of an AZERTY keyboard; qwerty else
     bool closing = false;
     void* user = nullptr;
     std::string title, clipboard;
@@ -95,8 +96,18 @@ void GLAPIENTRY on_gl_message(GLenum, GLenum type, GLuint, GLenum severity, GLsi
     if ((type == GL_DEBUG_TYPE_ERROR || severity == GL_DEBUG_SEVERITY_HIGH) && d.gl_errors.size() < 20) d.gl_errors.push_back(text);
 }
 
+// What the digit row types on a French keyboard, without Shift. With Shift it types the digits.
+const char* const kFrenchRow[] = {"à", "&", "é", "\"", "'", "(", "-", "è", "_", "ç"};
+
+// GLFW's codes are ASCII, and name the place a key has on a qwerty keyboard.
+int swapped(int key) {
+    static const std::map<int, int> places = {{'A', 'Q'}, {'Q', 'A'}, {'Z', 'W'}, {'W', 'Z'}, {'M', ';'}};
+    const auto at = places.find(key);
+    return d.window.french && at != places.end() ? at->second : key;
+}
+
 int key_code(const std::string& name) {
-    if (name.size() == 1) return std::toupper((unsigned char)name[0]); // GLFW's codes are ASCII
+    if (name.size() == 1) return swapped(std::toupper((unsigned char)name[0]));
     static const std::map<std::string, int> codes = {
         {"ctrl", GLFW_KEY_LEFT_CONTROL}, {"shift", GLFW_KEY_LEFT_SHIFT}, {"alt", GLFW_KEY_LEFT_ALT}, {"esc", GLFW_KEY_ESCAPE},
         {"enter", GLFW_KEY_ENTER}, {"tab", GLFW_KEY_TAB}, {"space", GLFW_KEY_SPACE}, {"del", GLFW_KEY_DELETE},
@@ -216,6 +227,12 @@ void obey(const std::string& line) {
         if (down) w.keys.insert(key);
         else w.keys.erase(key);
         w.on_key(&w, key, 0, down ? GLFW_PRESS : GLFW_RELEASE, 0);
+        const bool chord = w.keys.contains(GLFW_KEY_LEFT_CONTROL) || w.keys.contains(GLFW_KEY_LEFT_ALT);
+        const bool digit = key >= '0' && key <= '9' && (!w.french || w.keys.contains(GLFW_KEY_LEFT_SHIFT));
+        const bool typed = digit || (!w.french && (key == '.' || key == '-'));
+        if (down && typed && !chord) w.on_char(&w, (unsigned)key);
+    } else if (verb == "keyboard") {
+        w.french = tail() == "french";
     } else if (verb == "type") {
         for (const char c : tail()) w.on_char(&w, (unsigned char)c);
         d.frames_left = 2;
@@ -428,7 +445,14 @@ void* glfwGetWindowUserPointer(GLFWwindow* w) { return w->user; }
 int glfwGetInputMode(GLFWwindow*, int) { return GLFW_CURSOR_NORMAL; }
 void glfwSetInputMode(GLFWwindow*, int, int) {}
 int glfwGetKey(GLFWwindow* w, int key) { return w->keys.contains(key) ? GLFW_PRESS : GLFW_RELEASE; }
-const char* glfwGetKeyName(int, int) { return nullptr; }
+const char* glfwGetKeyName(int key, int) {
+    if (!d.window.french) return nullptr;
+    if (key >= '0' && key <= '9') return kFrenchRow[key - '0'];
+    static std::string name;
+    if ((key < 'A' || key > 'Z') && key != ';') return nullptr;
+    name = key == ';' ? "m" : std::string(1, key == 'M' ? ',' : (char)std::tolower(swapped(key)));
+    return name.c_str();
+}
 int glfwGetError(const char**) { return GLFW_NO_ERROR; }
 void glfwGetCursorPos(GLFWwindow* w, double* x, double* y) { *x = w->x, *y = w->y; }
 void glfwSetCursorPos(GLFWwindow*, double, double) {}

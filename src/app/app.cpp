@@ -63,6 +63,11 @@ void frame(App& app) {
     const bool prompting = app.prompt.kind != Prompt::None;
     draw_prompt(app);
 
+    // Whoever turns to the picture has done with the field they were typing in: it keeps what was typed and
+    // lets go of the keyboard. ImGui does this for a left click, but not for the wheel and the other buttons.
+    const bool turned = io.MouseWheel != 0.0f || ImGui::IsMouseClicked(ImGuiMouseButton_Right) || ImGui::IsMouseClicked(ImGuiMouseButton_Middle);
+    if (io.WantTextInput && turned && !io.WantCaptureMouse) ImGui::SetWindowFocus(nullptr);
+
     // Input. Edits made above and here change the shot in place; the document turns them into undo steps.
     if (!prompting) handle_shortcuts(app);
     app.selection.prune(app.scene());
@@ -181,7 +186,13 @@ int run_app(const AppConfig& config) {
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr; // the layout is fixed; nothing of it is worth a file in the working directory
-    ImGui_ImplGlfw_InitForOpenGL(window, true);
+    // ImGui names a key after what it types, so that Ctrl+Z is where Z is. A French 4 and 6 are then an
+    // apostrophe and a minus: the digits are also the keys of the digit row, whatever they type.
+    glfwSetKeyCallback(window, [](GLFWwindow*, int key, int, int action, int) {
+        if (key >= GLFW_KEY_0 && key <= GLFW_KEY_9 && action != GLFW_REPEAT)
+            ImGui::GetIO().AddKeyEvent((ImGuiKey)(ImGuiKey_0 + (key - GLFW_KEY_0)), action == GLFW_PRESS);
+    });
+    ImGui_ImplGlfw_InitForOpenGL(window, true); // calls it before its own
     ImGui_ImplOpenGL3_Init("#version 430");
 
     int status = 0;
