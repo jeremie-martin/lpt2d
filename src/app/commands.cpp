@@ -8,6 +8,7 @@
 #include "widgets.h"
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <algorithm>
 #include <cmath>
@@ -548,7 +549,6 @@ void draw_context_menus(App& app) {
     if (std::exchange(app.context_menu, false)) ImGui::OpenPopup("context");
     if (std::exchange(app.add_menu, false)) ImGui::OpenPopup("add");
     if (ImGui::BeginPopup("context")) {
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();
         if (!app.selection.empty()) {
             menu_items(app, "Edit", {"Cut", "Copy", "Duplicate", "Delete"});
             ImGui::Separator();
@@ -566,7 +566,6 @@ void draw_context_menus(App& app) {
         ImGui::EndPopup();
     }
     if (ImGui::BeginPopup("add")) {
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();
         ImGui::TextDisabled("Add");
         add_tools_menu(app);
         ImGui::EndPopup();
@@ -577,7 +576,11 @@ void handle_shortcuts(App& app) {
     const ImGuiIO& io = ImGui::GetIO();
     // Keys go to a text field being typed in, to a question being asked, and to a transform under way (viewport.cpp).
     if (io.WantTextInput || app.prompt.kind != Prompt::None || app.preview.rendering_final()) return;
-    if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) return; // a menu or a combo has them
+    if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) { // a menu or a combo has them
+        // Escape closes the last one opened, and does nothing else.
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::ClosePopupToLevel(ImGui::GetCurrentContext()->OpenPopupStack.Size - 1, true);
+        return;
+    }
     if (app.pointer.action == Pointer::Transform) return;
 
     if (app.comparison.active()) {

@@ -19,6 +19,8 @@ void Document::open(Shot loaded, std::string from) {
 }
 
 void Document::settle(double now_seconds, bool busy) {
+    // "nan" can be typed into any number, and no limit holds it. Only what is not a number differs from itself.
+    if (!(shot == shot)) shot = latest_;
     if (!(shot == latest_)) {
         latest_ = shot;
         changed_at_ = now_seconds;

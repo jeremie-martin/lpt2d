@@ -292,7 +292,6 @@ void edit_material(Material& m, const BodyMaterials& bodies) {
     const char* const kinds[] = {"Glass", "Mirror", "Splitter", "Diffuse", "Absorber"};
     // The numbers of the other kinds are kept, so trying one and coming back loses nothing.
     if (ImGui::BeginCombo("Kind", kinds[(int)m.kind])) {
-        if (ImGui::IsKeyReleased(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
         for (int i = 0; i < (int)std::size(kinds); ++i) {
             const auto kind = (MaterialKind)i;
             const char* why = bodies.conflict(kind);
@@ -316,7 +315,6 @@ void edit_material(Material& m, const BodyMaterials& bodies) {
             ImGui::TextDisabled("Bends light at its surface; fades it inside.");
             // One of the catalogue, or a glass of its own two numbers.
             if (ImGui::BeginCombo("Glass", m.glass.empty() ? "Of its own" : m.glass.c_str())) {
-                if (ImGui::IsKeyReleased(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
                 if (ImGui::Selectable("Of its own", m.glass.empty())) m.glass.clear();
                 for (const Glass& glass : glasses()) {
                     if (ImGui::Selectable(glass.name, m.glass == glass.name)) set_glass(m, glass.name);

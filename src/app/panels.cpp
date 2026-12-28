@@ -259,7 +259,6 @@ void lamp_color(LightSpectrum& spectrum) {
     }
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Its colour. Click to change it");
     if (!ImGui::BeginPopup("colour")) return;
-    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();
     ImGui::PushItemWidth(15 * ImGui::GetFontSize());
     if (ImGui::ColorPicker3("##picker", picked, ImGuiColorEditFlags_NoSidePreview | ImGuiColorEditFlags_NoInputs)) set_color(spectrum, unswatch(picked));
     ImGui::TextDisabled("Hue and strength: brightness has its slider.");
@@ -877,8 +876,6 @@ bool material_combo(App& app, const char* label, std::string& material_id, const
     const MaterialMap& library = app.scene().materials;
     const char* shown = material_id.empty() ? (none ? none : "Mixed materials") : material_id.c_str();
     if (!ImGui::BeginCombo(label, shown, ImGuiComboFlags_HeightLarge)) return false;
-    // Keep the popup open through the key press so Escape does not also clear the selection.
-    if (ImGui::IsKeyReleased(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
     bool changed = false;
     if (none && ImGui::Selectable(none, material_id.empty())) {
         material_id.clear();

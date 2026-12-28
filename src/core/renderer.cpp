@@ -283,19 +283,18 @@ bool Renderer::init() {
 }
 
 bool Renderer::hold(int width, int height) {
-    linespace_.reset();
     glow_.release();
     delete_framebuffers();
     width_ = width;
     height_ = height;
     // Line space first: it is what a GPU refuses, and it says so before anything is allocated.
-    auto linespace = std::make_unique<LineSpace>();
-    if (!linespace->init(width, height, profiling_) || !create_framebuffers()) {
+    if (!linespace_) linespace_ = std::make_unique<LineSpace>();
+    if (!linespace_->init(width, height, profiling_) || !create_framebuffers()) {
+        linespace_.reset();
         delete_framebuffers();
         width_ = height_ = 0; // holds nothing: any size asked for next is a new one
         return false;
     }
-    linespace_ = std::move(linespace);
     clear();
     return true;
 }
