@@ -436,3 +436,26 @@ TEST(hover_links_the_picture_and_the_lists_without_scrolling_or_tracing_again) {
     REQUIRE_TRUE(app.doc.undo());
     ASSERT_EQ(app.doc.shot, before);
 }
+
+TEST(a_material_chosen_among_those_of_a_mixed_selection_stays_chosen) {
+    Editor editor;
+    App& app = editor.app;
+    Scene& scene = app.scene();
+    for (const char* id : {"body", "shell", "other"}) {
+        scene.materials[id] = mat_diffuse(0.5f);
+        app.selection.add(add_shape(scene, Circle{{}, {}, 0.3f, id}));
+    }
+    app.selection.items.pop_back();
+    const auto shown_after = [&](const std::string& chosen) {
+        app.inspected_material = chosen;
+        for (int i = 0; i < 2; ++i) {
+            ImGui::NewFrame();
+            draw_side_panel(app, 0, 800, 400);
+            ImGui::Render();
+        }
+        return app.material;
+    };
+    ASSERT_EQ(shown_after("shell"), "shell");
+    ASSERT_EQ(shown_after("body"), "body");
+    ASSERT_EQ(shown_after("other"), "body"); // nothing selected wears it
+}

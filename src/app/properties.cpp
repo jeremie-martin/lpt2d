@@ -487,27 +487,30 @@ void selection_material(App& app, const BodyMaterials& bodies) {
         }
         return;
     }
-    if (!mixed) app.material = bodies.common;
-    if (!bodies.surfaces.empty()) {
-        const auto& surface = app.inspected_material;
-        if (ImGui::BeginCombo("Edit", surface.empty() ? "Body" : surface.c_str())) {
-            if (ImGui::IsKeyReleased(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
-            if (ImGui::Selectable("Body", surface.empty())) app.inspected_material.clear();
-            for (const auto& name : bodies.surfaces) {
-                if (ImGui::Selectable(("Coating or edge    " + name).c_str(), surface == name)) app.inspected_material = name;
-                if (ImGui::IsItemHovered()) app.linked = wearers(scene, name);
-            }
-            ImGui::EndCombo();
+    if (mixed && bodies.open && bodies.coated)
+        ImGui::TextWrapped("An open shape and coated glass cannot share a body material.");
+
+    // Everything these shapes wear, body, coating or edge: one click shows it below.
+    std::vector<std::string> worn;
+    for (const auto& [name, material] : scene.materials)
+        if (shapes_wearing(scene, app.selection, name) > 0) worn.push_back(name);
+    std::string shown = app.inspected_material;
+    if (std::ranges::find(worn, shown) == worn.end()) shown = mixed ? worn.front() : bodies.common;
+    if (worn.size() > 1) {
+        for (const auto& name : worn) {
+            ImGui::PushID(name.c_str());
+            ImGui::ColorButton("##swatch", material_swatch(scene.materials.at(name)),
+                               ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoPicker, {ImGui::GetFontSize(), ImGui::GetFontSize()});
+            ImGui::SameLine();
+            const bool coating = std::ranges::find(bodies.surfaces, name) != bodies.surfaces.end();
+            if (ImGui::Selectable((name + (coating ? "   coating or edge" : "")).c_str(), name == shown)) app.inspected_material = shown = name;
+            if (ImGui::IsItemHovered()) app.linked = wearers(scene, name);
+            ImGui::PopID();
         }
-        hint("Choose which material to edit on these shapes, including their coatings and edges.");
+        ImGui::Separator();
     }
-    if (mixed && app.inspected_material.empty()) {
-        if (bodies.open && bodies.coated)
-            ImGui::TextWrapped("An open shape and coated glass cannot share a body material.");
-        else ImGui::TextWrapped("Choose one material from the dropdown for the selection.");
-        return;
-    }
-    material_fields(app, app.inspected_material.empty() ? bodies.common : app.inspected_material);
+    app.material = shown;
+    material_fields(app, shown);
 }
 
 void object_fields(App& app) {

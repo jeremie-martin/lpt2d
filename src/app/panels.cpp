@@ -203,7 +203,7 @@ void scene_tab(App& app) {
     Scene& scene = app.scene();
     const BodyMaterials bodies = body_materials(scene, app.selection);
     if (!find_material(scene, app.inspected_material) ||
-        (!app.selection.empty() && std::find(bodies.surfaces.begin(), bodies.surfaces.end(), app.inspected_material) == bodies.surfaces.end()))
+        (!app.selection.empty() && shapes_wearing(scene, app.selection, app.inspected_material) == 0))
         app.inspected_material.clear();
     const ObjectRef previous = app.selection.empty() ? ObjectRef{} : *app.selection.active();
     const auto inspected = app.inspected_material;
