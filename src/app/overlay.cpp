@@ -139,16 +139,17 @@ void draw_frame(const Painter& paint, const App& app) {
 void draw_objects(const Painter& paint, const App& app, const Scene& outlined) {
     const auto style = [&](const ObjectRef& object, ImU32 normal, ImU32& col, float& thickness) {
         const ObjectRef ref = selectable(object, app.editing_group);
-        const bool is_selected = ref && app.selection.contains(ref);
-        const bool is_active = ref && app.selection.active() && *app.selection.active() == ref;
-        const bool is_hovered = ref && app.pointer.hovered == ref;
-        if (is_hovered && app.tool == Tool::Erase) { // what a click would delete
+        const bool is_selected = app.selection.includes(object);
+        const ObjectRef* active = app.selection.active();
+        const bool is_active = active && (*active == object || *active == ref);
+        const bool is_hovered = object == app.pointer.hovered || (app.options.panel && app.linked.includes(object));
+        if (app.tool == Tool::Erase && ref && selectable(app.pointer.hovered, app.editing_group) == ref && !ImGui::GetDragDropPayload()) {
             col = color::erase;
             thickness = 2.5f;
             return true;
         }
-        col = !ref ? color::faded : is_active ? color::active : is_selected ? color::selected : is_hovered ? color::hovered : normal;
-        thickness = is_selected ? 2.0f : is_hovered ? 1.75f : 1.0f;
+        col = is_hovered ? color::hovered : is_active ? color::active : is_selected ? color::selected : !ref ? color::faded : normal;
+        thickness = is_hovered ? 2.25f : is_selected ? 2.0f : 1.0f;
         return app.options.outlines || is_selected || is_hovered;
     };
     for_each_placed(outlined,
@@ -160,7 +161,11 @@ void draw_objects(const Painter& paint, const App& app, const Scene& outlined) {
         [&](const ObjectRef& object, const Light& light) {
             ImU32 col;
             float thickness;
-            if (style(object, color::light, col, thickness)) paint.light(light, col, thickness);
+            if (style(object, color::light, col, thickness)) {
+                // A point lamp often sits in the whitest part of the picture.
+                if (col == color::hovered) paint.light(light, IM_COL32(18, 24, 38, 130), thickness + 1.75f);
+                paint.light(light, col, thickness);
+            }
         });
 }
 
@@ -223,7 +228,7 @@ void draw_pointer(const Painter& paint, const App& app) {
             std::snprintf(text, sizeof text, "%d erased", p.erased);
             paint.label({c.x + 14 * paint.dpi, c.y + 14 * paint.dpi}, text);
         } else if (p.action == Pointer::Idle && p.hovered) {
-            paint.label({c.x + 14 * paint.dpi, c.y + 14 * paint.dpi}, ("Erase " + p.hovered.id).c_str(), color::erase);
+            paint.label({c.x + 14 * paint.dpi, c.y + 14 * paint.dpi}, ("Erase " + selectable(p.hovered, app.editing_group).id).c_str(), color::erase);
         }
     }
 

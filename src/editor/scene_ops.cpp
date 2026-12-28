@@ -3,6 +3,7 @@
 #include "manipulate.h"
 
 #include <algorithm>
+#include <iterator>
 #include <map>
 #include <variant>
 
@@ -30,6 +31,57 @@ std::string material_named(Scene& scene, std::string_view name, const Material& 
     return scene.materials.try_emplace(std::string(name), otherwise).first->first;
 }
 
+const char* BodyMaterials::conflict(MaterialKind kind) const {
+    if (open && kind == MaterialKind::Glass) return "Glass needs a closed shape.";
+    if (coated && kind != MaterialKind::Glass) return "Only glass can have a coating or edge material.";
+    return nullptr;
+}
+
+BodyMaterials body_materials(const Scene& scene, const Selection& selection, std::string_view only) {
+    BodyMaterials bodies;
+    for_each_selected_shape(scene, selection, [&](const Shape& shape) {
+        const auto& id = shape_material_id(shape);
+        if (!only.empty() && id != only) return;
+        if (bodies.count++ == 0) bodies.common = id;
+        else if (bodies.common != id) bodies.common.clear();
+        bodies.open |= !shape_is_closed(shape);
+        for_each_material_id(shape, [&](const std::string& surface) {
+            if (&surface == &id) return;
+            bodies.coated = true;
+            if (std::find(bodies.surfaces.begin(), bodies.surfaces.end(), surface) == bodies.surfaces.end())
+                bodies.surfaces.push_back(surface);
+        });
+    });
+    std::erase(bodies.surfaces, bodies.common);
+    return bodies;
+}
+
+bool assign_material(Scene& scene, const Selection& selection, const std::string& material) {
+    const Material* m = find_material(scene, material);
+    const BodyMaterials bodies = body_materials(scene, selection);
+    if (!m || !bodies.count || bodies.conflict(m->kind)) return false;
+    for_each_selected_shape(scene, selection, [&](Shape& shape) { shape_material_id(shape) = material; });
+    return true;
+}
+
+void cycle_materials(Scene& scene, const Selection& selection, int step) {
+    const MaterialMap& library = scene.materials;
+    if (library.empty()) return;
+    for (const ObjectRef& ref : selection.items)
+        if (Shape* shape = shape_at(scene, ref)) {
+            const BodyMaterials body = body_materials(scene, {{ref}});
+            auto it = library.find(shape_material_id(*shape));
+            for (size_t i = 0; i < library.size(); ++i) {
+                if (it == library.end()) it = library.begin();
+                else if (step > 0) it = std::next(it) == library.end() ? library.begin() : std::next(it);
+                else it = it == library.begin() ? std::prev(library.end()) : std::prev(it);
+                if (body.conflict(it->second.kind)) continue;
+                shape_material_id(*shape) = it->first;
+                break;
+            }
+        }
+}
+
 std::string separate_material(Scene& scene, const Selection& selection, std::string material) {
     const Material* original = find_material(scene, material);
     if (!original) return material;
@@ -44,11 +96,7 @@ std::string separate_material(Scene& scene, const Selection& selection, std::str
             id = copy;
         });
     };
-    for (const ObjectRef& ref : selection.items) {
-        if (Shape* shape = shape_at(scene, ref)) give(*shape);
-        else if (Group* group = group_at(scene, ref))
-            for (Shape& member : group->shapes) give(member);
-    }
+    for_each_selected_shape(scene, selection, give);
     return copy.empty() ? material : copy;
 }
 
@@ -256,6 +304,20 @@ void Visibility::prune(const Scene& scene) {
         return !find_shape(scene, id) && !find_light(scene, id) && !find_group(scene, id);
     });
     if (solo && !exists(scene, *solo)) solo.reset();
+}
+
+FramePresence in_frame(const Scene& scene, const Selection& shapes, const Bounds& frame, const Visibility& visibility) {
+    FramePresence result = FramePresence::Outside;
+    for (const ObjectRef& ref : shapes.items) {
+        const Shape* shape = shape_at(scene, ref);
+        if (!shape) continue;
+        const Curve curve = shape_curve(trace_shape(*shape, placement(scene, ref)));
+        // A closed body can cover the frame without any of its outline crossing it.
+        if (!touches(curve, frame) && !encloses(curve, frame.min)) continue;
+        if (visibility.shows(ref.id) && visibility.shows(ref.group)) return FramePresence::Shown;
+        result = FramePresence::Hidden;
+    }
+    return result;
 }
 
 Scene visible_scene(const Scene& scene, const Visibility& v) {

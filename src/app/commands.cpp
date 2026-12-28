@@ -13,7 +13,6 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
-#include <iterator>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -63,7 +62,7 @@ void show_document(App& app, Shot shot, std::string path) {
     app.pointer = {};
     app.tool = Tool::Select;
     app.material.clear();
-    app.selection_wears.clear();
+    app.inspected_material.clear();
     app.frame = 0;
     app.options.show_held = false;
     app.free_view = false;
@@ -262,16 +261,8 @@ void toggle_hidden(App& app) {
 }
 
 void next_material(App& app, int step) {
-    const MaterialMap& library = app.scene().materials;
-    if (library.empty()) return;
-    for (const ObjectRef& ref : app.selection.items)
-        if (Shape* shape = shape_at(app.scene(), ref)) {
-            auto it = library.find(shape_material_id(*shape));
-            if (it == library.end()) it = library.begin();
-            else if (step > 0) it = std::next(it) == library.end() ? library.begin() : std::next(it);
-            else it = it == library.begin() ? std::prev(library.end()) : std::prev(it);
-            shape_material_id(*shape) = it->first;
-        }
+    cycle_materials(app.scene(), app.selection, step);
+    app.inspected_material.clear();
 }
 
 // Every sharp corner of the selected paths becomes smooth; when none is sharp, every smooth
@@ -583,8 +574,10 @@ void handle_shortcuts(App& app) {
         // Escape backs out one step: of what is being drawn, of the tool, of the group, of the selection.
         if (app.pointer.action != Pointer::Idle) return; // the viewport abandons the gesture
         if (app.tool != Tool::Select) set_tool(app, Tool::Select);
-        else if (!app.selection.empty()) app.selection.clear();
-        else app.editing_group.clear();
+        else if (!app.selection.empty() || !app.inspected_material.empty()) {
+            app.selection.clear();
+            app.inspected_material.clear();
+        } else app.editing_group.clear();
         return;
     }
     // A frame can take longer than a quick tap: a Ctrl let go of in the frame its key arrived in still counts, or

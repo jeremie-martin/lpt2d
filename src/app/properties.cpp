@@ -9,6 +9,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <iterator>
 #include <utility>
 #include <variant>
 
@@ -104,34 +105,6 @@ void edit_spectrum(LightSpectrum& spectrum) {
             hint("Light about a few wavelengths, as a gas discharge, a laser or a diode emits. A width of 0 is a sharp line.");
             break;
         }
-    }
-}
-
-// Choose a material of the library. With `none`, what no material at all is called, that can be
-// chosen too: an empty id.
-void material_combo(App& app, const char* label, std::string& material_id, const char* none = nullptr) {
-    const MaterialMap& library = app.scene().materials;
-    const std::string shown = none && material_id.empty()     ? none
-                              : library.contains(material_id) ? material_id
-                                                              : material_id + " (missing)";
-    if (ImGui::BeginCombo(label, shown.c_str())) {
-        if (none && ImGui::Selectable(none, material_id.empty())) material_id.clear();
-        for (const auto& [id, material] : library) {
-            ImGui::ColorButton("##swatch", material_swatch(material), ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoPicker,
-                               {ImGui::GetFontSize(), ImGui::GetFontSize()});
-            ImGui::SameLine();
-            if (ImGui::Selectable(id.c_str(), id == material_id)) material_id = id;
-        }
-        ImGui::EndCombo();
-    }
-}
-
-void edit_material_binding(App& app, std::string& material_id) {
-    material_combo(app, "Material", material_id);
-    if (!app.scene().materials.contains(material_id)) ImGui::TextColored(color::error, "No such material in the library; the shot cannot be saved.");
-    else if (app.material != material_id) {
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Edit")) app.material = material_id;
     }
 }
 
@@ -239,9 +212,7 @@ void edit_shape(App& app, Shape& shape) {
         },
         [&](Path& p) { edit_path(app, p, coatable); },
     }, shape);
-    edit_material_binding(app, shape_material_id(shape));
-    if (const Material* material = find_material(app.scene(), shape_material_id(shape));
-        material && material->kind == MaterialKind::Glass && !shape_is_closed(shape))
+    if (body && body->kind == MaterialKind::Glass && !shape_is_closed(shape))
         ImGui::TextColored(color::error, "Glass fills a closed shape: on this open one it does nothing,\nand the shot cannot be saved.");
     if (std::string* surface = shape_surface_id(shape); surface && (coatable || !surface->empty())) {
         material_combo(app, "Surface", *surface, "the material's own");
@@ -317,10 +288,21 @@ void edit_group(App& app, Group& group) {
     if (ImGui::Button("Ungroup")) ungroup_selection(app);
 }
 
-void edit_material(Material& m) {
+void edit_material(Material& m, const BodyMaterials& bodies) {
     const char* const kinds[] = {"Glass", "Mirror", "Splitter", "Diffuse", "Absorber"};
     // The numbers of the other kinds are kept, so trying one and coming back loses nothing.
-    combo_enum("Kind", m.kind, kinds, 5);
+    if (ImGui::BeginCombo("Kind", kinds[(int)m.kind])) {
+        if (ImGui::IsKeyReleased(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+        for (int i = 0; i < (int)std::size(kinds); ++i) {
+            const auto kind = (MaterialKind)i;
+            const char* why = bodies.conflict(kind);
+            ImGui::BeginDisabled(why != nullptr);
+            if (ImGui::Selectable(kinds[i], m.kind == kind)) m.kind = kind;
+            ImGui::EndDisabled();
+            if (why && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", why);
+        }
+        ImGui::EndCombo();
+    }
     const auto colour = [&](const char* what) {
         edit_color("Colour", &m.color.r);
         hint(what);
@@ -334,6 +316,7 @@ void edit_material(Material& m) {
             ImGui::TextDisabled("Bends light at its surface; fades it inside.");
             // One of the catalogue, or a glass of its own two numbers.
             if (ImGui::BeginCombo("Glass", m.glass.empty() ? "Of its own" : m.glass.c_str())) {
+                if (ImGui::IsKeyReleased(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
                 if (ImGui::Selectable("Of its own", m.glass.empty())) m.glass.clear();
                 for (const Glass& glass : glasses()) {
                     if (ImGui::Selectable(glass.name, m.glass == glass.name)) set_glass(m, glass.name);
@@ -373,115 +356,170 @@ void edit_material(Material& m) {
             if (m.fill > 0.0f) colour("Of its fill.");
             break;
     }
-    ImGui::SeparatorText("Also");
-    slider_open("Emission", m.emission, 10.0f);
-    hint("Light its surface sends out, per unit of length. The inside of a closed shape shows as bright as its surface.");
-    if (m.emission > 0.0f) {
-        ImGui::PushID("emission"); // it has a colour of its own, beside the material's
-        edit_spectrum(m.emission_spectrum);
-        ImGui::PopID();
-    }
-    slider_open("Fill", m.fill, 10.0f);
-    hint("Paints the inside of closed shapes of this material into the image, in its colour. A body takes a few tenths; "
-         "the white-hot core of a lamp 1 and more.");
 }
 
-} // namespace
+// Keep whole names in the preview when possible, and show the complete list on hover.
+void wearer_names(const Selection& users) {
+    const float width = ImGui::GetContentRegionAvail().x;
+    std::string names;
+    for (const auto& ref : users.items) {
+        const std::string next = names.empty() ? ref.id : names + ", " + ref.id;
+        const float more = &ref == &users.items.back() ? 0 : ImGui::CalcTextSize(", ...").x;
+        if (ImGui::CalcTextSize(next.c_str()).x + more > width) {
+            names = names.empty() ? file_caption(ref.id, width) : names + ", ...";
+            break;
+        }
+        names = next;
+    }
+    ImGui::TextDisabled("%s", names.c_str());
+    if (!ImGui::IsItemHovered()) return;
+    names.clear();
+    for (const auto& ref : users.items) {
+        if (!names.empty()) names += ", ";
+        names += ref.id;
+    }
+    ImGui::BeginTooltip();
+    ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28);
+    ImGui::TextUnformatted(names.c_str());
+    ImGui::PopTextWrapPos();
+    ImGui::EndTooltip();
+}
 
-void draw_spectrum(LightSpectrum& spectrum) { edit_spectrum(spectrum); }
-
-void draw_properties(App& app) {
-    section("Properties");
-    if (app.selection.empty()) {
-        ImGui::TextDisabled("Nothing is selected.");
+// All material edits go through these fields, whether reached from the library or a shape.
+void material_fields(App& app, std::string id) {
+    Scene& scene = app.scene();
+    if (!find_material(scene, id)) {
+        ImGui::TextColored(color::error, "Choose a material before saving.");
         return;
     }
+    const Selection users = wearers(scene, id);
+    const int total = (int)users.items.size();
+    const int chosen = shapes_wearing(scene, app.selection, id);
+    const bool library = app.selection.empty();
+
+    if (library) {
+        name_field("Material name", id, [&](const std::string& name) { return !name.empty() && !scene.materials.contains(name); },
+                   [&](const std::string& name) {
+                       if (!rename_material(scene, id, name)) return;
+                       if (app.visibility.solo && app.visibility.solo->material == id) app.visibility.solo->material = name;
+                       app.inspected_material = app.material = id = name;
+                   });
+    }
+    if (!total) {
+        ImGui::TextDisabled("Unused. Drag its row onto a shape to apply it.");
+    } else {
+        const std::string count = std::to_string(total) + (total == 1 ? " shape" : " shapes");
+        const FramePresence presence = in_frame(scene, users, frame_bounds(app.doc.shot), app.visibility);
+        if (presence == FramePresence::Outside)
+            ImGui::TextColored(color::warning, "On %s, %soutside the frame", count.c_str(), total > 1 ? "all " : "");
+        else if (presence == FramePresence::Hidden)
+            ImGui::TextColored(color::warning, "Every shape in the frame using this is hidden.");
+        if (chosen != total) {
+            if (ImGui::Button(("Select " + count).c_str())) {
+                app.selection = users;
+                app.editing_group = users.common_group();
+            }
+            ImGui::SetItemTooltip("Select every shape using this material, including coatings and edges. F fits the selection.");
+            if (library) {
+                ImGui::SameLine();
+                wearer_names(users);
+            }
+        } else if (presence == FramePresence::Outside && !app.free_view) {
+            ImGui::TextDisabled("Press F to fit the selection.");
+        }
+    }
+    if (chosen > 0 && total > chosen) {
+        const int others = total - chosen;
+        ImGui::TextColored(color::warning, "Edits also change %d other %s.", others, others == 1 ? "shape" : "shapes");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Separate")) {
+            const auto copy = separate_material(scene, app.selection, id);
+            if (app.inspected_material == id) app.inspected_material = copy;
+            else app.material = copy;
+            return;
+        }
+        ImGui::SetItemTooltip("Give the selection its own copy on every matching body, coating and edge.");
+    }
+
+    Material& material = scene.materials.at(id);
+    edit_material(material, body_materials(scene, users, id));
+    if (!ImGui::TreeNode("More")) return;
+    slider_open("Emission", material.emission, 10.0f);
+    hint("Light its surface sends out, per unit of length. The inside of a closed shape shows as bright as its surface.");
+    if (material.emission > 0.0f) {
+        ImGui::PushID("emission");
+        edit_spectrum(material.emission_spectrum);
+        ImGui::PopID();
+    }
+    slider_open("Fill", material.fill, 10.0f);
+    hint("Paints the inside of closed shapes of this material into the image, in its colour. A body takes a few tenths, "
+         "the white-hot core of a lamp 1 and more.");
+    if (library) {
+        if (ImGui::Button("Duplicate")) {
+            const auto copy = next_scene_material_id(scene, id);
+            scene.materials[copy] = material;
+            app.material = app.inspected_material = copy;
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(total > 0);
+        if (ImGui::Button("Delete")) {
+            scene.materials.erase(id);
+            app.material.clear();
+            app.inspected_material.clear();
+        }
+        ImGui::EndDisabled();
+        if (total > 0 && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("Only unused materials can be deleted.");
+    }
+    ImGui::TreePop();
+}
+
+void selection_material(App& app, const BodyMaterials& bodies) {
+    if (bodies.count == 0) return;
+    Scene& scene = app.scene();
+    const bool mixed = bodies.common.empty();
+    const std::string label = bodies.count == 1 ? "Material" : "Apply to " + std::to_string(bodies.count) + " shapes";
+    std::string id = bodies.common;
+    if (material_combo(app, label.c_str(), id, nullptr, &bodies)) {
+        if (assign_material(scene, app.selection, id)) {
+            app.material = id;
+            app.inspected_material.clear();
+        }
+        return;
+    }
+    if (!mixed) app.material = bodies.common;
+    if (!bodies.surfaces.empty()) {
+        const auto& surface = app.inspected_material;
+        if (ImGui::BeginCombo("Edit", surface.empty() ? "Body" : surface.c_str())) {
+            if (ImGui::IsKeyReleased(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+            if (ImGui::Selectable("Body", surface.empty())) app.inspected_material.clear();
+            for (const auto& name : bodies.surfaces) {
+                if (ImGui::Selectable(("Coating or edge    " + name).c_str(), surface == name)) app.inspected_material = name;
+                if (ImGui::IsItemHovered()) app.linked = wearers(scene, name);
+            }
+            ImGui::EndCombo();
+        }
+        hint("Choose which material to edit on these shapes, including their coatings and edges.");
+    }
+    if (mixed && app.inspected_material.empty()) {
+        if (bodies.open && bodies.coated)
+            ImGui::TextWrapped("An open shape and coated glass cannot share a body material.");
+        else ImGui::TextWrapped("Choose one material from the dropdown for the selection.");
+        return;
+    }
+    material_fields(app, app.inspected_material.empty() ? bodies.common : app.inspected_material);
+}
+
+void object_fields(App& app) {
     const ObjectRef ref = *app.selection.active();
     Scene& scene = app.scene();
-    if (app.selection.items.size() > 1) ImGui::TextDisabled("%d objects selected; these are the last one's.", (int)app.selection.items.size());
-
     name_field("Id", ref.id, [&](const std::string& id) { return id_is_free(scene, id); },
                [&](const std::string& id) { rename_object(app, ref, id); });
-    // The rename may just have happened: look the object up by what it is called now.
     const ObjectRef now = *app.selection.active();
     if (!now.group.empty()) ImGui::TextDisabled("In %s, in its coordinates.", now.group.c_str());
     if (Shape* shape = shape_at(scene, now)) edit_shape(app, *shape);
     else if (Light* light = light_at(scene, now)) edit_light(*light);
     else if (Group* group = group_at(scene, now)) edit_group(app, *group);
-}
-
-void draw_materials(App& app) {
-    section("Materials");
-    Scene& scene = app.scene();
-    // The material of what has just been selected is the one shown: what is clicked is what is edited.
-    const ObjectRef* active = app.selection.active();
-    const Shape* selected = active ? shape_at(scene, *active) : nullptr;
-    const std::string wears = selected ? active->group + "/" + active->id + "/" + shape_material_id(*selected) : std::string();
-    if (wears != app.selection_wears) {
-        app.selection_wears = wears;
-        if (selected) app.material = shape_material_id(*selected);
-    }
-    if (!find_material(scene, app.material)) app.material = scene.materials.empty() ? std::string() : scene.materials.begin()->first;
-
-    for (const auto& [id, material] : scene.materials) {
-        ImGui::PushID(id.c_str());
-        ImGui::ColorButton("##swatch", material_swatch(material), ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoPicker,
-                           {ImGui::GetFontSize(), ImGui::GetFontSize()});
-        ImGui::SameLine();
-        const std::string label = id + "   (" + std::to_string(material_usage_count(scene, id)) + ")";
-        if (ImGui::Selectable(label.c_str(), id == app.material)) app.material = id;
-        ImGui::PopID();
-    }
-
-    if (ImGui::Button("New")) {
-        app.material = next_scene_material_id(scene, "material");
-        scene.materials[app.material] = mat_glass(1.56f, 0.038f, 0.3f);
-    }
-    Material* material = find_material(scene, app.material);
-    if (!material) return;
-    ImGui::SameLine();
-    if (ImGui::Button("Duplicate")) {
-        const std::string copy = next_scene_material_id(scene, app.material);
-        scene.materials[copy] = *material;
-        app.material = copy;
-        return;
-    }
-    ImGui::SameLine();
-    const int users = material_usage_count(scene, app.material);
-    ImGui::BeginDisabled(users > 0);
-    if (ImGui::Button("Delete")) {
-        scene.materials.erase(app.material);
-        app.material.clear();
-        ImGui::EndDisabled();
-        return;
-    }
-    ImGui::EndDisabled();
-    if (users > 0 && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%d shape(s) use it", users);
-    ImGui::SameLine();
-    ImGui::BeginDisabled(app.selection.empty());
-    if (ImGui::Button("Give to selection")) {
-        for (const ObjectRef& ref : app.selection.items) {
-            if (Shape* shape = shape_at(scene, ref)) shape_material_id(*shape) = app.material;
-            else if (Group* group = group_at(scene, ref))
-                for (Shape& member : group->shapes) shape_material_id(member) = app.material;
-        }
-    }
-    ImGui::EndDisabled();
-
-    ImGui::Spacing();
-    name_field("Name", app.material, [&](const std::string& id) { return !id.empty() && !scene.materials.contains(id); },
-               [&](const std::string& id) {
-                   if (!rename_material(scene, app.material, id)) return;
-                   if (app.visibility.solo && app.visibility.solo->material == app.material) app.visibility.solo->material = id;
-                   app.material = id;
-               });
-    if (const int worn = material_usage_count(scene, app.material), chosen = shapes_wearing(scene, app.selection, app.material); chosen > 0 && worn > chosen) {
-        ImGui::TextColored(color::warning, "%d other shape(s) wear it and change too.", worn - chosen);
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Separate")) app.material = separate_material(scene, app.selection, app.material);
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("Give selected shapes a copy wherever they use this material, including coatings and edges");
-    }
-    if (Material* current = find_material(scene, app.material)) edit_material(*current);
 }
 
 void draw_sky(App& app) {
@@ -494,4 +532,40 @@ void draw_sky(App& app) {
          "it, glass shows as the more light it holds, and what takes light in has a soft dark about it.");
     if (sky.intensity > 0.0f) edit_spectrum(sky.spectrum);
     ImGui::PopID();
+}
+
+} // namespace
+
+void draw_spectrum(LightSpectrum& spectrum) { edit_spectrum(spectrum); }
+
+void draw_properties(App& app) {
+    if (app.selection.empty()) {
+        if (app.inspected_material.empty()) {
+            section("Scene");
+            ImGui::TextWrapped("Shift-click shapes to give them one material.");
+            ImGui::TextWrapped("Click a material to see where it is used, or drag it onto a shape.");
+            draw_sky(app);
+        } else {
+            section("Material");
+            material_fields(app, app.inspected_material);
+        }
+        return;
+    }
+
+    if (app.selection.items.size() > 1) {
+        section((std::to_string(app.selection.items.size()) + " objects selected").c_str());
+        selection_material(app, body_materials(app.scene(), app.selection));
+        if (ImGui::TreeNode("active", "Last selected (%s)", app.selection.active()->id.c_str())) {
+            object_fields(app);
+            ImGui::TreePop();
+        }
+    } else {
+        section("Properties");
+        object_fields(app);
+        const auto bodies = body_materials(app.scene(), app.selection);
+        if (bodies.count) {
+            ImGui::Separator();
+            selection_material(app, bodies);
+        }
+    }
 }

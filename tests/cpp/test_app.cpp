@@ -170,3 +170,87 @@ TEST(export_honors_the_replacement_decision_made_before_rendering) {
     ASSERT_TRUE(content.starts_with("\x89PNG"));
     fs::remove(path);
 }
+
+TEST(hover_links_the_picture_and_the_lists_without_scrolling_or_tracing_again) {
+    Editor editor;
+    App& app = editor.app;
+    app.options.outlines = false;
+    app.view.size = {600, 800};
+    app.view.fit(frame_bounds(app.doc.shot));
+    Scene& scene = app.scene();
+    scene.lights.push_back(PointLight{"lamp", {-0.75f, 0}});
+    for (int i = 0; i < 24; ++i) {
+        const std::string id = "paint" + std::to_string(i);
+        scene.materials[id] = mat_diffuse(0.5f);
+        scene.shapes.push_back(Circle{"disc" + std::to_string(i), {3.0f + i, 0}, 0.1f, id});
+    }
+    scene.materials["silver"] = mat_mirror(1);
+    const ObjectRef last = add_shape(scene, Circle{{}, {}, 0.3f, "silver"});
+    app.doc.open(app.doc.shot, {});
+    update_preview(app, scene);
+    REQUIRE_TRUE(app.preview.complete());
+    const double traced = app.preview.trace_seconds();
+
+    const auto frame = [&](ImVec2 mouse, bool down = false) {
+        ImGui::GetIO().AddMousePosEvent(mouse.x, mouse.y);
+        ImGui::GetIO().AddMouseButtonEvent(0, down);
+        ImGui::NewFrame();
+        draw_side_panel(app, 0, 800, 400);
+        update_viewport(app, scene);
+        update_preview(app, scene);
+        draw_viewport(app, scene);
+        ImGui::Render();
+    };
+    frame({});
+    frame({});
+    const auto& children = ImGui::FindWindowByName("panel")->DC.ChildWindows;
+    REQUIRE_TRUE(!children.empty() && children[0]->DC.ChildWindows.Size >= 2);
+    ImGuiWindow* objects = children[0]->DC.ChildWindows[0];
+    ImGuiWindow* materials = children[0]->DC.ChildWindows[1];
+    REQUIRE_TRUE(objects->ScrollMax.y > 0 && materials->ScrollMax.y > 0);
+    const auto first = [](const ImGuiWindow& list) {
+        return ImVec2{list.DC.CursorStartPos.x + 52, list.DC.CursorStartPos.y + 6};
+    };
+    frame(first(*objects));
+    ASSERT_TRUE(app.linked.contains({ObjectRef::Light, "lamp", {}}));
+    const ImVec2 paint = first(*materials);
+    frame(paint);
+    ASSERT_TRUE(app.linked.contains({ObjectRef::Shape, "disc0", {}}));
+    const ImVec2 centre{300, 400};
+    for (int i = 0; i < 3; ++i) frame(centre);
+    ASSERT_EQ(app.pointer.hovered, last);
+    ASSERT_TRUE(app.selection.empty() && app.linked.empty());
+    ASSERT_EQ(objects->Scroll.y, 0);
+    ASSERT_EQ(materials->Scroll.y, 0);
+    frame(centre, true);
+    frame(centre);
+    frame(centre);
+    ASSERT_TRUE(app.selection.contains(last));
+    ASSERT_TRUE(objects->Scroll.y > 0 && materials->Scroll.y > 0);
+    ASSERT_FALSE(app.doc.modified());
+    ASSERT_EQ(app.preview.trace_seconds(), traced);
+
+    // The first visible row is now near the bottom. Dragging it previews a target,
+    // with no change until release and no change to a second selected shape.
+    const ImVec2 row{materials->Pos.x + 50, materials->Pos.y + 30};
+    frame(row);
+    REQUIRE_TRUE(app.linked.items.size() == 1);
+    const ObjectRef from = *app.linked.active();
+    REQUIRE_TRUE(from != last);
+    const ObjectRef other{ObjectRef::Shape, "disc0", {}};
+    REQUIRE_TRUE(other != from);
+    app.selection.add(other);
+    const auto paint_id = shape_material_id(*shape_at(scene, from));
+    const Shot before = app.doc.shot;
+    frame(row, true);
+    frame(centre, true);
+    REQUIRE_TRUE(ImGui::GetDragDropPayload());
+    ASSERT_EQ(app.pointer.hovered, last);
+    ASSERT_EQ(app.doc.shot, before);
+    frame(centre);
+    ASSERT_EQ(shape_material_id(*shape_at(scene, last)), paint_id);
+    ASSERT_EQ(material_usage_count(scene, paint_id), 2);
+    ASSERT_EQ(shape_material_id(*shape_at(scene, other)), "paint0");
+    REQUIRE_TRUE(app.doc.undo());
+    ASSERT_EQ(app.doc.shot, before);
+}

@@ -274,9 +274,40 @@ void update_viewport(App& app, const Scene& outlined) {
     const bool additive = io.KeyShift || io.KeyCtrl;
     const float reach = world_length(app, kPickPixels);
 
+    p.reveal = {};
     app.guides.clear();
     app.handles.clear();
     if (app.tool == Tool::Select) app.handles = handles_of(app.scene(), app.selection, world_length(app, 48.0f));
+
+    // The viewport is drawn on the background draw list, outside ImGui windows.
+    // A row drag owns the mouse, even over the picture. Never drop through a floating window.
+    if (const ImGuiPayload* payload = ImGui::GetDragDropPayload(); payload && payload->IsDataType(kMaterialPayload)) {
+        p.hovered = {};
+        if (p.action != Pointer::Idle || app.options.show_held || !app.view.contains(mouse) ||
+            ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) return;
+        const std::string id = static_cast<const char*>(payload->Data);
+        const Material* m = find_material(app.scene(), id);
+        const ObjectRef target = pick_member(outlined, pointer_world(app), reach, app.editing_group);
+        if (!m) return;
+        if (!target || target.kind != ObjectRef::Shape) {
+            ImGui::SetTooltip("Drop %s on a shape", id.c_str());
+            return;
+        }
+        const Selection one{{target}};
+        if (const char* why = body_materials(app.scene(), one).conflict(m->kind)) {
+            ImGui::SetTooltip("%s", why);
+            return;
+        }
+        p.hovered = target;
+        ImGui::SetTooltip("Give %s to %s", id.c_str(), target.id.c_str());
+        if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) && assign_material(app.scene(), one, id)) {
+            app.editing_group = target.group;
+            app.selection = one;
+            app.inspected_material.clear();
+            say(app, "Gave " + id + " to " + target.id);
+        }
+        return;
+    }
 
     // The view: the wheel zooms, the middle button pans, and so does the right one when it has nothing
     // to abandon. Either makes the view a free one. A right click that goes nowhere asks for the menu.
@@ -305,8 +336,12 @@ void update_viewport(App& app, const Scene& outlined) {
         p.panning = ImGui::IsMouseDown(ImGuiMouseButton_Middle) || ImGui::IsMouseDown(ImGuiMouseButton_Right);
         if (!p.panning && std::exchange(p.context_press, false)) {
             // On an object that is not selected, the menu is about that object.
-            const ObjectRef under = pick(outlined, app.view.to_world(mouse), reach, app.editing_group);
-            if (under && !app.selection.contains(under)) app.selection.set(under);
+            p.reveal = pick_member(outlined, app.view.to_world(mouse), reach, app.editing_group);
+            const ObjectRef under = selectable(p.reveal, app.editing_group);
+            if (under && !app.selection.contains(under)) {
+                app.inspected_material.clear();
+                app.selection.set(under);
+            }
             app.context_menu = true;
         }
     }
@@ -325,12 +360,15 @@ void update_viewport(App& app, const Scene& outlined) {
         if (app.tool == Tool::Select) {
             p.hovered_handle = pick_handle(app.handles, world, reach);
             if (p.hovered_handle < 0 && app.options.frame) p.hovered_frame_handle = pick_frame_handle(app, mouse, world, reach);
-            if (p.hovered_handle < 0 && p.hovered_frame_handle == FrameHandle::None)
-                p.hovered = pick(outlined, world, reach, app.editing_group);
-        } else if (app.tool == Tool::Erase) {
-            p.hovered = pick(outlined, world, reach, app.editing_group); // what a click would take
         }
+        if (p.hovered_handle >= 0) p.hovered = app.handles[p.hovered_handle].object;
+        else if (p.hovered_frame_handle == FrameHandle::None) p.hovered = pick_member(outlined, world, reach, app.editing_group);
         if (!left) break;
+        const ObjectRef under = selectable(p.hovered, app.editing_group);
+        if (app.tool == Tool::Select) {
+            p.reveal = p.hovered;
+            app.inspected_material.clear();
+        }
         p.pressed_at = mouse;
         p.pressed_world = world;
         if (app.tool == Tool::Measure) {
@@ -339,7 +377,7 @@ void update_viewport(App& app, const Scene& outlined) {
             begin_action(app, Pointer::Erase);
             p.erased = 0;
             p.stroke_from = world;
-            if (p.hovered) erase(app, {p.hovered});
+            if (under) erase(app, {under});
         } else if (app.tool != Tool::Select) {
             p.points.assign(1, snapped(app, world));
             p.smooth.assign(1, 0);
@@ -357,9 +395,9 @@ void update_viewport(App& app, const Scene& outlined) {
             const ObjectRef top = pick(outlined, world, reach);
             app.selection.clear();
             app.editing_group = top.kind == ObjectRef::Group ? top.id : std::string{};
-        } else if (p.hovered) {
-            app.selection.click(p.hovered, additive);
-            if (app.selection.contains(p.hovered)) p.action = Pointer::Press;
+        } else if (under) {
+            app.selection.click(under, additive);
+            if (app.selection.contains(under)) p.action = Pointer::Press;
         } else {
             p.action = Pointer::BoxSelect;
         }

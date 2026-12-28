@@ -29,6 +29,9 @@ float brightness(const Scene& scene, const Source& source);
 void set_brightness(Scene& scene, const Source& source, float value);
 LightSpectrum* spectrum_of(Scene& scene, const Source& source);
 
+// Individual shapes, even in groups. Each appears once however many edges use the material.
+Selection wearers(const Scene& scene, std::string_view material);
+
 // How many of the selected shapes, members of selected groups included, are of a material.
 int shapes_wearing(const Scene& scene, const Selection& selection, std::string_view material);
 // Whether a source is selected, by itself or as part of a group: for a material, a shape of it.

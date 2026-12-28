@@ -15,6 +15,23 @@
 // The id of the library material called `name`, added as `otherwise` if the scene has none.
 std::string material_named(Scene& scene, std::string_view name, const Material& otherwise);
 
+// The material field applies to every selected body. Coatings and edges are edited separately.
+struct BodyMaterials {
+    int count = 0;
+    std::string common; // empty when mixed
+    bool open = false, coated = false;
+    std::vector<std::string> surfaces; // distinct other materials on the selection
+    const char* conflict(MaterialKind kind) const;
+};
+
+// With `only`, check a change of kind on the bodies using that material. Surface uses do not constrain its kind.
+BodyMaterials body_materials(const Scene& scene, const Selection& selection, std::string_view only = {});
+// All or none. Leave coatings and edges intact, including when the new body would invalidate them.
+bool assign_material(Scene& scene, const Selection& selection, const std::string& material);
+
+// N / Shift+N step each selected shape through the materials it can use.
+void cycle_materials(Scene& scene, const Selection& selection, int step);
+
 // Replace all uses on selected shapes, including coatings and edges. Return the copy's id,
 // or the original id if the selection had no use for it.
 std::string separate_material(Scene& scene, const Selection& selection, std::string material);
@@ -67,6 +84,10 @@ struct Visibility {
     void toggle(const std::string& id);
     void prune(const Scene& scene);
 };
+
+// Do any of these shapes reach the shot's frame, and can the preview show them there?
+enum class FramePresence { Outside, Hidden, Shown };
+FramePresence in_frame(const Scene& scene, const Selection& shapes, const Bounds& frame, const Visibility& visibility);
 
 // The scene without what is hidden. With a solo source, no other gives light, nor shows the fill of a lamp.
 Scene visible_scene(const Scene& scene, const Visibility& visibility);

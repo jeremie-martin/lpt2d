@@ -107,9 +107,22 @@ goes back to the frame, and back again to where the free view was.
   light alone in the preview. "Who lights the frame?" measures each source's
   share of traced light before the look. Body glow and fill can be visible in
   Solo, but neither contributes to the measured shares.
-- Click a glowing material in **Lamps** to select the shapes that use it,
-  including coatings and individual edges. **Separate** in **Materials**
-  gives the selection its own copy on every matching body, coating and edge.
+- Hover an object in the picture to find its name and materials in **Scene**
+  or its source in **Lamps**. Hover a row to outline what it represents,
+  even with outlines off (`V`). Clicking in the picture brings the matching
+  rows into view. Hovering leaves the lists in place.
+- Click a **Materials** row to inspect it, see who uses it and make it the
+  material for new shapes. **Select 4 shapes**, for example, selects all
+  four users. If they are outside the frame, press `F` to see them and `0`
+  to return. Drag a material row onto a shape to give it that material.
+- Select a shape to edit its material in **Properties**. Shift-click more
+  shapes and choose a material from **Apply to … shapes** to change their
+  bodies together. Coatings and edge materials stay in place. **Edit**
+  switches the fields between the body and those other materials.
+  **Separate** gives the selection its own copy wherever it uses that
+  material. **More** holds emission and fill, plus Duplicate and Delete
+  when inspecting a library row. Press Esc to return to the sky controls.
+- Click a glowing material in **Lamps** to select the objects using it.
   A coating overridden on every edge still counts as a use in Materials.
   It appears in Lamps only if it shines somewhere.
 - Press `1` for Scene, `2` for Lamps, `3` for Look and `4` for Shot. The

@@ -75,7 +75,8 @@ struct Pointer {
     bool context_press = false; // the right button went down and has not travelled: a menu if it comes up so
 
     // Under the pointer while it is idle.
-    ObjectRef hovered;
+    ObjectRef hovered; // actual member, even when a click would select a group
+    ObjectRef reveal;  // one click in the viewport, consumed by the panel
     int hovered_handle = -1;
     FrameHandle hovered_frame_handle = FrameHandle::None;
 };
@@ -122,8 +123,9 @@ struct App {
     std::string editing_group; // the group whose members are edited; empty at top level
     Visibility visibility;
     Clipboard clipboard;
-    std::string material;      // the library material new shapes get and the Materials section edits
-    std::string selection_wears; // the active shape and its material, as the Materials section last saw them
+    std::string material; // the material new shapes get
+    std::string inspected_material; // explicit library or surface choice, otherwise edit the selected bodies
+    Selection linked; // outlines previewed by a row in the side panel
 
     ViewTransform view;
     bool free_view = false;                // the viewport looks elsewhere than at the frame
@@ -266,6 +268,8 @@ bool accept_file(App& app);
 
 void draw_tool_bar(App& app, float top, float bottom, float width);
 void draw_side_panel(App& app, float top, float bottom, float width);
+inline constexpr char kMaterialPayload[] = "LPT2D_MATERIAL";
+bool material_combo(App& app, const char* label, std::string& material_id, const char* none, const BodyMaterials* bodies = nullptr);
 void draw_status_bar(App& app, float height);
 void draw_stats_window(App& app);
 void draw_prompt(App& app);
@@ -273,6 +277,4 @@ void draw_prompt(App& app);
 // ─── properties.cpp ─────────────────────────────────────────────────────
 
 void draw_properties(App& app);
-void draw_materials(App& app);
-void draw_sky(App& app);
 void draw_spectrum(LightSpectrum& spectrum); // its kind and its numbers
