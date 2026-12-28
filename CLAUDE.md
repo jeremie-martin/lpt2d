@@ -50,6 +50,7 @@ faster, one after the other, with nothing else on the GPU.
 ```bash
 python tools/bench.py --save .scratch/before.json
 python tools/bench.py --against .scratch/before.json
+python tools/bench.py prism --measures --size 1920x1080 --repeat 30  # the measures of a frame
 ```
 
 ## Run
@@ -82,7 +83,8 @@ python examples/python/beam_chamber_starter.py --frame 0
 - `tests/test_optics.py` has the laws one ray obeys, `test_outlines.py` what a
   path is traced as (no ray needed), `test_light_transport.py` and
   `test_line_space.py` how rays are drawn, `test_light_sources.py` the amount
-  of light, `test_look.py` the display stage.
+  of light, `test_look.py` the display stage, `test_measures.py` the measures
+  of a picture.
 
 `RenderResult.time_ms` is the frame time measured inside the renderer, without
 the creation of the session.
@@ -115,6 +117,11 @@ the creation of the session.
   in NumPy, which the tests hold it to: change both together. A glow's sizes are
   shares of the frame's height (`src/core/glow.*`). A material's `fill` is
   exposed like light.
+- A picture is measured only when asked: `session.measure("tone", ...)` for the
+  frame last shown, `anim.measure(image, ...)` for any, `measure_film` for a
+  film. `measure.comp` is the one implementation and `tests/_measures.py` the
+  same formulas in NumPy: change both together. `docs/FRAME_ANALYSIS.md` has
+  each definition and what it cannot tell.
 - Glass fills what a closed shape encloses (a circle, an ellipse, a closed
   `Path`); on an open shape it is refused. A ray is in the smallest of the
   regions around it, found from what lies ahead of it each time it sets out
@@ -152,6 +159,8 @@ Main runtime layers:
 - `src/core/session.*` - `RenderSession`, the headless render entry point used
   by Python and CLI
 - `src/core/renderer.*` - GPU tracing, rasterization, post-process, readback
+- `src/core/measure.*` - the measures of a picture, on the GPU
+  (`src/shaders/measure.comp`)
 - `src/shaders/trace.comp` - the tracer; its header states what a ray carries
   and how media, spectrum and absorption are handled. It uses no distance
   tolerances: a ray knows the primitive it left

@@ -18,7 +18,7 @@ useful over time.
 - [FILL_SEMANTICS.md](FILL_SEMANTICS.md)
   Where the fill of a shape enters the display stage, and what that means.
 - [FRAME_ANALYSIS.md](FRAME_ANALYSIS.md)
-  What each field of `FrameAnalysis` measures and in what units.
+  The measures of a picture and of a film: definitions, units, limits, cost.
 - [LINE_SPACE.md](LINE_SPACE.md)
   Line-space accumulation, the default way traced rays become pixels: how it
   works, how exact it is, and what it costs.

@@ -1,210 +1,161 @@
-# Frame Analysis
+# Measures Of A Picture
 
-Frame analysis is the numeric description of the final authored-camera image.
-It is used by scripts, the Python API, and the GUI's Statistics window to answer:
+What is in a picture, as a few numbers that can be checked by hand. They find
+faults and compare pictures. None of them says that a picture is good.
 
-- Is the image too dark, too bright, clipped, or washed out?
-- How much robust contrast and color does the final image have?
-- How large and sharp is the visible disk produced by each authored point light?
+The engine computes them on the GPU (`src/core/measure.*`,
+`src/shaders/measure.comp`), and only those asked for: a render measures
+nothing. `tests/_measures.py` has the same formulas in NumPy.
 
-The public API is `FrameAnalysis` in C++ and `rr.analysis` in Python.
-`RenderResult.metrics` is the compact `ImageStats` value from
-`RenderResult.analysis.image`.
-
-## Image Contract
-
-All metrics describe the rendered camera image after the look is applied. They do not describe HDR transport buffers, material state,
-scene geometry, or the editor viewport.
-
-Production analysis is GPU-first: the renderer analyzes the final RGB8 display
-texture with compact GPU reductions and reads back summary data. The live and
-scripted renderer contract does not rely on full-frame CPU readback analysis.
-
-The GUI's Statistics window analyses the image its viewport shows. In the
-frame view that is the shot's frame; in a free view it is the view, and the
-window says so (`0` returns to the frame). The numbers are of the preview as
-it stands: of fewer rays while it is still tracing, of fewer pixels while it
-is reduced, and without the objects hidden in it.
-
-## Units
-
-All public image values are normalized and resolution independent unless the
-field explicitly says it is a raw histogram count.
-
-| Kind | Unit |
-|---|---|
-| Luma values | BT.709 luma on the final RGB8 image, normalized to `[0, 1]` |
-| Saturation and colorfulness | Normalized to `[0, 1]` |
-| Occupancy values | Fraction of the full image area in `[0, 1]` |
-| Light radius and edge width | Fraction of `min(width, height)` |
-| Light coverage | Fraction of the full image area |
-| Light center | Image coordinates in the analyzed camera image |
-| Histograms | Raw bin counts; use fractions for resolution-independent filters |
-
-The statistics are for finding faults: a picture that is black, clipped or
-washed out. They do not say that a picture is good, and an exposure is chosen
-on the light (`read_light()`) or by eye, not by driving one of them to a value.
-
-Example: `radius_ratio = 0.05` means the measured radius is 5% of the image
-short side. It does not mean 5 pixels.
-
-## Python Example
+## Use
 
 ```python
-from anim.renderer import render_frame
+from anim import measure, measure_film
 
-rr = render_frame(animate, timeline, settings=shot, analyze=True)
-analysis = rr.analysis
+result = session.render_shot(shot)
+m = session.measure("tone", "color", "detail")   # the frame last shown, not read back
+print(m.tone.p50, m.color.chroma, m.detail.lightness)
 
-print(analysis.image.mean_luma, analysis.image.interdecile_luma_range)
-print(analysis.image.colorfulness, analysis.debug.colored_fraction)
+m = measure(image, "tone", "edges")              # a RenderResult or an array (height, width, 3)
+print(m.edges.p50 * image.shape[0], "pixels")
 
-for light in analysis.lights:
-    print(light.id, light.radius_ratio, light.transition_width_ratio, light.confidence)
+noise = measure(seed_1, against=seed_2).against.noise
+
+ball = session.region(shot, shape="ball")        # or material="glass": bool (height, width)
+m = session.measure("tone", "separation", region=ball)
+
+maps = measure(image, maps=("detail", "edges", "greys")).maps
+
+film = measure_film("film.mp4")                  # or any iterable of pictures
+print(abs(film.flicker).max(), film.change.max())
 ```
 
-## ImageStats
+`session.measure` and `measure` take the same arguments. A measure that was not
+asked for is no attribute of the result. Asking for nothing is an error.
 
-`FrameAnalysis.image` is the compact set intended for normal scripts and
-filters. The same value is exposed as `RenderResult.metrics`.
+## The picture
 
-| Field | Meaning |
+A picture is what a display shows: sRGB codes of 8 bits, or floats of 0 to 1,
+which mean the same codes unrounded. Linear light (`read_light()`) is not a
+picture; apply a look first. All measures are of the picture after the look.
+
+- **Lengths** are shares of the picture's height, so that two sizes of one
+  picture agree.
+- **Lightness** is CIE L*, from 0 to 100, with sRGB white as white.
+- **Colour** is Oklab (Ottosson, 2020). Chroma is the distance from grey: pure
+  red has 0.26, pure blue 0.31. Differences are distances in it: black and white
+  are 1 apart.
+- **Percentiles** are of the nearest rank: the value of a pixel that is there.
+
+## Measures
+
+### tone
+
+| Field | Definition |
 |---|---|
-| `width`, `height` | Dimensions of the image actually analyzed |
-| `mean_luma` | Average BT.709 luma |
-| `median_luma` | 50th-percentile luma |
-| `p05_luma`, `p95_luma` | 5th and 95th percentile luma |
-| `near_black_fraction` | Fraction of pixels with luma `<= near_black_luma`; default `10/255` |
-| `near_white_fraction` | Fraction of pixels with luma `>= near_white_luma`; default `245/255` |
-| `clipped_channel_fraction` | Fraction of pixels where any RGB channel is exactly 255 |
-| `rms_contrast` | Standard deviation of normalized luma |
-| `interdecile_luma_range` | `p90_luma - p10_luma`; robust contrast spread |
-| `interdecile_luma_contrast` | `(p90_luma - p10_luma) / (p90_luma + p10_luma + eps)` |
-| `local_contrast` | Mean Sobel luma gradient on a coarse averaged grid, scaled by grid short side and clamped to `[0, 1]` |
-| `mean_saturation` | Average HSV saturation over all pixels |
-| `p95_saturation` | 95th-percentile HSV saturation |
-| `colorfulness` | Normalized opponent-channel colorfulness |
-| `bright_neutral_fraction` | Fraction of pixels that are bright and low-saturation |
+| `mean`, `deviation` | Mean and standard deviation of L* |
+| `p1` `p5` `p50` `p95` `p99` | Percentiles of L*, to 0.01, exact on 8 bits |
+| `clipped` | Share of pixels with a channel at its maximum |
+| `dark` | Share of pixels under L* 5 |
+| `histogram` | Pixels in each unit of L*: 100 counts |
 
-Interpretation:
+It cannot tell where the light is, nor a dark picture that is meant from one
+that is a mistake. `clipped` counts a saturated colour as it counts white.
 
-- `mean_luma` is the broad brightness estimate.
-- `rms_contrast` captures global variation and is sensitive to large dark or
-  bright regions.
-- `interdecile_luma_range` is the preferred robust contrast spread for flat or
-  washed-out image checks.
-- `local_contrast` captures low-frequency spatial edge contrast, so it can
-  distinguish a smooth gradient from a frame with similar global luma spread but
-  sharper structure without treating per-pixel render noise as structure.
-- `bright_neutral_fraction` is a direct washed-out signal: bright pixels with
-  low saturation.
-- `clipped_channel_fraction` is not the same as white-pixel fraction; it counts
-  any pixel with at least one saturated RGB channel.
+### color
 
-## ImageDebugStats
-
-`FrameAnalysis.debug` carries expanded diagnostics. It is useful for tuning and
-dashboards, but most filters should start with `ImageStats`.
-
-| Field | Meaning |
+| Field | Definition |
 |---|---|
-| `p01_luma`, `p10_luma`, `p90_luma`, `p99_luma` | Additional luma percentiles |
-| `luma_entropy` | Shannon entropy of the 256-bin luma histogram, in bits |
-| `luma_entropy_normalized` | Luma entropy divided by 8 bits |
-| `hue_entropy` | Shannon entropy of the 36-bin hue histogram |
-| `colored_fraction` | Fraction of pixels with HSV saturation above `colored_saturation_threshold` |
-| `mean_saturation_colored` | Mean saturation among pixels above `colored_saturation_threshold` |
-| `saturation_coverage` | `mean_saturation_colored * colored_fraction` |
-| `colorfulness_raw` | Unnormalized opponent-channel colorfulness |
-| `luma_histogram` | 256-bin luma histogram |
-| `saturation_histogram` | 256-bin HSV saturation histogram |
-| `hue_histogram` | 36-bin hue histogram for chromatic pixels |
+| `chroma`, `chroma_p95` | Mean and 95th percentile of Oklab chroma, to 0.0005 |
+| `hues` | Share of all the chroma in each 10 degrees of Oklab hue, from 0; all 0 in a grey picture |
+| `colorfulness` | Hasler and Suesstrunk (2003) on 8-bit codes, on their own scale: 15 slightly, 33 moderately, 59 quite, 109 extremely colourful |
 
-Scripts should prefer normalized summary fields over raw histogram counts unless
-they intentionally need distribution-level diagnostics.
+It cannot tell a few strong colours from much weak colour by the mean alone:
+read `chroma_p95` with it. In a nearly grey picture the hues are those of its
+noise.
 
-## Point-Light Appearance
+### detail
 
-`FrameAnalysis.lights` contains one `PointLightAppearance` per authored
-`PointLight`. These values describe the visible light disk in the final image,
-not the physical light object in isolation.
+RMS contrast by size: `lightness` in L*, `color` over Oklab a and b together.
+`size` is from one crest to the next: 1, 1/2, 1/4 ... of the height, down to 4
+pixels. A band is the difference of two gaussian blurs, the second twice as
+wide, scaled so that a sine wave shows its own RMS contrast in the band of its
+size. The blur a pixel itself makes is taken into account.
 
-This sensitivity is intentional. The look (its exposure, white and glow),
-reflections, occlusion, nearby objects, and the background can all change the apparent disk. The analysis reports the disk
-visible in the current final frame.
+Neighbouring bands overlap, so their squares do not add up to the variance. A
+hard edge falls slowly from wide bands to fine ones; a long ramp is in the wide
+ones only. It cannot tell texture from noise: compare two seeds for that. The
+finest two bands depend on the pixels, and two sizes of a picture may differ
+there; elsewhere the GPU is within a few percent of the formula.
 
-| Field | Meaning |
+### edges
+
+The width of a clear edge is the distance over which lightness goes from 10 to
+90 % of its rise. `p10`, `p50`, `p90` are percentiles of it over the length of
+all edges, NaN if there is none. `share` is the share of the frame's cells, 32
+to its height, that hold an edge.
+
+Edges are looked for along rows and columns, and the slant is taken out of the
+width. An edge is clear if it rises by 10 L* or more. A rise ends where it goes
+back by 5 L*. What is wider than 0.03 of the height is a gradient and no edge.
+
+- It cannot tell a soft edge from one out of place, or an outline from a caustic.
+- Edges of colour alone, at one lightness, are not seen.
+- Two edges closer than their widths are measured as what is left between them.
+- Pixel noise passes for edges when it is strong: none up to a deviation of 1 L*,
+  a tenth of the cells at 1.5, all of them at 2. Measure noise first.
+- A hard edge is about one pixel wide, so its width depends on the picture's size.
+
+### separation
+
+A region against its ground. At each pixel along the region's outline, the
+Oklab difference between the mean colours of the two sides, within 0.01 of the
+height. `p10`, `p50`, `p90` along the outline: a low `p10` is an outline that is
+lost somewhere. It needs a `region`. It cannot tell a body that is seen by its
+texture from one that is not seen.
+
+### against
+
+The Oklab difference between two pictures, pixel by pixel: `rms`, `p95`, `p99`.
+`noise` is `rms / sqrt(2)`: the noise of each, if the two are one shot rendered
+with two seeds. It says nothing of what both have wrong, and a picture moved by
+one pixel differs along every edge.
+
+### A film
+
+`measure_film` reads a frame at a time and keeps one. `lightness` is the mean L*
+of each frame. `flicker` is its second difference, `before - 2 now + after`: a
+steady fade has none. `change` is the 95th percentile of the pixels' difference
+from the frame before. All are per frame and not per second: compare films of
+one frame rate. Flicker that leaves the mean alone shows in `change` only,
+together with motion.
+
+## Regions
+
+`region` is an array of bool, the pixels to measure; masks combine as arrays do
+(`ball & ~core`). `session.region` makes one from a closed shape's id or a
+material's name, as the shot frames it. Every measure takes one. In `detail`,
+what is outside is left out of each blur and not taken as black, so the outline
+is no detail of the region. In `separation` the ground is what is outside.
+
+## Maps
+
+| Name | Array, top row first |
 |---|---|
-| `id` | Authored point-light id |
-| `world_x`, `world_y` | Light position in world coordinates |
-| `image_x`, `image_y` | Projected light center in the analyzed camera image |
-| `visible` | Whether a measurable light appearance was found |
-| `radius_ratio` | Official apparent light-disk radius, normalized by image short side |
-| `coverage_fraction` | Area of that disk as a fraction of the image |
-| `saturated_radius_ratio` | Diagnostic radius of the saturated or near-saturated core |
-| `transition_width_ratio` | Estimated edge or falloff width, normalized by image short side |
-| `peak_luminance` | Brightest measured luma associated with the light |
-| `background_luminance` | Estimated local background near the light |
-| `peak_contrast` | `peak_luminance - background_luminance` |
-| `touches_frame_edge` | Whether the estimated disk is truncated by the frame boundary |
-| `confidence` | Heuristic confidence in `[0, 1]` |
+| `"detail"` | One per band, from the widest: the L* that the band holds, on a grid that is coarser for wide bands |
+| `"edges"` | The width of the edge at each pixel, 0 where there is none |
+| `"greys"` | Bool: mid-tones without colour, L* 25 to 75 and chroma under 0.04 |
 
-`radius_ratio` is the main answer for "how big is the circle of light?" It
-should be the value used by tooling, overlays, and automated filters.
+## In the GUI
 
-The light-radius detector intentionally uses an internal grayscale radius signal
-rather than raw RGB channels: BT.709 luma from the real final RGB8 camera image,
-remapped with `lights.radius_signal_gamma` before radial profiles are measured.
-This is equivalent to asking "what circle would be visible if this final image
-were converted to luma and viewed with a low gamma", without changing the
-rendered image, the look, or the whole-frame image
-stats.
+The Statistics window (F2) shows tone, colour, edges and detail of the image in
+the viewport, at most four times a second. In a free view it is of that view,
+and the window says so. The numbers are of the preview as it stands: of fewer
+rays while it is tracing, of fewer pixels while it is reduced, and without the
+objects hidden in it.
 
-`saturated_radius_ratio` is only a diagnostic. It can be useful for debugging
-clipping, but it is not the general apparent radius because many valid light
-disks are soft, colored, or not fully saturated.
+## Cost
 
-Low `confidence` means the radius should be treated cautiously. Common causes
-include weak contrast, a very soft edge, contamination from nearby geometry,
-occlusion, an off-frame light disk, or inconsistent evidence around the light.
-
-## Parameters
-
-`FrameAnalysisParams` controls which metric groups are computed and the few
-thresholds that define public semantic boundaries.
-
-| Field | Meaning |
-|---|---|
-| `analyze_image` | Populate `image` |
-| `analyze_debug` | Populate `debug` |
-| `analyze_lights` | Populate `lights` |
-| `near_black_luma` | Inclusive near-black luma threshold; default `10/255` |
-| `near_white_luma` | Inclusive near-white luma threshold; default `245/255` |
-| `bright_luma_threshold` | Bright threshold for `bright_neutral_fraction`; default `0.75` |
-| `neutral_saturation_threshold` | Low-saturation threshold for `bright_neutral_fraction`; default `0.10` |
-| `colored_saturation_threshold` | Chroma threshold for hue/color debug stats; default `0.05` |
-| `lights.search_radius_ratio` | Maximum search distance around each light, as a short-side fraction |
-| `lights.radius_signal_gamma` | Gamma used only for the internal grayscale light-radius signal; default `0.5` |
-| `lights.saturated_core_threshold` | Threshold for the diagnostic saturated-core radius |
-| `lights.saturated_core_percentile` | Percentile used for the diagnostic saturated-core radius |
-| `lights.min_saturated_core_pixels` | Minimum evidence for the diagnostic saturated core |
-
-Most callers should not tune these values casually. The default parameters are
-part of the meaning of the API, especially for scripts that compare results
-across many scenes.
-
-## Practical Use
-
-- Use `image.mean_luma`, `image.p05_luma`, `image.p95_luma`,
-  `image.rms_contrast`, `image.interdecile_luma_range`,
-  `image.local_contrast`, `image.near_black_fraction`,
-  `image.near_white_fraction`, and `image.clipped_channel_fraction` for
-  exposure and contrast checks.
-- Use `image.bright_neutral_fraction` for washed-out bright neutral areas.
-- Use `image.mean_saturation`, `image.p95_saturation`, and
-  `image.colorfulness` for color checks.
-- Use `lights[*].radius_ratio` for the apparent size of point-light disks.
-- Use `lights[*].transition_width_ratio` and `confidence` to decide whether a
-  radius measurement is sharp and trustworthy.
-- Avoid raw pixels for thresholds unless the operation is intentionally tied to
-  a specific image resolution.
+On an Iris Xe at 1920 x 1080, from the call to the numbers in Python: tone and
+colour about 2 ms each, detail 8, the three together 10 to 12, edges 17 to 21,
+separation 2, against 4 to 8. `python tools/bench.py --measures` times them.

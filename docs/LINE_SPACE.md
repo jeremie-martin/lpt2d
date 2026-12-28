@@ -35,7 +35,7 @@ pixel. `exact_light` in `tests/_render.py` computes that image from
    buffer and its cost depends on the image size only.
 3. **Add**. The single-row rays are lines one pixel wide. They are written to
    an image and added to the accumulation buffer (`linespace_resolve.frag`).
-   Everything after that (normalisation, tone mapping, analysis) works on
+   Everything after that (normalisation, the look, the measures) works on
    that buffer.
 
 Slots are 32-bit fixed point. The hierarchy is gathered once per frame, or every

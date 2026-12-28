@@ -134,6 +134,8 @@ cmake --build build --target static-analysis-iwyu
   Authored JSON policy and committed scene conventions.
 - [docs/GLOSSARY.md](docs/GLOSSARY.md)
   Canonical terminology across C++, Python, JSON, GUI, and shaders.
+- [docs/FRAME_ANALYSIS.md](docs/FRAME_ANALYSIS.md)
+  The measures of a picture and of a film, and what each cannot tell.
 - [docs/OUTLINES.md](docs/OUTLINES.md)
   What shapes are traced as; paths and their sharp, rounded and smooth corners.
 - [docs/LINE_SPACE.md](docs/LINE_SPACE.md)

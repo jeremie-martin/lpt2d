@@ -99,8 +99,8 @@ name, three numbers, or nothing for white.
 
 | Term | Definition |
 |------|-----------|
-| **RenderSession** | Headless GPU render context. Methods: `render_shot()`, `postprocess()` (new look, same light), `read_light()` (the light before the look), `trace_paths()` (ray paths, undrawn), `resize()`, `close()`. |
-| **RenderResult** | Output: `pixels` (RGB8), `width`, `height`, `total_rays`, `metrics`, `analysis`, `time_ms`. |
+| **RenderSession** | Headless GPU render context. Methods: `render_shot()`, `postprocess()` (new look, same light), `read_light()` (the light before the look), `trace_paths()` (ray paths, undrawn), `measure()` (the frame last shown), `region()` (the pixels inside a shape), `resize()`, `close()`. |
+| **RenderResult** | Output: `pixels` (RGB8), `width`, `height`, `total_rays`, `time_ms`. |
 | **rays** | Total ray count for a render. |
 | **batch** / **batch_size** | Rays per GPU compute dispatch. |
 | **depth** | Maximum ray bounce depth. |
@@ -129,13 +129,20 @@ result is written as sRGB.
 | **look preset** | A whole look in a file of `looks/`, written as a shot's `look` object; the GUI applies and saves them. |
 | **light share** | The fraction of the light in the frame (mean luminance before the look) that one light gives; the GUI measures it with a short render of each light alone. |
 
-## Statistics & Metrics
+## Measures
+
+Of a picture as displayed; [FRAME_ANALYSIS.md](FRAME_ANALYSIS.md) has the definitions and the limits.
 
 | Term | Definition |
 |------|-----------|
-| **ImageStats** | Compact normalized image summary: luma percentiles, robust contrast, saturation, colorfulness, clipping, and washed-out bright-neutral fraction. |
-| **ImageDebugStats** | Expanded diagnostics: luma/saturation/hue histograms, additional percentiles, entropy, and colored-pixel summaries. |
-| **FrameAnalysis** | Full image analysis result: `image`, `debug`, and point-light appearance records. |
+| **tone** | CIE L*: mean, deviation, percentiles, histogram, shares of dark and of clipped pixels. |
+| **color** | Oklab chroma, the hues it is in, and Hasler and Suesstrunk's colourfulness. |
+| **detail** | RMS contrast by size, an octave a band. |
+| **edges** | The 10 to 90 % widths of clear edges, and the share of the frame that has one. |
+| **separation** | How far a region is from its ground in Oklab, along its outline. |
+| **against** | The Oklab difference between two pictures; from it, the noise of a render. |
+| **region** | A mask: the pixels a measure is of. |
+| **flicker** | In a film, the second difference of the frames' mean lightness. |
 
 ## Animation (Python)
 
@@ -172,6 +179,7 @@ result is written as sRGB.
 |------|-----------|
 | **trace.comp** | Main ray-tracing compute shader. |
 | **postprocess.frag** | The display stage: a look applied to light and fill. |
+| **measure.comp** | The measures of a picture, compiled once per pass. |
 | **glow.frag** | One direction of one gaussian of a glow (`src/core/glow.h`). |
 | **fill.vert / fill.frag** | Shape interior rasterization. |
 | **SSBO** | Shader Storage Buffer Object (per-shape-type GPU buffers). |
