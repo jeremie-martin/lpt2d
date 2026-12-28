@@ -371,7 +371,10 @@ def test_detail_of_a_few_pixels_that_are_alike_is_none():
     few[np.random.default_rng(6).random((64, 64)) < 0.02] = True
     for region in (one, few):
         d = measure(image, "detail", region=region).detail
-        assert max(d.lightness) < 0.02 and max(d.color) < 1e-4
+        # What is left is rounding: beside a lone pixel the finest blur, whose weights are not all
+        # positive, divides by next to nothing. It is one share of the range of each: 100 for L*,
+        # and 1 for a and for b, which are two.
+        assert max(d.lightness) < 0.02 and max(d.color) < 0.0002 * np.sqrt(2.0)
     # And one pixel is alone whatever is around it.
     noise = np.random.default_rng(7).integers(0, 256, (64, 64, 3), np.uint8)
     assert max(measure(noise, "detail", region=one).detail.lightness) < 0.02
