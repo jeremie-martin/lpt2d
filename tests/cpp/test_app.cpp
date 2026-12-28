@@ -4,6 +4,9 @@
 #include "app.h"
 #include "headless.h"
 #include "serialize.h"
+#include "widgets.h"
+
+#include <GL/glew.h>
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -699,4 +702,138 @@ TEST(browser_lists_the_typed_directory_and_keeps_the_filter_when_it_changes) {
     ASSERT_EQ(app.prompt.files, std::vector<std::string>{"shot_v001.json"});
     ASSERT_EQ(app.prompt.filter, "shot");
     fs::remove_all(dir);
+}
+
+TEST(escape_closes_a_list_and_leaves_the_selection) {
+    Editor editor;
+    App& app = editor.app;
+    app.scene().materials["glass"] = mat_glass(1.5f);
+    const ObjectRef disc = add_shape(app.scene(), Circle{"disc", {}, 0.3f, "glass"});
+    app.selection.set(disc);
+    app.tab = PanelTab::Look;
+    app.switch_tab = true;
+    const auto frame = [&](ImVec2 at, bool down, bool escape = false) {
+        ImGui::GetIO().AddMousePosEvent(at.x, at.y);
+        ImGui::GetIO().AddMouseButtonEvent(0, down);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, escape);
+        ImGui::NewFrame();
+        draw_side_panel(app, 0, 800, 400);
+        handle_shortcuts(app);
+        const bool open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+        ImGui::Render();
+        return open;
+    };
+    frame({}, false);
+    frame({}, false);
+    const auto& children = ImGui::FindWindowByName("panel")->DC.ChildWindows;
+    REQUIRE_TRUE(!children.empty());
+    const ImVec2 style{children[0]->DC.CursorStartPos.x + 24, children[0]->DC.CursorStartPos.y + 12};
+    frame(style, false);
+    frame(style, true);
+    frame(style, false);
+    REQUIRE_TRUE(frame(style, false));
+    ASSERT_FALSE(frame(style, false, true));
+    ASSERT_TRUE(app.selection.contains(disc));
+    frame(style, false);
+    frame(style, false, true); // with nothing open it is the selection's
+    ASSERT_TRUE(app.selection.empty());
+}
+
+TEST(what_is_no_finite_number_does_not_reach_the_shot) {
+    Editor editor;
+    App& app = editor.app;
+    app.scene().materials["glass"] = mat_glass(1.5f);
+    app.scene().shapes.push_back(Circle{"disc", {0.5f, 0}, 0.3f, "glass"});
+    app.doc.open(app.doc.shot, {});
+    const auto typed = [&](const char* text) {
+        for (int i = 0; i < 6; ++i) {
+            if (i == 3) ImGui::GetIO().AddInputCharactersUTF8(text);
+            if (i >= 4) ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, i == 4);
+            ImGui::NewFrame();
+            if (i == 0) ImGui::SetKeyboardFocusHere();
+            drag_vec2("Centre", std::get<Circle>(app.scene().shapes[0]).center);
+            app.doc.settle(i, false);
+            ImGui::Render();
+        }
+        return std::get<Circle>(app.scene().shapes[0]).center.x;
+    };
+    ASSERT_EQ(typed("0.25"), 0.25f);
+    ASSERT_EQ(typed("inf"), 1e6f);
+    ASSERT_EQ(typed("nan"), 1e6f); // as it was
+    ASSERT_TRUE(validate_scene(app.scene()));
+}
+
+TEST(another_size_of_the_picture_compiles_nothing) {
+    Editor editor;
+    App& app = editor.app;
+    app.scene().lights.push_back(PointLight{"lamp", {}});
+    update_preview(app, app.scene());
+    static int compiled;
+    static PFNGLCOMPILESHADERPROC compile;
+    compiled = 0;
+    compile = glCompileShader;
+    glCompileShader = [](GLuint shader) {
+        ++compiled;
+        compile(shader);
+    };
+    app.doc.shot.canvas = {128, 32};
+    update_preview(app, app.scene());
+    glCompileShader = compile;
+    ASSERT_EQ(app.preview.width(), 128);
+    ASSERT_EQ(compiled, 0);
+}
+
+TEST(a_second_renderer_compiles_nothing) {
+    Editor editor;
+    editor.app.scene().lights.push_back(PointLight{"lamp", {}});
+    update_preview(editor.app, editor.app.scene());
+    static int compiled;
+    static PFNGLCOMPILESHADERPROC compile;
+    compiled = 0;
+    compile = glCompileShader;
+    glCompileShader = [](GLuint shader) {
+        ++compiled;
+        compile(shader);
+    };
+    Renderer second;
+    const bool ready = second.init();
+    glCompileShader = compile;
+    ASSERT_TRUE(ready);
+    ASSERT_EQ(compiled, 0);
+}
+
+TEST(the_first_shape_of_a_new_shot_is_not_made_of_its_walls) {
+    Editor editor;
+    App& app = editor.app;
+    new_shot(app);
+    ASSERT_FALSE(app.doc.modified());
+    ASSERT_TRUE(app.scene().materials.at(current_material(app)).kind == MaterialKind::Glass);
+    ASSERT_TRUE(wearers(app.scene(), current_material(app)).empty());
+    ASSERT_EQ(material_for(app, Circle{}), current_material(app));
+    // A line cannot be of glass, and is not of the walls either.
+    const std::string line = material_for(app, Segment{});
+    ASSERT_TRUE(wearers(app.scene(), line).empty());
+    add_shape(app.scene(), Segment{"", {}, {0.5f, 0}, line});
+    ASSERT_TRUE(validate_scene(app.scene()));
+    ASSERT_EQ(material_for(app, Segment{}), line);
+}
+
+TEST(saving_over_a_file_someone_else_changed_says_so) {
+    Editor editor;
+    App& app = editor.app;
+    const auto path = fs::temp_directory_path() / "lpt2d_changed.json";
+    REQUIRE_TRUE(app.doc.save(path, nullptr, SaveMode::Replace));
+    app.doc.shot.look.warmth = 1;
+    ASSERT_FALSE(save_shot(app, SaveMode::Create));
+    ASSERT_EQ(app.prompt.replace, path.string());
+    ASSERT_FALSE(app.prompt.changed_on_disk);
+    Shot theirs = app.doc.last_saved();
+    theirs.look.glow = 0.5f;
+    REQUIRE_TRUE(save_shot_json(theirs, path));
+    ASSERT_FALSE(save_shot(app, SaveMode::Create));
+    ASSERT_TRUE(app.prompt.changed_on_disk);
+    unless_modified(app, "leaving", [] {});
+    ASSERT_TRUE(app.prompt.changed_on_disk);
+    ASSERT_EQ(try_load_shot_json(path), theirs);
+    fs::remove(path);
 }

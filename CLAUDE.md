@@ -53,6 +53,17 @@ python tools/bench.py --against .scratch/before.json
 python tools/bench.py prism --measures --size 1920x1080 --repeat 30  # the measures of a frame
 ```
 
+`tools/drive` uses the editor as a person does: the whole program with its loop,
+offscreen on the real GPU, with a mouse and a keyboard in Python and widgets found
+by their label. `scenarios.py` runs through what one does with it, `Editor` in
+`drive.py` is for trying one thing. Not part of the test suite; run it after a
+change to the GUI, then read `.scratch/drive/*/log.jsonl` and look at the screenshots.
+
+```bash
+cmake --build build --target lpt2d-drive lpt2d-cli
+EGL_PLATFORM=surfaceless python tools/drive/scenarios.py files look
+```
+
 ## Run
 
 ```bash

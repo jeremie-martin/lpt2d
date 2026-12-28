@@ -180,6 +180,18 @@ lpt2d_enable_build_options(lpt2d)
 lpt2d_enable_warnings(lpt2d)
 lpt2d_register_analysis_sources(lpt2d IWYU)
 
+# ── The editor driven from a script (tools/drive) ─────────────────
+# The editor on a window of our own, for one without a screen. ImGui is compiled again with the
+# hooks that say where its widgets are; the program itself is linked as it is in `lpt2d`.
+add_executable(lpt2d-drive EXCLUDE_FROM_ALL
+    src/app/main.cpp
+    tools/drive/window.cpp
+    ${IMGUI_SOURCES}
+)
+target_compile_definitions(lpt2d-drive PRIVATE IMGUI_ENABLE_TEST_ENGINE)
+target_link_libraries(lpt2d-drive PRIVATE lpt2d-app)
+lpt2d_enable_build_options(lpt2d-drive)
+
 # ── Headless CLI executable ───────────────────────────────────────
 add_executable(lpt2d-cli
     src/cli/main.cpp

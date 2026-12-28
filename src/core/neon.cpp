@@ -145,9 +145,7 @@ void NeonGlow::shutdown() {
 
 void NeonGlow::draw(const Bounds& bounds, int width, int height) {
     if (!program_) {
-        const GLuint vert = compile_gl_shader(GL_VERTEX_SHADER, neon_vert, "neon.vert");
-        const GLuint frag = compile_gl_shader(GL_FRAGMENT_SHADER, neon_frag, "neon.frag");
-        program_ = vert && frag ? link_gl_program(vert, frag, "neon") : 0;
+        program_ = build_gl_program({{GL_VERTEX_SHADER, neon_vert}, {GL_FRAGMENT_SHADER, neon_frag}}, "neon");
         if (!program_) throw std::runtime_error("Renderer: the neon shader does not compile");
         glGenVertexArrays(1, &vao_);
         glBindVertexArray(vao_);

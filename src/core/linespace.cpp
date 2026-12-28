@@ -40,8 +40,7 @@ GLuint build_compute(const char* define, const char* body, const char* label) {
         src += " 1\n";
     }
     src += body;
-    GLuint cs = compile_gl_shader(GL_COMPUTE_SHADER, src.c_str(), label);
-    return cs ? link_gl_compute(cs, label) : 0;
+    return build_gl_program({{GL_COMPUTE_SHADER, src}}, label);
 }
 
 GLint loc(GLuint program, const char* name) { return glGetUniformLocation(program, name); }
@@ -73,7 +72,7 @@ double now_ms() {
 LineSpace::~LineSpace() { shutdown(); }
 
 bool LineSpace::init(int width, int height, Profiling profiling, int lmax) {
-    shutdown();
+    release(); // before anything is allocated
     if (width < 1 || height < 1 || lmax < 2 || lmax > 128 || (lmax & (lmax - 1)) != 0) {
         std::cerr << "LineSpace: lmax must be a power of two from 2 to 128\n";
         return false;
@@ -88,6 +87,7 @@ bool LineSpace::init(int width, int height, Profiling profiling, int lmax) {
     lmax_ = lmax;
     trace_ms_ = deposit_ms_ = resolve_ms_ = 0.0;
     segments_counted_ = puts_counted_ = 0;
+    seed_ = 1;
     headroom_ = 1.0;
     overflows_seen_ = 0;
     const int gw = width + 2 * kMargin, gh = height + 2 * kMargin;
@@ -110,17 +110,7 @@ bool LineSpace::init(int width, int height, Profiling profiling, int lmax) {
     }
     band_cells_ = band_cells();
     profile_ = profiling != Profiling::Off;
-    // Counting is a shared counter written by every deposit, which slows them: not what is timed.
-    counting_ = profiling == Profiling::Counts;
-    deposit_ = build_compute(counting_ ? "COUNT" : nullptr, linespace_deposit_comp, "linespace_deposit.comp");
-    count_ = build_compute("PASS_COUNT", linespace_deposit_comp, "linespace_deposit.comp (count)");
-    level_ = build_compute("PASS_LEVEL", linespace_gather_comp, "linespace_gather.comp (level)");
-    pixels_ = build_compute("PASS_PIXELS", linespace_gather_comp, "linespace_gather.comp (pixels)");
-    clear_ = build_compute("PASS_CLEAR", linespace_gather_comp, "linespace_gather.comp (clear)");
-    GLuint vs = compile_gl_shader(GL_VERTEX_SHADER, postprocess_vert, "postprocess.vert");
-    GLuint fs = compile_gl_shader(GL_FRAGMENT_SHADER, linespace_resolve_frag, "linespace_resolve.frag");
-    resolve_ = vs && fs ? link_gl_program(vs, fs, "linespace_resolve") : 0;
-    if (!deposit_ || !count_ || !level_ || !pixels_ || !clear_ || !resolve_) {
+    if (!build_programs(profiling == Profiling::Counts)) {
         shutdown();
         return false;
     }
@@ -154,10 +144,23 @@ bool LineSpace::init(int width, int height, Profiling profiling, int lmax) {
     return true;
 }
 
-void LineSpace::shutdown() {
-    for (GLuint p : {deposit_, count_, level_, pixels_, clear_, resolve_})
-        if (p)
-            glDeleteProgram(p);
+// Compiling them takes a fifth of a second, which would be felt at each change of the image's size.
+bool LineSpace::build_programs(bool counting) {
+    if (deposit_ && counting == counting_)
+        return true;
+    shutdown();
+    // Counting is a shared counter written by every deposit, which slows them: not what is timed.
+    counting_ = counting;
+    deposit_ = build_compute(counting ? "COUNT" : nullptr, linespace_deposit_comp, "linespace_deposit.comp");
+    count_ = build_compute("PASS_COUNT", linespace_deposit_comp, "linespace_deposit.comp (count)");
+    level_ = build_compute("PASS_LEVEL", linespace_gather_comp, "linespace_gather.comp (level)");
+    pixels_ = build_compute("PASS_PIXELS", linespace_gather_comp, "linespace_gather.comp (pixels)");
+    clear_ = build_compute("PASS_CLEAR", linespace_gather_comp, "linespace_gather.comp (clear)");
+    resolve_ = build_gl_program({{GL_VERTEX_SHADER, postprocess_vert}, {GL_FRAGMENT_SHADER, linespace_resolve_frag}}, "linespace_resolve");
+    return deposit_ && count_ && level_ && pixels_ && clear_ && resolve_;
+}
+
+void LineSpace::release() {
     for (GLuint b : {slots_[0], slots_[1], stats_, groups_})
         if (b)
             glDeleteBuffers(1, &b);
@@ -165,9 +168,17 @@ void LineSpace::shutdown() {
         glDeleteTextures(1, &image_);
     if (vao_)
         glDeleteVertexArrays(1, &vao_);
-    deposit_ = count_ = level_ = pixels_ = clear_ = resolve_ = slots_[0] = slots_[1] = stats_ = groups_ = image_ = vao_ = 0;
+    slots_[0] = slots_[1] = stats_ = groups_ = image_ = vao_ = 0;
     pending_rays_ = 0;
     bytes_ = 0;
+}
+
+void LineSpace::shutdown() {
+    release();
+    for (GLuint p : {deposit_, count_, level_, pixels_, clear_, resolve_})
+        if (p)
+            glDeleteProgram(p);
+    deposit_ = count_ = level_ = pixels_ = clear_ = resolve_ = 0;
 }
 
 void LineSpace::clear_slots() {

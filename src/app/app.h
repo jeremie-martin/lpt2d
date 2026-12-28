@@ -106,6 +106,7 @@ struct Prompt {
     bool browsing_shots() const { return kind == Open || kind == Compare; }
     std::string listed, filter, replace;
     std::filesystem::file_time_type listed_time{};
+    bool changed_on_disk = false; // the file to replace is not the one that was opened or last saved
     std::filesystem::path version_file;
     std::optional<FileStamp> confirmed;
     std::vector<std::string> directories, files;
@@ -247,6 +248,8 @@ void measure_light_shares(App& app);
 void apply_look(App& app, const Look& look, const std::string& name);
 // The material new shapes are given; the library gets a glass if it is empty.
 std::string current_material(App& app);
+// The current material, or a mirror where a shape drawn cannot be of that one.
+std::string material_for(App& app, const Shape& shape);
 
 void draw_menu_bar(App& app);
 void handle_shortcuts(App& app);

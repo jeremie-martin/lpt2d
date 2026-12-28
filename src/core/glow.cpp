@@ -28,9 +28,7 @@ int texels(int length, float sigma) {
 Glow::~Glow() { shutdown(); }
 
 bool Glow::init() {
-    const GLuint vert = compile_gl_shader(GL_VERTEX_SHADER, postprocess_vert, "postprocess.vert");
-    const GLuint frag = compile_gl_shader(GL_FRAGMENT_SHADER, glow_frag, "glow.frag");
-    program_ = vert && frag ? link_gl_program(vert, frag, "glow") : 0;
+    program_ = build_gl_program({{GL_VERTEX_SHADER, postprocess_vert}, {GL_FRAGMENT_SHADER, glow_frag}}, "glow");
     if (!program_) return false;
     loc_source_ = glGetUniformLocation(program_, "uSource");
     loc_along_ = glGetUniformLocation(program_, "uAlong");
