@@ -37,9 +37,9 @@ fields that mean something for it:
 |---|---|---|
 | `glass` | Reflects and refracts by Fresnel's and Snell's laws; fills the inside of its shapes (see Media). | `ior` and `dispersion`, or `glass`; `absorption`, `color`, `roughness` |
 | `mirror` | Reflects the share `reflectance` and absorbs the rest. | `reflectance`, `color`, `roughness` |
-| `splitter` | Reflects the share `reflectance`; the rest goes through unbent. A half-silvered mirror. | `reflectance`, `color`, `roughness` |
+| `splitter` | Reflects the share `reflectance`; the rest goes through, bent only where the index changes: not at all unless it is the surface of a glass. A half-silvered mirror. | `reflectance`, `color`, `roughness` |
 | `diffuse` | Scatters the share `reflectance` every way (Lambert) and absorbs the rest. | `reflectance`, `color` |
-| `absorber` | Stops all light. | |
+| `absorber` | Stops all light. `color` is that of its `emission` and its `fill`. | `color` |
 
 Every kind also has `emission` and `fill`.
 
@@ -91,7 +91,7 @@ Every kind also has `emission` and `fill`.
                "roughness": 0.0, "emission": 0.0, "fill": 0.0},
   "paper":   {"type": "diffuse", "reflectance": 0.8, "color": [1.0, 1.0, 1.0],
               "emission": 0.0, "fill": 0.0},
-  "stop":    {"type": "absorber", "emission": 0.0, "fill": 0.0}
+  "stop":    {"type": "absorber", "color": [1.0, 1.0, 1.0], "emission": 0.0, "fill": 0.0}
 }
 ```
 
@@ -302,8 +302,12 @@ written as a radius of 0. This block has a mirrored top:
   different surfaces, the one gives way gradually to the other along the curve
   ([OUTLINES.md](OUTLINES.md)). At a sharp corner the one ends where the other
   starts.
-- Where a shape lies inside another body its surface is there all the same. Only
-  a surface of glass disappears between two pieces of one glass.
+- Where a shape's edge lies inside another body a surface that is not glass is
+  there all the same: a mirror on the larger of two overlapping bodies reflects
+  within the smaller too. Only a surface of glass disappears there.
+- Where two bodies touch there is one surface between them, and one that nothing
+  goes through comes before the others ([OUTLINES.md](OUTLINES.md), "Where
+  Bodies Touch").
 - On an open shape, or on one that is not glass, a surface is refused.
 
 In Python, `Circle(..., surface_id="silver")`, a vertex
@@ -320,9 +324,12 @@ every ray:
 - The medium at a point is that of the smallest shape around it. Glass
   inside water is glass; where two different glasses partly overlap, the
   smaller shape's glass fills the overlap, and the larger shape's edge inside
-  it is no surface.
-- Where shapes of one material overlap there is no surface at all, unless one
-  of them has another surface than its own.
+  it is no surface, unless it has been given another than its own.
+- Where shapes of one material overlap there is no surface at all, with the same
+  exception.
+- A glass of index 1 that takes no light in is empty space, and inside another
+  glass a hollow.
+- Bodies that touch are in contact, with no air between them.
 - A light may sit anywhere, across a surface too: each ray starts in the
   medium of the point it starts at.
 - Media nest as deep as shapes do; a scene can hold 1024 separate bodies of

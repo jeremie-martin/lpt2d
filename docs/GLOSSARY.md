@@ -58,9 +58,9 @@ consistently across C++, Python, JSON, shaders, GUI, and documentation.
 | **Material** | What a surface does to light, and what its inside is. One of five kinds; the fields of each are in [AUTHORED.md](AUTHORED.md). |
 | **glass** | Kind: reflects and refracts (Fresnel, Snell), and fills the inside of its shapes as a medium. |
 | **mirror** | Kind: reflects a share and absorbs the rest. |
-| **splitter** | Kind: reflects a share; the rest goes through unbent. |
+| **splitter** | Kind: reflects a share; the rest goes through, unbent unless it is the surface of a glass. |
 | **diffuse** | Kind: scatters a share every way by Lambert's law and absorbs the rest. |
-| **absorber** | Kind: stops all light. |
+| **absorber** | Kind: stops all light. Its colour is that of what it sends out and of its fill. |
 | **ior** | Index of refraction of a glass for yellow light (587.6 nm), at least 1. |
 | **dispersion** | How much higher the index of a glass is for blue (486.1 nm) than for red (656.3 nm); its Abbe number is `(ior - 1) / dispersion`. |
 | **glass** (field) | The name of a real glass, in place of `ior` and `dispersion`: its index is then its maker's at every wavelength (`src/core/glass.h`). |
