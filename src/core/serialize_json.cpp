@@ -661,12 +661,9 @@ Look read_look(const Json& json, std::string_view context) {
     const auto style = read_required_string(json, "style", context);
     if (auto parsed = parse_film_style(style)) look.style = *parsed;
     else fail("invalid film style: " + style);
-    // Opacity is written after background, but diagnosed last if several fields are bad.
-    std::string_view opacity_key;
     look_fields([&]<class T>(const char* name, T Look::*field) {
         if constexpr (std::is_same_v<T, float>) {
-            if (field == &Look::opacity) opacity_key = name;
-            else look.*field = read_required_float(json, name, context);
+            look.*field = read_required_float(json, name, context);
         } else {
             const Json& value = require_key(json, name, context);
             const std::string path = std::string(context) + "." + name;
@@ -674,7 +671,6 @@ Look read_look(const Json& json, std::string_view context) {
             else look.*field = read_triple(value, path);
         }
     });
-    look.opacity = read_required_float(json, opacity_key, context);
     if (const std::string fault = look_fault(look); !fault.empty()) fail("Invalid look: " + fault);
     return look;
 }
