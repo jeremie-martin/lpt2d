@@ -80,7 +80,8 @@ def full_shot() -> Shot:
         camera=Camera2D(center=[0.5, 0.25], width=3.0),
         canvas=Canvas(320, 200),
         look=Look(exposure=1.5, depth=0.125, color=1.75, white=4.0, white_softness=2.0, glow=0.5, glow_spread=0.75,
-                  background=[0.0, 0.25, 0.5], opacity=0.875),
+                  background=[0.0, 0.25, 0.5], opacity=0.875, warmth=0.5, tint=-0.5, shadows=1.0, highlights=-2.0,
+                  curve=[0.125, 0.375, 0.875], shadow_tone=[-0.5, 0.75], highlight_tone=[0.375, -0.5]),
         trace=TraceDefaults(rays=1234, batch=567, depth=8, intensity=2.0, seed_mode="decorrelated"),
     )  # fmt: skip
 
@@ -132,6 +133,8 @@ def test_everything_survives_a_round_trip(tmp_path):
     assert data["look"] == {
         "exposure": 1.5, "depth": 0.125, "color": 1.75, "white": 4.0, "white_softness": 2.0, "glow": 0.5,
         "glow_spread": 0.75, "background": [0.0, 0.25, 0.5], "opacity": 0.875,
+        "warmth": 0.5, "tint": -0.5, "shadows": 1.0, "highlights": -2.0, "curve": [0.125, 0.375, 0.875],
+        "shadow_tone": [-0.5, 0.75], "highlight_tone": [0.375, -0.5],
     }  # fmt: skip
     assert data["trace"]["seed_mode"] == "decorrelated"
     # ... and loading it back loses none of it.
@@ -296,7 +299,16 @@ def test_a_scene_that_means_nothing_is_refused_not_rendered(damage, message):
             lambda d: d.update(version=17),
             "version 17 .* spectrum of its own, white if none is given",
         ),
-        (lambda d: d["look"].pop("depth"), "requires key: depth"),
+        *(
+            (lambda d, key=key: d["look"].pop(key), f"requires key: {key}")
+            for key in ("depth", "warmth", "tint", "shadows", "highlights", "curve", "shadow_tone", "highlight_tone")
+        ),
+        (lambda d: d["look"].update(shadows=-3), "look: shadows"),
+        (lambda d: d["look"].update(curve=[0.1, 0.8]), "curve must contain exactly 3 numbers"),
+        (lambda d: d["look"].update(curve=[0.4, 0.3, 0.8]), "look: curve"),
+        (lambda d: d["look"].update(curve=[0.1, 0.3, 1.0]), "look: curve"),
+        (lambda d: d["look"].update(shadow_tone=[0.5, 1]), "look: shadow_tone"),
+        (lambda d: d["look"].update(highlight_tone=[0.5, True]), "must be a number"),
         *(
             (lambda d, key=key: d["look"].update({key: 1.0}), f"unknown key in look: {key}")
             for key in ("tonemap", "normalize", "white_point", "gamma", "saturation", "vignette")
@@ -445,12 +457,15 @@ def test_cli_saves_the_same_shot_with_its_overrides(tmp_path):
     run = cli("--scene", tmp_path / "a.json", "--save-shot", tmp_path / "b.json",
               "--width", 640, "--exposure", 2.5, "--look-depth", 0.25, "--color", 0.5, "--white", 3,
               "--white-softness", 1.5, "--glow", 0.125, "--glow-spread", 1, "--background", "0.5,0.25,0",
-              "--opacity", 0.5, "--seed-mode", "deterministic")  # fmt: skip
+              "--warmth", -1, "--tint", 1, "--shadows", -2, "--highlights", 3, "--curve", "0.2,0.6,0.8",
+              "--shadow-tone", "0.6,0.8", "--highlight-tone", "0,-1", "--opacity", 0.5, "--seed-mode", "deterministic")  # fmt: skip
     assert run.returncode == 0, run.stderr
     data["canvas"]["width"] = 640
     data["look"] = {
         "exposure": 2.5, "depth": 0.25, "color": 0.5, "white": 3.0, "white_softness": 1.5, "glow": 0.125,
         "glow_spread": 1.0, "background": [0.5, 0.25, 0.0], "opacity": 0.5,
+        "warmth": -1, "tint": 1, "shadows": -2, "highlights": 3, "curve": [0.2, 0.6, 0.8],
+        "shadow_tone": [0.6, 0.8], "highlight_tone": [0, -1],
     }  # fmt: skip
     data["trace"]["seed_mode"] = "deterministic"
     assert json.loads((tmp_path / "b.json").read_text()) == data
@@ -493,6 +508,9 @@ def test_cli_refuses_bad_input_and_writes_nothing(tmp_path):
         run = cli("--scene", bad, "--output", output)
         assert run.returncode != 0
         assert message in run.stderr
+    for flag, bad_value in [("--curve", "0.2,0.5"), ("--tint", "blue"), ("--shadow-tone", "1,0,1")]:
+        run = cli("--scene", "diamond", "--output", output, flag, bad_value)
+        assert run.returncode != 0 and "Expected" in run.stderr
     run = cli("--scene", "diamond", "--output", output, "--white", 0)
     assert run.returncode != 0
     assert "Invalid look: white must be > 0" in run.stderr

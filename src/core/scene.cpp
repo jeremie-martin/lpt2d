@@ -270,7 +270,16 @@ std::string material_fault(const Material& m) {
 }
 
 std::string look_fault(const Look& look) {
-    return first_of({out_of("exposure", look.exposure, -kMost, kMost, "finite"),
+    const auto& [low, mid, high] = look.curve;
+    if (!(0 < low && low < mid && mid < high && high < 1))
+        return "curve must have three increasing values strictly between 0 and 1";
+    if (!(look.shadow_tone.length() <= 1)) return "shadow_tone must be inside the unit disc";
+    if (!(look.highlight_tone.length() <= 1)) return "highlight_tone must be inside the unit disc";
+    return first_of({out_of("warmth", look.warmth, -1, 1, "between -1 and 1"),
+                     out_of("tint", look.tint, -1, 1, "between -1 and 1"),
+                     out_of("shadows", look.shadows, -2, 2, "between -2 and 2"),
+                     out_of("highlights", look.highlights, -3, 3, "between -3 and 3"),
+                     out_of("exposure", look.exposure, -kMost, kMost, "finite"),
                      out_of("depth", look.depth, 0.0f, kMost, ">= 0"), out_of("color", look.color, 0.0f, kMost, ">= 0"),
                      above_zero("white", look.white), above_zero("white_softness", look.white_softness),
                      out_of("glow", look.glow, 0.0f, kMost, ">= 0"),

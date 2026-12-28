@@ -3,6 +3,7 @@
 
 #include "app.h"
 
+#include "finish.h"
 #include "widgets.h"
 
 #include <imgui.h>
@@ -313,6 +314,108 @@ void preset_picker(App& app) {
     ImGui::EndCombo();
 }
 
+// Keep the reset through the second press, even when it lasts several frames.
+bool resetting() {
+    return ImGui::IsItemActive() && ImGui::IsMouseDown(0) && ImGui::GetIO().MouseClickedLastCount[0] == 2;
+}
+
+void curve_editor(Look& look, float scale) {
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const float pad = 8 * scale, w = std::max(1.0f, ImGui::GetContentRegionAvail().x - 2 * pad), h = 112 * scale;
+    const auto at = [&](float x, float y) { return ImVec2{origin.x + pad + x * w, origin.y + pad + (1 - y) * h}; };
+    ImGui::InvisibleButton("##curve", {w + 2 * pad, h + 2 * pad});
+    const bool active = ImGui::IsItemActive();
+    const ImGuiIO& io = ImGui::GetIO();
+    if (!active && !ImGui::IsItemVisible()) return;
+    const float x = std::clamp(((active ? io.MouseClickedPos[0] : io.MousePos).x - origin.x - pad) / w, 0.0f, 1.0f);
+    const int i = std::clamp((int)std::round(4 * x) - 1, 0, 2);
+    if (resetting()) {
+        look.curve = Look{}.curve;
+    } else if (active && !ImGui::IsItemActivated()) {
+        // Lock to the handle that was picked up, and keep adjacent levels distinct.
+        float& y = look.curve[i];
+        const float lower = i == 0 ? 0 : look.curve[i - 1], upper = i == 2 ? 1 : look.curve[i + 1];
+        const float step = std::min(0.01f, (upper - lower) / 3);
+        const float next = y - io.MouseDelta.y / h * (io.KeyShift ? 0.2f : 1.0f);
+        if (next != y && lower + step > lower && upper - step < upper) y = std::clamp(next, lower + step, upper - step);
+    }
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(origin, ImGui::GetItemRectMax(), ImGui::GetColorU32(ImGuiCol_FrameBg), 3 * scale);
+    for (int k = 0; k <= 4; ++k) {
+        const float t = k / 4.0f;
+        dl->AddLine(at(t, 0), at(t, 1), color::faded);
+        dl->AddLine(at(0, t), at(1, t), color::faded);
+    }
+    dl->AddLine(at(0, 0), at(1, 1), ImGui::GetColorU32(ImGuiCol_TextDisabled));
+    const auto segments = curve_segments(look);
+    for (int k = 0; k < 4; ++k) {
+        const auto point = [&](int n) { return at((3 * k + n) / 12.0f, segments[4 * k + n]); };
+        dl->AddBezierCubic(point(0), point(1), point(2), point(3), color::active, 2 * scale);
+    }
+    const bool over = active || ImGui::IsItemHovered();
+    for (int k = 0; k < 3; ++k) {
+        const ImVec2 p = at((k + 1) / 4.0f, look.curve[k]);
+        dl->AddCircleFilled(p, 6 * scale, color::backdrop);
+        dl->AddCircleFilled(p, 4 * scale, over && k == i ? color::frame : IM_COL32_WHITE);
+    }
+    if (over) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+        ImGui::SetTooltip("%d%% to %.1f%%   Drag up or down\nShift for fine control. Double-click to straighten.",
+                          25 * (i + 1), 100 * look.curve[i]);
+    }
+}
+
+void tone_wheel(const char* label, Vec2& tone, float width, float scale) {
+    const float r = std::clamp(width / 2 - 8 * scale, 1.0f, 53 * scale);
+    const ImVec2 top = ImGui::GetCursorScreenPos();
+    const Vec2 centre{top.x + width / 2, top.y + r + 6 * scale};
+    const auto at = [&](Vec2 p) { return im(centre + Vec2{p.x, -p.y} * r); };
+    ImGui::PushID(label);
+    ImGui::InvisibleButton("wheel", {width, 2 * r + 12 * scale + ImGui::GetTextLineHeight()});
+    ImGui::PopID();
+    const ImGuiIO& io = ImGui::GetIO();
+    if (!ImGui::IsItemActive() && !ImGui::IsItemVisible()) return;
+    if (ImGui::IsItemActive() && (vec(io.MouseClickedPos[0]) - centre).length() <= r + 6 * scale) {
+        const Vec2 mouse = (vec(io.MousePos) - centre) / r;
+        Vec2 next = {mouse.x, -mouse.y};
+        if (io.KeyShift) {
+            next = tone;
+            if (!ImGui::IsItemActivated()) next = next + Vec2{io.MouseDelta.x, -io.MouseDelta.y} * (0.2f / r);
+        }
+        // Leave room for rounding when the point is read back and validated.
+        if (next.length_sq() > 1) next = next.normalized() * 0.999999f;
+        tone = resetting() ? Vec2{} : next;
+    }
+
+    // Interpolate from grey out to the same hues the shader uses.
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const auto vertex = [&](Vec2 p) {
+        const Vec3 c = wheel_color(p) * 0.44f;
+        dl->PrimVtx(at(p), ImGui::GetFontTexUvWhitePixel(),
+                    ImGui::GetColorU32({0.5f + c.r, 0.5f + c.g, 0.5f + c.b, 1}));
+    };
+    constexpr int count = 64;
+    dl->PrimReserve(3 * count, 3 * count);
+    Vec2 prev{1, 0};
+    for (int k = 1; k <= count; ++k) {
+        const float angle = TWO_PI * k / count;
+        vertex({});
+        vertex(prev);
+        prev = {std::cos(angle), std::sin(angle)};
+        vertex(prev);
+    }
+    dl->AddCircle(im(centre), r, color::backdrop);
+    dl->AddCircleFilled(im(centre), 1.5f * scale, IM_COL32_WHITE);
+    dl->AddCircle(at(tone), 5 * scale, IM_COL32_BLACK, 0, 4 * scale);
+    dl->AddCircle(at(tone), 5 * scale, IM_COL32_WHITE, 0, 2 * scale);
+    char text[64];
+    std::snprintf(text, sizeof text, "%s  %.0f%%", label, tone.length() * 100);
+    dl->AddText({centre.x - ImGui::CalcTextSize(text).x / 2, centre.y + r + 6 * scale},
+                ImGui::GetColorU32(ImGuiCol_Text), text);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+        ImGui::SetTooltip("Drag towards a colour. Shift for fine control.\nDouble-click for neutral.");
+}
+
 void look_tab(App& app) {
     Look& look = app.doc.shot.look;
 
@@ -321,43 +424,80 @@ void look_tab(App& app) {
     hint("A preset is a whole look, kept as a file. Pass over the list to try them on the image; choosing one "
          "replaces the shot's look, and can be undone.");
     if (ImGui::Button("Save as preset...")) {
-        const auto current = std::find_if(app.presets.begin(), app.presets.end(), [&](const App::Preset& p) { return p.look && *p.look == look; });
+        const auto current = std::find_if(app.presets.begin(), app.presets.end(),
+                                          [&](const App::Preset& p) { return p.look && *p.look == look; });
         ask(app, Prompt::SavePreset, current != app.presets.end() ? current->name : std::string());
     }
     ImGui::SameLine();
     if (ImGui::Button("Reset")) apply_look(app, Look{}, "reset");
 
-    section("Picture");
-    ImGui::SliderFloat("Exposure", &look.exposure, -8.0f, 8.0f, "%.2f stops");
+    hint("Double-click a control to restore its default. Ctrl-click a slider to type a value.");
+
+    const auto slider = [&](const char* label, float Look::*field, float low, float high, const char* format,
+                            ImGuiSliderFlags flags = ImGuiSliderFlags_AlwaysClamp) {
+        ImGui::SliderFloat(label, &(look.*field), low, high, format, flags);
+        if (resetting() || (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0))) look.*field = Look{}.*field;
+    };
+    constexpr auto log = ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic;
+    const auto balance = [&](const char* label, float Look::*field, ImU32 left, ImU32 right) {
+        const float width = ImGui::CalcItemWidth();
+        slider(label, field, -1, 1, "%.2f");
+        const ImVec2 p = ImGui::GetItemRectMin();
+        const float y = ImGui::GetItemRectMax().y - app.dpi;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImU32 middle = ImGui::GetColorU32(ImGuiCol_FrameBg);
+        dl->AddRectFilledMultiColor({p.x, y - app.dpi}, {p.x + width / 2, y + app.dpi}, left, middle, middle, left);
+        dl->AddRectFilledMultiColor({p.x + width / 2, y - app.dpi}, {p.x + width, y + app.dpi}, middle, right, right,
+                                    middle);
+    };
+
+    section("Light");
+    slider("Exposure", &Look::exposure, -8, 8, "%.2f stops", ImGuiSliderFlags_None);
     if (ImGui::Button("Suggest")) {
         if (const auto exposure = app.preview.suggested_exposure()) look.exposure = *exposure;
         else say(app, "There is too little light in the image to go by");
     }
-    hint("Sets the exposure once, from the light in the image now: what is brighter than 99% of it comes out nearly white. "
-         "It does not follow the scene afterwards.");
-    ImGui::SliderFloat("Depth", &look.depth, 0.0f, 0.5f, "%.3f", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
-    hint("How soon dim light sinks towards black. It never gets all the way.");
-    ImGui::SliderFloat("Colour", &look.color, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-    hint("0 is grey, 1 the light's own colour, more is stronger.");
-
-    section("White");
-    ImGui::SliderFloat("White", &look.white, 0.5f, 50.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
-    hint("How many times the display's white the light must be to be shown white. Strong colours go through yellow on their way.");
-    ImGui::SliderFloat("Softness", &look.white_softness, 0.5f, 10.0f, "%.1f stops", ImGuiSliderFlags_AlwaysClamp);
-    hint("Over how many stops light gets there.");
-
-    section("Glow");
-    ImGui::SliderFloat("Glow", &look.glow, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+    hint("Set exposure once from the light now. What is brighter than 99% of it comes out nearly white before further "
+         "adjustments.");
+    balance("Warmth", &Look::warmth, IM_COL32(89, 157, 243, 175), IM_COL32(245, 168, 72, 175));
+    hint("Blue to amber. Balances the light and fill before glow, keeping a neutral grey as bright.");
+    balance("Tint", &Look::tint, IM_COL32(90, 209, 136, 175), IM_COL32(225, 105, 209, 175));
+    hint("Green to magenta. Use with Warmth to neutralise a colour cast.");
+    slider("Glow", &Look::glow, 0, 1, "%.3f");
     hint("What is brighter than white spreads around it. Where nothing is, there is no glow.");
     ImGui::BeginDisabled(look.glow == 0.0f);
-    ImGui::SliderFloat("Spread", &look.glow_spread, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+    slider("Spread", &Look::glow_spread, 0, 1, "%.2f");
     hint("From close about the light (0) to wide (1). It is measured by the height of the frame.");
     ImGui::EndDisabled();
 
-    section("Background");
-    ImGui::ColorEdit3("Background", look.background, ImGuiColorEditFlags_Float);
+    section("Tone");
+    slider("Shadows", &Look::shadows, -2, 2, "%.2f stops");
+    hint("Lift or deepen dim light without changing bright beams. Black stays black.");
+    slider("Highlights", &Look::highlights, -3, 3, "%.2f stops");
+    hint("Pull left to bring back detail in bright lamps and beams before they turn white.");
+    slider("Depth", &Look::depth, 0, 0.5f, "%.3f", log);
+    hint("How soon dim light sinks towards black. It never gets all the way.");
+    slider("White", &Look::white, 0.5f, 50, "%.2f", log);
+    hint("How many times the display's white the light must be to be shown white.");
+    slider("Softness", &Look::white_softness, 0.5f, 10, "%.1f stops");
+    hint("Over how many stops light gets there.");
+
+    section("Brightness curve");
+    curve_editor(look, app.dpi);
+
+    section("Colour");
+    slider("Saturation", &Look::color, 0, 2, "%.2f");
+    hint("0 is grey, 1 the light's own colour, more is stronger. The wheels colour the result.");
+    const float width = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2;
+    tone_wheel("Shadows", look.shadow_tone, width, app.dpi);
+    ImGui::SameLine();
+    tone_wheel("Highlights", look.highlight_tone, width, app.dpi);
+
+    section("Output");
+    ImGui::ColorEdit3("Background", look.background.data(), ImGuiColorEditFlags_Float);
+    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) look.background = {};
     hint("Linear RGB, shown where no light arrives.");
-    ImGui::SliderFloat("Opacity", &look.opacity, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+    slider("Opacity", &Look::opacity, 0, 1, "%.2f");
 
     section("Compare");
     if (ImGui::Button("Hold this image")) app.preview.hold();

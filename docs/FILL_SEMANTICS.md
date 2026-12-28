@@ -8,8 +8,8 @@ and `read_light()` does not hold it.
 ## A fill is light
 
 `Material.fill` is in the unit of light (`GLOSSARY.md`), and is exposed as
-light is: `(light + fill) * 2^exposure`, and everything the look does after
-that. A stop more exposure brightens a body and what is around it alike, and a
+light is. The look applies white balance to `(light + fill) * 2^exposure`
+before glow and the rest of the display steps. A stop more exposure brightens a body and what is around it alike, and a
 fill brighter than white glows and goes to white as light does.
 
 A white material with `fill` 0.25 at an exposure of -2.5 is a dark grey. A look

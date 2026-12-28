@@ -112,9 +112,9 @@ the creation of the session.
 - A saved shot is one the loader accepts: `save_shot_json` refuses a scene
   `validate_scene` refuses. The GUI, the CLI and `Shot.save` name what has no
   id first and never rename an id that is there.
-- `Look` is nine numbers and the only type of them; `postprocess.frag` is the
-  whole display stage, and `shown()` in `tests/_render.py` is the same formula
-  in NumPy, which the tests hold it to: change both together. A glow's sizes are
+- `Look` holds the display settings. Keep `postprocess.frag` and `finish.h`
+  together with `shown()` in `tests/_render.py`, the same formula in NumPy.
+  The GUI draws the same cubic segments the shader uses. A glow's sizes are
   shares of the frame's height (`src/core/glow.*`). A material's `fill` is
   exposed like light.
 - A picture is measured only when asked: `session.measure("tone", ...)` for the

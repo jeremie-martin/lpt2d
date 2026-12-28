@@ -148,7 +148,7 @@ Vec2 read_vec2(const Json& json, std::string_view context) {
             read_float(json[1], std::string(context) + "[1]")};
 }
 
-std::array<float, 3> read_rgb(const Json& json, std::string_view context) {
+std::array<float, 3> read_triple(const Json& json, std::string_view context) {
     expect_array(json, context);
     if (json.size() != 3) fail(std::string(context) + " must contain exactly 3 numbers");
     return {read_float(json[0], std::string(context) + "[0]"),
@@ -174,7 +174,6 @@ float read_required_float(const Json& json, std::string_view key, std::string_vi
 }
 
 Json vec2_json(Vec2 value) { return Json::array({value.x, value.y}); }
-Json rgb_json(const float value[3]) { return Json::array({value[0], value[1], value[2]}); }
 Json bounds_json(const Bounds& value) { return Json::array({value.min.x, value.min.y, value.max.x, value.max.y}); }
 
 SeedMode read_seed_mode(const Json& json, std::string_view context) {
@@ -190,7 +189,7 @@ ProjectorSource read_projector_source(const Json& json, std::string_view context
 }
 
 Vec3 read_color(const Json& json, std::string_view context) {
-    const auto rgb = read_rgb(json, context);
+    const auto rgb = read_triple(json, context);
     return {rgb[0], rgb[1], rgb[2]};
 }
 
@@ -598,7 +597,8 @@ Json write_canvas(const Canvas& canvas) { return Json{{"width", canvas.width}, {
 
 Look read_look(const Json& json, std::string_view context) {
     reject_unknown_keys(json, {"exposure", "depth", "color", "white", "white_softness", "glow", "glow_spread",
-                               "background", "opacity"}, context);
+                               "background", "opacity", "warmth", "tint", "shadows", "highlights", "curve",
+                               "shadow_tone", "highlight_tone"}, context);
     Look look;
     look.exposure = read_required_float(json, "exposure", context);
     look.depth = read_required_float(json, "depth", context);
@@ -607,8 +607,14 @@ Look read_look(const Json& json, std::string_view context) {
     look.white_softness = read_required_float(json, "white_softness", context);
     look.glow = read_required_float(json, "glow", context);
     look.glow_spread = read_required_float(json, "glow_spread", context);
-    const auto background = read_rgb(require_key(json, "background", context), std::string(context) + ".background");
-    std::copy(background.begin(), background.end(), look.background);
+    look.background = read_triple(require_key(json, "background", context), std::string(context) + ".background");
+    look.warmth = read_required_float(json, "warmth", context);
+    look.tint = read_required_float(json, "tint", context);
+    look.shadows = read_required_float(json, "shadows", context);
+    look.highlights = read_required_float(json, "highlights", context);
+    look.curve = read_triple(require_key(json, "curve", context), std::string(context) + ".curve");
+    look.shadow_tone = read_vec2(require_key(json, "shadow_tone", context), std::string(context) + ".shadow_tone");
+    look.highlight_tone = read_vec2(require_key(json, "highlight_tone", context), std::string(context) + ".highlight_tone");
     look.opacity = read_required_float(json, "opacity", context);
     if (const std::string fault = look_fault(look); !fault.empty()) fail("Invalid look: " + fault);
     return look;
@@ -618,7 +624,9 @@ Json write_look(const Look& look) {
     return Json{{"exposure", look.exposure}, {"depth", look.depth}, {"color", look.color},
                 {"white", look.white}, {"white_softness", look.white_softness},
                 {"glow", look.glow}, {"glow_spread", look.glow_spread},
-                {"background", rgb_json(look.background)}, {"opacity", look.opacity}};
+                {"background", look.background}, {"opacity", look.opacity},
+                {"warmth", look.warmth}, {"tint", look.tint}, {"shadows", look.shadows}, {"highlights", look.highlights},
+                {"curve", look.curve}, {"shadow_tone", vec2_json(look.shadow_tone)}, {"highlight_tone", vec2_json(look.highlight_tone)}};
 }
 
 TraceDefaults read_trace(const Json& json, std::string_view context) {

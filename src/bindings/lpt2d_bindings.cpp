@@ -813,13 +813,13 @@ NB_MODULE(_lpt2d, m) {
 
     // ── Look ─────────────────────────────────────────────────────
     nb::class_<Look>(m, "Look")
-        .def("__init__", [](Look* l, float exposure, float depth, float color, float white, float white_softness,
-                            float glow, float glow_spread, std::array<float, 3> background, float opacity) {
-            new (l) Look{exposure, depth, color, white, white_softness, glow, glow_spread,
-                         {background[0], background[1], background[2]}, opacity};
-        }, "exposure"_a = Look{}.exposure, "depth"_a = Look{}.depth, "color"_a = Look{}.color, "white"_a = Look{}.white,
+        .def(nb::init<float, float, float, float, float, float, float, std::array<float, 3>, float,
+                      float, float, float, float, std::array<float, 3>, Vec2, Vec2>(),
+           "exposure"_a = Look{}.exposure, "depth"_a = Look{}.depth, "color"_a = Look{}.color, "white"_a = Look{}.white,
            "white_softness"_a = Look{}.white_softness, "glow"_a = Look{}.glow, "glow_spread"_a = Look{}.glow_spread,
-           "background"_a = std::array<float, 3>{0, 0, 0}, "opacity"_a = Look{}.opacity)
+           "background"_a = Look{}.background, "opacity"_a = Look{}.opacity,
+           "warmth"_a = Look{}.warmth, "tint"_a = Look{}.tint, "shadows"_a = Look{}.shadows, "highlights"_a = Look{}.highlights,
+           "curve"_a = Look{}.curve, "shadow_tone"_a = Look{}.shadow_tone, "highlight_tone"_a = Look{}.highlight_tone)
         .def_rw("exposure", &Look::exposure)
         .def_rw("depth", &Look::depth)
         .def_rw("color", &Look::color)
@@ -827,10 +827,16 @@ NB_MODULE(_lpt2d, m) {
         .def_rw("white_softness", &Look::white_softness)
         .def_rw("glow", &Look::glow)
         .def_rw("glow_spread", &Look::glow_spread)
-        .def_prop_rw("background",
-            [](const Look& l) { return std::array<float, 3>{l.background[0], l.background[1], l.background[2]}; },
-            [](Look& l, std::array<float, 3> bg) { std::copy(bg.begin(), bg.end(), l.background); })
-        .def_rw("opacity", &Look::opacity);
+        .def_rw("background", &Look::background)
+        .def_rw("opacity", &Look::opacity)
+        .def_rw("warmth", &Look::warmth)
+        .def_rw("tint", &Look::tint)
+        .def_rw("shadows", &Look::shadows)
+        .def_rw("highlights", &Look::highlights)
+        .def_rw("curve", &Look::curve)
+        .def_rw("shadow_tone", &Look::shadow_tone)
+        .def_rw("highlight_tone", &Look::highlight_tone)
+        .def("__copy__", [](const Look& look) { return look; });
 
     // ── TraceDefaults ────────────────────────────────────────────
     nb::class_<TraceDefaults>(m, "TraceDefaults")
