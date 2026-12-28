@@ -39,7 +39,12 @@ public:
     // Write the shot as authored JSON. Fails, leaving the file alone, if the scene is not valid.
     bool save(const std::string& to, std::string* error = nullptr);
 
+    // Write and switch to the next _vNNN.json beside the current file, keeping the undo history.
+    bool save_version(std::string* error = nullptr);
+
 private:
+    bool write(std::string to, bool replace, std::string* error);
+
     static constexpr size_t kMaxSteps = 200;
     static constexpr double kSettleSeconds = 0.3;
 

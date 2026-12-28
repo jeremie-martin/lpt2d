@@ -9,11 +9,16 @@
 #include "scene_ops.h"
 #include "scenes.h"
 #include "session.h"
+#include "serialize.h"
+#include "thumbnails.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <numeric>
 #include <optional>
 #include <thread>
 #include <variant>
@@ -60,6 +65,70 @@ struct PreviewContext {
 };
 
 } // namespace
+
+TEST(browsing_is_lazy_and_keeps_the_preview_and_held_image_intact) {
+    namespace fs = std::filesystem;
+    const fs::path path = fs::temp_directory_path() / "lpt2d_test_thumbnail.json";
+    const fs::path bad = fs::temp_directory_path() / "lpt2d_test_broken.json";
+    std::ofstream(bad) << "{}";
+    Shot shot = small_shot("prism", 500'000);
+    REQUIRE_TRUE(save_shot_json(shot, path));
+
+    PreviewContext ctx;
+    REQUIRE_TRUE(ctx.preview.has_value());
+    ctx.use();
+    Preview& preview = *ctx.preview;
+    preview.update(shot, shot.scene, 0);
+    preview.hold();
+    const auto pixels = [](unsigned texture, int w, int h) {
+        std::vector<uint8_t> rgb((size_t)w * h * 3);
+        glBindTexture(GL_TEXTURE_2D, texture);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glGetTexImage(GL_TEXTURE_2D, 0, GL_RGB, GL_UNSIGNED_BYTE, rgb.data());
+        return rgb;
+    };
+    const int64_t rays = preview.rays();
+    const auto before = pixels(preview.texture(), 480, 270);
+    Thumbnails tiles;
+    ASSERT_FALSE(tiles.render_one());
+    ASSERT_FALSE(tiles.find(path));
+    tiles.cancel(); // the browser was closed before the render
+    ASSERT_FALSE(tiles.render_one());
+    ASSERT_FALSE(tiles.find(path));
+    ASSERT_FALSE(tiles.find(bad));
+    REQUIRE_TRUE(tiles.render_one());
+    ASSERT_FALSE(tiles.render_one()); // only one request per pass
+    const auto* first = tiles.find(path);
+    REQUIRE_TRUE(first && first->texture);
+    ASSERT_EQ(first->width * 9, first->height * 16);
+    const auto original = pixels(first->texture, first->width, first->height);
+    ASSERT_FALSE(tiles.render_one()); // a hit costs no render
+    ASSERT_FALSE(tiles.find(bad));
+    REQUIRE_TRUE(tiles.render_one());
+    const auto* broken = tiles.find(bad);
+    REQUIRE_TRUE(broken && !broken->texture && !broken->error.empty());
+
+    // Replace the same file on disk. The new look must show up on the same tile.
+    const auto previous_time = fs::last_write_time(path);
+    shot.look.exposure -= 4;
+    REQUIRE_TRUE(save_shot_json(shot, path));
+    fs::last_write_time(path, previous_time + std::chrono::seconds(2));
+    ASSERT_FALSE(tiles.find(path));
+    REQUIRE_TRUE(tiles.render_one());
+    const auto* second = tiles.find(path);
+    REQUIRE_TRUE(second && second->texture);
+    const auto darker = pixels(second->texture, second->width, second->height);
+    ASSERT_TRUE(std::accumulate(darker.begin(), darker.end(), 0) < std::accumulate(original.begin(), original.end(), 0));
+    ASSERT_EQ(preview.rays(), rays);
+    ASSERT_EQ(pixels(preview.texture(), 480, 270), before);
+
+    const Shot next = small_shot("diamond", 20'000);
+    preview.update(next, next.scene, 0);
+    ASSERT_EQ(pixels(preview.held_texture(), 480, 270), before);
+    ASSERT_TRUE(pixels(preview.texture(), 480, 270) != before);
+    fs::remove(path);
+    fs::remove(bad);
+}
 
 TEST(preview_final_frame_is_the_headless_frame_bit_for_bit) {
     for (const char* name : {"prism", "three_spheres"}) {

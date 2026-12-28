@@ -285,7 +285,7 @@ void draw_notes(const Painter& paint, const App& app) {
     if (app.tool != Tool::Select) note(std::string(tool_name(app.tool)) + ":  " + tool_hint(app.tool) + "     Esc: back to Select");
     if (!app.editing_group.empty()) note("Editing the members of " + app.editing_group + "     double click empty space to leave");
     const ImU32 warn = ImGui::ColorConvertFloat4ToU32(color::warning);
-    if (app.options.show_held && app.preview.held_texture()) note("Showing the held image", warn);
+    if (app.options.show_held && app.preview.held_texture()) note("Held   " + app.held_label + "     `  Back to current", warn);
     if (app.visibility.solo) note("Preview shows only the light " + app.visibility.solo->id + "; the shot is saved and exported whole", warn);
     else if (app.visibility.filters())
         note("Preview hides " + std::to_string(app.visibility.hidden.size()) + " object(s); the shot is saved and exported whole", warn);
@@ -300,17 +300,23 @@ void draw_notes(const Painter& paint, const App& app) {
 } // namespace
 
 void draw_viewport(App& app, const Scene& outlined) {
-    const ViewTransform& view = app.view;
+    const bool held = app.options.show_held && app.preview.held_texture();
+    ViewTransform view = app.view;
+    if (held && !app.free_view) view.fit(app.preview.held_bounds());
     const Painter paint{ImGui::GetBackgroundDrawList(), view, app.dpi};
     paint.dl->PushClipRect(im(view.origin), im(view.origin + view.size));
     paint.dl->AddRectFilled(im(view.origin), im(view.origin + view.size), color::backdrop);
 
-    const bool held = app.options.show_held && app.preview.held_texture();
     if (const unsigned texture = held ? app.preview.held_texture() : app.preview.texture()) {
         const Bounds image = held ? app.preview.held_bounds() : app.preview.image_bounds();
         // The texture's first row is the bottom of the image.
         paint.dl->AddImage(ImTextureRef((ImTextureID)texture), paint.at({image.min.x, image.max.y}), paint.at({image.max.x, image.min.y}),
                            {0, 1}, {1, 0});
+    }
+    if (held) {
+        draw_notes(paint, app);
+        paint.dl->PopClipRect();
+        return;
     }
     if (app.free_view && app.options.dim_outside) dim_outside_frame(paint, app);
     if (app.options.grid) draw_grid(paint, app);

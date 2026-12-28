@@ -53,5 +53,6 @@ bool combo_enum(const char* label, Enum& value, const char* const* names, int co
 }
 void section(const char* title);
 void hint(const char* text); // a (?) that shows `text` when hovered
+std::string file_caption(const std::string& name, float width);
 // 1234567 as "1.23 M"
 std::string short_count(int64_t n);

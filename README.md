@@ -101,6 +101,33 @@ goes back to the frame, and back again to where the free view was.
   writes for the saved shot, whatever the viewport is looking at. F1 lists the
   shortcuts.
 
+### Working with several versions
+
+Choose **Shots** (`Ctrl+O`) to browse the open file's folder. With a new shot
+you start in the built-in scenes. Type or paste a folder or file path, filter
+by file name, or click a picture to open it. Pictures are quick renders of
+the files on disk. Only visible tiles request a render, one at a time while
+the browser is open. The last 96 stay in memory until the app closes.
+
+**Save New Version** (`Ctrl+Alt+S`) saves beside the open shot and switches
+to the new file, keeping undo history. For example, if the folder contains
+`two_blocks.json` and `two_blocks_v002.json`, either one gives you
+`two_blocks_v003.json`. The shot's internal name stays the same. These
+are ordinary shot files. Creating a version uses a hard link to give the
+finished file a new name without overwriting another save. If the folder
+doesn't support hard links, use **Save As** (`Ctrl+Shift+S`) to pick a name
+or another folder. A shot without a file asks for one first. `Ctrl+S`
+updates the current file.
+
+The menu bar shows the current filename and a `*` for unsaved edits.
+**Copy Path** (`Ctrl+Shift+C`) copies its absolute path. Before switching
+shots or quitting with edits, you can save, save a new version, discard
+the edits or cancel.
+
+To compare, **Hold Image** (`Ctrl+H`), open another version, then press
+the backtick key to switch back and forth. The held image keeps its
+original label. The current file is still the one you edit and save.
+
 ## Test
 
 ```bash
