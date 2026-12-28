@@ -269,6 +269,14 @@ void edit_light(Light& light) {
             drag_intensity("Intensity", l.intensity);
             edit_spectrum(l.spectrum);
         },
+        [&](NeonLight& l) {
+            ImGui::DragFloat("Width", &l.width, 0.0005f, 1e-6f, 1e6f, "%.5f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::DragFloat("Reach", &l.reach, 0.005f, 1e-6f, 1e6f, "%.4f", ImGuiSliderFlags_AlwaysClamp);
+            drag_intensity("Glow", l.glow);
+            drag_intensity("Intensity", l.intensity);
+            hint("Power per unit length. Glow controls how bright the line and halo look.");
+            edit_spectrum(l.spectrum);
+        },
         [&](ProjectorLight& l) {
             if (ImGui::BeginCombo("Start from", "Choose...")) {
                 struct { const char* name; float radius, spread; ProjectorSource source; float softness; } const kinds[] = {

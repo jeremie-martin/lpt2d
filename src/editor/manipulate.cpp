@@ -54,6 +54,15 @@ void transform(Light& light, Vec2 pivot, Vec2 delta, float angle, Vec2 factor) {
     std::visit(overloaded{
         [&](PointLight& l) { l.position = at(l.position); },
         [&](SegmentLight& l) { l.a = at(l.a); l.b = at(l.b); },
+        [&](NeonLight& l) {
+            const float size = std::sqrt(std::abs(factor.x * factor.y));
+            for (PathVertex& v : l.vertices) {
+                v.at = at(v.at);
+                v.radius *= size;
+            }
+            l.width *= size;
+            l.reach *= size;
+        },
         [&](ProjectorLight& l) {
             l.position = at(l.position);
             l.direction = unit_or_x(rotated(l.direction, angle));
@@ -96,6 +105,7 @@ void add_light_handles(std::vector<Handle>& out, const ObjectRef& ref, const Lig
     std::visit(overloaded{
         [&](const PointLight& l) { put(Handle::Point, 0, l.position); },
         [&](const SegmentLight& l) { put(Handle::Point, 0, l.a); put(Handle::Point, 1, l.b); },
+        [&](const NeonLight& l) { add_shape_handles(out, ref, l.path()); },
         [&](const ProjectorLight& l) {
             const Vec2 dir = unit_or_x(l.direction);
             put(Handle::Point, 0, l.position);
@@ -144,6 +154,11 @@ void drag_light_handle(Light& light, const Handle& h, Vec2 p) {
     std::visit(overloaded{
         [&](PointLight& l) { l.position = p; },
         [&](SegmentLight& l) { (h.index == 0 ? l.a : l.b) = p; },
+        [&](NeonLight& l) {
+            Path path = l.path();
+            move_vertex(path, h.index, p);
+            l.vertices = std::move(path.vertices);
+        },
         [&](ProjectorLight& l) {
             if (h.kind == Handle::Direction) {
                 if ((p - l.position).length_sq() > 1e-12f) l.direction = (p - l.position).normalized();

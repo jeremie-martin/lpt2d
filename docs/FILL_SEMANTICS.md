@@ -51,7 +51,38 @@ overlap add up, as fills do.
 Exposure can change after drawing. Both the four samples of a pixel and
 their average use 32-bit floats when even one sample of a faint body or
 the sum of overlapping bodies could fall outside the normal range of
-16-bit floats. Otherwise the renderer keeps the smaller buffers.
+16-bit floats. Neon also uses the larger buffers for the sum of many faint
+contributions. Otherwise the renderer keeps the smaller buffers.
+
+## The image of a neon
+
+The renderer adds the white line and halo of a [neon](AUTHORED.md#neon)
+where it adds body glow, before gamut mapping, exposure and the look.
+`trace.intensity` scales both this image and the rays. Only the rays appear
+in `read_light()`, `--hdr` and a lamp's measured share.
+
+Each point of the line contributes to the image over two discs. At distance
+`r` from an element of length `ds`, write `B(r,a) = max(1 - (r/a)^2, 0)^3`.
+Multiply both contributions below by `glow * ds`.
+
+- White gives `6 * 35/(32a) * B(r,a)` with `a = 0.4 * 128/(35 pi) * width`.
+  Across a long straight line this integrates to
+  `6 * max(1 - (d/a)^2, 0)^(7/2)` at perpendicular distance `d`.
+- The halo gives `0.55 * h/pi * B(r,reach) / (r^2 + h^2)`, where `h` is
+  half the smaller of width and reach. Between those scales it falls roughly
+  as `h/d`. For the tint, divide linear RGB by its largest channel and
+  raise each channel to 1.8. Black contributes no halo. A spectrum given
+  by wavelengths or temperature uses its colour brought into gamut.
+
+The shader integrates both kernels in closed form along each chord, clipping
+to each disc. A shared end splits an integral exactly. Nearby turns and
+crossings add, and there is no switch between nearest pieces inside a bend.
+Curves are divided until the deviation from a chord is small compared with
+the filtered radii. In pixels the core radius becomes `(a^4 + 2.8^4)^(1/4)`,
+and the halo uses `hypot(h, 1.25)` and `hypot(reach, 2.8)`. Each broadened
+kernel is scaled by the ratio of its original area integral to its filtered
+one. Even a line narrower than a pixel keeps its total light
+(`tests/test_neon.py`).
 
 ## Shape support
 

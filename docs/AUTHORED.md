@@ -191,11 +191,63 @@ them, and the GUI's spectrum panel offers them): `candle`, `tungsten`,
 `argon laser`, `blue laser`, `violet laser` and `red laser` one or two lines.
 A lamp is not a kind of spectrum: what is saved is the spectrum it gave.
 
-A light's `intensity` is the power it emits when its spectrum is a range, a
+A light's `intensity` is the power it emits (per unit length for neon) when its spectrum is a range, a
 black body or lines, whatever the range, the temperature or the lines: a narrow band is not a
 dimmer light, though the eye is less sensitive to some wavelengths than
 others. A colour is a filter in front of a white light of that intensity, so a
 darker colour is a dimmer light.
+
+## Neon
+
+A `NeonLight` is a line that shines in every direction. Add it to `lights`
+in a scene or a group. For a white centre and a pink halo, try
+
+```python
+from anim import Scene, neon
+
+sign = neon([(-0.8, 0), (0, 0.7, "smooth"), (0.8, 0)], (1, 0.04, 0.22), id="sign")
+scene = Scene(lights=[sign])
+```
+
+This saves as
+
+```json
+{"id": "sign", "type": "neon",
+ "vertices": [[-0.8, 0], [0, 0.7, "smooth"], [0.8, 0]], "closed": false,
+ "width": 0.022, "intensity": 0.4, "glow": 2.5, "reach": 0.45,
+ "spectrum": {"type": "color", "color": [1, 0.04, 0.22]}}
+```
+
+All fields are required in JSON. The numbers above are the Python defaults.
+
+- `vertices` and `closed` follow [Path](OUTLINES.md), including rounded and
+  smooth corners. The line needs positive length. It has no material,
+  surface or inside. Rays pass straight through, even across a closed ring.
+  The builder also accepts `smooth=True` or `corner_radius=...` for plain points.
+- `intensity` is power per world unit of the centre line. Doubling its length
+  doubles the power. For a thin emissive tube of emission *e*, start with
+  `intensity=2*e` for its two long sides and `glow=pi*e`.
+- `glow` scales the visible white line and coloured halo together. Set
+  `intensity=0` for a sign that leaves the room dark, or `glow=0` for just the
+  traced light. Both numbers must be nonnegative. Film glow (`look.glow`)
+  spreads highlights later and applies to the entire frame.
+- `width` is the nominal line width. The white centre is about 40% of that
+  wide at half brightness. The halo ends at distance `reach` from the line.
+  Both distances are positive and in world units. A group stretches the
+  curve itself and multiplies both distances by the geometric mean of its
+  absolute scale factors. Bounds follow the centre line.
+- Give the builder a colour name, linear RGB or `spectrum=...` (default white).
+  `LightSpectrum.lamp("neon")` supplies the lines of neon gas to any lamp.
+
+Each length element `ds` sends `intensity * ds / (2 pi)` per radian.
+Uniform headings keep the tangent as bright as any other direction, so
+there are no dark wedges beyond an end or steps where the line turns.
+In empty space a white bar of length `2a` gives
+`intensity * asinh(a/d) / pi` at distance `d` on its perpendicular bisector.
+The tracer chooses pieces by length and samples the actual conic arcs,
+using a cubic approximation to invert arc length on short intervals.
+See [The image of a neon](FILL_SEMANTICS.md#the-image-of-a-neon) for what
+the lamp adds on film.
 
 ## Sky
 

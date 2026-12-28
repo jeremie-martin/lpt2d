@@ -105,8 +105,11 @@ goes back to the frame, and back again to where the free view was.
 - The Lamps tab lists all that gives light: lights, materials that glow, the
   sky. Each has its brightness in stops, its colour, and a solo that shows its
   light alone in the preview. "Who lights the frame?" measures each source's
-  share of traced light before the look. Body glow and fill can be visible in
-  Solo, but neither contributes to the measured shares.
+  share of traced light before the look. The measurement leaves out fill,
+  body glow and the visible line and halo of a [neon](docs/AUTHORED.md#neon).
+- For a white line with a coloured halo, add `anim.neon([(-1, 0), (1, 0)], "red")`
+  to the scene's lights. Adjust **Intensity** for how much it lights the room
+  and **Glow** for how bright the sign looks.
 - Click a glowing material in **Lamps** to select the shapes that use it,
   including coatings and individual edges. **Separate** in **Materials**
   gives the selection its own copy on every matching body, coating and edge.

@@ -44,10 +44,11 @@ consistently across C++, Python, JSON, shaders, GUI, and documentation.
 |------|-----------|
 | **PointLight** | Omnidirectional point source. Fields: `position`, `intensity`, `spectrum`. |
 | **SegmentLight** | Linear source between two points. Fields: `a`, `b`, `intensity`, `spectrum`. |
+| **[NeonLight](AUTHORED.md#neon)** | A glowing line with a Path's `vertices` and `closed`. It sends light of its `spectrum` equally in all directions at `intensity` per unit length. The visible line has nominal `width`, brightness `glow` and a halo ending at `reach`. It has no surface. |
 | **ProjectorLight** | A beam from an aperture. Fields: `position`, `direction`, `source_radius` (half the aperture; 0 a point), `spread` (full angle; 0 collimated), `source` (`line` or `ball`), `softness` (the share of the beam, from its edge inwards, that fades out: 0 a hard edge, 1 a bell), `intensity`, `spectrum`. |
 | **LightSpectrum** | What a light emits at each wavelength: `range` evenly between two wavelengths, `color` white light through a filter of a colour, `blackbody` Planck's law at a temperature, `lines` bells or sharp lines about a few wavelengths. `LightSpectrum.lamp(name)` gives that of a real lamp (`src/core/lamp.cpp`). |
 | **Light** | Union type of all light variants. |
-| **intensity** | Total emitted power of a light source whose spectrum is a range, a black body or lines; of the white light behind the filter when it is a colour. |
+| **intensity** | Emitted power, per world unit of length for neon and total for other lamps. A colour filters white light of this power. |
 | **sky** | Scene field: light the same from every side, `intensity` at any point of empty space, with a light's `spectrum`. It has no place; 0 is none. |
 | **emission** | Material field: power per unit length that the surface of a shape gives off, evenly along it and by Lambert's law, outwards from a closed shape and on both sides of an open one. The inside of a closed one shows `pi * emission` ([FILL_SEMANTICS.md](FILL_SEMANTICS.md)). |
 | **emission_spectrum** | Material field: the spectrum of that light, as a light's; even white when left out. It is not `color`. |
@@ -119,10 +120,10 @@ from other pixels.
 
 | Term | Definition |
 |------|-----------|
-| **light** | What a pixel holds before the look (`RenderSession.read_light()`, `--hdr`): the length of ray inside the pixel, times the ray's colour, over the pixel's area in world units, per ray traced and times the lights' intensity. A lamp of intensity 1 alone in empty space gives 1 / (2 pi r) at distance r, at any ray count, image size and zoom. |
+| **light** | What a pixel holds before the look (`RenderSession.read_light()`, `--hdr`): the length of ray inside the pixel, times the ray's colour, over the pixel's area in world units, per ray traced and times the lights' intensity. A point lamp of intensity 1 alone in empty space gives 1 / (2 pi r) at distance r, at any ray count, image size and zoom. |
 | **exposure** | Stops: light and fill are multiplied by 2^exposure. 1 is then the display's white. One stop is the same as twice the lamps' intensity. |
 | **warmth**, **tint** | White balance. The RGB gains are 2^warmth, 2^(−tint), 2^(−warmth), divided by their luminance so a neutral input keeps its luminance. This applies to fill too. |
-| **glow** | How much of what is brighter than white, once exposed, spreads around it. 0 is none, and costs nothing. |
+| **glow** | In a look, how much of what is brighter than white, once exposed, spreads around it. A neon lamp has its own `glow` before exposure. |
 | **glow_spread** | From close about the light (0) to wide (1). The sizes are shares of the frame's height, 0.6% to 15%, at any image size and in any view. |
 | **shadows**, **highlights** | Stops of gain on all three channels together, based on luminance after glow. Shadows fade from full strength at 1/64 white to none at 1/4. Highlights rise from none at 1/4 to full at 8 times white. Both transitions use smoothstep in log₂ light. |
 | **white** | How many times the display's white the light must be to be shown white. |
@@ -188,6 +189,7 @@ Of a picture as displayed; [FRAME_ANALYSIS.md](FRAME_ANALYSIS.md) has the defini
 | **trace.comp** | Main ray-tracing compute shader. |
 | **postprocess.frag** | The display stage: a look applied to light and fill. |
 | **measure.comp** | The measures of a picture, compiled once per pass. |
+| **neon.vert**, **neon.frag** | Integrate the white core and coloured halo along each piece of a neon into the body glow texture. |
 | **glow.frag** | One direction of one gaussian of a glow (`src/core/glow.h`). |
 | **fill.vert / fill.frag** | Shape interior rasterization. |
 | **SSBO** | Shader Storage Buffer Object (per-shape-type GPU buffers). |

@@ -49,6 +49,7 @@ struct Painter {
                 }
             },
             [&](const SegmentLight&) {},
+            [&](const NeonLight&) {},
             [&](const ProjectorLight& l) {
                 // The edges of its beam, from the ends of its aperture.
                 const Vec2 dir = l.direction.length_sq() > 0.0f ? l.direction.normalized() : Vec2{1, 0};

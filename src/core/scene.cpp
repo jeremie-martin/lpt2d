@@ -1,6 +1,7 @@
 #include "scene.h"
 
 #include "glass.h"
+#include "outline.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -139,6 +140,7 @@ std::string light_type_name(const Light& light) {
     return std::visit(overloaded{
         [](const PointLight&) { return std::string{"point_light"}; },
         [](const SegmentLight&) { return std::string{"segment_light"}; },
+        [](const NeonLight&) { return std::string{"neon_light"}; },
         [](const ProjectorLight&) { return std::string{"projector_light"}; },
     }, light);
 }
@@ -291,6 +293,13 @@ std::string look_fault(const Look& look) {
 std::string light_fault(const Light& light) {
     return std::visit([&](const auto& l) {
         std::string own;
+        if constexpr (std::is_same_v<std::decay_t<decltype(l)>, NeonLight>) {
+            own = first_of({path_fault(l.path()), above_zero("width", l.width), above_zero("reach", l.reach),
+                            out_of("glow", l.glow, 0.0f, kMost, ">= 0")});
+            for (const PathVertex& v : l.vertices)
+                if (!v.surface_id.empty()) return std::string("neon has no surface");
+            if (own.empty() && trace_outline(l.path()).pieces.empty()) own = "neon needs a line of positive length";
+        }
         if constexpr (std::is_same_v<std::decay_t<decltype(l)>, ProjectorLight>) {
             own = first_of({l.direction.length_sq() > 0.0f ? std::string() : std::string("direction must have a length"),
                             out_of("source_radius", l.source_radius, 0.0f, kMost, ">= 0"),

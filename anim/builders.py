@@ -12,7 +12,19 @@ from typing import Literal
 
 import _lpt2d
 
-from .types import Arc, Circle, Ellipse, Path, Segment, Shape, Vertex
+from .colors import resolve_color
+from .types import (
+    Arc,
+    Circle,
+    ColorSpec,
+    Ellipse,
+    LightSpectrum,
+    NeonLight,
+    Path,
+    Segment,
+    Shape,
+    Vertex,
+)
 
 
 def _shape_id(id_prefix: str | None, suffix: str) -> str:
@@ -88,6 +100,41 @@ def polyline(
         vertices=_vertices(vertices, corner_radius, smooth, ends=True),
         material_id=material_id,
         closed=False,
+    )
+
+
+def neon(
+    vertices: Sequence[Sequence[float | str]],
+    color: ColorSpec = None,
+    *,
+    closed: bool = False,
+    smooth: bool = False,
+    corner_radius: float = 0.0,
+    width: float = 0.022,
+    intensity: float = 0.4,
+    glow: float = 2.5,
+    reach: float = 0.45,
+    spectrum: LightSpectrum | None = None,
+    id: str = "",
+) -> NeonLight:
+    """A glowing line with corners as in polyline or polygon.
+
+    Intensity is power per unit length. Glow sets the brightness of the white
+    line and coloured halo seen on film. Width and reach are world distances.
+    """
+    if color is not None:
+        if spectrum is not None:
+            raise ValueError("give either color or spectrum")
+        spectrum = LightSpectrum.colored(resolve_color(color))
+    return NeonLight(
+        id=id,
+        vertices=_vertices(vertices, corner_radius, smooth, ends=not closed),
+        closed=closed,
+        width=width,
+        intensity=intensity,
+        glow=glow,
+        reach=reach,
+        spectrum=spectrum,
     )
 
 

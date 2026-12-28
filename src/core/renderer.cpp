@@ -166,14 +166,15 @@ struct GPUMaterial {
 static_assert(sizeof(GPUMaterial) == 72);
 
 struct GPULight {
-    uint32_t type;    // 0=point, 1=segment, 2=projector, 3=the surface of a primitive, 4=the sky
+    uint32_t type;    // 0=point, 1=segment, 2=projector, 3=the surface of a primitive, 4=the sky, 5=neon arc
     uint32_t around;  // projector: rays start around a circle of its radius, not along its aperture;
                       // type 3: the surface that shines, as the primitive's word would have it
     float level;      // what its spectrum is multiplied by: 1, but for a black body what brings its mean to 1
     float softness;
     float pos_a[2];       // type 3: how much of the piece's surface it is at the piece's two ends
     float pos_b[2];       // type 3: where the primitive is a contact, the shape's layer in it, else -1
-    float dir[2];
+    float dir[2];         // neon arc: control point between pos_a and pos_b, weight in source_radius,
+                           // and the two slopes of the inverse arc length in spread and softness
     float spread;         // projector half-angle radians, 0 for point/segment
     float source_radius;  // projector aperture radius, 0 for point/segment
     float wavelength_min; // nm, default 380
@@ -322,6 +323,7 @@ void Renderer::resize(int width, int height) {
 void Renderer::shutdown() {
     linespace_.reset();
     glow_.shutdown();
+    neon_.shutdown();
     measurer_.reset();
     fills_.drop();
     bodies_.drop();
@@ -806,12 +808,6 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
         }, traced[s]);
     }
 
-    // Collect all world-space lights (ungrouped + transformed group lights)
-    std::vector<Light> all_lights(scene.lights.begin(), scene.lights.end());
-    for (const auto& group : scene.groups)
-        for (const auto& light : group.lights)
-            all_lights.push_back(transform_light(light, group.transform));
-
     std::vector<GPULight> gpu_lights;
     std::vector<float> cum_weights;
     std::vector<GPUSpectralLine> spectral_lines;
@@ -855,21 +851,38 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
         gpu_lights.push_back(gl);
     };
 
-    for (const Light& light : all_lights) {
+    const auto lamp = [&](const Light& source, const Transform2D& placed) {
+        const float intensity = std::visit([](const auto& l) { return l.intensity; }, source);
+        if (!(intensity > 0.0f)) return;
         GPULight gl{};
         gl.from = -1;
-        LightSpectrum spectrum;
+        std::visit([&](const auto& l) { set_spectrum(gl, l.spectrum); }, source);
+        // A neon keeps its original vertices. Stretch the conics they
+        // describe, as for a grouped Path.
+        const bool neon = std::holds_alternative<NeonLight>(source);
+        const Light light = neon ? source : transform_light(source, placed);
         std::visit(overloaded{
             [&](const PointLight& l) {
                 gl.type = 0;
                 gl.pos_a[0] = l.position.x; gl.pos_a[1] = l.position.y;
-                spectrum = l.spectrum;
             },
             [&](const SegmentLight& l) {
                 gl.type = 1;
                 gl.pos_a[0] = l.a.x; gl.pos_a[1] = l.a.y;
                 gl.pos_b[0] = l.b.x; gl.pos_b[1] = l.b.y;
-                spectrum = l.spectrum;
+            },
+            [&](const NeonLight& l) {
+                const Traced line = trace_shape(l.path(), placed);
+                for (const NeonPiece& p : neon_emitters(std::get<Outline>(line))) {
+                    gl.type = p.w == 0 ? 1 : 5;
+                    gl.pos_a[0] = p.a.x; gl.pos_a[1] = p.a.y;
+                    gl.pos_b[0] = p.b.x; gl.pos_b[1] = p.b.y;
+                    gl.dir[0] = p.control.x; gl.dir[1] = p.control.y;
+                    gl.source_radius = p.w;
+                    gl.spread = p.first;
+                    gl.softness = p.last;
+                    add_light(gl, intensity * p.length);
+                }
             },
             [&](const ProjectorLight& l) {
                 gl.type = 2;
@@ -880,14 +893,13 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds) {
                 gl.dir[0] = d.x; gl.dir[1] = d.y;
                 gl.spread = l.spread * 0.5f; // store half-angle
                 gl.source_radius = l.source_radius;
-                spectrum = l.spectrum;
             },
         }, light);
-        const float intensity = std::visit([](const auto& l) { return l.intensity; }, light);
-        if (!(intensity > 0.0f)) continue;
-        set_spectrum(gl, spectrum);
-        add_light(gl, intensity);
-    }
+        if (!neon) add_light(gl, intensity);
+    };
+    for (const Light& light : scene.lights) lamp(light, {});
+    for (const Group& group : scene.groups)
+        for (const Light& light : group.lights) lamp(light, group.transform);
     if (scene.sky.intensity > 0.0f) {
         // The sky comes in through a circle around everything, evenly along it and by Lambert's
         // law, which is what light the same from every side does. The circle holds the shapes,
@@ -1159,11 +1171,12 @@ void Renderer::upload_fills(const Scene& scene, const Bounds& bounds, float inte
         if (added) found->second = body_glow(mat) * intensity;
         return found->second;
     });
+    neon_.upload(scene, intensity);
     redraw_fills(bounds);
 }
 
 void Renderer::redraw_fills(const Bounds& bounds) {
-    const GLenum format = fills_.wide || bodies_.wide ? GL_RGB32F : GL_RGB16F;
+    const GLenum format = fills_.wide || bodies_.wide || !neon_.empty() ? GL_RGB32F : GL_RGB16F;
     if (inside_format_ != format) {
         delete_inside_buffers();
         if (!create_inside_buffers(format)) throw std::runtime_error("Renderer: cannot allocate buffers for shape interiors");
@@ -1179,6 +1192,12 @@ void Renderer::redraw_fills(const Bounds& bounds) {
     };
     draw(fills_, fill_target_);
     if (!bodies_.empty()) draw(bodies_, bodies_target_); // read only when there are any
+    if (!neon_.empty()) {
+        glBindFramebuffer(GL_FRAMEBUFFER, bodies_target_.fbo);
+        if (bodies_.empty()) glClear(GL_COLOR_BUFFER_BIT);
+        neon_.draw(bounds, width_, height_);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
 }
 
 std::vector<uint8_t> Renderer::region(const Scene& scene, const Bounds& bounds, int width, int height,
@@ -1406,7 +1425,7 @@ void Renderer::update_display(const Look& look, float frame_height) {
     glUniform1i(pp_loc_.light, 0);
     glUniform1i(pp_loc_.fill, 1);
     glUniform1i(pp_loc_.bodies, 2);
-    glUniform1i(pp_loc_.any_glows, !bodies_.empty());
+    glUniform1i(pp_loc_.any_glows, !bodies_.empty() || !neon_.empty());
     constexpr int kFirstSpread = 3;
     std::array<GLint, Glow::kCount> units;
     std::iota(units.begin(), units.end(), kFirstSpread);

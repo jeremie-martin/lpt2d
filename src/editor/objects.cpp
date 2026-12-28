@@ -146,10 +146,29 @@ Curve shape_curve(const Traced& traced) {
     }, traced);
 }
 
+Light placed_light(const Light& light, const Transform2D& placed) {
+    Light world = transform_light(light, placed);
+    auto* neon = std::get_if<NeonLight>(&world);
+    if (!neon || std::abs(placed.scale.x) == std::abs(placed.scale.y)) return world;
+
+    // An uneven scale stretches a rounded corner into an ellipse. Keep the
+    // authored vertices for handles, but pick and draw the transformed arcs.
+    const Traced line = trace_shape(std::get<NeonLight>(light).path(), placed);
+    neon->vertices.clear();
+    for (const auto& contour : std::get<Outline>(line).flatten(kCurvePoints)) {
+        const bool cut = !neon->vertices.empty();
+        if (cut) neon->vertices.push_back(neon->vertices.front());
+        for (Vec2 p : contour) neon->vertices.push_back({p});
+        if (cut) neon->vertices.push_back({contour.front()});
+    }
+    return world;
+}
+
 Curve light_curve(const Light& light) {
     return std::visit(overloaded{
         [](const PointLight& l) { return Curve{{{l.position}}, false}; },
         [](const SegmentLight& l) { return Curve{{{l.a, l.b}}, false}; },
+        [](const NeonLight& l) { return shape_curve(trace_outline(l.path())); },
         [](const ProjectorLight& l) {
             if (!(l.source_radius > 0.0f)) return Curve{{{l.position}}, false};
             if (l.source == ProjectorSource::Ball) return shape_curve(Circle{{}, l.position, l.source_radius, {}});
@@ -216,10 +235,11 @@ ObjectRef pick(const Scene& scene, Vec2 p, float reach, const std::string& editi
             const ObjectRef ref = selectable(object, editing_group);
             if (!ref) return;
             // A projector is also picked at its position, which may lie off its aperture's outline.
-            const Vec2 origin = std::visit(overloaded{[](const PointLight& l) { return l.position; },
-                                                      [](const SegmentLight& l) { return l.a; },
-                                                      [](const ProjectorLight& l) { return l.position; }}, light);
-            const float d = std::min(distance(light_curve(light), p), (p - origin).length());
+            float d = distance(light_curve(light), p);
+            if (const auto* projector = std::get_if<ProjectorLight>(&light))
+                d = std::min(d, (p - projector->position).length());
+            if (const auto* neon = std::get_if<NeonLight>(&light))
+                d = std::max(0.0f, d - 0.5f * neon->width);
             if (d < near_distance) {
                 near_distance = d;
                 near = ref;
