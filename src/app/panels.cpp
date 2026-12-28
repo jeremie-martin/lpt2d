@@ -1,5 +1,5 @@
-// The tools, the side panel (the scene's objects, the shot's settings, the
-// look), the status bar, the statistics window and the questions the editor asks.
+// The tools, the side panel (the scene's objects, its lamps, the look, the
+// shot's settings), the status bar, the statistics window and the questions the editor asks.
 
 #include "app.h"
 
@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -18,8 +19,6 @@
 #include <variant>
 
 namespace {
-
-// ─── Scene tab ──────────────────────────────────────────────────────────
 
 // ─── Tools ──────────────────────────────────────────────────────────────
 
@@ -83,40 +82,25 @@ void tool_icon(ImDrawList* dl, Tool tool, ImVec2 c, float s, ImU32 col) {
     }
 }
 
-void object_row(App& app, const ObjectRef& ref, const char* kind, bool is_light) {
+// ─── Scene tab ──────────────────────────────────────────────────────────
+
+// Members and top-level objects are not selected together: a selection lives in one group, or in none.
+void edit_in(App& app, const std::string& group) {
+    if (group == app.editing_group) return;
+    app.editing_group = group;
+    app.selection.clear();
+}
+
+void object_row(App& app, const ObjectRef& ref, const char* kind) {
     ImGui::PushID(ref.id.c_str());
     bool shown = app.visibility.shows(ref.id);
     if (ImGui::Checkbox("##shown", &shown)) app.visibility.toggle(ref.id);
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Shown in the preview. Hidden objects are still saved and exported.");
     ImGui::SameLine();
-    if (is_light) {
-        const bool solo = app.visibility.solo && *app.visibility.solo == ref;
-        if (solo) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_SliderGrab));
-        if (ImGui::SmallButton("S")) app.visibility.solo = solo ? std::nullopt : std::optional<ObjectRef>(ref);
-        if (solo) ImGui::PopStyleColor();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Solo: preview this light alone");
-        ImGui::SameLine();
-    }
-    const bool selected = app.selection.contains(ref);
     const std::string label = ref.id + "  (" + kind + ")";
-    // A light's share of the frame's light, once measured: a bar behind its row, and the figure.
-    const auto share = std::find_if(app.shares.begin(), app.shares.end(), [&](const LightShare& s) { return s.light == ref; });
-    if (is_light && share != app.shares.end()) {
-        const ImVec2 from = ImGui::GetCursorScreenPos();
-        const float width = ImGui::GetContentRegionAvail().x;
-        ImGui::GetWindowDrawList()->AddRectFilled(from, {from.x + width * share->share, from.y + ImGui::GetTextLineHeight()}, IM_COL32(255, 210, 60, 45));
-        char text[16];
-        std::snprintf(text, sizeof text, "%.0f %%", 100.0f * share->share);
-        ImGui::GetWindowDrawList()->AddText({from.x + width - ImGui::CalcTextSize(text).x - 4 * app.dpi, from.y}, IM_COL32(255, 220, 120, 255), text);
-    }
-    if (ImGui::Selectable(label.c_str(), selected, ImGuiSelectableFlags_AllowDoubleClick)) {
+    if (ImGui::Selectable(label.c_str(), app.selection.contains(ref), ImGuiSelectableFlags_AllowDoubleClick)) {
         const ImGuiIO& io = ImGui::GetIO();
-        // Members and top-level objects are not selected together: a selection lives in one group, or in none.
-        const std::string& group = ref.kind == ObjectRef::Group ? std::string() : ref.group;
-        if (group != app.editing_group) {
-            app.editing_group = group;
-            app.selection.clear();
-        }
+        edit_in(app, ref.group);
         app.selection.click(ref, io.KeyShift || io.KeyCtrl);
         if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) fit_selection(app);
     }
@@ -130,13 +114,13 @@ void object_list(App& app) {
         return;
     }
     // Rows are collected first: clicking one may change the selection, never the scene.
-    for (const Light& l : scene.lights) object_row(app, {ObjectRef::Light, light_id(l), {}}, light_type_name(l).c_str(), true);
-    for (const Shape& s : scene.shapes) object_row(app, {ObjectRef::Shape, shape_id(s), {}}, shape_type_name(s).c_str(), false);
+    for (const Light& l : scene.lights) object_row(app, {ObjectRef::Light, light_id(l), {}}, light_type_name(l).c_str());
+    for (const Shape& s : scene.shapes) object_row(app, {ObjectRef::Shape, shape_id(s), {}}, shape_type_name(s).c_str());
     for (const Group& g : scene.groups) {
-        object_row(app, {ObjectRef::Group, g.id, {}}, "group", false);
+        object_row(app, {ObjectRef::Group, g.id, {}}, "group");
         ImGui::Indent();
-        for (const Light& l : g.lights) object_row(app, {ObjectRef::Light, light_id(l), g.id}, light_type_name(l).c_str(), true);
-        for (const Shape& s : g.shapes) object_row(app, {ObjectRef::Shape, shape_id(s), g.id}, shape_type_name(s).c_str(), false);
+        for (const Light& l : g.lights) object_row(app, {ObjectRef::Light, light_id(l), g.id}, light_type_name(l).c_str());
+        for (const Shape& s : g.shapes) object_row(app, {ObjectRef::Shape, shape_id(s), g.id}, shape_type_name(s).c_str());
         ImGui::Unindent();
     }
 }
@@ -146,21 +130,102 @@ void scene_tab(App& app) {
     ImGui::BeginChild("objects", {0, 240 * app.dpi}, ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeY);
     object_list(app);
     ImGui::EndChild();
-    const bool has_light = !app.scene().lights.empty() || app.scene().sky.intensity > 0.0f || std::any_of(app.scene().groups.begin(), app.scene().groups.end(),
-                                                                      [](const Group& g) { return !g.lights.empty(); });
-    ImGui::BeginDisabled(!has_light);
-    if (ImGui::Button(app.shares.empty() ? "Measure light shares" : "Measure again")) measure_light_shares(app);
-    ImGui::EndDisabled();
-    hint("How much of the light in the frame each light gives, measured on the light itself, before the look, with a "
-         "short render of each light alone. Shown on the lights' rows until the shot changes.");
-    if (const auto surfaces = std::find_if(app.shares.begin(), app.shares.end(), [](const LightShare& s) { return !s.light; });
-        surfaces != app.shares.end()) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("Sky and shining surfaces: %.0f %%", 100.0f * surfaces->share);
-    }
     draw_properties(app);
     draw_materials(app);
     draw_sky(app);
+}
+
+// ─── Lamps tab ──────────────────────────────────────────────────────────
+
+// The colour of a lamp: a swatch that opens a picker, and under it what else its spectrum can be.
+void lamp_color(LightSpectrum& spectrum) {
+    static float picked[3]; // as the picker holds it, so that it keeps its hue at white and its place when it is dark
+    const auto read = [&] {
+        const ImVec4 now = swatch(shown_color(spectrum));
+        picked[0] = now.x, picked[1] = now.y, picked[2] = now.z;
+    };
+    if (ImGui::ColorButton("##colour", swatch(shown_color(spectrum)), ImGuiColorEditFlags_NoTooltip, {1.6f * ImGui::GetFrameHeight(), ImGui::GetFrameHeight()})) {
+        read();
+        ImGui::OpenPopup("colour");
+    }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Its colour. Click to change it");
+    if (!ImGui::BeginPopup("colour")) return;
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();
+    ImGui::PushItemWidth(15 * ImGui::GetFontSize());
+    if (ImGui::ColorPicker3("##picker", picked, ImGuiColorEditFlags_NoSidePreview | ImGuiColorEditFlags_NoInputs)) set_color(spectrum, unswatch(picked));
+    ImGui::TextDisabled("Hue and strength: brightness has its slider.");
+    ImGui::Separator();
+    const LightSpectrum before = spectrum;
+    draw_spectrum(spectrum);
+    if (!(spectrum == before)) read();
+    ImGui::PopItemWidth();
+    ImGui::EndPopup();
+}
+
+void lamps_tab(App& app) {
+    Scene& scene = app.scene();
+    const std::vector<Source> all = sources(scene);
+    section("Lamps");
+    if (all.empty()) ImGui::TextWrapped("Nothing shines in this scene. Add a light from the left, or give a material some emission in the Scene tab.");
+    const float button = ImGui::GetFrameHeight();
+    if (!all.empty() && ImGui::BeginTable("lamps", 4, ImGuiTableFlags_SizingFixedFit)) {
+        ImGui::TableSetupColumn("solo");
+        ImGui::TableSetupColumn("colour");
+        ImGui::TableSetupColumn("brightness", ImGuiTableColumnFlags_WidthFixed, 165 * app.dpi);
+        ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch);
+        for (const Source& source : all) {
+            const std::string name = source.name();
+            ImGui::PushID((int)source.kind);
+            ImGui::PushID(source.light.group.c_str());
+            ImGui::PushID(name.c_str());
+            ImGui::TableNextRow();
+
+            ImGui::TableNextColumn();
+            const bool solo = app.visibility.solo == source;
+            if (solo) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_SliderGrab));
+            if (ImGui::Button("S", {button, button})) app.visibility.solo = solo ? std::nullopt : std::optional<Source>(source);
+            if (solo) ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Solo: see its light alone. The shot does not change");
+
+            ImGui::TableNextColumn();
+            if (LightSpectrum* spectrum = spectrum_of(scene, source)) lamp_color(*spectrum);
+
+            ImGui::TableNextColumn();
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            float value = brightness(scene, source);
+            if (slider_stops("##brightness", value)) set_brightness(scene, source, value);
+
+            ImGui::TableNextColumn();
+            const auto share = std::find_if(app.shares.begin(), app.shares.end(), [&](const LightShare& s) { return s.source == source; });
+            std::string label = name;
+            if (share != app.shares.end()) {
+                char text[16];
+                std::snprintf(text, sizeof text, "%.0f %%  ", 100.0f * share->share);
+                label = text + label;
+                const ImVec2 from = ImGui::GetCursorScreenPos();
+                ImGui::GetWindowDrawList()->AddRectFilled(from, {from.x + ImGui::GetContentRegionAvail().x * share->share, from.y + button}, IM_COL32(255, 210, 60, 45));
+            }
+            ImGui::AlignTextToFramePadding();
+            if (ImGui::Selectable(label.c_str(), selected(scene, app.selection, source)) && source.kind != Source::Sky) {
+                edit_in(app, {});
+                app.selection = objects_of(scene, source);
+            }
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+                ImGui::SetTooltip("%s\n%s", name.c_str(), source.kind == Source::Lamp ? "A light. Click to select it"
+                                  : source.kind == Source::Surface ? "A material that glows. Click to select what is made of it"
+                                                                   : "Light the same from every side");
+            ImGui::PopID();
+            ImGui::PopID();
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    ImGui::Spacing();
+    ImGui::BeginDisabled(all.empty());
+    if (ImGui::Button(app.shares.empty() ? "Who lights the frame?" : "Measure again")) measure_light_shares(app);
+    ImGui::EndDisabled();
+    hint("How much of the light in the frame each lamp gives, measured on the light itself, before the look, with a "
+         "short render of each alone. Shown beside the names until the shot changes.");
 }
 
 // ─── Shot tab ───────────────────────────────────────────────────────────
@@ -245,9 +310,9 @@ void shot_tab(App& app) {
     ImGui::DragInt("Batch", &shot.trace.batch, 1000.0f, 1000, 4'000'000, "%d", ImGuiSliderFlags_AlwaysClamp);
     hint("Rays per GPU dispatch in a final render (CLI, Python, Export). It does not change which rays are traced. "
          "The preview sizes its own steps to stay responsive.");
-    ImGui::SliderInt("Depth", &shot.trace.depth, 1, 64, "%d", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::DragInt("Depth", &shot.trace.depth, 0.2f, 1, 10'000, "%d", ImGuiSliderFlags_AlwaysClamp);
     hint("How many surfaces a ray may meet.");
-    ImGui::DragFloat("Intensity", &shot.trace.intensity, 0.01f, 0.0f, 1000.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+    drag_intensity("Intensity", shot.trace.intensity);
     const char* const seeds[] = {"Deterministic", "Decorrelated"};
     combo_enum("Seed", shot.trace.seed_mode, seeds, 2);
     hint("Deterministic: every frame uses the same random numbers. Decorrelated: each frame number has its own.");
@@ -355,8 +420,8 @@ void look_tab(App& app) {
     ImGui::EndDisabled();
 
     section("Background");
-    ImGui::ColorEdit3("Background", look.background, ImGuiColorEditFlags_Float);
-    hint("Linear RGB, shown where no light arrives.");
+    edit_color("Background", look.background);
+    hint("Shown where no light arrives.");
     ImGui::SliderFloat("Opacity", &look.opacity, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 
     section("Compare");
@@ -372,7 +437,7 @@ void look_tab(App& app) {
 bool browse(App& app, Prompt& prompt, const char* extension) {
     namespace fs = std::filesystem;
     std::error_code failed;
-    const fs::path typed(prompt.text);
+    const fs::path typed(completed_path(prompt.text, ""));
     fs::path directory = prompt.text.empty() || prompt.text.back() == '/' || fs::is_directory(typed, failed) ? typed : typed.parent_path();
     if (directory.empty()) directory = ".";
     if (prompt.listed != directory.string() || ImGui::IsWindowAppearing()) {
@@ -537,8 +602,9 @@ void draw_side_panel(App& app, float top, float bottom, float width) {
             }
         };
         tab("Scene", PanelTab::Scene, scene_tab);
-        tab("Shot", PanelTab::Shot, shot_tab);
+        tab("Lamps", PanelTab::Lamps, lamps_tab);
         tab("Look", PanelTab::Look, look_tab);
+        tab("Shot", PanelTab::Shot, shot_tab);
         app.switch_tab = false;
         ImGui::EndTabBar();
     }
@@ -645,12 +711,15 @@ void draw_prompt(App& app) {
     if (prompt.kind == Prompt::Discard) {
         ImGui::TextUnformatted("The shot has changes that are not saved.");
         ImGui::Spacing();
-        if (ImGui::Button("Discard them")) {
-            const std::function<void()> then = std::move(prompt.then);
+        const bool save = ImGui::Button("Save");
+        ImGui::SameLine();
+        if (ImGui::Button("Discard them") || save) {
+            std::function<void()> then = std::move(prompt.then);
             prompt = {};
             ImGui::CloseCurrentPopup();
             ImGui::EndPopup();
-            then();
+            if (save) save_shot(app, std::move(then));
+            else then();
             return;
         }
         ImGui::SameLine();
@@ -662,34 +731,55 @@ void draw_prompt(App& app) {
         ImGui::SetNextItemWidth(560 * app.dpi);
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         bool accept = input_text("##path", prompt.text, ImGuiInputTextFlags_EnterReturnsTrue);
+        const char* const extension = prompt.kind == Prompt::Export ? ".png" : ".json";
         if (preset) {
             if (std::any_of(app.presets.begin(), app.presets.end(), [&](const App::Preset& p) { return p.name == prompt.text; }))
                 ImGui::TextColored(color::warning, "Replaces the preset of that name.");
         } else {
-            accept |= browse(app, prompt, prompt.kind == Prompt::Export ? ".png" : ".json");
+            accept |= browse(app, prompt, extension);
+            std::error_code failed;
+            if (prompt.kind != Prompt::Open && std::filesystem::is_regular_file(completed_path(prompt.text, extension), failed))
+                ImGui::TextColored(color::warning, "Replaces the file of that name.");
         }
-        if (!prompt.error.empty()) ImGui::TextColored(color::error, "%s", prompt.error.c_str());
+        if (!prompt.error.empty()) {
+            ImGui::PushTextWrapPos(560 * app.dpi);
+            ImGui::PushStyleColor(ImGuiCol_Text, color::error);
+            ImGui::TextUnformatted(prompt.error.c_str());
+            ImGui::PopStyleColor();
+            ImGui::PopTextWrapPos();
+        }
         accept |= ImGui::Button(preset ? "Save" : title);
         ImGui::SameLine();
         close |= ImGui::Button("Cancel");
         if (accept && !prompt.text.empty()) {
-            const std::string path = prompt.text;
+            std::error_code failed;
+            // The name of a built-in shot has no extension to complete.
+            const std::string path = preset ? prompt.text : completed_path(prompt.text, prompt.kind == Prompt::Open ? "" : extension);
             bool ok = true;
-            if (prompt.kind == Prompt::Open) {
+            std::function<void()> then;
+            if (!preset && std::filesystem::is_directory(completed_path(prompt.text, ""), failed)) {
+                ok = false;
+                prompt.error = prompt.kind == Prompt::Open ? "That is a folder: choose a shot in it" : "That is a folder: give the file a name";
+            } else if (prompt.kind == Prompt::Open) {
                 ok = open_shot(app, path, &prompt.error);
             } else if (prompt.kind == Prompt::SaveAs) {
                 ok = save_shot_as(app, path, &prompt.error);
+                if (ok) then = std::move(prompt.then);
             } else if (preset) {
                 ok = save_look_preset(app.doc.shot.look, path, &prompt.error);
                 if (ok) {
                     read_presets(app);
                     say(app, "Saved the look as the preset " + path);
                 }
-            } else if (std::error_code failed; std::filesystem::is_directory(path, failed)) {
-                ok = false;
-                prompt.error = "That is a directory: give the file a name";
             } else {
                 export_frame(app, path);
+            }
+            if (then) {
+                prompt = {};
+                ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+                then();
+                return;
             }
             close |= ok;
         }

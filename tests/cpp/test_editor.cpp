@@ -522,6 +522,10 @@ TEST(path_vertex_edits_keep_each_corner_with_its_vertex_and_the_path_valid) {
 TEST(solo_leaves_one_light_and_no_shining_surface) {
     Scene scene;
     scene.materials["lamp"] = mat_emissive(3.0f);
+    scene.materials["lamp"].fill = 2.0f;
+    scene.materials["other"] = mat_emissive(1.0f);
+    scene.materials["body"] = mat_diffuse(0.5f);
+    scene.materials["body"].fill = 0.1f;
     add_shape(scene, Circle{{}, {0, 0}, 1.0f, "lamp"});
     add_light(scene, PointLight{});
     const ObjectRef second = add_light(scene, PointLight{});
@@ -536,7 +540,7 @@ TEST(solo_leaves_one_light_and_no_shining_surface) {
     ASSERT_EQ(shown.lights.size(), (size_t)2);
     ASSERT_NEAR(shown.materials.at("lamp").emission, 3.0f, 1e-9f);
 
-    visibility.solo = second;
+    visibility.solo = Source{Source::Lamp, second, {}};
     shown = visible_scene(scene, visibility);
     REQUIRE_TRUE(shown.lights.size() == 1);
     ASSERT_EQ(light_id(shown.lights[0]), second.id);
@@ -544,9 +548,104 @@ TEST(solo_leaves_one_light_and_no_shining_surface) {
     ASSERT_NEAR(shown.sky.intensity, 0.0f, 1e-9f); // one light alone: nothing else shines
     ASSERT_NEAR(scene.materials.at("lamp").emission, 3.0f, 1e-9f); // the document is untouched
 
+    ASSERT_NEAR(shown.materials.at("lamp").fill, 0.0f, 1e-9f); // nor its painted core
+    ASSERT_NEAR(shown.materials.at("body").fill, 0.1f, 1e-9f); // a body that is no lamp is still seen
+
+    visibility.solo = Source{Source::Surface, {}, "lamp"};
+    shown = visible_scene(scene, visibility);
+    ASSERT_TRUE(shown.lights.empty());
+    ASSERT_NEAR(shown.materials.at("lamp").emission, 3.0f, 1e-9f);
+    ASSERT_NEAR(shown.materials.at("lamp").fill, 2.0f, 1e-9f);
+    ASSERT_NEAR(shown.materials.at("other").emission, 0.0f, 1e-9f);
+    ASSERT_NEAR(shown.sky.intensity, 0.0f, 1e-9f);
+
+    visibility.solo = Source{Source::Sky, {}, {}};
+    shown = visible_scene(scene, visibility);
+    ASSERT_NEAR(shown.sky.intensity, 0.5f, 1e-9f);
+    ASSERT_NEAR(shown.materials.at("lamp").emission, 0.0f, 1e-9f);
+    visibility.solo = Source{Source::Lamp, second, {}};
+
     remove_objects(scene, {{second, hidden}});
     visibility.prune(scene);
     ASSERT_FALSE(visibility.filters());
+}
+
+// ─── Sources ────────────────────────────────────────────────────────────
+
+TEST(sources_are_the_lights_what_glows_and_the_sky) {
+    Scene scene;
+    scene.materials["neon"] = mat_emissive(1.0f);
+    scene.materials["spare"] = mat_emissive(1.0f); // on no shape: it lights nothing
+    scene.materials["wall"] = mat_diffuse(0.8f);
+    const ObjectRef tube = add_shape(scene, Circle{{}, {0, 0}, 1.0f, "neon"});
+    const ObjectRef wall = add_shape(scene, Circle{{}, {3, 0}, 1.0f, "wall"});
+    PointLight off;
+    off.intensity = 0.0f; // out, and still there to turn up
+    const ObjectRef bulb = add_light(scene, off);
+    const ObjectRef grouped = group_objects(scene, {{tube, bulb}}).value();
+    const Source lamp{Source::Lamp, {ObjectRef::Light, bulb.id, grouped.id}, {}}, neon{Source::Surface, {}, "neon"};
+    ASSERT_TRUE(sources(scene) == (std::vector<Source>{lamp, neon}));
+    scene.sky.intensity = 0.2f;
+    ASSERT_EQ(sources(scene).size(), (size_t)3);
+    ASSERT_TRUE(sources(scene).back().kind == Source::Sky);
+
+    // The group is what stands for both at top level.
+    ASSERT_TRUE(selected(scene, {{grouped}}, lamp) && selected(scene, {{grouped}}, neon));
+    ASSERT_FALSE(selected(scene, {{wall}}, lamp) || selected(scene, {{wall}}, neon));
+    ASSERT_TRUE(objects_of(scene, neon).items == std::vector<ObjectRef>{grouped});
+    ASSERT_TRUE(objects_of(scene, lamp).items == std::vector<ObjectRef>{grouped});
+}
+
+TEST(a_lamp_dimmed_keeps_its_colour_and_its_core) {
+    Scene scene;
+    scene.materials["neon"] = mat_emissive(2.0f);
+    scene.materials["neon"].fill = 6.0f;
+    add_shape(scene, Circle{{}, {0, 0}, 1.0f, "neon"});
+    const Source neon{Source::Surface, {}, "neon"};
+    set_brightness(scene, neon, 0.5f);
+    ASSERT_NEAR(brightness(scene, neon), 0.5f, 1e-6f);
+    ASSERT_NEAR(scene.materials["neon"].fill, 1.5f, 1e-5f);
+
+    // Picking a colour sets hue and strength, however dark a shade was picked, and keeps what the filter let through.
+    LightSpectrum& spectrum = *spectrum_of(scene, neon);
+    set_color(spectrum, {0.02f, 0.01f, 0.04f});
+    ASSERT_TRUE(spectrum.type == LightSpectrumType::Color);
+    ASSERT_NEAR(spectrum.color.r, 0.5f, 1e-5f);
+    ASSERT_NEAR(spectrum.color.b, 1.0f, 1e-5f);
+    spectrum.color = {0.5f, 0.5f, 0.5f};
+    set_color(spectrum, {1.0f, 0.2f, 0.0f});
+    ASSERT_NEAR(spectrum.color.r, 0.5f, 1e-5f);
+    ASSERT_NEAR(spectrum.color.g, 0.1f, 1e-5f);
+    set_color(spectrum, {0.0f, 0.0f, 0.0f}); // black has no hue to take
+    ASSERT_NEAR(spectrum.color.r, 0.5f, 1e-5f);
+
+    // What a lamp looks like: a flat spectrum is white, a candle is orange, a colour is itself.
+    const Vec3 white = shown_color(light_spectrum_range());
+    ASSERT_TRUE(std::min({white.r, white.g, white.b}) > 0.97f);
+    LightSpectrum candle;
+    candle.type = LightSpectrumType::Blackbody;
+    candle.temperature = 1900.0f;
+    const Vec3 warm = shown_color(candle);
+    ASSERT_TRUE(warm.r == 1.0f && warm.g < 0.6f && warm.b < 0.5f * warm.g);
+    const Vec3 violet = shown_color(light_spectrum_color({0.5f, 0.1f, 1.0f}));
+    ASSERT_NEAR(violet.r, 0.5f, 0.03f);
+    ASSERT_NEAR(violet.g, 0.1f, 0.03f);
+}
+
+TEST(a_material_made_separate_changes_only_the_selected_shapes) {
+    Scene scene;
+    scene.materials["wall"] = mat_diffuse(0.8f);
+    scene.materials["glass"] = mat_glass(1.5f);
+    const ObjectRef a = add_shape(scene, Circle{{}, {0, 0}, 1.0f, "wall"}), b = add_shape(scene, Circle{{}, {3, 0}, 1.0f, "wall"});
+    const ObjectRef c = add_shape(scene, Circle{{}, {6, 0}, 1.0f, "wall"}), ball = add_shape(scene, circle_at({9, 0}, 1.0f));
+    const ObjectRef group = group_objects(scene, {{b, ball}}).value();
+    ASSERT_EQ(shapes_wearing(scene, {{a, group}}, "wall"), 2);
+    const std::string copy = separate_material(scene, {{a, group}}, "wall");
+    ASSERT_TRUE(copy != "wall" && scene.materials.at(copy) == scene.materials.at("wall"));
+    ASSERT_EQ(shape_material_id(*shape_at(scene, a)), copy);
+    ASSERT_EQ(shape_material_id(*shape_at(scene, {ObjectRef::Shape, b.id, group.id})), copy);
+    ASSERT_EQ(shape_material_id(*shape_at(scene, {ObjectRef::Shape, ball.id, group.id})), std::string("glass"));
+    ASSERT_EQ(shape_material_id(*shape_at(scene, c)), std::string("wall"));
 }
 
 // ─── The eraser's stroke ────────────────────────────────────────────────

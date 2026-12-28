@@ -98,14 +98,14 @@ struct Prompt {
     enum Kind { None, Open, SaveAs, Export, SavePreset, Discard } kind = None;
     std::string text;               // the path being typed, or the preset's name
     std::string error;
-    std::function<void()> then;     // Discard: what to do once the changes are given up
+    std::function<void()> then;     // Discard: what to do once the changes are given up. SaveAs: once they are saved
     bool opened = false;
     // The directory being browsed, as last listed.
     std::string listed;
     std::vector<std::string> directories, files;
 };
 
-enum class PanelTab { Scene, Shot, Look };
+enum class PanelTab { Scene, Lamps, Look, Shot };
 
 struct App {
     GLFWwindow* window = nullptr;
@@ -120,6 +120,7 @@ struct App {
     Visibility visibility;
     Clipboard clipboard;
     std::string material;      // the library material new shapes get and the Materials section edits
+    std::string selection_wears; // the active shape and its material, as the Materials section last saw them
 
     ViewTransform view;
     bool free_view = false;                // the viewport looks elsewhere than at the frame
@@ -138,7 +139,7 @@ struct App {
     };
     std::vector<Preset> presets;
     std::optional<Look> look_before;
-    // Each light's share of the light in the frame, as last measured, and the shot it was measured on (its look aside).
+    // Each source's share of the light in the frame, as last measured, and the shot it was measured on (its look aside).
     std::vector<LightShare> shares;
     Shot shares_of;
     bool add_menu = false;           // open the menu of things to add, at the pointer
@@ -174,10 +175,14 @@ void say(App& app, std::string message, bool error = false);
 
 void new_shot(App& app);
 bool open_shot(App& app, const std::string& name_or_path, std::string* error = nullptr);
-void save_shot(App& app);                          // asks for a path if the document has none
+// Asks for a path if the document has none of its own; `then` runs once it is saved.
+void save_shot(App& app, std::function<void()> then = {});
 bool save_shot_as(App& app, const std::string& path, std::string* error = nullptr);
 void export_frame(App& app, const std::string& path);
+std::string default_save_path(const App& app);     // never a built-in shot's own file
 std::string default_export_path(const App& app);
+// `path` as typed, with ~ and the extension its kind of file has.
+std::string completed_path(const std::string& path, const char* extension);
 // Run `action` now, or once the user agrees to lose unsaved changes.
 void unless_modified(App& app, std::function<void()> action);
 // Ask for a path or a name, starting from `text`.
@@ -258,3 +263,4 @@ void draw_prompt(App& app);
 void draw_properties(App& app);
 void draw_materials(App& app);
 void draw_sky(App& app);
+void draw_spectrum(LightSpectrum& spectrum); // its kind and its numbers

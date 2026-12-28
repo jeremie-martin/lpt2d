@@ -363,7 +363,7 @@ TEST(a_free_view_keeps_its_light_while_the_frame_is_moved) {
 }
 
 // Light adds up: two lights that differ only in intensity share the frame in proportion.
-TEST(light_shares_follow_the_lights_intensities) {
+TEST(light_shares_follow_the_sources_intensities) {
     Shot shot;
     shot.canvas = {480, 270};
     shot.camera.bounds = Bounds{{-1.6f, -0.9f}, {1.6f, 0.9f}};
@@ -383,7 +383,7 @@ TEST(light_shares_follow_the_lights_intensities) {
     ctx.preview->update(shot, shot.scene, 0);
     const std::vector<LightShare> shares = ctx.preview->light_shares(shot, 0);
     ASSERT_EQ(shares.size(), (size_t)2);
-    ASSERT_TRUE(shares[0].light.id == "strong");
+    ASSERT_TRUE(shares[0].source.light.id == "strong");
     ASSERT_NEAR(shares[0].share, 0.75f, 0.01f);
     ASSERT_NEAR(shares[1].share, 0.25f, 0.01f);
 
@@ -407,23 +407,25 @@ TEST(light_shares_follow_the_lights_intensities) {
     float total = 0.0f, surface = -1.0f, pointing_away = -1.0f;
     for (const LightShare& s : with_surface) {
         total += s.share;
-        if (!s.light) surface = s.share;
-        if (s.light.id == "away") pointing_away = s.share;
+        if (s.source.kind == Source::Surface) surface = s.share;
+        if (s.source.light.id == "away") pointing_away = s.share;
     }
     ASSERT_NEAR(total, 1.0f, 1e-4f);
     ASSERT_TRUE(surface > 0.02f);
     ASSERT_NEAR(pointing_away, 0.0f, 1e-6f);
 
-    // A sky is no lamp's: under one, each lamp's share is of more light, and the sky's is with the surfaces'.
+    // Under a sky, each lamp's share is of more light; the sky's own is what it alone gives: 0.5 everywhere it is seen.
     shot.scene.sky.intensity = 0.5f;
     const std::vector<LightShare> under_sky = ctx.preview->light_shares(shot, 0);
-    ASSERT_EQ(under_sky.size(), (size_t)4);
-    float rest = -1.0f, all = 0.0f;
+    ASSERT_EQ(under_sky.size(), (size_t)5);
+    float sky = 0.0f, dimmed = 0.0f, all = 0.0f;
     for (const LightShare& s : under_sky) {
         all += s.share;
-        if (!s.light) rest = s.share;
-        if (s.light.id == "away") ASSERT_NEAR(s.share, 0.0f, 1e-6f);
+        if (s.source.kind == Source::Sky) sky = s.share;
+        if (s.source.kind == Source::Surface) dimmed = s.share;
+        if (s.source.light.id == "away") ASSERT_NEAR(s.share, 0.0f, 1e-6f);
     }
     ASSERT_NEAR(all, 1.0f, 1e-4f);
-    ASSERT_TRUE(rest > surface + 0.05f);
+    ASSERT_TRUE(sky > 0.05f);
+    ASSERT_NEAR(dimmed, surface * (1.0f - sky), 0.01f);
 }

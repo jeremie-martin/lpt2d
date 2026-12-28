@@ -95,8 +95,11 @@ goes back to the frame, and back again to where the free view was.
 - Look presets are whole looks kept as files in `looks/`. The Look tab lists
   them, tries each on the image as the pointer passes over it, and saves the
   current look as a new one.
-- "Measure light shares" (Scene tab) shows how much of the light in the frame
-  each light gives.
+- The Lamps tab lists all that gives light: lights, materials that glow, the
+  sky. Each has its brightness in stops, its colour, and a solo that shows its
+  light alone in the preview. "Who lights the frame?" measures how much of the
+  light in the frame each gives.
+- Save never writes over a built-in shot: it asks for a file of your own.
 - Shapes are outlined as they are traced. Export PNG writes the bytes the CLI
   writes for the saved shot, whatever the viewport is looking at. F1 lists the
   shortcuts.

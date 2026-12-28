@@ -128,7 +128,8 @@ result is written as sRGB.
 | **background** | Linear sRGB as displayed, behind the light: all of it where no light arrives, less as there is more light, none in white. |
 | **opacity** | A fade to black: the pixels' values, background included, times this. |
 | **look preset** | A whole look in a file of `looks/`, written as a shot's `look` object; the GUI applies and saves them. |
-| **light share** | The fraction of the light in the frame (mean luminance before the look) that one light gives; the GUI measures it with a short render of each light alone. |
+| **source** | In the GUI, one of the things a scene is lit by: a light, a material that glows and is on a shape, or the sky (`src/editor/sources.h`). |
+| **light share** | The fraction of the light in the frame (mean luminance before the look) that one source gives: a light, a material that glows, the sky; the GUI measures it with a short render of each alone. |
 
 ## Measures
 

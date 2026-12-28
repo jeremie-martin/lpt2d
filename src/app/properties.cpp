@@ -2,7 +2,6 @@
 
 #include "app.h"
 
-#include "color.h"
 #include "glass.h"
 #include "lamp.h"
 #include "widgets.h"
@@ -31,7 +30,7 @@ void rename_object(App& app, const ObjectRef& ref, const std::string& id) {
         else if (ref.kind == ObjectRef::Group && r.group == ref.id) r.group = id;
     };
     for (ObjectRef& r : app.selection.items) renamed(r);
-    if (app.visibility.solo) renamed(*app.visibility.solo);
+    if (app.visibility.solo) renamed(app.visibility.solo->light);
     if (app.visibility.hidden.erase(ref.id)) app.visibility.hidden.insert(id);
     if (ref.kind == ObjectRef::Group && app.editing_group == ref.id) app.editing_group = id;
 }
@@ -70,7 +69,7 @@ void edit_spectrum(LightSpectrum& spectrum) {
             hint("Evenly between the two; the same wavelength twice is a laser.");
             break;
         case LightSpectrumType::Color:
-            ImGui::ColorEdit3("Colour", &spectrum.color.r, ImGuiColorEditFlags_Float);
+            edit_color("Colour", &spectrum.color.r);
             hint("White light through a filter of this colour: a darker colour is a dimmer light.");
             break;
         case LightSpectrumType::Blackbody:
@@ -212,13 +211,13 @@ void edit_light(Light& light) {
     std::visit(overloaded{
         [&](PointLight& l) {
             drag_vec2("Position", l.position);
-            ImGui::DragFloat("Intensity", &l.intensity, 0.01f, 0.0f, 1e6f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+            drag_intensity("Intensity", l.intensity);
             edit_spectrum(l.spectrum);
         },
         [&](SegmentLight& l) {
             drag_vec2("A", l.a);
             drag_vec2("B", l.b);
-            ImGui::DragFloat("Intensity", &l.intensity, 0.01f, 0.0f, 1e6f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+            drag_intensity("Intensity", l.intensity);
             edit_spectrum(l.spectrum);
         },
         [&](ProjectorLight& l) {
@@ -250,7 +249,7 @@ void edit_light(Light& light) {
             combo_enum("Source", l.source, sources, 2);
             ImGui::SliderFloat("Softness", &l.softness, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
             hint("How much of the beam, from its edge inwards, fades out: 0 is a hard edge, 1 a bell.");
-            ImGui::DragFloat("Intensity", &l.intensity, 0.01f, 0.0f, 1e6f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+            drag_intensity("Intensity", l.intensity);
             edit_spectrum(l.spectrum);
         },
     }, light);
@@ -274,7 +273,7 @@ void edit_material(Material& m) {
     // The numbers of the other kinds are kept, so trying one and coming back loses nothing.
     combo_enum("Kind", m.kind, kinds, 5);
     const auto colour = [&](const char* what) {
-        ImGui::ColorEdit3("Colour", &m.color.r, ImGuiColorEditFlags_Float);
+        edit_color("Colour", &m.color.r);
         hint(what);
     };
     const auto roughness = [&] {
@@ -302,7 +301,7 @@ void edit_material(Material& m) {
                 m.glass.clear();
             hint("How much higher the index is for blue (486.1 nm) than for red (656.3 nm): 0.008 is crown glass, "
                  "0.03 a dense flint.");
-            ImGui::SliderFloat("Absorption", &m.absorption, 0.0f, 5.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+            slider_open("Absorption", m.absorption, 5.0f);
             hint("Per unit of distance inside: over 1 / absorption light falls to 1/e and white light takes on the colour.");
             colour("What white light becomes inside, with absorption above 0.");
             roughness();
@@ -325,18 +324,21 @@ void edit_material(Material& m) {
             break;
     }
     ImGui::SeparatorText("Also");
-    ImGui::SliderFloat("Emission", &m.emission, 0.0f, 10.0f, "%.3f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+    slider_open("Emission", m.emission, 10.0f);
     hint("Light its surface sends out, per unit of length. The inside of a closed shape shows as bright as its surface.");
     if (m.emission > 0.0f) {
         ImGui::PushID("emission"); // it has a colour of its own, beside the material's
         edit_spectrum(m.emission_spectrum);
         ImGui::PopID();
     }
-    ImGui::SliderFloat("Fill", &m.fill, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-    hint("Paints the inside of closed shapes of this material into the image, in its colour.");
+    slider_open("Fill", m.fill, 10.0f);
+    hint("Paints the inside of closed shapes of this material into the image, in its colour. A body takes a few tenths; "
+         "the white-hot core of a lamp 1 and more.");
 }
 
 } // namespace
+
+void draw_spectrum(LightSpectrum& spectrum) { edit_spectrum(spectrum); }
 
 void draw_properties(App& app) {
     section("Properties");
@@ -361,6 +363,14 @@ void draw_properties(App& app) {
 void draw_materials(App& app) {
     section("Materials");
     Scene& scene = app.scene();
+    // The material of what has just been selected is the one shown: what is clicked is what is edited.
+    const ObjectRef* active = app.selection.active();
+    const Shape* selected = active ? shape_at(scene, *active) : nullptr;
+    const std::string wears = selected ? active->group + "/" + active->id + "/" + shape_material_id(*selected) : std::string();
+    if (wears != app.selection_wears) {
+        app.selection_wears = wears;
+        if (selected) app.material = shape_material_id(*selected);
+    }
     if (!find_material(scene, app.material)) app.material = scene.materials.empty() ? std::string() : scene.materials.begin()->first;
 
     for (const auto& [id, material] : scene.materials) {
@@ -411,8 +421,16 @@ void draw_materials(App& app) {
     ImGui::Spacing();
     name_field("Name", app.material, [&](const std::string& id) { return !id.empty() && !scene.materials.contains(id); },
                [&](const std::string& id) {
-                   if (rename_material(scene, app.material, id)) app.material = id;
+                   if (!rename_material(scene, app.material, id)) return;
+                   if (app.visibility.solo && app.visibility.solo->material == app.material) app.visibility.solo->material = id;
+                   app.material = id;
                });
+    if (const int worn = material_usage_count(scene, app.material), chosen = shapes_wearing(scene, app.selection, app.material); chosen > 0 && worn > chosen) {
+        ImGui::TextColored(color::warning, "%d other shape(s) wear it and change too.", worn - chosen);
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Separate")) app.material = separate_material(scene, app.selection, app.material);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("Give the selection a copy of its own");
+    }
     if (Material* current = find_material(scene, app.material)) edit_material(*current);
 }
 
@@ -420,7 +438,7 @@ void draw_sky(App& app) {
     section("Sky");
     Sky& sky = app.scene().sky;
     ImGui::PushID("sky");
-    ImGui::SliderFloat("Intensity", &sky.intensity, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+    slider_open("Intensity", sky.intensity, 1.0f);
     hint("Light the same from every side, as in a room evenly lit: this much at any point of empty space, in the unit a "
          "lamp of 1 gives 1 / (2 pi r) in. It lifts the dark without a lamp's shadows: a perfect mirror is not seen under "
          "it, glass shows as the more light it holds, and what takes light in has a soft dark about it.");

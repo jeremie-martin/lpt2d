@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <iterator>
 #include <string_view>
@@ -62,6 +63,7 @@ void show_document(App& app, Shot shot, std::string path) {
     app.pointer = {};
     app.tool = Tool::Select;
     app.material.clear();
+    app.selection_wears.clear();
     app.frame = 0;
     app.preview.release_held();
     app.options.show_held = false;
@@ -107,14 +109,36 @@ bool save_shot_as(App& app, const std::string& path, std::string* error) {
     return true;
 }
 
-void save_shot(App& app) {
-    if (app.doc.path.empty()) ask(app, Prompt::SaveAs, (app.doc.shot.name.empty() ? std::string("shot") : app.doc.shot.name) + ".json");
-    else save_shot_as(app, app.doc.path);
+// Built-in shots are there to start from: saving over one would lose it for good.
+static bool has_own_file(const App& app) {
+    const std::vector<BuiltinScene>& shipped = get_builtin_scenes();
+    std::error_code failed;
+    return !app.doc.path.empty() &&
+           std::none_of(shipped.begin(), shipped.end(), [&](const BuiltinScene& s) { return fs::equivalent(s.path, app.doc.path, failed); });
 }
 
-std::string default_export_path(const App& app) {
-    if (!app.doc.path.empty()) return fs::path(app.doc.path).replace_extension(".png").string();
-    return (app.doc.shot.name.empty() ? std::string("shot") : app.doc.shot.name) + ".png";
+void save_shot(App& app, std::function<void()> then) {
+    if (!has_own_file(app)) {
+        ask(app, Prompt::SaveAs, default_save_path(app));
+        app.prompt.then = std::move(then);
+    } else if (save_shot_as(app, app.doc.path) && then) {
+        then();
+    }
+}
+
+std::string default_save_path(const App& app) {
+    if (has_own_file(app)) return app.doc.path;
+    std::error_code failed;
+    return (fs::current_path(failed) / (app.doc.shot.name.empty() ? std::string("shot") : app.doc.shot.name)).string() + ".json";
+}
+
+std::string default_export_path(const App& app) { return fs::path(default_save_path(app)).replace_extension(".png").string(); }
+
+std::string completed_path(const std::string& path, const char* extension) {
+    std::string full = path;
+    if (const char* home = std::getenv("HOME"); home && (full == "~" || full.starts_with("~/"))) full.replace(0, 1, home);
+    if (*extension && fs::path(full).extension() != extension) full += extension;
+    return full;
 }
 
 void export_frame(App& app, const std::string& path) {
@@ -304,7 +328,7 @@ void measure_light_shares(App& app) {
     app.shares = app.preview.light_shares(app.doc.shot, app.frame);
     app.shares_of = app.doc.shot;
     if (app.shares.empty()) say(app, "No light reaches the frame");
-    else if (app.shares[0].light) say(app, app.shares[0].light.id + " gives the frame most of its light");
+    else say(app, app.shares[0].source.name() + " gives the frame most of its light");
 }
 
 void apply_look(App& app, const Look& look, const std::string& name) {
@@ -357,9 +381,9 @@ const Command kCommands[] = {
     {"File", "New", "Ctrl+N", Ctrl | ImGuiKey_N, [](App& app) { unless_modified(app, [&app] { new_shot(app); }); }},
     {"File", "Open...", "Ctrl+O", Ctrl | ImGuiKey_O,
      [](App& app) { unless_modified(app, [&app] { ask(app, Prompt::Open, default_open_path(app)); }); }},
-    {"File", "Save", "Ctrl+S", Ctrl | ImGuiKey_S, save_shot, nullptr, nullptr, true},
+    {"File", "Save", "Ctrl+S", Ctrl | ImGuiKey_S, [](App& app) { save_shot(app); }, nullptr, nullptr, true},
     {"File", "Save As...", "Ctrl+Shift+S", Ctrl | Shift | ImGuiKey_S,
-     [](App& app) { ask(app, Prompt::SaveAs, app.doc.path.empty() ? app.doc.shot.name + ".json" : app.doc.path); }},
+     [](App& app) { ask(app, Prompt::SaveAs, default_save_path(app)); }},
     {"File", "Export PNG...", "Ctrl+E", Ctrl | ImGuiKey_E, [](App& app) { ask(app, Prompt::Export, default_export_path(app)); }, nullptr,
      nullptr, true},
     {"File", "Quit", "Ctrl+Q", Ctrl | ImGuiKey_Q, [](App& app) { unless_modified(app, [&app] { app.quit = true; }); }, nullptr, nullptr, true},
@@ -411,8 +435,9 @@ const Command kCommands[] = {
     {"View", "Statistics", "F2", ImGuiKey_F2, toggle<&ViewOptions::stats>, nullptr, is_on<&ViewOptions::stats>},
     {"View", "Shortcuts", "F1", ImGuiKey_F1, toggle<&ViewOptions::shortcuts>, nullptr, is_on<&ViewOptions::shortcuts>},
     {nullptr, "Scene tab", "1", ImGuiKey_1, show_tab<PanelTab::Scene>},
-    {nullptr, "Shot tab", "2", ImGuiKey_2, show_tab<PanelTab::Shot>},
+    {nullptr, "Lamps tab", "2", ImGuiKey_2, show_tab<PanelTab::Lamps>},
     {nullptr, "Look tab", "3", ImGuiKey_3, show_tab<PanelTab::Look>},
+    {nullptr, "Shot tab", "4", ImGuiKey_4, show_tab<PanelTab::Shot>},
     {nullptr, "Exposure down", "[", ImGuiKey_LeftBracket, [](App& app) { app.doc.shot.look.exposure -= 0.5f; }},
     {nullptr, "Exposure up", "]", ImGuiKey_RightBracket, [](App& app) { app.doc.shot.look.exposure += 0.5f; }},
 
@@ -566,7 +591,7 @@ void draw_shortcuts_window(App& app) {
             row("Wheel", "Zoom about the pointer: a free view, which 0 leaves for the frame");
             row("Middle or right drag", "Pan");
             row("Right click", "Menu of what can be done there");
-            row("Shift + wheel", "Brighten or dim the selected lights");
+            row("Shift + wheel", "Brighten or dim the selected lamps");
             row("Click", "Select; with Shift or Ctrl, add to or remove from the selection");
             row("Drag an object", "Move the selection");
             row("Drag empty space", "Select what the rectangle touches");

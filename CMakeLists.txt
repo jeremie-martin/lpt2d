@@ -93,6 +93,7 @@ add_library(lpt2d-editor STATIC
     src/editor/objects.cpp
     src/editor/manipulate.cpp
     src/editor/scene_ops.cpp
+    src/editor/sources.cpp
     src/editor/preview.cpp
     src/editor/looks.cpp
 )

@@ -286,7 +286,7 @@ void draw_notes(const Painter& paint, const App& app) {
     if (!app.editing_group.empty()) note("Editing the members of " + app.editing_group + "     double click empty space to leave");
     const ImU32 warn = ImGui::ColorConvertFloat4ToU32(color::warning);
     if (app.options.show_held && app.preview.held_texture()) note("Showing the held image", warn);
-    if (app.visibility.solo) note("Preview shows only the light " + app.visibility.solo->id + "; the shot is saved and exported whole", warn);
+    if (app.visibility.solo) note("Preview shows only the light of " + app.visibility.solo->name() + "; the shot is saved and exported whole", warn);
     else if (app.visibility.filters())
         note("Preview hides " + std::to_string(app.visibility.hidden.size()) + " object(s); the shot is saved and exported whole", warn);
     if (app.options.preview.paused && !app.preview.complete()) note("Preview paused     Space: go on");

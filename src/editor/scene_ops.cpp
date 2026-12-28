@@ -30,6 +30,22 @@ std::string material_named(Scene& scene, std::string_view name, const Material& 
     return scene.materials.try_emplace(std::string(name), otherwise).first->first;
 }
 
+std::string separate_material(Scene& scene, const Selection& selection, const std::string& material) {
+    const Material* original = find_material(scene, material);
+    if (!original) return material;
+    const std::string copy = next_scene_material_id(scene, material);
+    scene.materials[copy] = Material(*original);
+    const auto give = [&](Shape& shape) {
+        if (shape_material_id(shape) == material) shape_material_id(shape) = copy;
+    };
+    for (const ObjectRef& ref : selection.items) {
+        if (Shape* shape = shape_at(scene, ref)) give(*shape);
+        else if (Group* group = group_at(scene, ref))
+            for (Shape& member : group->shapes) give(member);
+    }
+    return copy;
+}
+
 ObjectRef add_shape(Scene& scene, Shape shape, const std::string& into) {
     take_new_id(scene, shape);
     Group* group = into.empty() ? nullptr : find_group(scene, into);
@@ -217,24 +233,24 @@ void Visibility::prune(const Scene& scene) {
     std::erase_if(hidden, [&](const std::string& id) {
         return !find_shape(scene, id) && !find_light(scene, id) && !find_group(scene, id);
     });
-    if (solo && !light_at(scene, *solo)) solo.reset();
+    if (solo && !exists(scene, *solo)) solo.reset();
 }
 
 Scene visible_scene(const Scene& scene, const Visibility& v) {
     Scene out;
     out.materials = scene.materials;
-    // One light alone is that light and nothing else that shines: no surface, no sky.
+    // One source alone is that one and nothing else that shines, nor the painted core of a lamp that is out.
     if (v.solo)
-        for (auto& [id, material] : out.materials) material.emission = 0.0f;
-    else
-        out.sky = scene.sky;
+        for (auto& [id, material] : out.materials)
+            if (material.emission > 0.0f && !(v.solo->kind == Source::Surface && v.solo->material == id)) material.emission = material.fill = 0.0f;
+    if (!v.solo || v.solo->kind == Source::Sky) out.sky = scene.sky;
     const auto keep_shapes = [&](const std::vector<Shape>& from, std::vector<Shape>& to) {
         for (const Shape& s : from)
             if (v.shows(shape_id(s))) to.push_back(s);
     };
     const auto keep_lights = [&](const std::vector<Light>& from, std::vector<Light>& to, const std::string& group) {
         for (const Light& l : from)
-            if (v.solo ? *v.solo == ObjectRef{ObjectRef::Light, light_id(l), group} : v.shows(light_id(l)))
+            if (v.solo ? *v.solo == Source{Source::Lamp, {ObjectRef::Light, light_id(l), group}, {}} : v.shows(light_id(l)))
                 to.push_back(l);
     };
     keep_shapes(scene.shapes, out.shapes);
