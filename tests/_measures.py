@@ -24,8 +24,8 @@ def to_linear(image: np.ndarray) -> np.ndarray:
 
 
 def lightness(image: np.ndarray) -> np.ndarray:
-    """CIE L*, 0 to 100. The luminance is held to 2^-31 of white, and so is the same whatever adds it up."""
-    y = np.round(to_linear(image) * LUMINANCE * 2.0**31).sum(axis=-1) / 2.0**31
+    """CIE L*, 0 to 100."""
+    y = to_linear(image) @ LUMINANCE
     return np.where(y > 216.0 / 24389.0, 116.0 * np.cbrt(y) - 16.0, y * 24389.0 / 27.0)
 
 
@@ -62,14 +62,15 @@ def ranked(values: np.ndarray, percent: int) -> float:
 
 def tone(image: np.ndarray, region: np.ndarray | None = None) -> dict:
     seen = image[region] if region is not None else image.reshape(-1, 3)
-    level = np.round(lightness(seen), 2)  # to a hundredth, which makes ranks and counts exact
+    exact = lightness(seen)
+    level = np.round(exact, 2)
     return {
         "mean": level.mean(),
         "deviation": level.std(),
         **{f"p{p}": ranked(level, p) for p in (1, 5, 50, 95, 99)},
         "clipped": (seen >= 1.0).any(axis=-1).mean(),
-        "dark": (level < 5.0).mean(),
-        "histogram": np.histogram(level, bins=np.append(np.arange(100) - 1e-6, 101.0))[0],
+        "dark": (exact < 5.0).mean(),
+        "histogram": np.histogram(exact, bins=np.append(np.arange(100), 101.0))[0],
     }
 
 
@@ -111,25 +112,36 @@ def smoothed(values: np.ndarray, sigma: float) -> np.ndarray:
     return np.fft.irfft2(np.fft.rfft2(tile) * kernel, s=tile.shape)[:height, :width]
 
 
+def mean_around(parts: list, inside: np.ndarray, sigma: float) -> tuple[np.ndarray, list]:
+    """The share of the region in the blur about each pixel, and the mean of each part over what of
+    the region is there: a part is its values, and the least and the most they can be."""
+    share = smoothed(inside, sigma)
+    return share, [
+        np.clip(smoothed(values * inside, sigma) / np.maximum(share, 1e-12), least, most)
+        for values, least, most in parts
+    ]
+
+
 def detail(image: np.ndarray, region: np.ndarray | None = None) -> dict:
     inside = np.ones(image.shape[:2]) if region is None else region.astype(np.float64)
-    parts = [lightness(image), oklab(image)[..., 1], oklab(image)[..., 2]]
+    _, a, b = np.moveaxis(oklab(image), -1, 0)
+    parts = [(lightness(image), 0.0, 100.0), (a, -0.5, 0.5), (b, -0.5, 0.5)]
     height = image.shape[0]
     out = {"size": [], "lightness": [], "color": []}
     size = 1.0
     while size * height >= 4.0:
         sigma = size * height / PERIOD
-        # Outside the region there is nothing: a mean is of what is inside.
-        fine, coarse = (np.maximum(smoothed(inside, s), 1e-6) for s in (sigma, 2.0 * sigma))
-        lost = [
-            smoothed(p * inside, sigma) / fine - smoothed(p * inside, 2.0 * sigma) / coarse
-            for p in parts
+        share, fine = mean_around(parts, inside, sigma)
+        share_coarse, coarse = mean_around(parts, inside, 2.0 * sigma)
+        # Each place counts by the share of the region in its finer mean.
+        weight = np.where(np.minimum(share, share_coarse) > 1e-12, share, 0.0)
+        squares = [
+            np.sum(weight * (f - c) ** 2) / np.sum(weight)
+            for f, c in zip(fine, coarse, strict=True)
         ]
-        seen = fine > 1e-3
-        mean = [np.sum((fine * d**2)[seen]) / np.sum(fine[seen]) for d in lost]
         out["size"].append(size)
-        out["lightness"].append(math.sqrt(mean[0]) / PEAK)
-        out["color"].append(math.sqrt(mean[1] + mean[2]) / PEAK)
+        out["lightness"].append(math.sqrt(squares[0]) / PEAK)
+        out["color"].append(math.sqrt(squares[1] + squares[2]) / PEAK)
         size *= 0.5
     return out
 
@@ -181,23 +193,32 @@ def edge_widths(image: np.ndarray, region: np.ndarray | None = None) -> tuple:
         while True:
             falling, rising = profile(*low_side, window), profile(*high_side, window)
             # A rise ends where it has gone back.
+            turns = []
             for values, sign in ((falling, -1.0), (rising, 1.0)):
+                turns.append(False)
                 best = values[0]
                 for i, v in enumerate(values):
                     if sign * (best - v) > BACK:
                         del values[i:]
+                        turns[-1] = True
                         break
                     best = max(best, v) if sign > 0 else min(best, v)
             low, high = min(falling), max(rising)
             rise, middle = high - low, 0.5 * (low + high)
             if rise >= CLEAR and falling[0] < middle <= rising[0]:
-                whole = [*reversed(falling), *rising]
-                foot, top, step = low + 0.1 * rise, high - 0.1 * rise, len(falling)
+                foot, top = low + 0.1 * rise, high - 0.1 * rise
                 down = crossing([rising[0], *falling], foot, False)
                 up = crossing([falling[0], *rising], top, True)
-                assert down is not None and up is not None and len(whole) > step
-                if down + up - 1.0 <= window:
-                    return down + up - 1.0, foot, top
+                assert down is not None and up is not None
+                width = down + up - 1.0
+                # Past its 10 and its 90 % it stays level for half its width, or turns back.
+                if all(
+                    turned or far - 1.0 + 0.5 * width <= len(values) - 0.5
+                    for far, values, turned in zip(
+                        (down, up), (falling, rising), turns, strict=True
+                    )
+                ):
+                    return width, foot, top
             if window >= reach:
                 return None
             window = min(2 * window, reach)
@@ -251,7 +272,7 @@ def edges(image: np.ndarray, region: np.ndarray | None = None) -> dict:
     height, width = image.shape[:2]
     widths, lengths, places = edge_widths(image, region)
     rows = min(32, height)
-    columns = max(1, min(width, round(width * rows / height)))
+    columns = max(1, min(width, math.floor(width * rows / height + 0.5)))
     held, marked = np.zeros((2, rows, columns), dtype=bool)
     inside = np.argwhere(np.ones((height, width), bool) if region is None else region)
     for cells, where in ((held, inside), (marked, places)):

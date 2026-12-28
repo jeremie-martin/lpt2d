@@ -195,6 +195,8 @@ Main runtime layers:
 
 - Edit GLSL in `src/shaders/`; the build regenerates embedded shader headers.
 - Edit scene JSON under `scenes/`; no rebuild is required.
+- No `atomicCompSwap` on shared memory in a compute shader: on the Iris Xe it
+  makes later `atomicAdd`s on shared memory wrong (`count_tile` in `measure.comp`).
 - Use the `parse_...()` functions of `scene.h` (`parse_seed_mode()`, ...) instead of
   duplicating enum parsing logic.
 - Keep docs aligned with the code. Delete superseded design notes instead of

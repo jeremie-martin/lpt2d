@@ -603,7 +603,7 @@ void draw_stats_window(App& app) {
         if (app.free_view) ImGui::TextColored(color::warning, "Of the free view as shown, 8-bit, after the look. 0: the frame's.");
         else ImGui::TextDisabled("Of the frame as shown, 8-bit, after the look.");
         const Measures& m = app.preview.measures();
-        if (m.tone) stats_of(*m.tone, *m.color, *m.detail, *m.edges, app.preview.height(), app.dpi);
+        if (m.tone) stats_of(*m.tone, *m.color, *m.detail, *m.edges, m.height, app.dpi);
     }
     ImGui::End();
 }

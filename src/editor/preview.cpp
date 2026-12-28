@@ -95,7 +95,7 @@ void Preview::update(const Shot& shot, const Scene& scene, int frame, const Prev
             final_.reset();
             shown_look_ = look_;
             shown_rays_ = rays();
-            copy_display_to(shown_);
+            show();
         }
         return;
     }
@@ -159,7 +159,7 @@ void Preview::refresh() {
     shown_frame_height_ = frame_height();
     shown_rays_ = rays();
     renderer_.update_display(shown_look_, shown_frame_height_);
-    copy_display_to(shown_);
+    show();
     renderer_.finish();
     refreshed_at_ = now_seconds();
     refresh_ms_ = (refreshed_at_ - t0) * 1e3;
@@ -196,6 +196,11 @@ void Preview::copy_display_to(Image& image) {
     glBindTexture(GL_TEXTURE_2D, 0);
 }
 
+void Preview::show() {
+    copy_display_to(shown_);
+    ++shown_number_;
+}
+
 std::vector<uint8_t> Preview::pixels() {
     std::vector<uint8_t> out;
     if (ready_) renderer_.read_pixels(out, shown_look_, shown_frame_height_);
@@ -203,11 +208,9 @@ std::vector<uint8_t> Preview::pixels() {
 }
 
 const Measures& Preview::measures() {
-    const bool stale = measured_rays_ != shown_rays_ || !(measured_look_ == shown_look_);
-    if (ready_ && stale && now_seconds() - measured_at_ >= kMeasureSeconds) {
-        measures_ = renderer_.measure({.tone = true, .color = true, .detail = true, .edges = true});
-        measured_rays_ = shown_rays_;
-        measured_look_ = shown_look_;
+    if (measured_number_ != shown_number_ && now_seconds() - measured_at_ >= kMeasureSeconds) {
+        measures_ = measurer_.measure(shown_.texture, shown_.width, shown_.height, {.tone = true, .color = true, .detail = true, .edges = true});
+        measured_number_ = shown_number_;
         measured_at_ = now_seconds();
     }
     return measures_;
@@ -274,7 +277,7 @@ void Preview::render_final(const Shot& shot, int frame) {
     if (final_->trace.done()) { // nothing to trace: the frame is its background
         renderer_.read_pixels(final_pixels_, look_);
         final_.reset();
-        copy_display_to(shown_);
+        show();
     }
 }
 

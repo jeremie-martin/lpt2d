@@ -90,7 +90,8 @@ public:
     double refresh_ms() const { return refresh_ms_; }
 
     // What the Statistics window shows of the image as shown: tone, color, detail, edges.
-    // Measured when asked for, at most a few times a second; empty before the first image.
+    // Measured when asked for, at most a few times a second; empty before the first image. Between
+    // two times they are of an earlier image, whose height they say.
     const Measures& measures();
     // An exposure to start from: the one that shows as nearly white what is brighter than 99% of
     // the image, by the light in it now. Nothing if there is too little light to go by.
@@ -129,6 +130,7 @@ private:
     void trace_step(bool first);
     void refresh();
     void copy_display_to(Image& image);
+    void show(); // what the display texture holds
     // How high the shot's frame is in pixels of the image, whether or not all of it is seen.
     float frame_height() const;
     float mean_light(const Shot& shot, const Scene& scene, int frame);
@@ -171,8 +173,8 @@ private:
     unsigned copy_fbo_[2] = {0, 0};
 
     Measures measures_{};
-    int64_t measured_rays_ = -1;
-    Look measured_look_{};
+    Measurer measurer_;
+    uint64_t shown_number_ = 0, measured_number_ = 0; // of the image shown, and of the one measured
     double measured_at_ = 0.0;
 
     struct Final {

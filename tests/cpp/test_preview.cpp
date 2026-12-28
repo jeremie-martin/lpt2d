@@ -195,6 +195,34 @@ TEST(preview_is_coarse_while_the_shot_keeps_changing_and_full_size_after) {
     ASSERT_TRUE(ctx.preview->rays() > traced); // and it goes on from there
 }
 
+// A scene without light traces no ray and may keep its look: only its image says that it changed.
+TEST(statistics_are_of_the_image_as_shown) {
+    PreviewContext ctx;
+    REQUIRE_TRUE(ctx.preview.has_value());
+    ctx.use();
+    Shot shot;
+    shot.canvas = {64, 48};
+    shot.camera.bounds = Bounds{{-4.0f / 3.0f, -1.0f}, {4.0f / 3.0f, 1.0f}};
+    shot.scene.materials["bright"] = mat_diffuse(0.5f);
+    shot.scene.materials["bright"].fill = 1.0f;
+    shot.scene.shapes.push_back(Circle{"disc", {0.0f, 0.0f}, 0.2f, "bright"});
+    const auto mean = [&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(300)); // they follow a few times a second
+        return ctx.preview->measures().tone.value().mean;
+    };
+    ctx.preview->update(shot, shot.scene, 0);
+    const double small = mean();
+    ASSERT_EQ(ctx.preview->measures().height, 48);
+    std::get<Circle>(shot.scene.shapes[0]).radius = 0.9f;
+    ctx.preview->update(shot, shot.scene, 0);
+    const double large = mean();
+    ASSERT_TRUE(small > 0.0 && large > 3.0 * small);
+    // The renderer is used for something else meanwhile: what is shown stays, and so does its measure.
+    shot.scene.lights.push_back(PointLight{});
+    ctx.preview->light_shares(shot, 0);
+    ASSERT_EQ(mean(), large);
+}
+
 // The exposure the Look panel suggests: what is brighter than 99% of the image comes out nearly
 // white, whatever the lamps' strength, and from a small image early in the frame too.
 TEST(suggested_exposure_follows_the_light) {

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import math
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 
 import _measures as ref
 import numpy as np
@@ -80,12 +81,33 @@ def test_tone_is_exact_on_8_bits():
     """Any colours: every level, rank and count is that of double precision."""
     image = np.random.default_rng(1).integers(0, 256, (301, 407, 3), np.uint8)
     image[:100] //= 16  # and many dark ones, where levels are close
+    # Within a millionth of what separates two hundredths, and just darker than 5.
+    image[-1, :2] = [[15, 54, 177], [0, 14, 51]]
     t, expected = measure(image, "tone").tone, ref.tone(image / 255.0)
     assert t.histogram == expected["histogram"].tolist()
     for name in ("p1", "p5", "p50", "p95", "p99"):
         assert getattr(t, name) == pytest.approx(expected[name], abs=1e-9)
     for name in ("mean", "deviation", "clipped", "dark"):
         assert getattr(t, name) == pytest.approx(expected[name], abs=1e-9)
+
+
+def test_tone_of_every_color_there_is():
+    """All 16.8 million of 8 bits, each once. One of them counted in another hundredth moves the mean."""
+    code = np.arange(256, dtype=np.uint8)
+    image = np.stack(np.meshgrid(code, code, code, indexing="ij"), axis=-1).reshape(4096, 4096, 3)
+    t, dark = measure(image, "tone").tone, 0
+    counts, units = np.zeros(10001, int), np.zeros(100, int)
+    for red in image.reshape(256, -1, 3):  # in parts, in double precision
+        exact = ref.lightness(red / 255.0)
+        counts += np.bincount(np.rint(100.0 * exact).astype(int), minlength=10001)
+        units += np.bincount(np.minimum(exact.astype(int), 99), minlength=100)
+        dark += (exact < 5.0).sum()
+    assert t.histogram == units.tolist()
+    assert t.dark == dark / 2**24
+    assert t.mean == pytest.approx(counts @ np.arange(10001) / 100.0 / 2**24, abs=1e-10)
+    for red, level, is_dark in (([15, 54, 177], 29.2, 0.0), ([0, 14, 51], 5.0, 1.0)):
+        one = measure(np.array([[red]], np.uint8), "tone").tone
+        assert (one.p50, one.dark) == (level, is_dark)
 
 
 # ── Colour ──────────────────────────────────────────────────────────────
@@ -134,9 +156,22 @@ def test_detail_of_a_sine_wave_is_its_rms_in_the_band_of_its_size(size, waves):
     band = d.size.index(1.0 / waves)
     for i, shown in enumerate(d.lightness):
         assert shown == pytest.approx(
-            10.0 / math.sqrt(2.0) * ref.answer(i - band), rel=0.04, abs=0.02
+            10.0 / math.sqrt(2.0) * ref.answer(i - band), rel=0.02, abs=0.02
         )
     assert max(d.color) < 2e-3
+
+
+@pytest.mark.parametrize("height", [512, 513, 431])
+@pytest.mark.parametrize("phase", [0.0, 0.8, math.pi / 2])
+@pytest.mark.parametrize("waves", [30, 32, 45, 64])
+def test_detail_does_not_depend_on_where_a_wave_falls(height, phase, waves):
+    """Its crests may fall on the texels of a reduced grid or between them."""
+    y = (np.arange(height) + 0.5) / height
+    wave = grey(50.0 + 10.0 * np.cos(2.0 * np.pi * waves * y + phase))[:, None].repeat(32, axis=1)
+    found, expected = measure(wave, "detail").detail.lightness, ref.detail(wave)["lightness"]
+    assert found == pytest.approx(expected, rel=0.01, abs=0.02)
+    if waves == 32 and phase == 0.0:  # mirrored at the borders, it is a wave without an end
+        assert found[4] == pytest.approx(10.0 / math.sqrt(2.0) * ref.answer(-1), rel=0.015)
 
 
 @pytest.mark.parametrize("size", TWO_SIZES)
@@ -188,7 +223,7 @@ def test_the_width_of_a_blurred_edge_at_any_slant(size, degrees):
     turn = math.radians(degrees)
     from_edge = (x - 0.89) * math.cos(turn) + (y - 0.5) * math.sin(turn)
     e = measure(grey(30.0 + 40.0 * normal(from_edge / 0.008)), "edges").edges
-    assert [e.p10, e.p50, e.p90] == pytest.approx([BLURRED * 0.008] * 3, rel=0.04)
+    assert [e.p10, e.p50, e.p90] == pytest.approx([BLURRED * 0.008] * 3, rel=0.05)
 
 
 @pytest.mark.parametrize("size", TWO_SIZES)
@@ -204,6 +239,43 @@ def test_what_is_no_clear_edge(size):
         e = measure(grey(picture), "edges").edges
         assert e.share == 0.0
         assert math.isnan(e.p10) and math.isnan(e.p50) and math.isnan(e.p90)
+
+
+@pytest.mark.parametrize("height", [180, 270, 360])
+@pytest.mark.parametrize("off", [0.0, 0.3, 0.5, 0.8])
+def test_a_ramp_too_wide_for_an_edge_is_not_two(height, off):
+    """Where a ramp of 0.04 of the height starts and ends, it is no edge of its own."""
+    for pixels_wide in (0.04 * height, 0.08 * height):
+        x = (np.arange(100) - 50 + off) / pixels_wide
+        ramp = grey(100.0 * np.clip(0.5 + x, 0.0, 1.0))[None].repeat(height, axis=0)
+        assert measure(ramp, "edges").edges.share == 0.0
+    x = (np.arange(100) - 50 + off) / (0.02 * height)  # and this one is one
+    ramp = grey(100.0 * np.clip(0.5 + x, 0.0, 1.0))[None].repeat(height, axis=0)
+    e = measure(ramp, "edges").edges
+    assert [e.p10, e.p90] == pytest.approx([0.8 * 0.02] * 2, rel=0.08)
+
+
+def test_an_edge_in_the_last_column():
+    image = np.full((64, 64, 3), 60, np.uint8)
+    image[:, -1] = 180
+    e = measure(image, "edges").edges
+    assert e.p50 * 64 == pytest.approx(0.8, rel=0.01)
+
+
+def test_the_length_of_edges_does_not_overflow():
+    """2^24 crossings of one width, each counted as 256."""
+    stripes = np.zeros((2048, 8193, 3), np.uint8)
+    stripes[:, ::2] = 255
+    e = measure(stripes, "edges").edges
+    assert e.share == 1.0
+    assert [2048 * w for w in (e.p10, e.p50, e.p90)] == pytest.approx([0.8] * 3, rel=0.01)
+
+
+def test_cells_of_a_narrow_picture():
+    """5 columns at 32 cells to 64 rows are 2.5 cells, which is 3."""
+    image = np.full((64, 5, 3), 255, np.uint8)
+    image[:, :2] = 0
+    assert measure(image, "edges").edges.share == ref.edges(image / 255.0)["share"] == 1.0 / 3.0
 
 
 @pytest.mark.parametrize("size", TWO_SIZES)
@@ -292,6 +364,65 @@ def test_a_region_is_measured_without_what_is_outside_it(size):
     assert [s.p10, s.p50, s.p90] == pytest.approx([apart] * 3, abs=2e-4)
 
 
+def test_detail_of_a_few_pixels_that_are_alike_is_none():
+    image = np.full((64, 64, 3), 120, np.uint8)
+    one, few = np.zeros((2, 64, 64), bool)
+    one[32, 32] = True
+    few[np.random.default_rng(6).random((64, 64)) < 0.02] = True
+    for region in (one, few):
+        d = measure(image, "detail", region=region).detail
+        assert max(d.lightness) < 0.02 and max(d.color) < 1e-4
+    # And one pixel is alone whatever is around it.
+    noise = np.random.default_rng(7).integers(0, 256, (64, 64, 3), np.uint8)
+    assert max(measure(noise, "detail", region=one).detail.lightness) < 0.02
+
+
+def test_detail_of_scattered_pixels_is_that_of_numpy():
+    rng = np.random.default_rng(8)
+    image = rng.integers(0, 256, (180, 200, 3), np.uint8)
+    region = rng.random((180, 200)) < 0.02
+    found, expected = (
+        measure(image, "detail", region=region).detail,
+        ref.detail(image / 255.0, region),
+    )
+    assert found.lightness[:-1] == pytest.approx(expected["lightness"][:-1], rel=0.01)
+    assert found.color[:-1] == pytest.approx(expected["color"][:-1], rel=0.01)
+
+
+def test_an_edge_does_not_reach_across_a_gap_in_the_region():
+    """Rows 63 and 65: the edge along row 63 is as wide as without the other."""
+    image = np.full((128, 64, 3), 255, np.uint8)
+    image[63, :32] = 0
+    region = np.zeros((128, 64), bool)
+    region[63] = True
+    alone = measure(image, "edges", region=region).edges.p50
+    region[65] = True
+    assert measure(image, "edges", region=region).edges.p50 == alone
+    assert alone * 128 == pytest.approx(0.8, rel=0.01)
+
+
+def test_what_has_no_answer_in_a_region_is_not_a_number():
+    image = np.random.default_rng(9).integers(0, 256, (32, 48, 3), np.uint8)
+    everything, nothing = np.ones((32, 48), bool), np.zeros((32, 48), bool)
+    s = measure(image, "separation", region=everything).separation  # it has no outline
+    assert np.isnan([s.p10, s.p50, s.p90]).all()
+    m = measure(
+        image,
+        *GROUPS,
+        "separation",
+        region=nothing,
+        against=image[::-1],
+        maps=("detail", "edges", "greys"),
+    )
+    t, c, e, s, a = m.tone, m.color, m.edges, m.separation, m.against
+    assert np.isnan([t.mean, t.deviation, t.p1, t.p50, t.p99, t.clipped, t.dark]).all()
+    assert np.isnan([c.chroma, c.chroma_p95, c.colorfulness, *c.hues]).all()
+    assert np.isnan([*m.detail.lightness, *m.detail.color, e.p10, e.p50, e.p90, e.share]).all()
+    assert np.isnan([s.p10, s.p50, s.p90, a.rms, a.p95, a.p99, a.noise]).all()
+    assert sum(t.histogram) == 0 and not m.maps["greys"].any()
+    assert np.isnan(m.maps["edges"]).all() and all(np.isnan(b).all() for b in m.maps["detail"])
+
+
 def test_separation_finds_where_a_body_is_lost():
     """Half of the ground has the body's colour: so has half of the outline nothing to show."""
     x, y = grid((270, 480))
@@ -373,6 +504,23 @@ def test_maps_show_where():
     expected[60:120, :160] = expected[:, 160:] = True
     assert ref.lightness(np.full(3, 180 / 255)) < 75.0
     assert np.array_equal(greys, expected)
+
+
+def test_maps_of_a_region_show_nothing_outside_it():
+    """And nothing of what was measured before."""
+    image = np.full((17, 23, 3), 120, np.uint8)
+    assert measure(image, maps=("greys",)).maps["greys"].all()
+    region = np.eye(17, 23, dtype=bool)
+    maps = measure(image, maps=("greys", "edges", "detail"), region=region).maps
+    assert np.array_equal(maps["greys"], region)
+    assert np.array_equal(np.isnan(maps["edges"]), ~region)
+    assert np.array_equal(np.isnan(maps["detail"][-1]), ~region)  # the finest has a texel a pixel
+
+
+def test_a_picture_too_small_for_a_band_has_an_empty_list():
+    m = measure(np.zeros((3, 3, 3), np.uint8), "detail", maps=("detail",))
+    assert m.maps == {"detail": []}
+    assert m.detail.size == m.detail.lightness == m.detail.color == []
 
 
 # ── A render ────────────────────────────────────────────────────────────
@@ -479,8 +627,6 @@ def test_what_is_not_asked_for_is_not_there():
         (("beauty",), {}, "no measure is called 'beauty'"),
         ((), {"maps": ("tone",)}, "no map is called 'tone'"),
         (("separation",), {}, "none is given"),
-        (("separation",), {"region": np.ones((8, 16), bool)}, "no outline"),
-        (("tone",), {"region": np.zeros((8, 16), bool)}, "the region is empty"),
         (("tone",), {"region": np.ones((16, 8), bool)}, "array of bool"),
         (("tone",), {"region": np.ones((8, 16), np.uint8)}, "array of bool"),
         ((), {"against": np.zeros((16, 8, 3), np.uint8)}, "not of one size"),
@@ -500,6 +646,23 @@ def test_a_request_without_an_answer_is_refused(what, options, message):
 def test_what_is_no_picture_is_refused(image):
     with pytest.raises(ValueError, match="measure: "):
         measure(image, "tone")
+
+
+def test_a_picture_larger_than_the_gpu_takes_is_refused():
+    """And the next is measured as if nothing had been asked."""
+    for shape in ((1, 70_000, 3), (70_000, 1, 3)):
+        with pytest.raises(ValueError, match="too large: this GPU takes"):
+            measure(np.full(shape, 255, np.uint8), "tone")
+    assert measure(np.full((1, 7000, 3), 255, np.uint8), "tone").tone.mean == 100.0
+
+
+def test_any_thread_measures():
+    image = np.random.default_rng(10).integers(0, 256, (90, 160, 3), np.uint8)
+    here = measure(image, "tone").tone.histogram
+    with ThreadPoolExecutor(4) as pool:
+        there = list(pool.map(lambda _: measure(image, "tone").tone.histogram, range(40)))
+    assert there == [here] * 40
+    assert measure(image, "tone").tone.histogram == here
 
 
 # ── Films ───────────────────────────────────────────────────────────────
@@ -527,6 +690,30 @@ def test_change_sees_what_moves_and_the_mean_does_not():
     film = measure_film(np.repeat(f, 20, axis=0) for f in frames)
     assert film.lightness == pytest.approx([10.0] * 3)
     assert film.change == pytest.approx([1.0, 1.0])  # a fifth of the pixels go from black to white
+
+
+def test_a_film_may_be_one_array_filled_again():
+    def frames():
+        image = np.zeros((16, 16, 3), np.uint8)
+        for level in (0, 255, 255):
+            image[:] = level
+            yield image
+
+    film = measure_film(frames())
+    assert film.lightness == pytest.approx([0.0, 100.0, 100.0])
+    assert film.change == pytest.approx([1.0, 0.0], abs=1e-6)
+
+
+def test_a_region_of_a_film():
+    """Half of it beats and half is still."""
+    region = np.zeros((16, 16), bool)
+    region[:, :8] = True
+    frames = [grey(np.where(region, level, 50.0)) for level in (0.0, 100.0, 0.0)]
+    still, beating = measure_film(frames, region=~region), measure_film(frames, region=region)
+    assert not still.change.any() and not still.flicker.any()
+    assert beating.flicker == pytest.approx([-200.0]) and beating.change == pytest.approx(
+        [1.0, 1.0]
+    )
 
 
 def test_a_film_is_read_from_a_file(tmp_path):

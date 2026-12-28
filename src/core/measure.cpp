@@ -6,36 +6,39 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <stdexcept>
 
 namespace {
 
 // Where each histogram starts in the buffer of counts; as in measure.comp.
-constexpr int kLightnessLevels = 10001; // a hundredth of L*
+constexpr int kLightnessSteps = 20001;  // half a hundredth of L*
 constexpr int kChromaLevels = 701;      // 0.0005 of Oklab; no colour of sRGB has more than 0.33
 constexpr int kHues = 36;
 constexpr int kDifferenceLevels = 10001; // a ten-thousandth of Oklab
 constexpr int kWidthBins = 1024; // a 64th of an octave
 constexpr double kWidthBinsPerOctave = 64.0, kWidthOctaves = 14.0;
 constexpr int kLightness = 0; // of the pixels that are not clipped, then of those that are
-constexpr int kChroma = kLightness + 2 * kLightnessLevels; // of each hue in turn
+constexpr int kChroma = kLightness + 2 * kLightnessSteps; // of each hue in turn
 constexpr int kDifference = kChroma + kHues * kChromaLevels;
 constexpr int kSeparations = kDifference + kDifferenceLevels;
 constexpr int kWidths = kSeparations + kDifferenceLevels;
-constexpr int kCells = kWidths + kWidthBins;
+constexpr int kCells = kWidths + 2 * kWidthBins;
 
 constexpr int kCellRows = 32;            // of a frame, for the share that has an edge
 constexpr double kWidestEdge = 0.03;     // of the height
 constexpr double kOutlineRadius = 0.01;  // of the height: how far each side of an outline is looked at
 constexpr int kTile = 16;                // the shader's work group
 constexpr int kMostTaps = 24;            // of a blur, on one side
-constexpr double kLuminance = 2147483648.0; // of white, in the shader's whole numbers
 
 // A band is the difference of two gaussians, the wider twice the other. It answers most to a sine
 // wave whose period is this many times the narrower one's standard deviation, by this much.
 const double kPeriod = std::numbers::pi * std::sqrt(6.0 / std::log(4.0));
-constexpr double kFinest = 0.6; // standard deviation of the least blurred image a grid holds, in texels
+// Standard deviation of the least blurred image a halved grid holds, in its texels. The finest wave
+// a grid holds, of two texels, is then down to a thousandth: what is left is seen by the texels
+// alike wherever its crests fall, and so is its square.
+constexpr double kFinest = 1.2;
 constexpr double kPeak = 0.4724703937105774; // 3 / 4^(4/3)
 
 double linear_of(int code) {
@@ -47,33 +50,41 @@ double luminance_at(double lightness) {
     return lightness > 8.0 ? std::pow((lightness + 16.0) / 116.0, 3.0) : lightness * 27.0 / 24389.0;
 }
 
+using Fixed = std::array<uint32_t, 2>; // 31 bits after the point, and 32 more
+
+Fixed fixed(double luminance) {
+    const double high = std::floor(luminance * 0x1p31);
+    return {(uint32_t)high, (uint32_t)((luminance * 0x1p31 - high) * 0x1p32)};
+}
+
 struct Tables {
-    std::array<uint32_t, kLightnessLevels + 1> lightness_from;
-    std::array<uint32_t, 768> luminance_of;
+    std::array<Fixed, kLightnessSteps + 1> lightness_from;
+    std::array<Fixed, 768> luminance_of;
 };
 
 Tables tables() {
     Tables t;
-    for (int level = 0; level < kLightnessLevels; ++level)
-        t.lightness_from[level] = level == 0 ? 0u : (uint32_t)std::ceil(kLuminance * luminance_at((level - 0.5) / 100.0));
-    t.lightness_from[kLightnessLevels] = std::numeric_limits<uint32_t>::max();
+    for (int step = 0; step < kLightnessSteps; ++step) t.lightness_from[step] = fixed(luminance_at(step / 200.0));
+    t.lightness_from[kLightnessSteps] = {std::numeric_limits<uint32_t>::max(), 0};
     constexpr double kShare[3] = {0.2126, 0.7152, 0.0722};
     for (int channel = 0; channel < 3; ++channel)
-        for (int code = 0; code < 256; ++code)
-            t.luminance_of[256 * channel + code] = (uint32_t)std::llround(kLuminance * kShare[channel] * linear_of(code));
+        for (int code = 0; code < 256; ++code) t.luminance_of[256 * channel + code] = fixed(kShare[channel] * linear_of(code));
     return t;
 }
 
-// The value at a share of a distribution, by nearest rank: the first at or below which at least
-// `percent` % of the counts lie.
-int percentile(const uint32_t* counts, int size, int percent) {
+constexpr double kNone = std::numeric_limits<double>::quiet_NaN(); // of a measure without an answer
+
+// The value at a share of a distribution, by nearest rank: `scale` times the number of the first
+// count at or below which at least `percent` % of them lie. None if there are none.
+template <class T> double percentile(const std::vector<T>& counts, int percent, double scale) {
     uint64_t total = 0;
-    for (int i = 0; i < size; ++i) total += counts[i];
-    const uint64_t rank = std::max<uint64_t>(1, (total * (uint64_t)percent + 99) / 100);
+    for (const T n : counts) total += n;
+    if (total == 0) return kNone;
+    const uint64_t rank = std::max<uint64_t>(1, total / 100 * (uint64_t)percent + (total % 100 * (uint64_t)percent + 99) / 100);
     uint64_t below = 0;
-    for (int i = 0; i < size; ++i)
-        if ((below += counts[i]) >= rank) return i;
-    return size - 1;
+    size_t i = 0;
+    while ((below += counts[i]) < rank) ++i;
+    return scale * (double)i;
 }
 
 // The taps of a gaussian of `sigma` texels, its middle first. What is asked of them is their
@@ -84,14 +95,14 @@ struct Taps {
 };
 
 Taps gaussian(double sigma) {
-    const int radius = std::min(std::max((int)std::ceil(3.5 * sigma), 6), 2 * kMostTaps - 3);
+    const int radius = std::min(std::max((int)std::ceil(4.0 * sigma), 6), 2 * kMostTaps - 3);
     std::vector<double> w((size_t)radius + 2, 0.0); // and a 0 to pair the last with
     constexpr int kSteps = 512;
-    for (int n = 0; n <= radius; ++n)
-        for (int i = 0; i < kSteps; ++i) {
-            const double f = 0.5 * (i + 0.5) / kSteps, turn = 2.0 * std::numbers::pi * f;
-            w[n] += std::exp(-0.5 * turn * turn * sigma * sigma) * std::cos(turn * n) / kSteps;
-        }
+    for (int i = 0; i < kSteps; ++i) {
+        const double turn = std::numbers::pi * (i + 0.5) / kSteps;
+        const double response = std::exp(-0.5 * turn * turn * sigma * sigma) / kSteps;
+        for (int n = 0; n <= radius; ++n) w[n] += response * std::cos(turn * n);
+    }
     double sum = w[0];
     for (int n = 1; n <= radius; ++n) sum += 2.0 * w[n];
     Taps taps;
@@ -113,6 +124,13 @@ Taps gaussian(double sigma) {
     return taps;
 }
 
+// An allocation or an upload that failed is not to be taken for a picture.
+void check(const char* what) {
+    if (const GLenum error = glGetError(); error != GL_NO_ERROR)
+        throw std::runtime_error(std::string("measure: the GPU ") + what +
+                                 (error == GL_OUT_OF_MEMORY ? ": out of memory" : " (OpenGL error " + std::to_string(error) + ")"));
+}
+
 int groups(int pixels) { return (pixels + kTile - 1) / kTile; }
 
 struct Texture {
@@ -121,7 +139,7 @@ struct Texture {
     GLenum format = 0;
 
     void hold(int w, int h, GLenum f) {
-        if (id && w == width && h == height && f == format) return;
+        if (w == width && h == height && f == format) return; // set once it is held
         drop();
         glGenTextures(1, &id);
         bind_aside();
@@ -130,6 +148,7 @@ struct Texture {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_MIRRORED_REPEAT);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_MIRRORED_REPEAT);
+        check("cannot hold an image");
         width = w;
         height = h;
         format = f;
@@ -148,6 +167,7 @@ struct Texture {
         bind_aside();
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, layout, type, data);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        check("did not take an image");
     }
     MeasureMap read() const {
         MeasureMap map{width, height, std::vector<float>((size_t)width * (size_t)height)};
@@ -203,11 +223,18 @@ struct Buffer {
     size_t size = 0;
 
     void hold(size_t bytes) {
-        if (id && size >= bytes) return;
+        if (size >= bytes) return;
+        size = 0;
         if (!id) glGenBuffers(1, &id);
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, id);
         glBufferData(GL_SHADER_STORAGE_BUFFER, (GLsizeiptr)bytes, nullptr, GL_DYNAMIC_READ);
+        check("cannot hold a buffer");
         size = bytes;
+    }
+    void clear(size_t first, size_t count) const { // whole numbers
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, id);
+        glClearBufferSubData(GL_SHADER_STORAGE_BUFFER, GL_R32UI, (GLintptr)(first * 4), (GLsizeiptr)(count * 4), GL_RED_INTEGER,
+                             GL_UNSIGNED_INT, nullptr);
     }
     // `count` values from the one numbered `first`.
     template <class T> std::vector<T> read(size_t first, size_t count) const {
@@ -249,6 +276,10 @@ struct Measurer::Gpu {
         Texture from, across, coarse, map;
     };
     std::vector<Level> levels;
+    // Of lab_image and what is blurred of it. 16 bits hold L* to 0.0015. A wide blur of a small
+    // region leaves shares of a millionth, by which the rest is divided: that takes floats.
+    GLenum lab_format = GL_RGBA16;
+    std::map<double, Taps> gaussians; // by their standard deviation in texels
 
     struct Source {
         GLuint texture;
@@ -258,12 +289,13 @@ struct Measurer::Gpu {
 
     ~Gpu();
     void hold(Texture& texture, const Picture& picture);
+    void start(int width, int height) const;
     Measures measure(const Source& source, const MeasureRequest& request);
     void read_source(const Program& program, const Source& source, bool whole) const;
     // The bands of an image of that height, from the widest: `Detail::size`.
     static std::vector<double> bands(int height);
     // Take every band's sums; where each band's tiles start, and at the end how many there are.
-    std::vector<size_t> run_bands(int width, int height, const std::vector<double>& sizes, bool maps);
+    std::vector<size_t> run_bands(int width, int height, const std::vector<double>& sizes, bool whole, bool maps);
 };
 
 Measurer::Gpu::~Gpu() {
@@ -274,6 +306,16 @@ Measurer::Gpu::~Gpu() {
     for (Texture* t : {&picture, &other, &region, &lab_image, &grey_map, &edge_map}) t->drop();
     for (Level& level : levels)
         for (Texture* t : {&level.from, &level.across, &level.coarse, &level.map}) t->drop();
+}
+
+// Before anything else: refuse what the GPU cannot hold.
+void Measurer::Gpu::start(int width, int height) const {
+    while (glGetError() != GL_NO_ERROR) {} // whatever came before is not ours
+    GLint side = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &side);
+    if (width > side || height > side)
+        throw std::invalid_argument("measure: a picture of " + std::to_string(width) + " x " + std::to_string(height) +
+                                    " is too large: this GPU takes " + std::to_string(side) + " pixels a side");
 }
 
 void Measurer::Gpu::hold(Texture& texture, const Picture& p) {
@@ -295,13 +337,18 @@ void Measurer::Gpu::read_source(const Program& program, const Source& source, bo
 
 std::vector<double> Measurer::Gpu::bands(int height) {
     std::vector<double> sizes;
-    for (double size = 1.0; size * height >= 4.0; size *= 0.5) sizes.push_back(size); // a period of four pixels: kFinest
+    for (double size = 1.0; size * height >= 4.0; size *= 0.5) sizes.push_back(size);
     return sizes;
 }
 
-std::vector<size_t> Measurer::Gpu::run_bands(int width, int height, const std::vector<double>& sizes, bool maps) {
-    const auto spread = [](const Program& program, double sigma, bool along_x, const Texture& image) {
-        const Taps taps = gaussian(sigma);
+std::vector<size_t> Measurer::Gpu::run_bands(int width, int height, const std::vector<double>& sizes, bool whole, bool maps) {
+    const auto spread = [&](const Program& program, double sigma, bool along_x, const Texture& image) {
+        auto known = gaussians.find(sigma);
+        if (known == gaussians.end()) {
+            if (gaussians.size() > 1000) gaussians.clear(); // pictures of many sizes
+            known = gaussians.emplace(sigma, gaussian(sigma)).first;
+        }
+        const Taps& taps = known->second;
         program.set("uTaps", taps.count);
         glUniform1fv(program.at("uOffset"), taps.count, taps.offset.data());
         glUniform1fv(program.at("uWeight"), taps.count, taps.weight.data());
@@ -318,8 +365,7 @@ std::vector<size_t> Measurer::Gpu::run_bands(int width, int height, const std::v
     };
 
     // From the finest band up. Each grid is the picture's halved as often as leaves the image a band
-    // starts from kFinest texels to its standard deviation. That is few, but the image is read at
-    // the texels' own places and not between them, and what they miss of it the blur that follows removes.
+    // starts from kFinest texels to its standard deviation.
     const int count = (int)sizes.size();
     levels.resize(std::max(levels.size(), sizes.size()));
     std::vector<std::array<int, 2>> grids;
@@ -339,16 +385,16 @@ std::vector<size_t> Measurer::Gpu::run_bands(int width, int height, const std::v
         Level& level = levels[i];
         const auto [w, h] = grids[i];
         const double sigma = sizes[count - 1 - i] * height / kPeriod;
-        level.across.hold(w, h, GL_RGBA16);
-        level.coarse.hold(w, h, GL_RGBA16);
+        level.across.hold(w, h, lab_format);
+        level.coarse.hold(w, h, lab_format);
         if (i == 0) { // a pixel is already a blur: the mean over its square, of variance 1/12
-            level.from.hold(w, h, GL_RGBA16);
+            level.from.hold(w, h, lab_format);
             const double rest = std::sqrt(sigma * sigma - 1.0 / 12.0);
             blur_into(lab_image, level.across, rest, true);
             blur_into(level.across, level.from, rest, false);
             from = &level.from;
         } else if (from->width != w || from->height != h) {
-            level.from.hold(w, h, GL_RGBA16);
+            level.from.hold(w, h, lab_format);
             shrink.use("SHRINK");
             shrink.set("uSize", w, h);
             shrink.read("uImage", 0, from->id);
@@ -364,6 +410,8 @@ std::vector<size_t> Measurer::Gpu::run_bands(int width, int height, const std::v
         band.read("uFiner", 1, from->id);
         glUniform1ui(band.at("uFirstTile"), (GLuint)starts[i]);
         band.set("uMap", maps);
+        band.set("uWhole", whole);
+        band.read("uRegion", 2, whole ? 0 : region.id);
         write_to(0, level.coarse);
         if (maps) {
             level.map.hold(w, h, GL_R32F);
@@ -386,11 +434,7 @@ Measures Measurer::Gpu::measure(const Source& source, const MeasureRequest& requ
     if (request.against && (request.against->width != width || request.against->height != height))
         throw std::invalid_argument("measure: the two pictures are not of one size");
     const size_t pixel_count = (size_t)width * (size_t)height;
-    if (request.region && std::all_of(request.region, request.region + pixel_count, [](uint8_t v) { return v == 0; }))
-        throw std::invalid_argument("measure: the region is empty");
     const bool whole = !request.region;
-    const double nan = std::numeric_limits<double>::quiet_NaN();
-    glGetError(); // whatever came before is not ours
 
     if (!tables.id) {
         const Tables t = ::tables();
@@ -401,8 +445,11 @@ Measures Measurer::Gpu::measure(const Source& source, const MeasureRequest& requ
     const int cell_columns = std::clamp((int)std::lround((double)width * cell_rows / height), 1, width);
     const size_t count_size = (size_t)kCells + (size_t)cell_rows * (size_t)cell_columns;
     counts.hold(count_size * sizeof(uint32_t));
-    glBindBuffer(GL_SHADER_STORAGE_BUFFER, counts.id);
-    glClearBufferData(GL_SHADER_STORAGE_BUFFER, GL_R32UI, GL_RED_INTEGER, GL_UNSIGNED_INT, nullptr);
+    if (request.tone) counts.clear(kLightness, 2 * kLightnessSteps);
+    if (request.color) counts.clear(kChroma, kHues * kChromaLevels);
+    if (request.against) counts.clear(kDifference, kDifferenceLevels);
+    if (request.separation) counts.clear(kSeparations, kDifferenceLevels);
+    if (edge) counts.clear(kWidths, count_size - kWidths);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, counts.id);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, tables.id);
     if (request.region) {
@@ -413,6 +460,7 @@ Measures Measurer::Gpu::measure(const Source& source, const MeasureRequest& requ
     }
 
     Measures out;
+    out.height = height;
     Sum opponent{};
     if (in_pixels) {
         const size_t tile_count = (size_t)groups(width) * (size_t)groups(height);
@@ -436,7 +484,8 @@ Measures Measurer::Gpu::measure(const Source& source, const MeasureRequest& requ
     }
 
     if (detail || edge) {
-        lab_image.hold(width, height, GL_RGBA16);
+        lab_format = whole ? GL_RGBA16 : GL_RGBA32F;
+        lab_image.hold(width, height, lab_format);
         lab.use("LAB");
         read_source(lab, source, whole);
         write_to(0, lab_image);
@@ -458,12 +507,17 @@ Measures Measurer::Gpu::measure(const Source& source, const MeasureRequest& requ
             write_to(0, edge_map);
         }
         over(width, height);
-        if (request.edge_map) out.edge_map = edge_map.read();
+        if (request.edge_map) {
+            out.edge_map = edge_map.read();
+            if (request.region)
+                for (size_t i = 0; i < pixel_count; ++i)
+                    if (!request.region[i]) out.edge_map->values[i] = (float)kNone;
+        }
     }
     if (detail) {
         Detail& d = out.detail.emplace();
         d.size = bands(height);
-        const std::vector<size_t> starts = run_bands(width, height, d.size, request.detail_maps);
+        const std::vector<size_t> starts = run_bands(width, height, d.size, whole, request.detail_maps);
         const size_t count = d.size.size();
         d.lightness.resize(count);
         d.color.resize(count);
@@ -472,11 +526,13 @@ Measures Measurer::Gpu::measure(const Source& source, const MeasureRequest& requ
             d.lightness[count - 1 - i] = std::sqrt(sum[0] / sum[2]) / kPeak;
             d.color[count - 1 - i] = std::sqrt(sum[1] / sum[2]) / kPeak;
         }
-        if (request.detail_maps)
+        if (request.detail_maps) {
+            out.detail_maps.emplace();
             for (size_t i = count; i-- > 0;) {
-                out.detail_maps.push_back(levels[i].map.read());
-                for (float& v : out.detail_maps.back().values) v /= (float)kPeak;
+                out.detail_maps->push_back(levels[i].map.read());
+                for (float& v : out.detail_maps->back().values) v /= (float)kPeak;
             }
+        }
     }
     if (request.separation) {
         separation.use("SEPARATION");
@@ -485,30 +541,26 @@ Measures Measurer::Gpu::measure(const Source& source, const MeasureRequest& requ
         over(width, height);
     }
 
-    const std::vector<uint32_t> count = counts.read<uint32_t>(0, count_size);
-    glUseProgram(0);
-    glActiveTexture(GL_TEXTURE0);
-    if (const GLenum error = glGetError(); error != GL_NO_ERROR)
-        throw std::runtime_error("measure: the GPU refused it (OpenGL error " + std::to_string(error) + ")");
-
     if (request.tone) {
         Tone& t = out.tone.emplace();
-        std::vector<uint32_t> levels_of(kLightnessLevels);
+        const std::vector<uint32_t> steps = counts.read<uint32_t>(kLightness, 2 * kLightnessSteps);
+        std::vector<uint32_t> hundredths(kLightnessSteps / 2 + 1);
         double n = 0.0, sum = 0.0, squares = 0.0, dark = 0.0, clipped = 0.0;
-        for (int i = 0; i < kLightnessLevels; ++i) {
-            const uint32_t at_maximum = count[kLightness + kLightnessLevels + i];
-            levels_of[i] = count[kLightness + i] + at_maximum;
-            const double pixels_here = levels_of[i], value = 0.01 * i;
-            n += pixels_here;
+        for (int i = 0; i < kLightnessSteps; ++i) {
+            const uint32_t at_maximum = steps[kLightnessSteps + i], here = steps[i] + at_maximum;
+            const int nearest = (i + 1) / 2;
+            const double value = 0.01 * nearest;
+            hundredths[nearest] += here;
+            n += here;
             clipped += at_maximum;
-            sum += pixels_here * value;
-            squares += pixels_here * value * value;
-            if (i < 500) dark += pixels_here;
-            t.histogram[std::min(i / 100, 99)] += levels_of[i];
+            sum += here * value;
+            squares += here * value * value;
+            if (i < 1000) dark += here;
+            t.histogram[std::min(i / 200, 99)] += here;
         }
         t.mean = sum / n;
-        t.deviation = std::sqrt(std::max(0.0, squares / n - t.mean * t.mean));
-        const auto at = [&](int percent) { return percentile(levels_of.data(), kLightnessLevels, percent) / 100.0; };
+        t.deviation = n > 0.0 ? std::sqrt(std::max(0.0, squares / n - t.mean * t.mean)) : kNone;
+        const auto at = [&](int percent) { return percentile(hundredths, percent, 1.0) / 100.0; };
         t.p1 = at(1);
         t.p5 = at(5);
         t.p50 = at(50);
@@ -519,53 +571,61 @@ Measures Measurer::Gpu::measure(const Source& source, const MeasureRequest& requ
     }
     if (request.color) {
         Colors& c = out.color.emplace();
+        const std::vector<uint32_t> levels_of_hues = counts.read<uint32_t>(kChroma, kHues * kChromaLevels);
         std::vector<uint32_t> levels_of(kChromaLevels);
         double n = 0.0, total = 0.0;
         for (int hue = 0; hue < kHues; ++hue)
             for (int i = 0; i < kChromaLevels; ++i) {
-                const uint32_t pixels_here = count[kChroma + hue * kChromaLevels + i];
-                levels_of[i] += pixels_here;
-                n += pixels_here;
-                c.hues[hue] += 0.0005 * i * pixels_here;
+                const uint32_t here = levels_of_hues[hue * kChromaLevels + i];
+                levels_of[i] += here;
+                n += here;
+                c.hues[hue] += 0.0005 * i * here;
             }
         for (double hue : c.hues) total += hue;
         c.chroma = total / n;
-        if (total > 0.0)
+        if (total > 0.0 || n == 0.0)
             for (double& hue : c.hues) hue /= total;
-        c.chroma_p95 = 0.0005 * percentile(levels_of.data(), kChromaLevels, 95);
+        c.chroma_p95 = percentile(levels_of, 95, 0.0005);
         const double rg = opponent[0] / n, yb = opponent[1] / n;
-        const double spread = std::max(0.0, opponent[2] / n - rg * rg) + std::max(0.0, opponent[3] / n - yb * yb);
-        c.colorfulness = std::sqrt(spread) + 0.3 * std::sqrt(rg * rg + yb * yb);
+        const auto variance = [&](double squares, double mean) { return n > 0.0 ? std::max(0.0, squares / n - mean * mean) : kNone; };
+        c.colorfulness = std::sqrt(variance(opponent[2], rg) + variance(opponent[3], yb)) + 0.3 * std::sqrt(rg * rg + yb * yb);
     }
     if (request.against) {
-        const auto at = [&](int percent) { return percentile(&count[kDifference], kDifferenceLevels, percent) / 1e4; };
+        const std::vector<uint32_t> levels_of = counts.read<uint32_t>(kDifference, kDifferenceLevels);
         double n = 0.0, squares = 0.0;
         for (int i = 0; i < kDifferenceLevels; ++i) {
-            n += count[kDifference + i];
-            squares += 1e-8 * i * i * count[kDifference + i];
+            n += levels_of[i];
+            squares += 1e-8 * i * i * levels_of[i];
         }
-        out.against = Difference{std::sqrt(squares / n), at(95), at(99)};
+        out.against = Difference{std::sqrt(squares / n), percentile(levels_of, 95, 1e-4), percentile(levels_of, 99, 1e-4)};
     }
     if (request.separation) {
-        const uint32_t* const levels_of = &count[kSeparations];
-        if (std::all_of(levels_of, levels_of + kDifferenceLevels, [](uint32_t v) { return v == 0; }))
-            throw std::invalid_argument("measure: the region has no outline in the frame");
-        const auto at = [&](int percent) { return percentile(levels_of, kDifferenceLevels, percent) / 1e4; };
+        const std::vector<uint32_t> levels_of = counts.read<uint32_t>(kSeparations, kDifferenceLevels);
+        const auto at = [&](int percent) { return percentile(levels_of, percent, 1e-4); };
         out.separation = Separation{at(10), at(50), at(90)};
     }
     if (edge) {
-        const uint32_t* const widths = &count[kWidths];
-        const bool none = std::all_of(widths, widths + kWidthBins, [](uint32_t v) { return v == 0; });
-        const auto at = [&](int percent) {
-            return none ? nan : std::exp2((percentile(widths, kWidthBins, percent) + 0.5) / kWidthBinsPerOctave - kWidthOctaves);
-        };
+        const std::vector<uint32_t> words = counts.read<uint32_t>(kWidths, count_size - kWidths);
+        std::vector<uint64_t> widths(kWidthBins);
+        for (int i = 0; i < kWidthBins; ++i) widths[i] = words[2 * i] + ((uint64_t)words[2 * i + 1] << 32);
+        const auto at = [&](int percent) { return std::exp2((percentile(widths, percent, 1.0) + 0.5) / kWidthBinsPerOctave - kWidthOctaves); };
+        // The cells the region has a pixel in.
+        std::vector<uint8_t> held((size_t)cell_rows * (size_t)cell_columns, whole);
+        if (!whole)
+            for (int y = 0; y < height; ++y)
+                for (int x = 0; x < width; ++x)
+                    if (request.region[(size_t)y * (size_t)width + (size_t)x])
+                        held[(size_t)(y * cell_rows / height) * (size_t)cell_columns + (size_t)(x * cell_columns / width)] = 1;
         double cells = 0.0, with_edge = 0.0;
-        for (size_t i = (size_t)kCells; i < count_size; ++i) {
-            cells += count[i] != 0;
-            with_edge += (count[i] & 2u) != 0;
+        for (size_t i = 0; i < held.size(); ++i) {
+            cells += held[i];
+            with_edge += words[2 * kWidthBins + i];
         }
         out.edges = Edges{at(10), at(50), at(90), with_edge / cells};
     }
+    glUseProgram(0);
+    glActiveTexture(GL_TEXTURE0);
+    check("failed to measure it");
     return out;
 }
 
@@ -574,6 +634,7 @@ Measurer::~Measurer() = default;
 
 Measures Measurer::measure(GLuint texture, int width, int height, const MeasureRequest& request) {
     if (!gpu_) gpu_ = std::make_unique<Gpu>();
+    gpu_->start(width, height);
     return gpu_->measure({texture, true, true, width, height}, request);
 }
 
@@ -581,6 +642,7 @@ Measures Measurer::measure(const Picture& picture, const MeasureRequest& request
     if (picture.width < 1 || picture.height < 1 || !picture.bytes == !picture.floats)
         throw std::invalid_argument("measure: there is no picture");
     if (!gpu_) gpu_ = std::make_unique<Gpu>();
+    gpu_->start(picture.width, picture.height);
     gpu_->hold(gpu_->picture, picture);
     return gpu_->measure({gpu_->picture.id, picture.bytes != nullptr, false, picture.width, picture.height}, request);
 }

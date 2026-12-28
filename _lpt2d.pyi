@@ -775,7 +775,8 @@ def trace_outline(
     """The pieces a shape is traced as, where the transform of its group puts it."""
     ...
 
-# Measures: docs/FRAME_ANALYSIS.md says what each means and what it cannot tell.
+# Measures: docs/FRAME_ANALYSIS.md says what each means and what it cannot tell. What has no answer
+# in the picture or the region is NaN.
 
 class Tone:
     """CIE L* (0 to 100) over the pixels; percentiles by nearest rank; shares of the pixels."""
@@ -878,7 +879,8 @@ class Measures:
     def against(self) -> Difference: ...
     @property
     def maps(self) -> dict[str, Any]:
-        """The maps asked for: "detail", a float32 array per band; "edges", float32; "greys", bool."""
+        """The maps asked for: "detail", a float32 array per band; "edges", float32; "greys", bool.
+        The floats are NaN outside the region."""
         ...
 
 class MeasureSession:

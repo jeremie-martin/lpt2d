@@ -31,7 +31,13 @@ print(abs(film.flicker).max(), film.change.max())
 ```
 
 `session.measure` and `measure` take the same arguments. A measure that was not
-asked for is no attribute of the result. Asking for nothing is an error.
+asked for is no attribute of the result. Asking for nothing is an error, and so is
+a picture with a side longer than the GPU takes (16384 on an Iris Xe). Any thread
+may call `measure`.
+
+What has no answer is NaN: every number of an empty region, the widths where there
+is no edge, the separation of a region without an outline in the frame, a map
+outside the region. A count is then 0.
 
 ## The picture
 
@@ -54,10 +60,12 @@ picture; apply a look first. All measures are of the picture after the look.
 | Field | Definition |
 |---|---|
 | `mean`, `deviation` | Mean and standard deviation of L* |
-| `p1` `p5` `p50` `p95` `p99` | Percentiles of L*, to 0.01, exact on 8 bits |
+| `p1` `p5` `p50` `p95` `p99` | Percentiles of L*, to 0.01 |
 | `clipped` | Share of pixels with a channel at its maximum |
 | `dark` | Share of pixels under L* 5 |
 | `histogram` | Pixels in each unit of L*: 100 counts |
+
+On 8 bits all of these are exact, for each of the 16.8 million colours.
 
 It cannot tell where the light is, nor a dark picture that is meant from one
 that is a mistake. `clipped` counts a saturated colour as it counts white.
@@ -86,24 +94,28 @@ Neighbouring bands overlap, so their squares do not add up to the variance. A
 hard edge falls slowly from wide bands to fine ones; a long ramp is in the wide
 ones only. It cannot tell texture from noise: compare two seeds for that. The
 finest two bands depend on the pixels, and two sizes of a picture may differ
-there; elsewhere the GPU is within a few percent of the formula.
+there. The GPU is within 0.5 % of the formula on a noisy picture and 1 % on a
+single wave, wherever its crests fall.
 
 ### edges
 
 The width of a clear edge is the distance over which lightness goes from 10 to
 90 % of its rise. `p10`, `p50`, `p90` are percentiles of it over the length of
-all edges, NaN if there is none. `share` is the share of the frame's cells, 32
+all edges. `share` is the share of the frame's cells, 32
 to its height, that hold an edge.
 
 Edges are looked for along rows and columns, and the slant is taken out of the
 width. An edge is clear if it rises by 10 L* or more. A rise ends where it goes
-back by 5 L*. What is wider than 0.03 of the height is a gradient and no edge.
+back by 5 L*, or stays level for half the edge's width. What is wider than 0.03 of
+the height is a gradient and no edge, and neither is its start or its end.
 
 - It cannot tell a soft edge from one out of place, or an outline from a caustic.
 - Edges of colour alone, at one lightness, are not seen.
 - Two edges closer than their widths are measured as what is left between them.
 - Pixel noise passes for edges when it is strong: none up to a deviation of 1 L*,
   a tenth of the cells at 1.5, all of them at 2. Measure noise first.
+- The levels are read off straight lines between pixels, which makes a soft edge of
+  a few pixels up to 5 % wider than it is.
 - A hard edge is about one pixel wide, so its width depends on the picture's size.
 
 ### separation
@@ -127,7 +139,7 @@ one pixel differs along every edge.
 of each frame. `flicker` is its second difference, `before - 2 now + after`: a
 steady fade has none. `change` is the 95th percentile of the pixels' difference
 from the frame before. All are per frame and not per second: compare films of
-one frame rate. Flicker that leaves the mean alone shows in `change` only,
+one frame rate. A `region` holds for all frames. Flicker that leaves the mean alone shows in `change` only,
 together with motion.
 
 ## Regions
@@ -136,14 +148,16 @@ together with motion.
 (`ball & ~core`). `session.region` makes one from a closed shape's id or a
 material's name, as the shot frames it. Every measure takes one. In `detail`,
 what is outside is left out of each blur and not taken as black, so the outline
-is no detail of the region. In `separation` the ground is what is outside.
+is no detail of the region, and each place counts by the share of the region in
+the finer blur there. Of a region of scattered single pixels the finest band is
+rough: 5 % from the formula at one pixel in a hundred. In `separation` the ground is what is outside.
 
 ## Maps
 
 | Name | Array, top row first |
 |---|---|
-| `"detail"` | One per band, from the widest: the L* that the band holds, on a grid that is coarser for wide bands |
-| `"edges"` | The width of the edge at each pixel, 0 where there is none |
+| `"detail"` | One per band, from the widest: the L* that the band holds, on a grid that is coarser for wide bands; NaN outside the region |
+| `"edges"` | The width of the edge at each pixel, 0 where there is none; NaN outside the region |
 | `"greys"` | Bool: mid-tones without colour, L* 25 to 75 and chroma under 0.04 |
 
 ## In the GUI
@@ -157,5 +171,6 @@ objects hidden in it.
 ## Cost
 
 On an Iris Xe at 1920 x 1080, from the call to the numbers in Python: tone and
-colour about 2 ms each, detail 8, the three together 10 to 12, edges 17 to 21,
-separation 2, against 4 to 8. `python tools/bench.py --measures` times them.
+colour about 2.5 ms each, detail 9 to 10, the three together 14, edges 21,
+separation 2 to 3, against 5 to 6. Detail of a region takes twice as long.
+`python tools/bench.py --measures` times them.

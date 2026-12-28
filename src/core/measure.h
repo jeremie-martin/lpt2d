@@ -4,6 +4,9 @@
 // has each definition and what it cannot tell; src/shaders/measure.comp does the work, and
 // tests/_measures.py is the same formulas in NumPy.
 //
+// What has no answer in the picture or the region, such as the width of edges where there is
+// none, is NaN.
+//
 // A picture is what a display shows: sRGB codes, 8 bits a channel or floats of 0 to 1. Lightness
 // is CIE L*, 0 to 100. Colour is Oklab: chroma and differences are distances in it, where black
 // and white are 1 apart. Lengths are shares of the picture's height.
@@ -38,12 +41,12 @@ struct Detail { // one value per band, from the widest
 };
 
 struct Edges {
-    double p10 = 0.0, p50 = 0.0, p90 = 0.0; // 10 to 90 % width, in heights, by length of edge; NaN without an edge
+    double p10 = 0.0, p50 = 0.0, p90 = 0.0; // 10 to 90 % width, in heights, by length of edge
     double share = 0.0;                     // of the frame's cells, a 32nd of its height, that hold an edge
 };
 
 struct Separation {
-    double p10 = 0.0, p50 = 0.0, p90 = 0.0; // Oklab difference between the two sides, along the outline
+    double p10 = 0.0, p50 = 0.0, p90 = 0.0; // Oklab difference between the two sides, along its outline
 };
 
 struct Difference {
@@ -57,13 +60,14 @@ struct MeasureMap {
 };
 
 struct Measures { // what was asked for
+    int height = 0; // of the picture, in pixels: lengths are shares of it
     std::optional<Tone> tone;
     std::optional<Colors> color;
     std::optional<Detail> detail;
     std::optional<Edges> edges;
     std::optional<Separation> separation;
     std::optional<Difference> against;
-    std::vector<MeasureMap> detail_maps; // the lightness each band holds, on a grid of its own
+    std::optional<std::vector<MeasureMap>> detail_maps; // the lightness each band holds, on a grid of its own
     std::optional<MeasureMap> edge_map;  // the width of the edge at a pixel, 0 where there is none
     std::optional<MeasureMap> grey_map;  // 1 where the picture is neither dark, light nor coloured
 };
@@ -87,7 +91,8 @@ struct MeasureRequest {
 };
 
 // Measures pictures on the GPU, in the current context. What it needs there is made when a
-// request first needs it. Throws std::invalid_argument for a request that has no answer.
+// request first needs it. Throws std::invalid_argument for a request that makes no sense and for a
+// picture larger than the GPU takes, and std::runtime_error if the GPU fails.
 class Measurer {
 public:
     Measurer();

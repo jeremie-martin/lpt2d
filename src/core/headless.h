@@ -8,7 +8,8 @@ public:
 
     bool init();
     void shutdown();
-    bool make_current();
+    bool make_current(); // on this thread; fails while it is current on another
+    void release();      // from this thread
 
 private:
     EGLDisplay display_ = EGL_NO_DISPLAY;

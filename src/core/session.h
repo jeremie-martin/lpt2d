@@ -112,7 +112,8 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-// Measures pictures that are in memory. It has a GL context of its own and no renderer.
+// Measures pictures that are in memory. It has a GL context of its own and no renderer. Any thread
+// may use it, one at a time.
 class MeasureSession {
 public:
     MeasureSession();

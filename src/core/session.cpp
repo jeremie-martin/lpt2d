@@ -286,6 +286,7 @@ MeasureSession::MeasureSession() {
     if (glewContextInit() != GLEW_OK || !GLEW_VERSION_4_3)
         throw std::runtime_error("MeasureSession: OpenGL 4.3 is required");
     measurer_ = std::make_unique<Measurer>();
+    gl_.release();
 }
 
 MeasureSession::~MeasureSession() {
@@ -296,5 +297,9 @@ MeasureSession::~MeasureSession() {
 Measures MeasureSession::measure(const Picture& picture, const MeasureRequest& request) {
     if (!gl_.make_current())
         throw std::runtime_error("MeasureSession: cannot make its GL context current");
+    struct Release { // so that the next call may come from another thread
+        HeadlessGL& gl;
+        ~Release() { gl.release(); }
+    } const release{gl_};
     return measurer_->measure(picture, request);
 }

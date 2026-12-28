@@ -987,9 +987,9 @@ NB_MODULE(_lpt2d, m) {
         .def_prop_ro("against", [](const Measures& all) { return asked(all.against, "against"); })
         .def_prop_ro("maps", [](const Measures& all) {
             nb::dict maps;
-            if (!all.detail_maps.empty()) {
+            if (all.detail_maps) {
                 nb::list bands;
-                for (const MeasureMap& band : all.detail_maps) bands.append(array_of(band));
+                for (const MeasureMap& band : *all.detail_maps) bands.append(array_of(band));
                 maps["detail"] = bands;
             }
             if (all.edge_map) maps["edges"] = array_of(*all.edge_map);

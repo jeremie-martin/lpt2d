@@ -109,3 +109,5 @@ void HeadlessGL::shutdown() {
 }
 
 bool HeadlessGL::make_current() { return eglMakeCurrent(display_, surface_, surface_, context_) == EGL_TRUE; }
+
+void HeadlessGL::release() { eglMakeCurrent(display_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT); }

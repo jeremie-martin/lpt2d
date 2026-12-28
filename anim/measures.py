@@ -32,7 +32,8 @@ def measure(
     not computed, and is no attribute of the result.
 
     A session measures the frame it has just rendered without reading it back:
-    ``session.measure("tone")``, with the same arguments.
+    ``session.measure("tone")``, with the same arguments. What has no answer in the picture or the
+    region is NaN. Any thread may call this.
     """
     global _session
     if _session is None:
@@ -50,12 +51,17 @@ class FilmMeasures:
     change: np.ndarray
 
 
-def measure_film(film: str | os.PathLike | Iterable[Any]) -> FilmMeasures:
-    """Measure a film, a frame at a time: a file ffmpeg reads, or pictures as ``measure`` takes."""
+def measure_film(
+    film: str | os.PathLike | Iterable[Any], *, region: np.ndarray | None = None
+) -> FilmMeasures:
+    """Measure a film, a frame at a time: a file ffmpeg reads, or pictures as ``measure`` takes. They
+    may all be one array, filled again for each frame."""
     frames = _decoded(film) if isinstance(film, (str, os.PathLike)) else film
     lightness, change, before = [], [], None
     for frame in frames:
-        m = measure(frame, "tone", against=before)
+        if not isinstance(frame, _lpt2d.RenderResult):
+            frame = np.array(frame)  # the next may be written over it
+        m = measure(frame, "tone", region=region, against=before)
         lightness.append(m.tone.mean)
         if before is not None:
             change.append(m.against.p95)
