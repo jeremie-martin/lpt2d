@@ -27,6 +27,10 @@ struct OutlinePiece {
     // The surface the edges of a path give the piece at p0 and at p2: the same all along one
     // edge, and of the curve that cuts a corner those of the edges it joins. Empty: the shape's.
     std::string surface_from{}, surface_to{};
+    // Where those two differ: which part of the way from the one to the other this piece is, all of
+    // it unless the piece was cut (contacts.h), and, of a straight piece, the share of its length
+    // before the vertex whose corner it is (docs/OUTLINES.md, "From One Surface To Another").
+    float part_from = 0.0f, part_to = 1.0f, arm = 0.5f;
 
     bool straight() const { return w == 0.0f; }
     Vec2 at(float u) const;

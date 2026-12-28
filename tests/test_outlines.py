@@ -235,6 +235,17 @@ def test_each_piece_has_the_surfaces_of_its_edges_whichever_way_the_path_is_writ
     ]
 
 
+def test_a_path_far_from_the_origin_runs_the_same_way():
+    """Its inside is on the left of every piece wherever it stands: what its edges shine to is there."""
+    for far in (0.0, 100_000.0):
+        square = [(far, far), (far + 1, far), (far + 1, far + 1, 0.0, "top"), (far, far + 1)]
+        for vertices in (square, [square[i][:2] for i in (3, 2, 1, 0)]):
+            pieces = outline(vertices, True)
+            middle = pieces[:, [0, 1]].mean(axis=0)
+            for p in pieces:
+                assert cross(p[4:6] - p[0:2], middle - p[0:2]) > 0.0
+
+
 def test_a_mirrored_outline_still_runs_counter_clockwise():
     path = Path(
         vertices=[(0, 0), (1, 0, 0.3), (1, 1, "smooth"), (0, 1)], closed=True, material_id="m"

@@ -84,10 +84,13 @@ TEST(the_box_of_an_arc_holds_its_ends_and_the_extremes_it_passes) {
 // ─── Paths ──────────────────────────────────────────────────────────────
 
 TEST(winding_is_the_sign_of_the_area) {
-    ASSERT_NEAR(path_signed_area2({{{0, 0}}, {{1, 0}}, {{0, 1}}}), 1.0f, 1e-6f);
-    ASSERT_NEAR(path_signed_area2({{{0, 0}}, {{0, 1}}, {{1, 0}}}), -1.0f, 1e-6f);
-    ASSERT_NEAR(path_signed_area2({{{0, 0}}, {{1, 0}}, {{1, 1}}, {{0, 1}}}), 2.0f, 1e-6f);
-    ASSERT_NEAR(path_signed_area2({{{0, 0}}, {{1, 0}}, {{2, 0}}}), 0.0f, 1e-6f);
+    const auto itself = [](Vec2 p) { return p; };
+    for (const float far : {0.0f, 100000.0f}) { // where a square's corners times one another are ten thousand million squares
+        const std::vector<Vec2> square{{far, far}, {far + 1, far}, {far + 1, far + 1}, {far, far + 1}};
+        ASSERT_NEAR(signed_area2(square, itself), 2.0, 1e-9);
+        ASSERT_NEAR(signed_area2(std::vector<Vec2>(square.rbegin(), square.rend()), itself), -2.0, 1e-9);
+    }
+    ASSERT_NEAR(signed_area2(std::vector<Vec2>{{0, 0}, {1, 0}, {2, 0}}, itself), 0.0, 1e-9);
 }
 
 TEST(a_group_moves_a_path_and_scales_its_corner_radii) {

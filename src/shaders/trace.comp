@@ -120,6 +120,8 @@ struct GPUMaterial {
     float cauchy_a, roughness, metallic, transmission; // the index is cauchy_a + cauchy_b / nm^2 ...
     float absorption, cauchy_b, albedo;
     uint between; // not 0: a surface that goes from one to another along a piece, whose indices these are (low 16 bits, high 16)
+    // Where `between` is not 0: which part of the way between the two the piece is, from and to,
+    // and the share of its length before the vertex. See second_share.
     float spectral_c0, spectral_c1, spectral_c2;
     float spectral; // 1 when anything about it depends on wavelength
     // ... or, with the first b not 0, the Sellmeier formula of a real glass, c in um^2
@@ -128,11 +130,11 @@ struct GPUMaterial {
 
 struct GPULight {
     uint type;    // 0 = point, 1 = segment, 2 = projector, 3 = the surface of a primitive, 4 = the sky
-    uint around; // projector: rays start around a circle of its radius, not along its aperture
+    uint around; // projector: rays start around a circle of its radius, not along its aperture; type 3: the surface that shines
     float level; // what its spectrum is multiplied by: for a black body, what brings its mean to 1
     float softness;
     vec2 pos_a; // type 3: how much of the primitive's surface it is at the primitive's two ends
-    vec2 pos_b;
+    vec2 pos_b; // type 3: the layer of a contact that shines, or -1
     vec2 dir;
     float spread; // projector half-angle
     float source_radius;
@@ -148,10 +150,10 @@ struct GPULight {
 };
 
 // A region a ray can be inside: a word like those of its boundary primitives, but with the
-// material that fills it, and its size (the area of a closed shape).
+// material that fills it. After the regions come the layers of the contacts (see "Contacts").
 struct GPURegion {
     uint medium;
-    float area;
+    uint layer; // of a layer: 1 for the last of its contact, 2 if its body is on the side of the primitive's normal, 4 if on the other
 };
 
 layout(std430, binding = 0) readonly buffer CircleBuf { GPUCircle circles[]; };
@@ -371,11 +373,21 @@ struct Hit {
 // region whose boundary is crossed an odd number of times is one the ray is
 // inside as it sets out. One bit a region.
 const int REGION_WORDS = 32; // 1024 regions, the most the host uploads
+const uint CONTACT = 1024u; // a primitive with a region from here on is a contact, and this many less its first layer
 uint crossed_odd[REGION_WORDS];
 
 void crossed(uint medium) {
     if ((medium & 0x8000u) != 0u) {
         uint region = medium >> 16;
+        if (SURFACES && region >= CONTACT) {
+            for (uint i = uNumRegions + (region - CONTACT);; i++) {
+                uint word = regions[i].medium;
+                if ((word & 0x8000u) != 0u)
+                    crossed_odd[word >> 21] ^= 1u << ((word >> 16) & 31u);
+                if ((regions[i].layer & 1u) != 0u)
+                    return;
+            }
+        }
         crossed_odd[region >> 5] ^= 1u << (region & 31u);
     }
 }
@@ -871,6 +883,20 @@ int innermost() {
 // ray is inside it and enters it if not.
 int medium_beyond(int m) {
     uint region = uint(m) >> 16;
+    if (SURFACES && region >= CONTACT) {
+        // Of every body whose boundary this is.
+        uint here[REGION_WORDS] = in_region;
+        for (uint i = uNumRegions + (region - CONTACT);; i++) {
+            uint word = regions[i].medium;
+            if ((word & 0x8000u) != 0u)
+                in_region[word >> 21] ^= 1u << ((word >> 16) & 31u);
+            if ((regions[i].layer & 1u) != 0u)
+                break;
+        }
+        int other = innermost();
+        in_region = here;
+        return other;
+    }
     in_region[region >> 5] ^= 1u << (region & 31u);
     int beyond = innermost();
     in_region[region >> 5] ^= 1u << (region & 31u);
@@ -889,20 +915,6 @@ Hit search(vec2 ro, vec2 rd, int from, float from_u) {
     return h;
 }
 
-// Whether none of the regions the ray is inside depends on wavelength.
-bool inside_plain() {
-    for (uint word = 0u; word * 32u < uNumRegions; word++) {
-        uint bits = in_region[word];
-        while (bits != 0u) {
-            GPURegion region = regions[word * 32u + uint(findLSB(bits))];
-            bits &= bits - 1u;
-            if (materials[material_of(region.medium)].spectral > 0.5)
-                return false;
-        }
-    }
-    return true;
-}
-
 // ── Surfaces ────────────────────────────────────────────────────────────
 //
 // What fills a shape is its region's material, what a ray meets at its outline
@@ -912,32 +924,101 @@ bool inside_plain() {
 // with a probability that rises from 0 to 1 along the curve, and otherwise the
 // first, so that what the curve does to light is a mixture of the two.
 //
+// Contacts. Where bodies touch along a line, their outlines are one there: one
+// primitive is traced for all of them (src/core/contacts.h), and it holds a
+// list of layers, one for each. Crossing it leaves and enters at once what it
+// bounds, so there is no gap between the bodies, whatever the angle and
+// whichever comes first in the scene. The surface a ray meets is one of the
+// layers':
+//   - one that lets nothing through, if there is one: before others that of a
+//     body on the ray's own side, which is the one it would come to first;
+//   - else a splitter, the one that reflects most;
+//   - else glass, the roughest.
+//
 // Few scenes have any of this, and even unused it slowed the tracer by a few
 // percent. So it is compiled twice (renderer.cpp): with SURFACES true for the
-// scenes that have a body whose surface is not its own, and false for the rest.
+// scenes that have a body whose surface is not its own or a contact, and false
+// for the rest.
 
-// How much of the second surface there is at u along a piece: smoothstep of the share of the
-// turn that is behind, which sets out and arrives level, so that nothing starts or stops where
-// a corner does, and is the same seen from the other end.
-float second_share(int prim, float u) {
+// How much of the second surface there is at u along a piece: smoothstep of how far along the
+// curve that is, which sets out and arrives level, so that nothing starts or stops where a
+// corner does, and is the same seen from the other end. How far is the share of the angle of the
+// circle's arc that the curve is when stretched evenly (docs/OUTLINES.md).
+float second_share(uint surface, int prim, float u) {
+    GPUMaterial way = materials[surface];
     int index = prim & 0x0fffffff;
     float x = u;
     if (prim - index == CONIC) {
-        // The share of the turn behind it. On a circle the weights of the ends are as the
-        // squared sines of half the turns to the other end and from this one.
+        // On a circle the weights of the ends are as the squared sines of half the angles to
+        // the other end and from this one.
         float w = conics[index].w, sine = sqrt(max(1.0 - w * w, 0.0));
         if (sine > 0.0)
             x = atan(u * sine, 1.0 - u + u * w) / atan(sine, w);
+        x = mix(way.spectral_c0, way.spectral_c1, x);
+    } else {
+        // The straight piece a curve tends to as its corner opens. There the curve is a parabola,
+        // at u at the share 2 u (1 - u) arm + u^2 of its length, and this is u again.
+        x = mix(way.spectral_c0, way.spectral_c1, x);
+        float arm = way.spectral_c2, root = arm + sqrt(max(arm * arm + x * (1.0 - 2.0 * arm), 0.0));
+        x = root > 0.0 ? min(x / root, 1.0) : 0.0;
     }
     return x * x * (3.0 - 2.0 * x);
 }
 
-GPUMaterial surface_at(Hit h) {
-    uint index = material_of(h.medium);
-    uint between = SURFACES ? materials[index].between : 0u;
-    if (between != 0u)
-        index = rand01() < second_share(h.prim, h.u) ? between >> 16 : between & 0xffffu;
-    return materials[index];
+// The surface met at u of a piece whose word names `surface`: itself, or one of the two it is between.
+uint one_of(uint surface, int prim, float u) {
+    uint between = materials[surface].between;
+    return between == 0u ? surface : rand01() < second_share(surface, prim, u) ? between >> 16 : between & 0xffffu;
+}
+
+// The surface of a contact that shows on one side of its primitive (1 the normal's, -1 the
+// other), and which layer it is. The surface of layer `known`, if there is one, is given.
+uint shown_surface(uint contact, float side, int prim, float u, int known, uint known_surface, out int shown) {
+    float most = -1.0;
+    uint surface = 0u;
+    for (int i = 0;; i++) {
+        GPURegion layer = regions[uNumRegions + contact + uint(i)];
+        uint s = i == known ? known_surface : one_of(material_of(layer.medium), prim, u);
+        GPUMaterial m = materials[s];
+        bool own_side = (layer.layer & (side > 0.0 ? 2u : 4u)) != 0u;
+        float rank = m.transmission <= 0.0 ? (own_side ? 6.0 : 5.0) : m.metallic > 0.0 ? 3.0 + m.albedo : m.roughness;
+        if (rank > most) {
+            most = rank;
+            surface = s;
+            shown = i;
+        }
+        if ((layer.layer & 1u) != 0u)
+            return surface;
+    }
+}
+
+GPUMaterial surface_at(Hit h, vec2 rd) {
+    uint surface = material_of(h.medium);
+    if (!SURFACES)
+        return materials[surface];
+    uint region = h.medium >> 16;
+    int shown;
+    if (region >= CONTACT)
+        return materials[shown_surface(region - CONTACT, dot(rd, h.normal) > 0.0 ? -1.0 : 1.0, h.prim, h.u, -1, 0u, shown)];
+    return materials[one_of(surface, h.prim, h.u)];
+}
+
+// How much of the light a shape's surface sends out at u of its primitive leaves it: the share
+// there is of that surface, and none if another body's hides it.
+float shining(GPULight lt, float u, float side) {
+    uint surface = lt.around, between = materials[surface].between;
+    float share = 1.0;
+    if (lt.pos_a.x != lt.pos_a.y) {
+        share = mix(lt.pos_a.x, lt.pos_a.y, second_share(surface, lt.from, u));
+        surface = lt.pos_a.x > lt.pos_a.y ? between & 0xffffu : between >> 16;
+    }
+    if (lt.pos_b.x < 0.0)
+        return share;
+    int index = lt.from & 0x0fffffff, kind = lt.from - index, shown;
+    uint word = kind == SEGMENT ? segments[index].medium : kind == CONIC ? conics[index].medium
+              : kind == CIRCLE ? circles[index].medium : ellipses[index].medium;
+    uint seen = shown_surface((word >> 16) - CONTACT, side, lt.from, u, int(lt.pos_b.x), surface, shown);
+    return materials[seen].transmission <= 0.0 && shown != int(lt.pos_b.x) ? 0.0 : share;
 }
 
 // ── Main ────────────────────────────────────────────────────────────────
@@ -1040,14 +1121,14 @@ void main() {
             speed = TWO_PI * length(axes * vec2(-on.y, on.x));
         }
         density = speed / lt.length;
-        if (SURFACES && lt.pos_a.x != lt.pos_a.y)
-            density *= mix(lt.pos_a.x, lt.pos_a.y, second_share(lt.from, u_place));
         float x = u_heading;
         float side = float(-lt.interior);
         if (lt.interior == 0) {
             side = x < 0.5 ? 1.0 : -1.0;
             x = fract(2.0 * x);
         }
+        if (SURFACES)
+            density *= shining(lt, u_place, side);
         float sine = 2.0 * x - 1.0;
         rd = normalize(side * sqrt(max(1.0 - sine * sine, 0.0)) * normal + sine * vec2(-normal.y, normal.x));
     } else if (lt.type == 4u) {
@@ -1103,7 +1184,7 @@ void main() {
     int from_prim = lt.type == 3u ? lt.from : NO_PRIM;
     float from_u = u_place;
     Hit first = search(ro, rd, from_prim, from_u);
-    bool whole = inside_plain(); // unless it starts in a medium that depends on wavelength
+    bool whole = medium_now < 0 || materials[material_of(uint(medium_now))].spectral < 0.5; // unless it starts in a medium that depends on wavelength
 
     // The ray's four slots. While it is whole they are four equal shares of
     // the light's spectrum, whose colour is known exactly; once it is split
@@ -1194,7 +1275,7 @@ void main() {
         }
 
         // ── Surface ──
-        GPUMaterial mat = surface_at(h);
+        GPUMaterial mat = surface_at(h, rd);
         // What is on the far side matters if light can go there. An opaque surface hides it:
         // a silvered glass reflects what the silver does, from either side.
         int from = medium_now;
@@ -1245,6 +1326,12 @@ void main() {
             vec4 rs = (n1 * cos_i - n2 * cos_t) / (n1 * cos_i + n2 * cos_t);
             vec4 rp = (n2 * cos_i - n1 * cos_t) / (n1 * cos_t + n2 * cos_i);
             vec4 fresnel = mix(0.5 * (rs * rs + rp * rp), vec4(1.0), lessThan(cos_t_sq, vec4(0.0)));
+            // Where the index does not change nothing is reflected, at any angle. The formulas say
+            // so but for rounding: 1 less the square of a small cosine is 1.
+            if (n1 == n2) {
+                fresnel = vec4(0.0);
+                cos_t_sq = vec4(1.0);
+            }
 
             // Probabilities of the three outcomes other than absorption.
             vec4 p_reflect = mix(mix(fresnel, mat.albedo * response, mat.metallic), vec4(1.0),

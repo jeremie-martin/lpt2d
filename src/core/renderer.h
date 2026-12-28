@@ -133,8 +133,8 @@ private:
     GLuint display_texture_ = 0; // GL_RGB8
 
     // --- GPU tracing ---
-    // The tracer without and with surfaces that are not their body's own (trace.comp,
-    // "Surfaces"); the second is compiled for the first scene that has one.
+    // The tracer without and with surfaces that are not their body's own and bodies that touch
+    // (trace.comp, "Surfaces"); the second is compiled for the first scene that has one.
     GLuint trace_programs_[2] = {};
     bool surfaces_ = false; // whether the scene has one
 

@@ -12,12 +12,13 @@ OutlinePiece line(Vec2 a, Vec2 b) { return {a, (a + b) * 0.5f, b, 0.0f}; }
 
 bool same(Vec2 a, Vec2 b) { return a.x == b.x && a.y == b.y; }
 
-void append_line(Outline& out, Vec2 a, Vec2 b, const std::string& from = {}, const std::string& to = {}) {
+void append_line(Outline& out, Vec2 a, Vec2 b, const std::string& from = {}, const std::string& to = {}, float arm = 0.5f) {
     if (same(a, b))
         return;
     out.pieces.push_back(line(a, b));
     out.pieces.back().surface_from = from;
     out.pieces.back().surface_to = to;
+    out.pieces.back().arm = arm;
 }
 
 Outline path_outline(const Path& authored) {
@@ -30,7 +31,7 @@ Outline path_outline(const Path& authored) {
 
     // A closed outline runs counter-clockwise.
     std::vector<PathVertex> v = authored.vertices;
-    if (closed && path_signed_area2(v) <= 0.0f) {
+    if (closed && signed_area2(v, [](const PathVertex& p) { return p.at; }) <= 0.0) {
         std::reverse(v.begin(), v.end());
         // An edge now sets out from what was its other end.
         for (int i = 0; i < n; ++i) v[i].surface_id = authored.vertices[(2 * n - 2 - i) % n].surface_id;
@@ -103,7 +104,8 @@ Outline path_outline(const Path& authored) {
             if (bend[i] == Bend::Curved) {
                 out.pieces.push_back({start, v[i].at, end, weight[i], before, after});
             } else if (bend[i] == Bend::Straight) {
-                append_line(out, start, end, before, after);
+                const float first = (v[i].at - start).length(), second = (end - v[i].at).length();
+                append_line(out, start, end, before, after, first / (first + second));
             } else {
                 append_line(out, start, v[i].at, before, before);
                 append_line(out, v[i].at, end, after, after);
@@ -242,6 +244,7 @@ Traced trace_shape(const Shape& shape, const Transform2D& placed) {
                 for (OutlinePiece& piece : out.pieces) {
                     std::swap(piece.p0, piece.p2);
                     std::swap(piece.surface_from, piece.surface_to);
+                    piece.arm = 1.0f - piece.arm;
                 }
             }
             return out;

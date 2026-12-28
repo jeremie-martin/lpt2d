@@ -69,7 +69,8 @@ struct Vec3 {
 //   Mirror    Reflects the share `reflectance` of what reaches it, tinted
 //             by `color`, and absorbs the rest.
 //   Splitter  A half-silvered mirror: reflects the share `reflectance`,
-//             tinted by `color`, and lets the rest through unbent.
+//             tinted by `color`, and lets the rest through, bent only where
+//             it is the surface of a glass.
 //   Diffuse   Scatters the share `reflectance` of what reaches it, tinted
 //             by `color`, evenly over every direction on the side it came
 //             from (Lambert's law), and absorbs the rest.
@@ -138,12 +139,6 @@ inline Material mat_absorber() { return {.kind = MaterialKind::Absorber}; }
 inline Material mat_emissive(float emission, Material base = mat_absorber()) {
     base.emission = emission;
     return base;
-}
-
-// A material bounds a medium when light goes on inside its shapes and is bent
-// or absorbed there: a glass, unless it does neither, which no ray notices.
-inline bool bounds_medium(const Material& m) {
-    return m.kind == MaterialKind::Glass && (m.ior != 1.0f || m.dispersion != 0.0f || m.absorption > 0.0f);
 }
 
 using MaterialMap = std::map<std::string, Material>;
@@ -264,13 +259,16 @@ struct Path {
     bool operator==(const Path&) const = default;
 };
 
-// Twice the area inside a closed outline through `vertices`, positive when it runs counter-clockwise.
-inline float path_signed_area2(const std::vector<PathVertex>& vertices) {
-    float area2 = 0.0f;
-    const int n = (int)vertices.size();
-    for (int i = 0; i < n; ++i) {
-        const Vec2 a = vertices[i].at, b = vertices[(i + 1) % n].at;
-        area2 += a.x * b.y - b.x * a.y;
+// Twice the area inside a closed line through points, positive when it runs counter-clockwise.
+// Measured from the first of them: far from the origin the products of coordinates are much
+// larger than the area, and it would be lost between them.
+template <typename Points, typename At>
+double signed_area2(const Points& points, At&& at) {
+    double area2 = 0.0;
+    const size_t n = points.size();
+    for (size_t i = 1; i + 1 < n; ++i) {
+        const Vec2 o = at(points[0]), a = at(points[i]), b = at(points[i + 1]);
+        area2 += ((double)a.x - o.x) * ((double)b.y - o.y) - ((double)b.x - o.x) * ((double)a.y - o.y);
     }
     return area2;
 }
