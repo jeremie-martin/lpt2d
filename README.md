@@ -161,6 +161,7 @@ cmake --build build --target static-analysis-iwyu
 - `anim/` - Python authoring and rendering library
 - `examples/` - canonical public example pack
 - `scenes/` - built-in authored shots
+- `shots/` - finished pictures to open, vary and save new versions of
 - `looks/` - look presets: looks on their own, as JSON
 - `tests/` - optics, light transport, look, file format and authoring tests
 - `docs/` - compact project documentation

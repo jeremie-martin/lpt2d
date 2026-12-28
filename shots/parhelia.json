@@ -1,0 +1,1060 @@
+{
+  "version": 18,
+  "name": "parhelia",
+  "camera": {
+    "center": [0.0, 0.0],
+    "width": 3.5555556
+  },
+  "canvas": {
+    "width": 1920,
+    "height": 1080
+  },
+  "look": {
+    "exposure": 0.075,
+    "depth": 0.04,
+    "color": 1.42,
+    "white": 2.2,
+    "white_softness": 3.0,
+    "glow": 0.085,
+    "glow_spread": 0.3,
+    "background": [0.0, 0.0, 0.0],
+    "opacity": 1.0,
+    "warmth": 0.0,
+    "tint": 0.0,
+    "shadows": 0.0,
+    "highlights": 0.0,
+    "curve": [0.25, 0.5, 0.75],
+    "shadow_tone": [0.0, 0.0],
+    "highlight_tone": [0.0, 0.0]
+  },
+  "trace": {
+    "rays": 40000000,
+    "batch": 200000,
+    "depth": 14,
+    "intensity": 1.0,
+    "seed_mode": "deterministic"
+  },
+  "materials": {
+    "b": {
+      "type": "glass",
+      "ior": 1.2,
+      "dispersion": 0.0,
+      "absorption": 1.5,
+      "color": [1.0, 0.82278574, 0.63759685],
+      "roughness": 0.6,
+      "emission": 0.0,
+      "fill": 0.057
+    },
+    "b_": {
+      "type": "splitter",
+      "reflectance": 0.6,
+      "color": [1.0, 0.90253216, 0.80067825],
+      "roughness": 1.0,
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "lamp": {
+      "type": "splitter",
+      "reflectance": 0.0,
+      "color": [1.0, 1.0, 1.0],
+      "roughness": 0.0,
+      "emission": 12.379777,
+      "emission_spectrum": {
+        "type": "color",
+        "color": [1.0, 0.31854677, 0.051269457]
+      },
+      "fill": 0.0
+    },
+    "lamp2": {
+      "type": "splitter",
+      "reflectance": 0.0,
+      "color": [1.0, 1.0, 1.0],
+      "roughness": 0.0,
+      "emission": 10.923319,
+      "emission_spectrum": {
+        "type": "color",
+        "color": [0.064803265, 0.7758222, 0.6795425]
+      },
+      "fill": 0.0
+    },
+    "mid": {
+      "type": "glass",
+      "ior": 1.2,
+      "dispersion": 0.0,
+      "absorption": 1.72,
+      "color": [0.05780543, 0.051269457, 0.34191442],
+      "roughness": 0.6,
+      "emission": 0.0,
+      "fill": 0.085
+    },
+    "mid_": {
+      "type": "splitter",
+      "reflectance": 0.67,
+      "color": [0.481793, 0.4781982, 0.63805294],
+      "roughness": 1.0,
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "w": {
+      "type": "diffuse",
+      "reflectance": 0.72,
+      "color": [0.19, 0.235, 1.0],
+      "emission": 0.075,
+      "emission_spectrum": {
+        "type": "color",
+        "color": [0.19, 0.235, 1.0]
+      },
+      "fill": 0.0
+    }
+  },
+  "shapes": [
+    {
+      "id": "wall_bottom",
+      "type": "segment",
+      "a": [-2.55, -1.68],
+      "b": [2.55, -1.68],
+      "material_id": "w"
+    },
+    {
+      "id": "wall_top",
+      "type": "segment",
+      "a": [2.55, 1.68],
+      "b": [-2.55, 1.68],
+      "material_id": "w"
+    },
+    {
+      "id": "wall_left",
+      "type": "segment",
+      "a": [-2.55, 1.68],
+      "b": [-2.55, -1.68],
+      "material_id": "w"
+    },
+    {
+      "id": "wall_right",
+      "type": "segment",
+      "a": [2.55, -1.68],
+      "b": [2.55, 1.68],
+      "material_id": "w"
+    },
+    {
+      "id": "circle_0",
+      "type": "circle",
+      "center": [0.0, 0.0],
+      "radius": 0.426,
+      "material_id": "mid"
+    },
+    {
+      "id": "circle_1",
+      "type": "circle",
+      "center": [0.0, 0.0],
+      "radius": 0.414,
+      "material_id": "mid_"
+    },
+    {
+      "id": "circle_2",
+      "type": "circle",
+      "center": [0.638, 0.0],
+      "radius": 0.07,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_3",
+      "type": "circle",
+      "center": [0.638, 0.0],
+      "radius": 0.063,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_4",
+      "type": "circle",
+      "center": [0.58943516, 0.24415202],
+      "radius": 0.07,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_5",
+      "type": "circle",
+      "center": [0.58943516, 0.24415202],
+      "radius": 0.063,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_6",
+      "type": "circle",
+      "center": [0.45113412, 0.45113412],
+      "radius": 0.07,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_7",
+      "type": "circle",
+      "center": [0.45113412, 0.45113412],
+      "radius": 0.063,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_8",
+      "type": "circle",
+      "center": [0.24415202, 0.58943516],
+      "radius": 0.07,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_9",
+      "type": "circle",
+      "center": [0.24415202, 0.58943516],
+      "radius": 0.063,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_10",
+      "type": "circle",
+      "center": [3.906623e-17, 0.638],
+      "radius": 0.07,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_11",
+      "type": "circle",
+      "center": [3.906623e-17, 0.638],
+      "radius": 0.063,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_12",
+      "type": "circle",
+      "center": [-0.24415202, 0.58943516],
+      "radius": 0.07,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_13",
+      "type": "circle",
+      "center": [-0.24415202, 0.58943516],
+      "radius": 0.063,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_14",
+      "type": "circle",
+      "center": [-0.45113412, 0.45113412],
+      "radius": 0.07,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_15",
+      "type": "circle",
+      "center": [-0.45113412, 0.45113412],
+      "radius": 0.063,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_16",
+      "type": "circle",
+      "center": [-0.58943516, 0.24415202],
+      "radius": 0.07,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_17",
+      "type": "circle",
+      "center": [-0.58943516, 0.24415202],
+      "radius": 0.063,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_18",
+      "type": "circle",
+      "center": [-0.638, 7.813246e-17],
+      "radius": 0.07,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_19",
+      "type": "circle",
+      "center": [-0.638, 7.813246e-17],
+      "radius": 0.063,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_20",
+      "type": "circle",
+      "center": [-0.58943516, -0.24415202],
+      "radius": 0.07,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_21",
+      "type": "circle",
+      "center": [-0.58943516, -0.24415202],
+      "radius": 0.063,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_22",
+      "type": "circle",
+      "center": [-0.45113412, -0.45113412],
+      "radius": 0.07,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_23",
+      "type": "circle",
+      "center": [-0.45113412, -0.45113412],
+      "radius": 0.063,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_24",
+      "type": "circle",
+      "center": [-0.24415202, -0.58943516],
+      "radius": 0.07,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_25",
+      "type": "circle",
+      "center": [-0.24415202, -0.58943516],
+      "radius": 0.063,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_26",
+      "type": "circle",
+      "center": [-1.171987e-16, -0.638],
+      "radius": 0.07,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_27",
+      "type": "circle",
+      "center": [-1.171987e-16, -0.638],
+      "radius": 0.063,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_28",
+      "type": "circle",
+      "center": [0.24415202, -0.58943516],
+      "radius": 0.07,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_29",
+      "type": "circle",
+      "center": [0.24415202, -0.58943516],
+      "radius": 0.063,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_30",
+      "type": "circle",
+      "center": [0.45113412, -0.45113412],
+      "radius": 0.07,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_31",
+      "type": "circle",
+      "center": [0.45113412, -0.45113412],
+      "radius": 0.063,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_32",
+      "type": "circle",
+      "center": [0.58943516, -0.24415202],
+      "radius": 0.07,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_33",
+      "type": "circle",
+      "center": [0.58943516, -0.24415202],
+      "radius": 0.063,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_34",
+      "type": "circle",
+      "center": [0.9363047, 0.07279973000000001],
+      "radius": 0.086,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_35",
+      "type": "circle",
+      "center": [0.9363047, 0.07279973000000001],
+      "radius": 0.079,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_36",
+      "type": "circle",
+      "center": [0.87153256, 0.32510307],
+      "radius": 0.086,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_37",
+      "type": "circle",
+      "center": [0.87153256, 0.32510307],
+      "radius": 0.079,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_38",
+      "type": "circle",
+      "center": [0.72932094, 0.5485196],
+      "radius": 0.086,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_39",
+      "type": "circle",
+      "center": [0.72932094, 0.5485196],
+      "radius": 0.079,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_40",
+      "type": "circle",
+      "center": [0.52230597, 0.72319776],
+      "radius": 0.086,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_41",
+      "type": "circle",
+      "center": [0.52230597, 0.72319776],
+      "radius": 0.079,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_42",
+      "type": "circle",
+      "center": [0.26888177, 0.8336166],
+      "radius": 0.086,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_43",
+      "type": "circle",
+      "center": [0.26888177, 0.8336166],
+      "radius": 0.079,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_44",
+      "type": "circle",
+      "center": [-0.008433716, 0.86996496],
+      "radius": 0.086,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_45",
+      "type": "circle",
+      "center": [-0.008433716, 0.86996496],
+      "radius": 0.079,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_46",
+      "type": "circle",
+      "center": [-0.28499985, 0.8290131],
+      "radius": 0.086,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_47",
+      "type": "circle",
+      "center": [-0.28499985, 0.8290131],
+      "radius": 0.079,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_48",
+      "type": "circle",
+      "center": [-0.5362425, 0.7143998],
+      "radius": 0.086,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_49",
+      "type": "circle",
+      "center": [-0.5362425, 0.7143998],
+      "radius": 0.079,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_50",
+      "type": "circle",
+      "center": [-0.7398376, 0.53630894],
+      "radius": 0.086,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_51",
+      "type": "circle",
+      "center": [-0.7398376, 0.53630894],
+      "radius": 0.079,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_52",
+      "type": "circle",
+      "center": [-0.8776948999999999, 0.3105647],
+      "radius": 0.086,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_53",
+      "type": "circle",
+      "center": [-0.8776948999999999, 0.3105647],
+      "radius": 0.079,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_54",
+      "type": "circle",
+      "center": [-0.9375652, 0.057225402],
+      "radius": 0.086,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_55",
+      "type": "circle",
+      "center": [-0.9375652, 0.057225402],
+      "radius": 0.079,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_56",
+      "type": "circle",
+      "center": [-0.91412866, -0.20119862],
+      "radius": 0.086,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_57",
+      "type": "circle",
+      "center": [-0.91412866, -0.20119862],
+      "radius": 0.079,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_58",
+      "type": "circle",
+      "center": [-0.80946785, -0.44174525],
+      "radius": 0.086,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_59",
+      "type": "circle",
+      "center": [-0.80946785, -0.44174525],
+      "radius": 0.079,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_60",
+      "type": "circle",
+      "center": [-0.63288224, -0.6430409],
+      "radius": 0.086,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_61",
+      "type": "circle",
+      "center": [-0.63288224, -0.6430409],
+      "radius": 0.079,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_62",
+      "type": "circle",
+      "center": [-0.40006223, -0.78719956],
+      "radius": 0.086,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_63",
+      "type": "circle",
+      "center": [-0.40006223, -0.78719956],
+      "radius": 0.079,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_64",
+      "type": "circle",
+      "center": [-0.13169496, -0.86141205],
+      "radius": 0.086,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_65",
+      "type": "circle",
+      "center": [-0.13169496, -0.86141205],
+      "radius": 0.079,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_66",
+      "type": "circle",
+      "center": [0.14837399, -0.8590843],
+      "radius": 0.086,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_67",
+      "type": "circle",
+      "center": [0.14837399, -0.8590843],
+      "radius": 0.079,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_68",
+      "type": "circle",
+      "center": [0.41525924, -0.78042316],
+      "radius": 0.086,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_69",
+      "type": "circle",
+      "center": [0.41525924, -0.78042316],
+      "radius": 0.079,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_70",
+      "type": "circle",
+      "center": [0.6452469, -0.632418],
+      "radius": 0.086,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_71",
+      "type": "circle",
+      "center": [0.6452469, -0.632418],
+      "radius": 0.079,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_72",
+      "type": "circle",
+      "center": [0.81790155, -0.42821968],
+      "radius": 0.086,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_73",
+      "type": "circle",
+      "center": [0.81790155, -0.42821968],
+      "radius": 0.079,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_74",
+      "type": "circle",
+      "center": [0.917882, -0.1859722],
+      "radius": 0.086,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_75",
+      "type": "circle",
+      "center": [0.917882, -0.1859722],
+      "radius": 0.079,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_76",
+      "type": "circle",
+      "center": [1.4289345, 0.15690899],
+      "radius": 0.113,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_77",
+      "type": "circle",
+      "center": [1.4289345, 0.15690899],
+      "radius": 0.106,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_78",
+      "type": "circle",
+      "center": [1.3408493, 0.42812887],
+      "radius": 0.113,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_79",
+      "type": "circle",
+      "center": [1.3408493, 0.42812887],
+      "radius": 0.106,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_80",
+      "type": "circle",
+      "center": [1.1748388, 0.67446744],
+      "radius": 0.113,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_81",
+      "type": "circle",
+      "center": [1.1748388, 0.67446744],
+      "radius": 0.106,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_82",
+      "type": "circle",
+      "center": [0.9405509, 0.8816084],
+      "radius": 0.113,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_83",
+      "type": "circle",
+      "center": [0.9405509, 0.8816084],
+      "radius": 0.106,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_84",
+      "type": "circle",
+      "center": [0.6516017, 1.0375135],
+      "radius": 0.113,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_85",
+      "type": "circle",
+      "center": [0.6516017, 1.0375135],
+      "radius": 0.106,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_86",
+      "type": "circle",
+      "center": [0.3247837, 1.1331221],
+      "radius": 0.113,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_87",
+      "type": "circle",
+      "center": [0.3247837, 1.1331221],
+      "radius": 0.106,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_88",
+      "type": "circle",
+      "center": [-0.020909514, 1.1628778],
+      "radius": 0.113,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_89",
+      "type": "circle",
+      "center": [-0.020909514, 1.1628778],
+      "radius": 0.106,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_90",
+      "type": "circle",
+      "center": [-0.36538756, 1.1250511],
+      "radius": 0.113,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_91",
+      "type": "circle",
+      "center": [-0.36538756, 1.1250511],
+      "radius": 0.106,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_92",
+      "type": "circle",
+      "center": [-0.6886306, 1.0218407],
+      "radius": 0.113,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_93",
+      "type": "circle",
+      "center": [-0.6886306, 1.0218407],
+      "radius": 0.106,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_94",
+      "type": "circle",
+      "center": [-0.9718529, 0.8592446],
+      "radius": 0.113,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_95",
+      "type": "circle",
+      "center": [-0.9718529, 0.8592446],
+      "radius": 0.106,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_96",
+      "type": "circle",
+      "center": [-1.1985947, 0.6467123],
+      "radius": 0.113,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_97",
+      "type": "circle",
+      "center": [-1.1985947, 0.6467123],
+      "radius": 0.106,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_98",
+      "type": "circle",
+      "center": [-1.3556784, 0.39659542],
+      "radius": 0.113,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_99",
+      "type": "circle",
+      "center": [-1.3556784, 0.39659542],
+      "radius": 0.106,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_100",
+      "type": "circle",
+      "center": [-1.4339752, 0.12342986],
+      "radius": 0.113,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_101",
+      "type": "circle",
+      "center": [-1.4339752, 0.12342986],
+      "radius": 0.106,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_102",
+      "type": "circle",
+      "center": [-1.4289345, -0.15690899],
+      "radius": 0.113,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_103",
+      "type": "circle",
+      "center": [-1.4289345, -0.15690899],
+      "radius": 0.106,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_104",
+      "type": "circle",
+      "center": [-1.3408493, -0.42812887],
+      "radius": 0.113,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_105",
+      "type": "circle",
+      "center": [-1.3408493, -0.42812887],
+      "radius": 0.106,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_106",
+      "type": "circle",
+      "center": [-1.1748388, -0.67446744],
+      "radius": 0.113,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_107",
+      "type": "circle",
+      "center": [-1.1748388, -0.67446744],
+      "radius": 0.106,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_108",
+      "type": "circle",
+      "center": [-0.9405509, -0.8816084],
+      "radius": 0.113,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_109",
+      "type": "circle",
+      "center": [-0.9405509, -0.8816084],
+      "radius": 0.106,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_110",
+      "type": "circle",
+      "center": [-0.6516017, -1.0375135],
+      "radius": 0.113,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_111",
+      "type": "circle",
+      "center": [-0.6516017, -1.0375135],
+      "radius": 0.106,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_112",
+      "type": "circle",
+      "center": [-0.3247837, -1.1331221],
+      "radius": 0.113,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_113",
+      "type": "circle",
+      "center": [-0.3247837, -1.1331221],
+      "radius": 0.106,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_114",
+      "type": "circle",
+      "center": [0.020909514, -1.1628778],
+      "radius": 0.113,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_115",
+      "type": "circle",
+      "center": [0.020909514, -1.1628778],
+      "radius": 0.106,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_116",
+      "type": "circle",
+      "center": [0.36538756, -1.1250511],
+      "radius": 0.113,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_117",
+      "type": "circle",
+      "center": [0.36538756, -1.1250511],
+      "radius": 0.106,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_118",
+      "type": "circle",
+      "center": [0.6886306, -1.0218407],
+      "radius": 0.113,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_119",
+      "type": "circle",
+      "center": [0.6886306, -1.0218407],
+      "radius": 0.106,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_120",
+      "type": "circle",
+      "center": [0.9718529, -0.8592446],
+      "radius": 0.113,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_121",
+      "type": "circle",
+      "center": [0.9718529, -0.8592446],
+      "radius": 0.106,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_122",
+      "type": "circle",
+      "center": [1.1985947, -0.6467123],
+      "radius": 0.113,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_123",
+      "type": "circle",
+      "center": [1.1985947, -0.6467123],
+      "radius": 0.106,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_124",
+      "type": "circle",
+      "center": [1.3556784, -0.39659542],
+      "radius": 0.113,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_125",
+      "type": "circle",
+      "center": [1.3556784, -0.39659542],
+      "radius": 0.106,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_126",
+      "type": "circle",
+      "center": [1.4339752, -0.12342986],
+      "radius": 0.113,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_127",
+      "type": "circle",
+      "center": [1.4339752, -0.12342986],
+      "radius": 0.106,
+      "material_id": "b_"
+    },
+    {
+      "id": "lamp",
+      "type": "circle",
+      "center": [0.40413672, 0.22578678],
+      "radius": 0.014655889,
+      "material_id": "lamp"
+    },
+    {
+      "id": "lamp2",
+      "type": "circle",
+      "center": [-0.4381216, -0.14981338],
+      "radius": 0.016610028,
+      "material_id": "lamp2"
+    }
+  ],
+  "lights": [],
+  "sky": {
+    "intensity": 0.0,
+    "spectrum": {
+      "type": "range",
+      "wavelength_min": 380.0,
+      "wavelength_max": 780.0
+    }
+  },
+  "groups": []
+}

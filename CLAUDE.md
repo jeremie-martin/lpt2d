@@ -208,6 +208,7 @@ Main runtime layers:
 
 - `examples/` - canonical public example pack
 - `scenes/` - built-in authored shots
+- `shots/` - finished pictures to open, vary and save new versions of
 - `looks/` - look presets for the GUI: one look per file, as a shot's `look` object
 - `tests/` - see above; C++ unit tests in `tests/cpp/`
 - `docs/` - small stable documentation set

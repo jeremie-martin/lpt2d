@@ -1,0 +1,699 @@
+{
+  "version": 18,
+  "name": "two_blocks_ring",
+  "camera": {
+    "center": [0.0, 0.0],
+    "width": 3.5555556
+  },
+  "canvas": {
+    "width": 1920,
+    "height": 1080
+  },
+  "look": {
+    "exposure": -0.55,
+    "depth": 0.04,
+    "color": 1.2,
+    "white": 2.2,
+    "white_softness": 3.0,
+    "glow": 0.0,
+    "glow_spread": 0.3,
+    "background": [0.0, 0.0, 0.0],
+    "opacity": 1.0,
+    "warmth": 0.0,
+    "tint": 0.0,
+    "shadows": 0.0,
+    "highlights": 0.0,
+    "curve": [0.25, 0.5, 0.75],
+    "shadow_tone": [0.0, 0.0],
+    "highlight_tone": [0.0, 0.0]
+  },
+  "trace": {
+    "rays": 40000000,
+    "batch": 200000,
+    "depth": 30,
+    "intensity": 1.0,
+    "seed_mode": "deterministic"
+  },
+  "materials": {
+    "ball_glass": {
+      "type": "glass",
+      "ior": 1.45,
+      "dispersion": 0.012,
+      "absorption": 0.9,
+      "color": [1.0, 0.19461784, 0.09758735],
+      "roughness": 0.0,
+      "emission": 0.0,
+      "fill": 0.05
+    },
+    "blue_glass": {
+      "type": "glass",
+      "ior": 1.2,
+      "dispersion": 0.0,
+      "absorption": 0.65,
+      "color": [0.2541521, 0.31398872, 1.0],
+      "roughness": 0.6,
+      "emission": 0.0,
+      "fill": 0.2
+    },
+    "blue_skin": {
+      "type": "splitter",
+      "reflectance": 0.45,
+      "color": [0.58978367, 0.6226938, 1.0],
+      "roughness": 1.0,
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "fade_01": {
+      "type": "splitter",
+      "reflectance": 0.9252908,
+      "color": [1.0, 0.8713671, 0.7758222],
+      "roughness": 1.0,
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "fade_02": {
+      "type": "splitter",
+      "reflectance": 0.8900391,
+      "color": [1.0, 0.8713671, 0.7758222],
+      "roughness": 1.0,
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "fade_03": {
+      "type": "splitter",
+      "reflectance": 0.82572484,
+      "color": [1.0, 0.8713671, 0.7758222],
+      "roughness": 1.0,
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "fade_04": {
+      "type": "splitter",
+      "reflectance": 0.7388064,
+      "color": [1.0, 0.8713671, 0.7758222],
+      "roughness": 1.0,
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "fade_05": {
+      "type": "splitter",
+      "reflectance": 0.6357422,
+      "color": [1.0, 0.8713671, 0.7758222],
+      "roughness": 1.0,
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "fade_06": {
+      "type": "splitter",
+      "reflectance": 0.52299047,
+      "color": [1.0, 0.8713671, 0.7758222],
+      "roughness": 1.0,
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "fade_07": {
+      "type": "splitter",
+      "reflectance": 0.40700954,
+      "color": [1.0, 0.8713671, 0.7758222],
+      "roughness": 1.0,
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "fade_08": {
+      "type": "splitter",
+      "reflectance": 0.29425782,
+      "color": [1.0, 0.8713671, 0.7758222],
+      "roughness": 1.0,
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "fade_09": {
+      "type": "splitter",
+      "reflectance": 0.19119358,
+      "color": [1.0, 0.8713671, 0.7758222],
+      "roughness": 1.0,
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "fade_10": {
+      "type": "splitter",
+      "reflectance": 0.104275174,
+      "color": [1.0, 0.8713671, 0.7758222],
+      "roughness": 1.0,
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "fade_11": {
+      "type": "splitter",
+      "reflectance": 0.039960936,
+      "color": [1.0, 0.8713671, 0.7758222],
+      "roughness": 1.0,
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "fade_12": {
+      "type": "splitter",
+      "reflectance": 0.0047092014,
+      "color": [1.0, 0.8713671, 0.7758222],
+      "roughness": 1.0,
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "ne3": {
+      "type": "splitter",
+      "reflectance": 0.0,
+      "color": [0.3515326, 0.7758222, 0.8713671],
+      "roughness": 0.0,
+      "emission": 0.6,
+      "emission_spectrum": {
+        "type": "color",
+        "color": [0.3515326, 0.7758222, 0.8713671]
+      },
+      "fill": 0.0
+    },
+    "polished": {
+      "type": "mirror",
+      "reflectance": 0.86,
+      "color": [1.0, 0.88, 0.68],
+      "roughness": 0.003,
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "room": {
+      "type": "diffuse",
+      "reflectance": 0.8,
+      "color": [0.95, 0.92, 1.0],
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "rose_glass": {
+      "type": "glass",
+      "ior": 1.2,
+      "dispersion": 0.0,
+      "absorption": 0.45,
+      "color": [1.0, 0.2158605, 0.24620132],
+      "roughness": 0.6,
+      "emission": 0.0,
+      "fill": 0.18
+    },
+    "rose_skin": {
+      "type": "splitter",
+      "reflectance": 0.45,
+      "color": [1.0, 0.56872326, 0.5854107],
+      "roughness": 1.0,
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "twig": {
+      "type": "absorber",
+      "color": [1.0, 1.0, 1.0],
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "wall_bottom": {
+      "type": "mirror",
+      "reflectance": 0.94,
+      "color": [1.0, 0.8713671, 0.82278574],
+      "roughness": 0.06,
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "wall_left": {
+      "type": "mirror",
+      "reflectance": 0.94,
+      "color": [1.0, 0.92158186, 0.8713671],
+      "roughness": 0.06,
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "wall_right": {
+      "type": "diffuse",
+      "reflectance": 0.93,
+      "color": [1.0, 0.8713671, 0.7758222],
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "wall_top": {
+      "type": "mirror",
+      "reflectance": 0.94,
+      "color": [1.0, 1.0, 1.0],
+      "roughness": 0.06,
+      "emission": 0.0,
+      "fill": 0.0
+    }
+  },
+  "shapes": [
+    {
+      "id": "room_1",
+      "type": "segment",
+      "a": [-2.6, -1.9],
+      "b": [2.6, -1.9],
+      "material_id": "room"
+    },
+    {
+      "id": "room_2",
+      "type": "segment",
+      "a": [2.6, 1.9],
+      "b": [-2.6, 1.9],
+      "material_id": "room"
+    },
+    {
+      "id": "room_3",
+      "type": "segment",
+      "a": [-2.6, 1.9],
+      "b": [-2.6, -1.9],
+      "material_id": "room"
+    },
+    {
+      "id": "room_4",
+      "type": "segment",
+      "a": [2.6, -1.9],
+      "b": [2.6, 1.9],
+      "material_id": "room"
+    },
+    {
+      "id": "block_top",
+      "type": "path",
+      "vertices": [
+        [-0.225, 0.1785, 0.12],
+        [-0.225, 1.7785, 0.12],
+        [1.125, 1.7785, 0.12],
+        [1.125, 0.1785, 0.12, "polished"]
+      ],
+      "closed": true,
+      "material_id": "blue_glass"
+    },
+    {
+      "id": "block_top_skin",
+      "type": "path",
+      "vertices": [
+        [-0.215, 0.1885, 0.11],
+        [-0.215, 1.7685, 0.11],
+        [1.115, 1.7685, 0.11],
+        [1.115, 0.1885, 0.11]
+      ],
+      "closed": true,
+      "material_id": "blue_skin"
+    },
+    {
+      "id": "block_bottom",
+      "type": "path",
+      "vertices": [
+        [-0.225, -1.7785, 0.12],
+        [-0.225, -0.1785, 0.12, "polished"],
+        [1.125, -0.1785, 0.12],
+        [1.125, -1.7785, 0.12]
+      ],
+      "closed": true,
+      "material_id": "rose_glass"
+    },
+    {
+      "id": "block_bottom_skin",
+      "type": "path",
+      "vertices": [
+        [-0.215, -1.7685, 0.11],
+        [-0.215, -0.1885, 0.11],
+        [1.115, -0.1885, 0.11],
+        [1.115, -1.7685, 0.11]
+      ],
+      "closed": true,
+      "material_id": "rose_skin"
+    },
+    {
+      "id": "ball",
+      "type": "circle",
+      "center": [-1.05, -0.4],
+      "radius": 0.33,
+      "material_id": "ball_glass"
+    },
+    {
+      "id": "twig_1",
+      "type": "circle",
+      "center": [2.2018762, 0.6007456],
+      "radius": 0.035962544,
+      "material_id": "twig"
+    },
+    {
+      "id": "twig_2",
+      "type": "circle",
+      "center": [2.297261, 0.41731334],
+      "radius": 0.04298576,
+      "material_id": "twig"
+    },
+    {
+      "id": "twig_3",
+      "type": "circle",
+      "center": [2.2666483, 0.4761837],
+      "radius": 0.042281374,
+      "material_id": "twig"
+    },
+    {
+      "id": "twig_4",
+      "type": "circle",
+      "center": [1.8730813, 1.2330436],
+      "radius": 0.026296793,
+      "material_id": "twig"
+    },
+    {
+      "id": "twig_5",
+      "type": "circle",
+      "center": [2.3792875, 0.25956994],
+      "radius": 0.03271411,
+      "material_id": "twig"
+    },
+    {
+      "id": "twig_6",
+      "type": "circle",
+      "center": [2.3557827, 0.3047714],
+      "radius": 0.013962209,
+      "material_id": "twig"
+    },
+    {
+      "id": "twig_7",
+      "type": "circle",
+      "center": [2.116711, 0.7645251],
+      "radius": 0.018630048,
+      "material_id": "twig"
+    },
+    {
+      "id": "twig_8",
+      "type": "circle",
+      "center": [2.158062, 0.68500376],
+      "radius": 0.030087942,
+      "material_id": "twig"
+    },
+    {
+      "id": "twig_9",
+      "type": "circle",
+      "center": [1.8642837, 1.2499621],
+      "radius": 0.017585544,
+      "material_id": "twig"
+    },
+    {
+      "id": "twig_10",
+      "type": "circle",
+      "center": [2.0117512, 0.9663705],
+      "radius": 0.042072088,
+      "material_id": "twig"
+    },
+    {
+      "id": "twig_11",
+      "type": "circle",
+      "center": [2.2809467, 0.44868687],
+      "radius": 0.015586147,
+      "material_id": "twig"
+    },
+    {
+      "id": "wall_left",
+      "type": "segment",
+      "a": [-1.7797778, -1.002],
+      "b": [-1.7797778, 1.002],
+      "material_id": "wall_left"
+    },
+    {
+      "id": "wall_top",
+      "type": "segment",
+      "a": [-1.7797778, 1.002],
+      "b": [-0.225, 1.002],
+      "material_id": "wall_top"
+    },
+    {
+      "id": "wall_bottom",
+      "type": "segment",
+      "a": [-1.7797778, -1.002],
+      "b": [-0.225, -1.002],
+      "material_id": "wall_bottom"
+    },
+    {
+      "id": "wall_right",
+      "type": "segment",
+      "a": [1.7797778, -1.002],
+      "b": [1.7797778, -0.75],
+      "material_id": "wall_right"
+    },
+    {
+      "id": "wall_right_fade_1",
+      "type": "segment",
+      "a": [1.7797778, -0.75],
+      "b": [1.7797778, -0.705],
+      "material_id": "fade_01"
+    },
+    {
+      "id": "wall_right_fade_2",
+      "type": "segment",
+      "a": [1.7797778, -0.705],
+      "b": [1.7797778, -0.66],
+      "material_id": "fade_02"
+    },
+    {
+      "id": "wall_right_fade_3",
+      "type": "segment",
+      "a": [1.7797778, -0.66],
+      "b": [1.7797778, -0.615],
+      "material_id": "fade_03"
+    },
+    {
+      "id": "wall_right_fade_4",
+      "type": "segment",
+      "a": [1.7797778, -0.615],
+      "b": [1.7797778, -0.57],
+      "material_id": "fade_04"
+    },
+    {
+      "id": "wall_right_fade_5",
+      "type": "segment",
+      "a": [1.7797778, -0.57],
+      "b": [1.7797778, -0.525],
+      "material_id": "fade_05"
+    },
+    {
+      "id": "wall_right_fade_6",
+      "type": "segment",
+      "a": [1.7797778, -0.525],
+      "b": [1.7797778, -0.48],
+      "material_id": "fade_06"
+    },
+    {
+      "id": "wall_right_fade_7",
+      "type": "segment",
+      "a": [1.7797778, -0.48],
+      "b": [1.7797778, -0.435],
+      "material_id": "fade_07"
+    },
+    {
+      "id": "wall_right_fade_8",
+      "type": "segment",
+      "a": [1.7797778, -0.435],
+      "b": [1.7797778, -0.39],
+      "material_id": "fade_08"
+    },
+    {
+      "id": "wall_right_fade_9",
+      "type": "segment",
+      "a": [1.7797778, -0.39],
+      "b": [1.7797778, -0.345],
+      "material_id": "fade_09"
+    },
+    {
+      "id": "wall_right_fade_10",
+      "type": "segment",
+      "a": [1.7797778, -0.345],
+      "b": [1.7797778, -0.3],
+      "material_id": "fade_10"
+    },
+    {
+      "id": "wall_right_fade_11",
+      "type": "segment",
+      "a": [1.7797778, -0.3],
+      "b": [1.7797778, -0.255],
+      "material_id": "fade_11"
+    },
+    {
+      "id": "wall_right_fade_12",
+      "type": "segment",
+      "a": [1.7797778, -0.255],
+      "b": [1.7797778, -0.21],
+      "material_id": "fade_12"
+    },
+    {
+      "id": "wall_bottom_right",
+      "type": "segment",
+      "a": [1.125, -1.002],
+      "b": [1.7797778, -1.002],
+      "material_id": "wall_right"
+    },
+    {
+      "id": "wall_top_right",
+      "type": "segment",
+      "a": [1.125, 1.002],
+      "b": [1.27, 1.002],
+      "material_id": "wall_right"
+    },
+    {
+      "id": "neon",
+      "type": "path",
+      "vertices": [
+        [-1.2266095, 0.3119094, 0.011976],
+        [-1.2350292, 0.323084, "smooth"],
+        [-1.2447681, 0.3338667, "smooth"],
+        [-1.255434, 0.34373343, "smooth"],
+        [-1.2669411, 0.3526048, "smooth"],
+        [-1.2791966, 0.36040947, "smooth"],
+        [-1.2921022, 0.36708465, "smooth"],
+        [-1.305554, 0.37257668, "smooth"],
+        [-1.3194438, 0.3768413, "smooth"],
+        [-1.3336599, 0.37984428, "smooth"],
+        [-1.3480878, 0.38156143, "smooth"],
+        [-1.3626115, 0.38197896, "smooth"],
+        [-1.3771142, 0.38109347, "smooth"],
+        [-1.3914793, 0.3789121, "smooth"],
+        [-1.4055911, 0.37545243, "smooth"],
+        [-1.4193362, 0.37074223, "smooth"],
+        [-1.432604, 0.36481944, "smooth"],
+        [-1.4452876, 0.3577317, "smooth"],
+        [-1.4572853, 0.349536, "smooth"],
+        [-1.4685004, 0.3402983, "smooth"],
+        [-1.4788426, 0.33009285, "smooth"],
+        [-1.4882288, 0.31900182, "smooth"],
+        [-1.4965836, 0.3071144, "smooth"],
+        [-1.5038396, 0.2945262, "smooth"],
+        [-1.5099386, 0.28133848, "smooth"],
+        [-1.5148314, 0.26765737, "smooth"],
+        [-1.5184788, 0.25359288, "smooth"],
+        [-1.5208513, 0.23925816, "smooth"],
+        [-1.5219299, 0.2247685, "smooth"],
+        [-1.5217057, 0.21024051, "smooth"],
+        [-1.520181, 0.19579102, "smooth"],
+        [-1.5173675, 0.18153627, "smooth"],
+        [-1.5132883, 0.16759093, "smooth"],
+        [-1.5079759, 0.15406719, "smooth"],
+        [-1.5014732, 0.14107382, "smooth"],
+        [-1.4938325, 0.12871537, "smooth"],
+        [-1.485115, 0.11709121, "smooth"],
+        [-1.4753913, 0.10629488, "smooth"],
+        [-1.4647392, 0.096413225, "smooth"],
+        [-1.4532447, 0.087525725, "smooth"],
+        [-1.441, 0.07970388, "smooth"],
+        [-1.4281038, 0.073010616, "smooth"],
+        [-1.4146596, 0.06749977, "smooth"],
+        [-1.4007759, 0.063215666, "smooth"],
+        [-1.3865641, 0.060192775, "smooth"],
+        [-1.3721386, 0.05845541, "smooth"],
+        [-1.3576155, 0.058017552, "smooth"],
+        [-1.3431115, 0.058882713, "smooth"],
+        [-1.3287435, 0.061043944, "smooth"],
+        [-1.3146268, 0.06448385, "smooth"],
+        [-1.3008752, 0.06917477, "smooth"],
+        [-1.2875991, 0.075078964, "smooth"],
+        [-1.2749054, 0.08214893, "smooth"],
+        [-1.2628963, 0.09032781, "smooth"],
+        [-1.2516683, 0.0995498, "smooth"],
+        [-1.2413118, 0.10974072, "smooth"],
+        [-1.23191, 0.12081859, "smooth"],
+        [-1.2235386, 0.1326943, "smooth"],
+        [-1.216265, 0.14527233, "smooth"],
+        [-1.2101475, 0.15845147, "smooth"],
+        [-1.2054061, 0.1716152, 0.011976],
+        [-1.227993, 0.17972875, 0.011976],
+        [-1.2323478, 0.16756977, "smooth"],
+        [-1.237559, 0.15634309, "smooth"],
+        [-1.2437551, 0.14562848, "smooth"],
+        [-1.2508863, 0.13551213, "smooth"],
+        [-1.2588953, 0.12607543, "smooth"],
+        [-1.2677175, 0.117394276, "smooth"],
+        [-1.277282, 0.1095385, "smooth"],
+        [-1.2875121, 0.102571316, "smooth"],
+        [-1.2983252, 0.09654874, "smooth"],
+        [-1.3096343, 0.09151925, "smooth"],
+        [-1.3213488, 0.08752328, "smooth"],
+        [-1.333374, 0.08459299, "smooth"],
+        [-1.3456135, 0.082751945, "smooth"],
+        [-1.3579687, 0.08201495, "smooth"],
+        [-1.3703403, 0.08238795, "smooth"],
+        [-1.3826287, 0.08386792, "smooth"],
+        [-1.394735, 0.08644298, "smooth"],
+        [-1.406562, 0.0900924, "smooth"],
+        [-1.4180143, 0.09478682, "smooth"],
+        [-1.429, 0.10048849, "smooth"],
+        [-1.4394306, 0.107151546, "smooth"],
+        [-1.4492223, 0.11472237, "smooth"],
+        [-1.4582963, 0.12314008, "smooth"],
+        [-1.4665796, 0.13233696, "smooth"],
+        [-1.4740053, 0.142239, "smooth"],
+        [-1.4805142, 0.15276659, "smooth"],
+        [-1.4860536, 0.16383502, "smooth"],
+        [-1.4905789, 0.17535524, "smooth"],
+        [-1.4940538, 0.18723461, "smooth"],
+        [-1.4964504, 0.19937754, "smooth"],
+        [-1.4977493, 0.21168636, "smooth"],
+        [-1.4979402, 0.22406207, "smooth"],
+        [-1.4970214, 0.23640509, "smooth"],
+        [-1.4950005, 0.24861614, "smooth"],
+        [-1.4918934, 0.26059702, "smooth"],
+        [-1.4877255, 0.2722513, "smooth"],
+        [-1.4825301, 0.2834853, "smooth"],
+        [-1.476349, 0.29420856, "smooth"],
+        [-1.469232, 0.30433488, "smooth"],
+        [-1.4612362, 0.3137828, "smooth"],
+        [-1.4524262, 0.32247633, "smooth"],
+        [-1.4428726, 0.33034548, "smooth"],
+        [-1.4326525, 0.337327, "smooth"],
+        [-1.4218478, 0.34336472, "smooth"],
+        [-1.4105456, 0.34841004, "smooth"],
+        [-1.3988369, 0.35242242, "smooth"],
+        [-1.3868157, 0.35536957, "smooth"],
+        [-1.3745787, 0.35722777, "smooth"],
+        [-1.3622246, 0.35798207, "smooth"],
+        [-1.3498526, 0.3576264, "smooth"],
+        [-1.3375621, 0.35616365, "smooth"],
+        [-1.3254522, 0.35360557, "smooth"],
+        [-1.3136201, 0.34997272, "smooth"],
+        [-1.3021612, 0.34529436, "smooth"],
+        [-1.2911675, 0.33960807, "smooth"],
+        [-1.2807276, 0.33295965, "smooth"],
+        [-1.2709253, 0.32540253, "smooth"],
+        [-1.2618395, 0.31699756, "smooth"],
+        [-1.2535435, 0.3078123, "smooth"],
+        [-1.2457899, 0.29748333, 0.011976]
+      ],
+      "closed": true,
+      "material_id": "ne3"
+    }
+  ],
+  "lights": [
+    {
+      "id": "sun",
+      "type": "projector",
+      "position": [2.4, 0.87],
+      "direction": [-0.8872168, -0.46135274],
+      "source_radius": 0.62,
+      "spread": 0.006,
+      "source": "line",
+      "softness": 0.4,
+      "intensity": 2.7,
+      "spectrum": {
+        "type": "blackbody",
+        "temperature": 3000.0
+      }
+    },
+    {
+      "id": "lamp_low_right",
+      "type": "point",
+      "position": [1.46, -0.66],
+      "intensity": 0.43982297,
+      "spectrum": {
+        "type": "color",
+        "color": [1.0, 0.3515326, 0.3515326]
+      }
+    }
+  ],
+  "sky": {
+    "intensity": 0.0,
+    "spectrum": {
+      "type": "range",
+      "wavelength_min": 380.0,
+      "wavelength_max": 780.0
+    }
+  },
+  "groups": []
+}

@@ -3,8 +3,10 @@
 #include "objects.h"
 #include "scene.h"
 #include "serialize.h"
+#include "session.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <stdexcept>
 #include <utility>
@@ -42,8 +44,8 @@ bool Thumbnails::render_one() {
         if (canvas.width <= 0 || canvas.height <= 0 || shot->trace.depth < 1 || shot->trace.depth > 64)
             throw std::runtime_error("Cannot preview this canvas or trace depth");
 
-        // Keep both work and the trace buffer small, even for a deep shot. Use a
-        // separate renderer so the preview keeps all its rays and its held image.
+        // Keep the trace buffer small, even for a deep shot. Use a separate renderer so
+        // the preview keeps all its rays and its held image.
         if (!renderer_.width()) {
             if (!renderer_.init()) throw std::runtime_error("Cannot initialise thumbnails");
             renderer_.set_clip_to_view(true);
@@ -60,7 +62,12 @@ bool Thumbnails::render_one() {
             TraceConfig trace = shot->trace.to_trace_config(0);
             const int limit = 600'000 / (trace.depth * renderer_.records_per_piece());
             trace.batch_size = (int)std::clamp<int64_t>(shot->trace.rays, 1, std::min(40'000, limit));
-            renderer_.trace_and_draw(trace);
+            // Without grain where the GPU is fast enough, and soon there where it is not.
+            using Clock = std::chrono::steady_clock;
+            const auto enough = Clock::now() + std::chrono::milliseconds(80);
+            FrameTrace frame(renderer_, trace, std::min<int64_t>(shot->trace.rays, 1'000'000));
+            do frame.step();
+            while (!frame.done() && Clock::now() < enough);
         }
         renderer_.update_display(shot->look);
         glGenTextures(1, &tile.texture);

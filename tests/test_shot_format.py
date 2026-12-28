@@ -38,6 +38,7 @@ from anim import Path as PathShape
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CLI = REPO_ROOT / "build" / "lpt2d-cli"
 SCENES = sorted((REPO_ROOT / "scenes").glob("*.json"))
+PICTURES = sorted((REPO_ROOT / "shots").glob("*.json"))
 
 
 def full_shot() -> Shot:
@@ -506,6 +507,11 @@ def test_built_in_scenes_are_in_canonical_form(tmp_path, path):
         left, bottom, right, top = data["camera"]["bounds"]
         assert left <= min(xs) and bottom <= min(ys)
         assert right >= max(xs) and top >= max(ys)
+
+
+@pytest.mark.parametrize("path", PICTURES, ids=lambda p: p.stem)
+def test_finished_pictures_open_and_save_unchanged(tmp_path, path):
+    assert saved(Shot.load(path), tmp_path / "again.json") == json.loads(path.read_text())
 
 
 # ── The CLI ─────────────────────────────────────────────────────────────

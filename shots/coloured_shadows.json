@@ -1,0 +1,358 @@
+{
+  "version": 18,
+  "name": "coloured_shadows",
+  "camera": {
+    "center": [0.0, 0.0],
+    "width": 3.5555556
+  },
+  "canvas": {
+    "width": 1920,
+    "height": 1080
+  },
+  "look": {
+    "exposure": -0.8,
+    "depth": 0.03,
+    "color": 1.2,
+    "white": 2.2,
+    "white_softness": 3.0,
+    "glow": 0.0,
+    "glow_spread": 0.3,
+    "background": [0.0, 0.0, 0.0],
+    "opacity": 1.0,
+    "warmth": 0.0,
+    "tint": 0.0,
+    "shadows": 0.0,
+    "highlights": 0.0,
+    "curve": [0.25, 0.5, 0.75],
+    "shadow_tone": [0.0, 0.0],
+    "highlight_tone": [0.0, 0.0]
+  },
+  "trace": {
+    "rays": 40000000,
+    "batch": 200000,
+    "depth": 14,
+    "intensity": 1.0,
+    "seed_mode": "deterministic"
+  },
+  "materials": {
+    "a": {
+      "type": "glass",
+      "ior": 1.2,
+      "dispersion": 0.0,
+      "absorption": 2.0,
+      "color": [1.0, 0.2158605, 0.116970666],
+      "roughness": 0.6,
+      "emission": 0.0,
+      "fill": 0.07
+    },
+    "a_": {
+      "type": "splitter",
+      "reflectance": 0.7,
+      "color": [1.0, 0.45110235, 0.38187948],
+      "roughness": 1.0,
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "b": {
+      "type": "glass",
+      "ior": 1.2,
+      "dispersion": 0.0,
+      "absorption": 2.0,
+      "color": [1.0, 0.39157248, 0.31398872],
+      "roughness": 0.6,
+      "emission": 0.0,
+      "fill": 0.07
+    },
+    "b_": {
+      "type": "splitter",
+      "reflectance": 0.7,
+      "color": [1.0, 0.57410073, 0.5197921],
+      "roughness": 1.0,
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "d": {
+      "type": "glass",
+      "ior": 1.2,
+      "dispersion": 0.0,
+      "absorption": 2.0,
+      "color": [0.116970666, 0.2158605, 0.8713671],
+      "roughness": 0.6,
+      "emission": 0.0,
+      "fill": 0.07
+    },
+    "d_": {
+      "type": "splitter",
+      "reflectance": 0.7,
+      "color": [0.38187948, 0.45110235, 0.909957],
+      "roughness": 1.0,
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "wall": {
+      "type": "diffuse",
+      "reflectance": 0.6,
+      "color": [0.8, 0.8, 1.0],
+      "emission": 0.03,
+      "emission_spectrum": {
+        "type": "color",
+        "color": [0.8, 0.8, 1.0]
+      },
+      "fill": 0.0
+    }
+  },
+  "shapes": [
+    {
+      "id": "wall_bottom",
+      "type": "segment",
+      "a": [-5.2, -5.0],
+      "b": [5.2, -5.0],
+      "material_id": "wall"
+    },
+    {
+      "id": "wall_top",
+      "type": "segment",
+      "a": [5.2, 5.0],
+      "b": [-5.2, 5.0],
+      "material_id": "wall"
+    },
+    {
+      "id": "wall_left",
+      "type": "segment",
+      "a": [-5.2, 5.0],
+      "b": [-5.2, -5.0],
+      "material_id": "wall"
+    },
+    {
+      "id": "wall_right",
+      "type": "segment",
+      "a": [5.2, -5.0],
+      "b": [5.2, 5.0],
+      "material_id": "wall"
+    },
+    {
+      "id": "circle_0",
+      "type": "circle",
+      "center": [-1.12, 0.4],
+      "radius": 0.27,
+      "material_id": "a"
+    },
+    {
+      "id": "circle_1",
+      "type": "circle",
+      "center": [-1.12, 0.4],
+      "radius": 0.258,
+      "material_id": "a_"
+    },
+    {
+      "id": "circle_2",
+      "type": "circle",
+      "center": [-1.4, -0.48],
+      "radius": 0.18,
+      "material_id": "d"
+    },
+    {
+      "id": "circle_3",
+      "type": "circle",
+      "center": [-1.4, -0.48],
+      "radius": 0.168,
+      "material_id": "d_"
+    },
+    {
+      "id": "circle_4",
+      "type": "circle",
+      "center": [-0.62, -0.4],
+      "radius": 0.234,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_5",
+      "type": "circle",
+      "center": [-0.62, -0.4],
+      "radius": 0.222,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_6",
+      "type": "circle",
+      "center": [-0.3, 0.58],
+      "radius": 0.189,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_7",
+      "type": "circle",
+      "center": [-0.3, 0.58],
+      "radius": 0.177,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_8",
+      "type": "circle",
+      "center": [0.12, -0.05],
+      "radius": 0.243,
+      "material_id": "a"
+    },
+    {
+      "id": "circle_9",
+      "type": "circle",
+      "center": [0.12, -0.05],
+      "radius": 0.231,
+      "material_id": "a_"
+    },
+    {
+      "id": "circle_10",
+      "type": "circle",
+      "center": [0.05, -0.78],
+      "radius": 0.153,
+      "material_id": "d"
+    },
+    {
+      "id": "circle_11",
+      "type": "circle",
+      "center": [0.05, -0.78],
+      "radius": 0.141,
+      "material_id": "d_"
+    },
+    {
+      "id": "circle_12",
+      "type": "circle",
+      "center": [0.62, 0.56],
+      "radius": 0.216,
+      "material_id": "d"
+    },
+    {
+      "id": "circle_13",
+      "type": "circle",
+      "center": [0.62, 0.56],
+      "radius": 0.204,
+      "material_id": "d_"
+    },
+    {
+      "id": "circle_14",
+      "type": "circle",
+      "center": [0.8, -0.46],
+      "radius": 0.216,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_15",
+      "type": "circle",
+      "center": [0.8, -0.46],
+      "radius": 0.204,
+      "material_id": "b_"
+    },
+    {
+      "id": "circle_16",
+      "type": "circle",
+      "center": [1.28, 0.1],
+      "radius": 0.198,
+      "material_id": "a"
+    },
+    {
+      "id": "circle_17",
+      "type": "circle",
+      "center": [1.28, 0.1],
+      "radius": 0.186,
+      "material_id": "a_"
+    },
+    {
+      "id": "circle_18",
+      "type": "circle",
+      "center": [1.55, 0.7],
+      "radius": 0.171,
+      "material_id": "a"
+    },
+    {
+      "id": "circle_19",
+      "type": "circle",
+      "center": [1.55, 0.7],
+      "radius": 0.159,
+      "material_id": "a_"
+    },
+    {
+      "id": "circle_20",
+      "type": "circle",
+      "center": [1.48, -0.66],
+      "radius": 0.225,
+      "material_id": "d"
+    },
+    {
+      "id": "circle_21",
+      "type": "circle",
+      "center": [1.48, -0.66],
+      "radius": 0.213,
+      "material_id": "d_"
+    },
+    {
+      "id": "circle_22",
+      "type": "circle",
+      "center": [-0.62, 0.98],
+      "radius": 0.108,
+      "material_id": "b"
+    },
+    {
+      "id": "circle_23",
+      "type": "circle",
+      "center": [-0.62, 0.98],
+      "radius": 0.096,
+      "material_id": "b_"
+    }
+  ],
+  "lights": [
+    {
+      "id": "projector_light_0",
+      "type": "projector",
+      "position": [-2.287333, 0.24105649],
+      "direction": [0.9944926, -0.10480717],
+      "source_radius": 2.9,
+      "spread": 0.12,
+      "source": "line",
+      "softness": 0.5,
+      "intensity": 4.4,
+      "spectrum": {
+        "type": "color",
+        "color": [1.0, 0.16202937, 0.051269457]
+      }
+    },
+    {
+      "id": "projector_light_1",
+      "type": "projector",
+      "position": [-2.01844, 1.1026788],
+      "direction": [0.87758255, -0.47942555],
+      "source_radius": 2.9,
+      "spread": 0.12,
+      "source": "line",
+      "softness": 0.5,
+      "intensity": 4.2,
+      "spectrum": {
+        "type": "color",
+        "color": [1.0, 0.6866853, 0.116970666]
+      }
+    },
+    {
+      "id": "projector_light_2",
+      "type": "projector",
+      "position": [-1.4386933, 1.7944809],
+      "direction": [0.6255188, -0.78020906],
+      "source_radius": 2.9,
+      "spread": 0.12,
+      "source": "line",
+      "softness": 0.5,
+      "intensity": 5.2,
+      "spectrum": {
+        "type": "color",
+        "color": [0.051269457, 0.2158605, 1.0]
+      }
+    }
+  ],
+  "sky": {
+    "intensity": 0.0,
+    "spectrum": {
+      "type": "range",
+      "wavelength_min": 380.0,
+      "wavelength_max": 780.0
+    }
+  },
+  "groups": []
+}
