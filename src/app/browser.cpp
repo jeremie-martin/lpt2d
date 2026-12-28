@@ -36,8 +36,6 @@ void list_folder(Prompt& prompt, const fs::path& folder) {
     prompt.listed = folder.string();
     prompt.directories.clear();
     prompt.files.clear();
-    prompt.filter.clear();
-    prompt.error.clear();
     const char* extension = prompt.kind == Prompt::Export ? ".png" : ".json";
     std::error_code ec;
     for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
@@ -113,8 +111,8 @@ bool pictures(App& app, const fs::path& folder, bool changed) {
                 const int i = row * columns + col;
                 if (i >= (int)matches.size()) break;
                 if (col) ImGui::SameLine();
-                ImGui::PushID(i);
                 const fs::path path = folder / *matches[i];
+                ImGui::PushID(path.c_str());
                 if (tile(app, path, {width, height})) {
                     prompt.text = path.string();
                     accepted = true;
@@ -137,10 +135,23 @@ bool browse(App& app, float width) {
     const bool directory = fs::is_directory(typed, ec);
     fs::path folder = directory ? typed : typed.parent_path();
     if (folder.empty()) folder = ".";
-    folder = fs::absolute(folder, ec).lexically_normal();
+    folder = fs::absolute(folder, ec);
+    // A parent reached through a directory symlink is the target's parent.
+    if (std::find(folder.begin(), folder.end(), "..") != folder.end()) {
+        const auto resolved = fs::weakly_canonical(folder, ec);
+        if (!ec) folder = resolved;
+    } else folder = folder.lexically_normal();
     if (folder != folder.root_path() && folder.filename().empty()) folder = folder.parent_path();
     const bool changed = prompt.listed != folder.string();
-    if (changed) list_folder(prompt, folder);
+    if (changed) {
+        prompt.filter.clear();
+        prompt.error.clear();
+    }
+    const auto modified = fs::last_write_time(folder, ec);
+    if (changed || modified != prompt.listed_time) {
+        list_folder(prompt, folder);
+        prompt.listed_time = modified;
+    }
 
     const float s = app.dpi;
     const float height = opening ? std::min(548 * s, ImGui::GetIO().DisplaySize.y * 0.67f) : 230 * s;
@@ -190,7 +201,9 @@ bool browse(App& app, float width) {
 // A typed path, a tile and a double-click in a file list all arrive here.
 bool accept_file(App& app) {
     Prompt& prompt = app.prompt;
-    std::string path = expand_home(prompt.text);
+    const bool preset = prompt.kind == Prompt::SavePreset;
+    std::string path = preset ? look_preset_path(prompt.text, &prompt.error) : expand_home(prompt.text);
+    if (path.empty()) return false;
     std::error_code ec;
     if (fs::is_directory(path, ec)) {
         if (!prompt.browsing_shots()) prompt.error = "Choose a file name";
@@ -208,12 +221,24 @@ bool accept_file(App& app) {
         prompt.error = "Built-in shots are read-only. Choose another destination.";
         return false;
     }
-    if (!version && path != prompt.replace && fs::exists(path, ec)) {
-        prompt.text = prompt.replace = path;
+    if (exporting && fs::is_symlink(path, ec)) {
+        prompt.error = "Choose a PNG file that is not a symbolic link.";
+        return false;
+    }
+    if (!version && prompt.replace.empty() && fs::exists(path, ec)) {
+        if (!preset) prompt.text = path;
+        prompt.replace = prompt.text;
+        prompt.confirmed = file_stamp(path);
         prompt.error.clear();
         return false;
     }
-    const SaveMode mode = path == prompt.replace ? SaveMode::Replace : SaveMode::Create;
+    const SaveMode mode = prompt.replace.empty() ? SaveMode::Create : SaveMode::Replace;
+    if (mode == SaveMode::Replace && (!prompt.confirmed || file_stamp(path) != prompt.confirmed)) {
+        prompt.replace.clear();
+        prompt.error = "This file changed on disk. Check the destination and try again.";
+        return false;
+    }
+    if (preset) return save_look_preset(app.doc.shot.look, prompt.text, &prompt.error, looks_directory(), mode == SaveMode::Replace);
     if (exporting) {
         export_frame(app, path, mode);
         return true;

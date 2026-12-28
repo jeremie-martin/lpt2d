@@ -9,6 +9,7 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 
@@ -62,6 +63,7 @@ TEST(hovering_the_saved_look_keeps_the_unsaved_shot) {
         ImGui::GetIO().AddMouseButtonEvent(0, down);
         ImGui::NewFrame();
         draw_side_panel(app, 0, 800, 400);
+        handle_shortcuts(app);
         ImGui::Render();
     };
     panel({});
@@ -83,6 +85,22 @@ TEST(hovering_the_saved_look_keeps_the_unsaved_shot) {
     const auto soft = app.preview.pixels();
     ASSERT_TRUE(soft != warm && soft != saved);
     ASSERT_EQ(app.doc.shot, edited);
+    const auto escape_menu = [&](ImVec2 at, ImVec2 option) {
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+        panel(option);
+        update_preview(app, app.scene());
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+        panel(option);
+        panel(at);
+        update_preview(app, app.scene());
+        ASSERT_FALSE(styles->Active);
+        ASSERT_EQ(app.preview.pixels(), warm);
+        ASSERT_EQ(app.doc.shot, edited);
+        panel(at, true);
+        panel(at);
+        panel(at);
+    };
+    escape_menu(style, agx);
     panel(style);
     update_preview(app, app.scene());
     ASSERT_EQ(app.preview.pixels(), warm);
@@ -113,6 +131,7 @@ TEST(hovering_the_saved_look_keeps_the_unsaved_shot) {
     ASSERT_EQ(app.preview.pixels(), saved);
     ASSERT_EQ(app.doc.shot, edited);
     ASSERT_TRUE(app.doc.modified());
+    escape_menu(combo, neutral);
     unless_modified(app, "quitting", [&] { app.quit = true; });
     ASSERT_FALSE(app.quit);
     ASSERT_EQ(app.prompt.kind, Prompt::Unsaved);
@@ -133,12 +152,16 @@ TEST(renderer_limits_leave_the_document_editable_and_savable) {
     Editor editor;
     App& app = editor.app;
     app.scene().lights.push_back(PointLight{"lamp", {}});
+    update_preview(app, app.scene());
+    REQUIRE_TRUE(app.preview.texture() && app.preview.measures().tone);
     app.scene().materials["glass"] = mat_glass(1.5f);
     for (int i = 0; i < 1025; ++i)
         app.scene().shapes.push_back(Circle{std::to_string(i), {(float)i, 0}, 0.2f, "glass"});
     const Shot edited = app.doc.shot;
     update_preview(app, app.scene());
     ASSERT_TRUE(app.message_is_error && app.message.contains("1024"));
+    ASSERT_FALSE(app.preview.texture());
+    ASSERT_FALSE(app.preview.measures().tone);
     measure_light_shares(app);
     ASSERT_TRUE(app.message_is_error && app.message.contains("measurement") && app.message.contains("1024"));
     export_frame(app, "too_many.png", SaveMode::Create);
@@ -154,6 +177,7 @@ TEST(renderer_limits_leave_the_document_editable_and_savable) {
 
     app.scene().shapes.clear();
     update_preview(app, app.scene());
+    ASSERT_TRUE(app.preview.texture());
     measure_light_shares(app);
     REQUIRE_TRUE(app.shares.size() == 1);
     ASSERT_NEAR(app.shares.front().share, 1, 1e-6f);
@@ -196,7 +220,82 @@ TEST(export_honors_the_replacement_decision_made_before_rendering) {
     ASSERT_FALSE(app.message_is_error);
     std::getline(std::ifstream(path), content);
     ASSERT_TRUE(content.starts_with("\x89PNG"));
+
+    // The name was approved, but the file at that name has since been replaced.
+    ask(app, Prompt::Export, path);
+    ASSERT_FALSE(accept_file(app));
+    REQUIRE_TRUE(accept_file(app));
+    REQUIRE_TRUE(app.preview.rendering_final());
+    const auto modified = fs::last_write_time(path);
+    fs::rename(path, path.string() + ".old");
+    std::ofstream(path) << "new export";
+    fs::last_write_time(path, modified);
+    while (app.preview.rendering_final()) update_preview(app, app.scene());
+    ASSERT_TRUE(app.message_is_error);
+    std::getline(std::ifstream(path), content);
+    ASSERT_EQ(content, "new export");
+    fs::remove(path.string() + ".old");
     fs::remove(path);
+}
+
+TEST(replacement_consent_does_not_follow_another_file_or_a_png_link_to_a_shot) {
+    Editor editor;
+    App& app = editor.app;
+    const auto dir = fs::temp_directory_path() / "lpt2d_replacement";
+    REQUIRE_TRUE(fs::create_directory(dir));
+    const auto path = dir / "shot.json";
+    REQUIRE_TRUE(app.doc.save(path));
+    const Shot original = app.doc.shot;
+    app.doc.shot.name = "in memory";
+    ASSERT_FALSE(save_shot(app, SaveMode::Create));
+    REQUIRE_TRUE(app.prompt.replace == path);
+    Shot external = original;
+    external.name = "on disk";
+    REQUIRE_TRUE(save_shot_json(external, path));
+    ASSERT_FALSE(accept_file(app));
+    ASSERT_EQ(try_load_shot_json(path), external);
+    ASSERT_TRUE(app.doc.modified());
+    ASSERT_TRUE(!app.prompt.error.empty());
+
+    const auto png = dir / "shot.png";
+    fs::create_symlink(path, png);
+    ask(app, Prompt::Export, png);
+    ASSERT_FALSE(accept_file(app));
+    ASSERT_FALSE(accept_file(app));
+    update_preview(app, app.scene());
+    ASSERT_EQ(try_load_shot_json(path), external);
+    fs::remove_all(dir);
+}
+
+TEST(open_after_the_unsaved_question_reads_the_file_that_is_still_there) {
+    Editor editor;
+    App& app = editor.app;
+    const auto dir = fs::temp_directory_path() / "lpt2d_delayed_open";
+    REQUIRE_TRUE(fs::create_directory(dir));
+    const auto path = dir / "other.json";
+    Shot other = app.doc.shot;
+    REQUIRE_TRUE(save_shot_json(other, path));
+    app.doc.shot.name = "editing";
+    const auto discard = [&] {
+        auto then = std::move(app.prompt.then);
+        app.prompt = {};
+        then();
+    };
+    REQUIRE_TRUE(open_shot(app, path));
+    fs::remove(path);
+    discard();
+    ASSERT_TRUE(app.doc.modified() && app.doc.path.empty());
+    ASSERT_EQ(app.doc.shot.name, "editing");
+    ASSERT_TRUE(app.message_is_error);
+    app.doc.shot.name = "another edit";
+    REQUIRE_TRUE(save_shot_json(other, path));
+    REQUIRE_TRUE(open_shot(app, path));
+    other.name = "updated";
+    REQUIRE_TRUE(save_shot_json(other, path));
+    discard();
+    ASSERT_EQ(app.doc.last_saved(), other);
+    ASSERT_EQ(app.doc.shot, other);
+    fs::remove_all(dir);
 }
 
 TEST(switching_versions_only_continues_after_a_successful_save_or_discard) {
@@ -250,6 +349,23 @@ TEST(switching_versions_only_continues_after_a_successful_save_or_discard) {
     ASSERT_EQ(try_load_shot_json(first), saved);
     ASSERT_EQ(try_load_shot_json(second), edited);
     ASSERT_EQ(shot_versions(base).size(), (size_t)3);
+
+    // A different version can take the same name and modification time while
+    // the rename question is open. It must stay where the other writer put it.
+    ask(app, Prompt::Rename, "renamed");
+    app.prompt.version_file = first;
+    app.prompt.confirmed = file_stamp(first);
+    REQUIRE_TRUE(app.prompt.confirmed.has_value());
+    // Let the modal appear, take focus and activate its text field.
+    for (int i = 0; i < 3; ++i) prompt_frame(ImGuiKey_Enter, false);
+    REQUIRE_TRUE(ImGui::IsAnyItemActive());
+    const auto modified = fs::last_write_time(first);
+    REQUIRE_TRUE(save_shot_json(original, first));
+    fs::last_write_time(first, modified);
+    prompt_frame(ImGuiKey_Enter, true);
+    ASSERT_TRUE(app.prompt.error.contains("changed on disk"));
+    ASSERT_EQ(try_load_shot_json(first), original);
+    ASSERT_FALSE(fs::exists(folder / "renamed.json"));
     fs::remove_all(folder);
 }
 
@@ -274,11 +390,20 @@ TEST(comparing_last_saved_uses_the_document_snapshot_and_never_opens_a_file) {
     const auto edited = pixels(app.preview.texture());
     REQUIRE_TRUE(saved != edited);
     fs::remove(path); // last saved belongs to this session, regardless of later changes on disk
-    REQUIRE_TRUE(compare_with(app, path));
+    compare_last_saved(app);
+    REQUIRE_TRUE(app.comparison.active());
     app.reference.step(app.doc.shot.canvas, app.frame);
     REQUIRE_TRUE(app.reference.complete());
     ASSERT_EQ(pixels(app.reference.texture()), saved);
     ASSERT_EQ(pixels(app.preview.texture()), edited);
+    // Another Shot shows the picture on disk, even when its path is the open one.
+    REQUIRE_TRUE(save_shot_json(app.doc.shot, path));
+    ask(app, Prompt::Compare, path);
+    REQUIRE_TRUE(accept_file(app));
+    app.prompt = {};
+    app.reference.step(app.doc.shot.canvas, app.frame);
+    ASSERT_EQ(pixels(app.reference.texture()), edited);
+    fs::remove(path);
     std::string error;
     ASSERT_FALSE(compare_with(app, path.string() + ".missing", &error));
     ASSERT_FALSE(error.empty());
@@ -290,17 +415,54 @@ TEST(comparing_last_saved_uses_the_document_snapshot_and_never_opens_a_file) {
         ImGui::GetIO().AddKeyEvent(which, down);
         ImGui::NewFrame();
         handle_shortcuts(app);
+        if (app.comparison.active()) update_comparison(app);
         const bool alone = reference_only();
         ImGui::Render();
         return alone;
     };
+    // With the reference filling both panes, zoom at its centre must keep it centred.
+    app.view.size = {800, 600};
+    app.frame_area = {720, 540};
+    app.comparison.view.paired = true;
+    ImGui::GetIO().AddMousePosEvent(400, 300);
     ASSERT_TRUE(key(ImGuiKey_GraveAccent, true));
+    ImGui::GetIO().AddMouseWheelEvent(0, 1);
+    ASSERT_TRUE(key(ImGuiKey_GraveAccent, true));
+    ASSERT_TRUE(app.comparison.view.zoom > 1);
+    ASSERT_EQ(app.comparison.view.pan, Vec2{});
     ASSERT_FALSE(key(ImGuiKey_GraveAccent, false));
+    ASSERT_TRUE(app.comparison.view.paired);
     ASSERT_TRUE(app.comparison.active());
+    app.comparison.view.split = 0.1f;
+    key(ImGuiKey_0, true);
+    key(ImGuiKey_0, false);
+    ASSERT_EQ(app.comparison.view.split, 0.5f);
+    ASSERT_EQ(app.comparison.view.zoom, 1.0f);
     key(ImGuiKey_Escape, true);
     ASSERT_FALSE(app.comparison.active());
     ASSERT_TRUE(app.doc.modified());
     ASSERT_EQ(pixels(app.preview.texture()), edited);
+}
+
+TEST(escape_from_compare_menu_keeps_the_selection) {
+    Editor editor;
+    App& app = editor.app;
+    const auto lamp = add_light(app.scene(), PointLight{});
+    app.selection.set(lamp);
+    const auto frame = [&](bool open, bool escape) {
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, escape);
+        ImGui::NewFrame();
+        if (open) ImGui::OpenPopup("compare");
+        draw_compare_menu(app);
+        handle_shortcuts(app);
+        const bool shown = ImGui::IsPopupOpen("compare");
+        ImGui::Render();
+        return shown;
+    };
+    REQUIRE_TRUE(frame(true, false));
+    frame(false, true);
+    ASSERT_FALSE(frame(false, false));
+    ASSERT_TRUE(app.selection.contains(lamp));
 }
 
 TEST(strip_appears_on_the_second_file_and_clicks_go_through_the_unsaved_question) {
@@ -378,7 +540,9 @@ TEST(hover_links_the_picture_and_the_lists_without_scrolling_or_tracing_again) {
         ImGui::GetIO().AddMouseButtonEvent(0, down);
         ImGui::NewFrame();
         draw_side_panel(app, 0, 800, 400);
+        handle_shortcuts(app);
         update_viewport(app, scene);
+        app.doc.settle(ImGui::GetTime(), app.editing());
         update_preview(app, scene);
         draw_viewport(app, scene);
         ImGui::Render();
@@ -423,6 +587,17 @@ TEST(hover_links_the_picture_and_the_lists_without_scrolling_or_tracing_again) {
     REQUIRE_TRUE(other != from);
     app.selection.add(other);
     const auto paint_id = shape_material_id(*shape_at(scene, from));
+    frame(row, true);
+    frame(centre, true);
+    frame(centre, true);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+    frame(centre, true);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+    frame(centre);
+    ASSERT_FALSE(app.doc.modified());
+    ASSERT_TRUE(app.selection.contains(last) && app.selection.contains(other));
+    frame(row);
+    app.doc.shot.look.exposure += 1; // still settling when the drag starts
     const Shot before = app.doc.shot;
     frame(row, true);
     frame(centre, true);
@@ -433,6 +608,10 @@ TEST(hover_links_the_picture_and_the_lists_without_scrolling_or_tracing_again) {
     ASSERT_EQ(shape_material_id(*shape_at(scene, last)), paint_id);
     ASSERT_EQ(material_usage_count(scene, paint_id), 2);
     ASSERT_EQ(shape_material_id(*shape_at(scene, other)), "paint0");
+    const Shot dropped = app.doc.shot;
+    app.doc.shot.look.exposure += 1;
+    ASSERT_TRUE(app.doc.undo());
+    ASSERT_EQ(app.doc.shot, dropped);
     REQUIRE_TRUE(app.doc.undo());
     ASSERT_EQ(app.doc.shot, before);
 }
@@ -458,4 +637,66 @@ TEST(a_material_chosen_among_those_of_a_mixed_selection_stays_chosen) {
     ASSERT_EQ(shown_after("shell"), "shell");
     ASSERT_EQ(shown_after("body"), "body");
     ASSERT_EQ(shown_after("other"), "body"); // nothing selected wears it
+}
+
+TEST(undo_during_a_drag_cannot_put_an_intermediate_position_in_history) {
+    Editor editor;
+    App& app = editor.app;
+    app.view.size = {600, 800};
+    app.view.fit(frame_bounds(app.doc.shot));
+    app.scene().materials["paint"] = mat_diffuse(1);
+    add_shape(app.scene(), Circle{{}, {}, 0.3f, "paint"});
+    const Shot original = app.doc.shot;
+    app.doc.open(original, {});
+    const auto frame = [&](float x, bool down, bool undo_key = false) {
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddMousePosEvent(x, 400);
+        io.AddMouseButtonEvent(0, down);
+        io.AddKeyEvent(ImGuiMod_Ctrl, undo_key);
+        io.AddKeyEvent(ImGuiKey_Z, undo_key);
+        ImGui::NewFrame();
+        handle_shortcuts(app);
+        update_viewport(app, app.scene());
+        app.doc.settle(ImGui::GetTime(), app.editing());
+        ImGui::Render();
+    };
+    frame(300, false);
+    frame(300, true);
+    frame(330, true);
+    frame(350, true);
+    REQUIRE_TRUE(app.doc.modified());
+    frame(350, true, true);
+    frame(370, true);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+    frame(370, true);
+    frame(370, false);
+    ASSERT_EQ(app.doc.shot, original);
+    ASSERT_FALSE(app.doc.redo());
+    ASSERT_EQ(app.doc.shot, original);
+}
+
+TEST(browser_lists_the_typed_directory_and_keeps_the_filter_when_it_changes) {
+    Editor editor;
+    App& app = editor.app;
+    const auto dir = fs::temp_directory_path() / "lpt2d_browse";
+    REQUIRE_TRUE(fs::create_directories(dir / "actual/sub"));
+    fs::create_directory_symlink(dir / "actual/sub", dir / "link");
+    const auto picture = dir / "actual" / "shot.json";
+    REQUIRE_TRUE(save_shot_json(app.doc.shot, picture));
+    ask(app, Prompt::Open, dir / "link/../shot.json");
+    const auto list = [&] {
+        ImGui::NewFrame();
+        draw_prompt(app);
+        ImGui::Render();
+    };
+    list();
+    ASSERT_EQ(app.prompt.files, std::vector<std::string>{"shot.json"});
+    app.prompt.filter = "shot";
+    const auto previous = fs::last_write_time(picture.parent_path());
+    fs::rename(picture, dir / "actual/shot_v001.json");
+    fs::last_write_time(picture.parent_path(), previous + std::chrono::seconds(1));
+    list();
+    ASSERT_EQ(app.prompt.files, std::vector<std::string>{"shot_v001.json"});
+    ASSERT_EQ(app.prompt.filter, "shot");
+    fs::remove_all(dir);
 }

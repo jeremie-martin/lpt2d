@@ -116,18 +116,21 @@ std::optional<Shot> read_shot(const std::string& name_or_path, fs::path& path, s
 
 } // namespace
 
+void compare_last_saved(App& app) {
+    if (app.doc.path.empty() || app.pointer.action != Pointer::Idle || app.preview.rendering_final()) return;
+    app.reference.select(app.doc.last_saved());
+    app.comparison.path = app.doc.path;
+    app.comparison.last_saved = true;
+}
+
 bool compare_with(App& app, const std::string& name_or_path, std::string* error) {
     if (app.pointer.action != Pointer::Idle || app.preview.rendering_final()) return false;
     fs::path path;
-    if (name_or_path == app.doc.path && !name_or_path.empty()) {
-        app.reference.select(app.doc.last_saved());
-        path = app.doc.path;
-    } else {
-        auto shot = read_shot(name_or_path, path, error);
-        if (!shot) return false;
-        app.reference.select(std::move(*shot));
-    }
+    auto shot = read_shot(name_or_path, path, error);
+    if (!shot) return false;
+    app.reference.select(std::move(*shot));
     app.comparison.path = path;
+    app.comparison.last_saved = false;
     return true;
 }
 
@@ -135,12 +138,19 @@ bool open_shot(App& app, const std::string& name_or_path, std::string* error) {
     fs::path path;
     auto shot = read_shot(name_or_path, path, error);
     if (!shot) return false;
-    const bool dirty = app.doc.modified();
-    unless_modified(app, "opening " + path.filename().string(), [&app, path, dirty, loaded = std::move(*shot)]() mutable {
+    if (!app.doc.modified()) {
+        show_document(app, std::move(*shot), path);
+        return true;
+    }
+    unless_modified(app, "opening " + path.filename().string(), [&app, path] {
         // The user may just have saved over the very file they chose to open.
         std::error_code ignored;
-        if (dirty && !app.doc.modified() && fs::equivalent(path, app.doc.path, ignored)) return;
-        show_document(app, std::move(loaded), path);
+        if (!app.doc.modified() && fs::equivalent(path, app.doc.path, ignored)) return;
+        // The file can also change or disappear while the question is open.
+        fs::path from;
+        std::string why;
+        if (auto loaded = read_shot(path, from, &why)) show_document(app, std::move(*loaded), from);
+        else say(app, why, true);
     });
     return true;
 }
@@ -167,7 +177,15 @@ bool save_shot(App& app, SaveMode mode, std::string path) {
         if (mode == SaveMode::Create && fs::exists(path, ec)) {
             ask(app, Prompt::SaveAs, path);
             prompt.replace = path;
+            prompt.confirmed = file_stamp(path);
             return false;
+        }
+        if (mode == SaveMode::Replace && prompt.kind == Prompt::Unsaved) {
+            if (file_stamp(path) != prompt.confirmed) {
+                prompt.error = "This file changed on disk. Save a new version or cancel.";
+                return false;
+            }
+            if (!prompt.confirmed) mode = SaveMode::Create;
         }
     } else {
         const fs::path absolute = fs::absolute(path, ec);
@@ -190,7 +208,7 @@ bool save_shot(App& app, SaveMode mode, std::string path) {
 
 void export_frame(App& app, const std::string& path, SaveMode mode) {
     if (try_render(app, "Export", [&] { app.preview.render_final(app.doc.shot, app.frame); }))
-        app.pending_export = {path, mode};
+        app.pending_export = {path, mode, app.prompt.confirmed};
     else
         app.preview.cancel_final();
 }
@@ -200,6 +218,7 @@ void unless_modified(App& app, std::string before, std::function<void()> action)
         action();
     } else {
         ask(app, Prompt::Unsaved, std::move(before));
+        app.prompt.confirmed = file_stamp(app.doc.path);
         app.prompt.then = std::move(action);
     }
 }
@@ -548,7 +567,7 @@ void draw_context_menus(App& app) {
     if (std::exchange(app.context_menu, false)) ImGui::OpenPopup("context");
     if (std::exchange(app.add_menu, false)) ImGui::OpenPopup("add");
     if (ImGui::BeginPopup("context")) {
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();
+        if (ImGui::IsKeyReleased(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
         if (!app.selection.empty()) {
             menu_items(app, "Edit", {"Cut", "Copy", "Duplicate", "Delete"});
             ImGui::Separator();
@@ -566,7 +585,7 @@ void draw_context_menus(App& app) {
         ImGui::EndPopup();
     }
     if (ImGui::BeginPopup("add")) {
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();
+        if (ImGui::IsKeyReleased(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
         ImGui::TextDisabled("Add");
         add_tools_menu(app);
         ImGui::EndPopup();
@@ -575,25 +594,25 @@ void draw_context_menus(App& app) {
 
 void handle_shortcuts(App& app) {
     const ImGuiIO& io = ImGui::GetIO();
-    // Keys go to a text field being typed in, to a question being asked, and to a transform under way (viewport.cpp).
-    if (io.WantTextInput || app.prompt.kind != Prompt::None || app.preview.rendering_final()) return;
+    // Active widgets, questions and viewport gestures get their own keys.
+    if (io.WantTextInput || io.WantCaptureKeyboard || app.prompt.kind != Prompt::None || app.preview.rendering_final()) return;
     if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) return; // a menu or a combo has them
-    if (app.pointer.action == Pointer::Transform) return;
+    if (app.pointer.action != Pointer::Idle || ImGui::GetDragDropPayload()) return;
 
+    // ImGui can already have consumed Escape and cleared a drag payload in NewFrame.
+    const bool escape = ImGui::Shortcut(ImGuiKey_Escape | io.KeyMods, ImGuiInputFlags_RouteAlways);
     if (app.comparison.active()) {
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        if (escape) {
             end_comparison(app);
             return;
         }
         if (ImGui::IsKeyPressed(ImGuiKey_0, false) || ImGui::IsKeyPressed(ImGuiKey_Keypad0, false)) {
-            app.comparison.view.zoom = 1;
-            app.comparison.view.pan = {};
+            app.comparison.view = {.paired = app.comparison.view.paired};
             return;
         }
     }
-    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+    if (escape) {
         // Escape backs out one step: of what is being drawn, of the tool, of the group, of the selection.
-        if (app.pointer.action != Pointer::Idle) return; // the viewport abandons the gesture
         if (app.tool != Tool::Select) set_tool(app, Tool::Select);
         else if (!app.selection.empty() || !app.inspected_material.empty()) {
             app.selection.clear();
@@ -608,8 +627,6 @@ void handle_shortcuts(App& app) {
         if (ImGui::IsKeyReleased(mod)) mods |= mod;
     for (const Command& c : kCommands)
         if (c.chord && (c.chord & ImGuiMod_Mask_) == mods && ImGui::IsKeyPressed((ImGuiKey)(c.chord & ~ImGuiMod_Mask_), false)) {
-            // Backspace and Enter belong to the object being placed.
-            if (app.pointer.action == Pointer::Place && c.chord == ImGuiKey_Backspace) continue;
             if (!c.enabled || c.enabled(app)) c.run(app);
             return;
         }

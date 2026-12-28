@@ -157,7 +157,7 @@ TEST(browsing_is_lazy_and_keeps_the_preview_intact) {
     const auto previous_time = fs::last_write_time(path);
     shot.look.exposure -= 4;
     REQUIRE_TRUE(save_shot_json(shot, path));
-    fs::last_write_time(path, previous_time + std::chrono::seconds(2));
+    fs::last_write_time(path, previous_time); // a replacement can preserve the timestamp
     ASSERT_FALSE(tiles.find(path));
     REQUIRE_TRUE(tiles.render_one());
     const auto* second = tiles.find(path);

@@ -7,6 +7,7 @@
 #include "objects.h"
 #include "sources.h"
 
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -20,7 +21,8 @@ struct BodyMaterials {
     int count = 0;
     std::string common; // empty when mixed
     bool open = false, coated = false;
-    std::vector<std::string> surfaces; // distinct other materials on the selection
+    std::map<std::string, bool> worn; // library order, true if also used as a coating or edge
+    void include(const Shape& shape);
     const char* conflict(MaterialKind kind) const;
 };
 

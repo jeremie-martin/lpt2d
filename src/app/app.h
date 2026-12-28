@@ -105,8 +105,9 @@ struct Prompt {
     // The directory being browsed, as last listed.
     bool browsing_shots() const { return kind == Open || kind == Compare; }
     std::string listed, filter, replace;
+    std::filesystem::file_time_type listed_time{};
     std::filesystem::path version_file;
-    std::filesystem::file_time_type version_time{};
+    std::optional<FileStamp> confirmed;
     std::vector<std::string> directories, files;
 };
 
@@ -130,7 +131,8 @@ struct App {
     } strip;
     Reference reference;
     struct Comparison {
-        std::string path; // the current path means the document as last saved
+        std::string path;
+        bool last_saved = false;
         CompareView view;
         bool wiping = false, panning = false;
         bool active() const { return !path.empty(); }
@@ -174,6 +176,7 @@ struct App {
     struct Export {
         std::string path;
         SaveMode mode = SaveMode::Create;
+        std::optional<FileStamp> confirmed;
     } pending_export;
     bool render_failed = false;
     std::string title;               // the window's, as last set
@@ -205,6 +208,7 @@ void update_preview(App& app, const Scene& scene);
 
 std::string shot_name(const App& app);
 bool compare_with(App& app, const std::string& path, std::string* error = nullptr);
+void compare_last_saved(App& app);
 void end_comparison(App& app);
 void new_shot(App& app);
 bool open_shot(App& app, const std::string& name_or_path, std::string* error = nullptr);

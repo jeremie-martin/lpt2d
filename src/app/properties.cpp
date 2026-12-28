@@ -491,18 +491,18 @@ void selection_material(App& app, const BodyMaterials& bodies) {
         ImGui::TextWrapped("An open shape and coated glass cannot share a body material.");
 
     // Everything these shapes wear, body, coating or edge: one click shows it below.
-    std::vector<std::string> worn;
-    for (const auto& [name, material] : scene.materials)
-        if (shapes_wearing(scene, app.selection, name) > 0) worn.push_back(name);
+    const auto& worn = bodies.worn;
+    if (worn.empty()) return;
     std::string shown = app.inspected_material;
-    if (std::ranges::find(worn, shown) == worn.end()) shown = mixed ? worn.front() : bodies.common;
+    if (!worn.contains(shown)) shown = mixed ? worn.begin()->first : bodies.common;
     if (worn.size() > 1) {
-        for (const auto& name : worn) {
+        for (const auto& [name, coating] : worn) {
+            const Material* material = find_material(scene, name);
+            if (!material) continue;
             ImGui::PushID(name.c_str());
-            ImGui::ColorButton("##swatch", material_swatch(scene.materials.at(name)),
+            ImGui::ColorButton("##swatch", material_swatch(*material),
                                ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoPicker, {ImGui::GetFontSize(), ImGui::GetFontSize()});
             ImGui::SameLine();
-            const bool coating = std::ranges::find(bodies.surfaces, name) != bodies.surfaces.end();
             if (ImGui::Selectable((name + (coating ? "   coating or edge" : "")).c_str(), name == shown)) app.inspected_material = shown = name;
             if (ImGui::IsItemHovered()) app.linked = wearers(scene, name);
             ImGui::PopID();
