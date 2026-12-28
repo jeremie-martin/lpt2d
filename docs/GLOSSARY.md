@@ -13,7 +13,7 @@ consistently across C++, Python, JSON, shaders, GUI, and documentation.
 | **Scene** | Content container: shapes, lights, groups, and a named material library. |
 | **Camera2D** | Authored camera framing. Optional `bounds`, `center`, or `width`. |
 | **Canvas** | Output pixel dimensions (`width`, `height`). |
-| **Look** | How light becomes a picture: nine numbers, saved in JSON and applied by `postprocess.frag`. |
+| **Look** | Settings saved in JSON for converting light to pixels in `postprocess.frag`. |
 | **TraceDefaults** | Authored ray-tracing parameters (`rays`, `batch`, `depth`, `intensity`, `seed_mode`). |
 | **TraceConfig** | Runtime trace parameters (`batch_size`, `depth`, `intensity`, `seed_mode`, `frame`). |
 
@@ -111,21 +111,26 @@ name, three numbers, or nothing for white.
 
 ## Display (Look)
 
-In the order they act. Light and fill are exposed, glow is added, strong light
-is driven on to white, dim light sinks, one curve per channel brings the rest
-to the display, colour is set and fitted to what the display can show, and the
-result is written as sRGB.
+Exposure through highlights act on linear light. White, softness and depth
+shape the film response per channel. The brightness curve and colour wheels
+work on the resulting picture before it is fitted to the display gamut,
+composed with the background and encoded as sRGB. Only glow borrows light
+from other pixels.
 
 | Term | Definition |
 |------|-----------|
 | **light** | What a pixel holds before the look (`RenderSession.read_light()`, `--hdr`): the length of ray inside the pixel, times the ray's colour, over the pixel's area in world units, per ray traced and times the lights' intensity. A lamp of intensity 1 alone in empty space gives 1 / (2 pi r) at distance r, at any ray count, image size and zoom. |
 | **exposure** | Stops: light and fill are multiplied by 2^exposure. 1 is then the display's white. One stop is the same as twice the lamps' intensity. |
+| **warmth**, **tint** | White balance. The RGB gains are 2^warmth, 2^(−tint), 2^(−warmth), divided by their luminance so a neutral input keeps its luminance. This applies to fill too. |
 | **glow** | How much of what is brighter than white, once exposed, spreads around it. 0 is none, and costs nothing. |
 | **glow_spread** | From close about the light (0) to wide (1). The sizes are shares of the frame's height, 0.6% to 15%, at any image size and in any view. |
+| **shadows**, **highlights** | Stops of gain on all three channels together, based on luminance after glow. Shadows fade from full strength at 1/64 white to none at 1/4. Highlights rise from none at 1/4 to full at 8 times white. Both transitions use smoothstep in log₂ light. |
 | **white** | How many times the display's white the light must be to be shown white. |
 | **white_softness** | Over how many stops it gets there: a strong orange passes yellow on its way. |
 | **depth** | How soon dim light sinks towards black. It is never cut to black. |
-| **color** | 0 is grey, 1 the light's own colour, more is stronger. |
+| **curve** | A rising cubic curve through three handles at 25%, 50% and 75%, measured on both axes in square root of linear display luminance. It scales RGB together. |
+| **color** | Saturation. 0 is grey, 1 the light's own colour, more is stronger. |
+| **shadow_tone**, **highlight_tone** | Wheel position gives hue and distance from centre gives strength. Red, green and blue lie 120° apart counterclockwise starting at the right. The grade adds colour at constant luminance, blending from the first wheel to the second over 25% to 80% brightness after the curve. It fades away at black and white. |
 | **background** | Linear sRGB as displayed, behind the light: all of it where no light arrives, less as there is more light, none in white. |
 | **opacity** | A fade to black: the pixels' values, background included, times this. |
 | **look preset** | A whole look in a file of `looks/`, written as a shot's `look` object; the GUI applies and saves them. |

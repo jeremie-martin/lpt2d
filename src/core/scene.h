@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -614,8 +615,14 @@ struct Look {
     float white_softness = 3.0f; // over how many stops it gets there
     float glow = 0.0f;           // how much of what is brighter than white spreads around it
     float glow_spread = 0.3f;    // from close about it (0) to wide (1)
-    float background[3] = {0, 0, 0}; // linear sRGB as displayed, where no light arrives
+    std::array<float, 3> background = {0, 0, 0}; // linear sRGB as displayed, where no light arrives
     float opacity = 1.0f;        // a fade to black, of the pixels
+
+    float warmth = 0.0f; // blue to amber, in stops of red gain and opposite blue gain
+    float tint = 0.0f;   // green to magenta, in stops of green loss
+    float shadows = 0.0f, highlights = 0.0f; // stops below and above 1/4 white
+    std::array<float, 3> curve = {0.25f, 0.5f, 0.75f}; // output at those brightnesses, in sqrt luminance
+    Vec2 shadow_tone{}, highlight_tone{}; // colour wheel positions, centre is neutral
 
     bool operator==(const Look&) const = default;
 };

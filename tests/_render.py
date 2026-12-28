@@ -255,9 +255,30 @@ def spread(image: np.ndarray, gaussians) -> np.ndarray:
 
 
 def easing(share: np.ndarray) -> np.ndarray:
-    """A colour's way from grey, 1 being the edge of the gamut: kept up to 0.7, then ever slower."""
-    slowed = 1.0 - 0.3 * np.exp((0.7 - np.maximum(share, 0.7)) / 0.3)
-    return np.where(share <= 0.7, 1.0, slowed / np.maximum(share, 0.7))
+    """A colour's way from grey, 1 being the edge of the gamut: kept up to 0.75, slowed, on the edge from 1.25."""
+    late = np.clip(share - 0.75, 0.0, 0.5)
+    return np.where(late == 0.0, 1.0, (np.minimum(share, 1.25) - late**2) / np.maximum(share, 0.75))
+
+
+def smoothstep(low, high, x):
+    t = np.clip((x - low) / (high - low), 0.0, 1.0)
+    return t**2 * (3 - 2 * t)
+
+
+def brightness(x, curve):
+    """Hermite interpolation through the three handles with harmonic mean slopes."""
+    y = np.array([0.0, *curve, 1.0])
+    d = np.diff(y)
+    m = np.r_[d[0], 2 / (1 / d[:-1] + 1 / d[1:]), d[-1]]
+    i = np.minimum((4 * x).astype(int), 3)
+    t = 4 * x - i
+    return y[i] + d[i] * smoothstep(0, 1, t) + t * (1 - t) * ((1 - t) * m[i] - t * m[i + 1])
+
+
+def tone(point):
+    angles = np.arange(3) * (2 * np.pi / 3)
+    rgb = point[0] * np.cos(angles) + point[1] * np.sin(angles)
+    return rgb - rgb @ LUMINANCE
 
 
 def shown(light: np.ndarray, look: Look, fill: np.ndarray | float = 0.0) -> np.ndarray:
@@ -267,16 +288,19 @@ def shown(light: np.ndarray, look: Look, fill: np.ndarray | float = 0.0) -> np.n
     grey = np.maximum(light @ LUMINANCE, 0.0)[..., None]
     share = (grey - light.min(-1, keepdims=True)) / np.maximum(grey, 1e-12)
     c = np.maximum(grey + (light - grey) * easing(share), 0.0)
-    c = (c + fill) * 2.0**look.exposure
+    balance = np.exp2([look.warmth, -look.tint, -look.warmth])
+    c = (c + fill) * 2.0**look.exposure * balance / (balance @ LUMINANCE)
     if look.glow > 0.0:
         most = c.max(-1, keepdims=True)
         excess = np.maximum(c - 1.0, 0.0) * np.minimum(1.0, 40.0 / np.maximum(most, 1e-6))
         close, wide = spread(excess, CLOSE_GLOW), spread(excess, WIDE_GLOW)
         c = c + look.glow * ((1.0 - look.glow_spread) * 1.2 * close + look.glow_spread * 2.0 * wide)
+    ev = np.log2(np.maximum(c @ LUMINANCE, 1e-6))
+    gain = look.shadows * (1 - smoothstep(-6, -2, ev)) + look.highlights * smoothstep(-2, 3, ev)
+    c = c * np.exp2(gain)[..., None]
     # Strong light is driven on to white.
     stops = np.log2(np.maximum(c @ LUMINANCE, 1e-6)) - np.log2(look.white)
-    x = np.clip(stops / look.white_softness + 0.4, 0.0, 1.0)
-    c = c * 2.0 ** (2.5 * x * x * (3.0 - 2.0 * x))[..., None]
+    c = c * np.exp2(2.5 * smoothstep(0, 1, stops / look.white_softness + 0.4))[..., None]
     # The toe, then the curve of each channel.
     c = c * c / (c + max(look.depth, 1e-5))
     c = 0.18 * (c / 0.18) ** 1.05
@@ -285,8 +309,24 @@ def shown(light: np.ndarray, look: Look, fill: np.ndarray | float = 0.0) -> np.n
     # Colour, and into the gamut along the line to grey.
     grey = np.clip(c @ LUMINANCE, 0.0, 1.0)[..., None]
     away = (c - grey) * look.color
+    bend = 4 * np.max(np.abs(np.array(look.curve) - Look().curve))
+    if bend:
+        mapped = brightness(np.sqrt(grey), look.curve) ** 2
+        away = away * mapped / np.maximum(grey, 1e-20)
+        grey = mapped
+    high = smoothstep(0.25, 0.8, np.sqrt(grey))
+    offset = (1 - high) * tone(look.shadow_tone) + high * tone(look.highlight_tone)
+    away += grey * (1 - grey) * offset
     share = np.maximum(away / np.maximum(1.0 - grey, 1e-6), -away / np.maximum(grey, 1e-6))
-    c = np.clip(grey + away * easing(share.max(-1, keepdims=True)), 0.0, 1.0)
+    # Round the maximum where two or three channels compete at the display edge.
+    grade = np.linalg.norm([bend, look.warmth, look.tint]) + np.abs(gain)[..., None]
+    grade += np.linalg.norm(offset, axis=-1, keepdims=True)
+    w = 0.4 * smoothstep(0, 0.4, grade)
+    lo, mid, hi = np.split(np.sort(share, axis=-1), 3, axis=-1)
+    two = np.maximum(0, w - (hi - mid))
+    three = np.maximum(0, w - (hi + mid - 2 * lo))
+    distance = hi + (3 * two**2 + three**2) / np.maximum(12 * w, 1e-20)
+    c = np.clip(grey + away * easing(distance), 0.0, 1.0)
     c = c + np.array(look.background) * (1.0 - c)
     c = np.where(c <= 0.0031308, 12.92 * c, 1.055 * np.maximum(c, 1e-9) ** (1.0 / 2.4) - 0.055)
     return 255.0 * look.opacity * c

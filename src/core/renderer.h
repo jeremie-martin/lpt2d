@@ -200,6 +200,7 @@ private:
     // Uniforms of the display stage
     struct {
         GLint light, to_light, fill, bodies, any_glows, exposure, depth, color, white, white_softness, spread, glow, background, opacity, excess;
+        GLint zones, grade, curve, shadow_tone, highlight_tone;
     } pp_loc_{};
 
     bool create_framebuffers();

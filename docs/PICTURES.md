@@ -69,15 +69,37 @@ alike. The same pebbles under the same lamp, each way:
   glass that no lamp reaches, it leaves no line at any corner, and alone it is
   the light of an overcast day.
 
-## The curve
+## Finishing a picture
 
-A look has one curve ([GLOSSARY.md](GLOSSARY.md)): `depth` sinks the darks
-without cutting them, and what is brighter than white rolls off into it. The
-three pieces lit by their walls use a depth of 0.12. The exposure is
-then chosen for what the picture is about, by eye, on a frame in the middle
-of the motion: an exposure found from the median of the lit pixels follows
-the lamp when the lamp is in the frame, and left the chamber of `shafts.py`
-black.
+In **Look** (`3`), use **Hold this image** before trying a change. **Show the
+held image** lets you compare the same framing. Hover over **sunbeam** in the
+preset list to try cool shadows and warm highlights with a gentler roll-off
+on bright beams. A preset replaces the entire look, including exposure.
+
+1. Set **Exposure** by eye for the subject. **Suggest** makes a starting
+   choice from the current light. A lamp entering the frame can change that
+   choice a lot. For a film, pick a representative frame and keep its exposure.
+   Use **Warmth** and **Tint** to cancel a cast in a patch that should be grey.
+   Set **Glow** next. It spreads the excess of the exposed, balanced light.
+2. If the beam is white, pull **Highlights** left while watching the colour
+   inside it. This reduces bright light before the film response loses detail.
+   The glow around it can stay bright. Lift **Shadows** if the faint paths have
+   disappeared. **Depth** sinks the darkest tones towards black. The three
+   pieces lit by their walls use 0.12. **White** and **Softness** set where and
+   how gradually strong colours turn white.
+3. Drag the three dots on **Brightness curve** to shape the resulting picture.
+   Lower the left dot a little and raise the right one for contrast. The curve
+   always rises, with black and white fixed. It cannot separate two parts of
+   a beam that have already turned white.
+4. Set **Saturation**. Drag from the centre of each wheel towards the colour
+   you want. Try just a little blue in the shadows. The wheels also work with
+   saturation at zero for a two-colour print. They leave black, white and the
+   background alone.
+
+Hold Shift to drag the curve or wheels more slowly. Double-click a slider or
+wheel to reset it, or the graph to straighten the whole curve. **Reset** sets
+the entire look to its defaults. The [glossary](GLOSSARY.md#display-look)
+gives the units and order of the controls.
 
 ## Five ways a body shows
 
@@ -110,11 +132,11 @@ the fan, the beam is white, which is how a beam looks.
 A single wavelength is a colour no screen can show. Its linear sRGB has a
 negative part, which is kept while light adds up and brought in at display by
 moving the colour towards the grey of its own luminance. That is done gently:
-a colour is kept up to 0.7 of the way from grey to the edge of what the screen
-can show, and slowed from there, so that it nears the edge and never stops at
-it. Cut off at the edge, a spectrum has thin lines and lumps where one channel
-reaches zero, though the light under it is smooth (`read_light()` across the
-fan of the prism). The most saturated colours are a little softer for it.
+a colour is kept up to three quarters of the way from grey to the edge of what
+the screen can show, and slowed from there, so that it comes to rest on the edge
+a quarter past it. Cut off at the edge, a spectrum has thin lines and lumps where
+one channel reaches zero, though the light under it is smooth (`read_light()`
+across the fan of the prism). Colours near the edge are a little softer for it.
 
 ## When judging a render
 

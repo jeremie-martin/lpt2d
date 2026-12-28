@@ -7,6 +7,7 @@ Timeline, FrameContext, Quality) are defined here.
 
 from __future__ import annotations
 
+import copy
 import math
 import pathlib
 from dataclasses import dataclass, field
@@ -373,17 +374,7 @@ def _apply_look_override(base: Look, override: dict[str, Any] | None) -> Look:
         return base
     if not isinstance(override, dict):
         raise TypeError(f"Look override must be dict or None, got {type(override).__name__}")
-    result = Look(
-        exposure=base.exposure,
-        depth=base.depth,
-        color=base.color,
-        white=base.white,
-        white_softness=base.white_softness,
-        glow=base.glow,
-        glow_spread=base.glow_spread,
-        background=list(base.background),
-        opacity=base.opacity,
-    )
+    result = copy.copy(base)
     for k, v in override.items():
         setattr(result, k, v)
     return result

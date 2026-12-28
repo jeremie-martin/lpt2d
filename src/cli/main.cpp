@@ -14,6 +14,8 @@
 #include <iostream>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 struct CliOverrides {
@@ -22,8 +24,9 @@ struct CliOverrides {
     std::optional<int> batch, depth;
     std::optional<float> intensity;
     std::optional<SeedMode> seed_mode;
-    std::optional<float> exposure, light_depth, color, white, white_softness, glow, glow_spread, opacity;
-    std::optional<std::array<float, 3>> background;
+    std::vector<std::pair<float Look::*, float>> look;
+    std::optional<std::array<float, 3>> background, curve;
+    std::optional<Vec2> shadow_tone, highlight_tone;
 
     void apply_to(Shot& shot) const {
         if (width) shot.canvas.width = *width;
@@ -33,17 +36,45 @@ struct CliOverrides {
         if (depth) shot.trace.depth = *depth;
         if (intensity) shot.trace.intensity = *intensity;
         if (seed_mode) shot.trace.seed_mode = *seed_mode;
-        if (exposure) shot.look.exposure = *exposure;
-        if (light_depth) shot.look.depth = *light_depth;
-        if (color) shot.look.color = *color;
-        if (white) shot.look.white = *white;
-        if (white_softness) shot.look.white_softness = *white_softness;
-        if (glow) shot.look.glow = *glow;
-        if (glow_spread) shot.look.glow_spread = *glow_spread;
-        if (opacity) shot.look.opacity = *opacity;
-        if (background) std::copy(background->begin(), background->end(), shot.look.background);
+        for (const auto& [field, value] : look) shot.look.*field = value;
+        if (curve) shot.look.curve = *curve;
+        if (shadow_tone) shot.look.shadow_tone = *shadow_tone;
+        if (highlight_tone) shot.look.highlight_tone = *highlight_tone;
+        if (background) shot.look.background = *background;
     }
 };
+
+static auto look_field(std::string_view flag) -> float Look::* {
+    static constexpr std::pair<std::string_view, float Look::*> fields[] = {
+        {"--exposure", &Look::exposure}, {"--warmth", &Look::warmth}, {"--tint", &Look::tint},
+        {"--glow", &Look::glow}, {"--glow-spread", &Look::glow_spread}, {"--look-depth", &Look::depth},
+        {"--shadows", &Look::shadows}, {"--highlights", &Look::highlights}, {"--white", &Look::white},
+        {"--white-softness", &Look::white_softness}, {"--color", &Look::color}, {"--opacity", &Look::opacity},
+    };
+    for (const auto& [name, field] : fields)
+        if (flag == name) return field;
+    return nullptr;
+}
+
+template <size_t N>
+static std::array<float, N> numbers(const char* text, bool repeat_first = false) {
+    std::array<float, N> values;
+    for (size_t i = 0; i < N; ++i) {
+        char* end;
+        values[i] = std::strtof(text, &end);
+        if (repeat_first && end != text && *end == '\0') {
+            std::fill(values.begin() + i + 1, values.end(), values[0]);
+            return values;
+        }
+        if (end == text || *end != (i + 1 == N ? '\0' : ',')) {
+            if (N == 1) std::cerr << "Expected a number\n";
+            else std::cerr << "Expected " << N << " numbers separated by commas\n";
+            std::exit(1);
+        }
+        text = end + 1;
+    }
+    return values;
+}
 
 static void print_usage() {
     std::cerr << "Usage: lpt2d-cli [options]\n"
@@ -58,6 +89,13 @@ static void print_usage() {
               << "  --seed-mode <mode>       deterministic|decorrelated (overrides shot trace)\n"
               << "  --frame <int>      Runtime frame index for decorrelated seed mode (default: 0)\n"
               << "  --exposure <float>       Exposure in stops (overrides shot look)\n"
+              << "  --warmth <float>         Blue to amber (-1 to 1)\n"
+              << "  --tint <float>           Green to magenta (-1 to 1)\n"
+              << "  --shadows <float>        Shadow gain in stops (-2 to 2)\n"
+              << "  --highlights <float>     Highlight gain in stops (-3 to 3)\n"
+              << "  --curve <low,mid,high>   Output brightness at 1/4, 1/2 and 3/4\n"
+              << "  --shadow-tone <x,y>      Shadow colour on the unit disc (red at 1,0)\n"
+              << "  --highlight-tone <x,y>   Highlight colour on the same disc\n"
               << "  --look-depth <float>     How soon dim light sinks towards black (overrides shot look)\n"
               << "  --color <float>          0 grey, 1 as the light is, more is stronger (overrides shot look)\n"
               << "  --white <float>          How many times display white is shown white (overrides shot look)\n"
@@ -144,33 +182,21 @@ int main(int argc, char** argv) {
                 std::cerr << "Frame index must be >= 0\n";
                 return 1;
             }
-        }
-        else if (std::strcmp(argv[i], "--exposure") == 0 && i + 1 < argc)
-            overrides.exposure = (float)std::atof(argv[++i]);
-        else if (std::strcmp(argv[i], "--look-depth") == 0 && i + 1 < argc)
-            overrides.light_depth = (float)std::atof(argv[++i]);
-        else if (std::strcmp(argv[i], "--color") == 0 && i + 1 < argc)
-            overrides.color = (float)std::atof(argv[++i]);
-        else if (std::strcmp(argv[i], "--white") == 0 && i + 1 < argc)
-            overrides.white = (float)std::atof(argv[++i]);
-        else if (std::strcmp(argv[i], "--white-softness") == 0 && i + 1 < argc)
-            overrides.white_softness = (float)std::atof(argv[++i]);
-        else if (std::strcmp(argv[i], "--glow") == 0 && i + 1 < argc)
-            overrides.glow = (float)std::atof(argv[++i]);
-        else if (std::strcmp(argv[i], "--glow-spread") == 0 && i + 1 < argc)
-            overrides.glow_spread = (float)std::atof(argv[++i]);
-        else if (std::strcmp(argv[i], "--opacity") == 0 && i + 1 < argc)
-            overrides.opacity = (float)std::atof(argv[++i]);
-        else if (std::strcmp(argv[i], "--intensity") == 0 && i + 1 < argc)
+        } else if (const auto field = look_field(argv[i]); field && i + 1 < argc)
+            overrides.look.emplace_back(field, numbers<1>(argv[++i])[0]);
+        else if (std::strcmp(argv[i], "--curve") == 0 && i + 1 < argc)
+            overrides.curve = numbers<3>(argv[++i]);
+        else if (std::strcmp(argv[i], "--shadow-tone") == 0 && i + 1 < argc) {
+            const auto [x, y] = numbers<2>(argv[++i]);
+            overrides.shadow_tone = {x, y};
+        } else if (std::strcmp(argv[i], "--highlight-tone") == 0 && i + 1 < argc) {
+            const auto [x, y] = numbers<2>(argv[++i]);
+            overrides.highlight_tone = {x, y};
+        } else if (std::strcmp(argv[i], "--intensity") == 0 && i + 1 < argc)
             overrides.intensity = (float)std::atof(argv[++i]);
-        else if (std::strcmp(argv[i], "--background") == 0 && i + 1 < argc) {
-            char* end = nullptr;
-            float r = std::strtof(argv[++i], &end);
-            float g = r, b = r;
-            if (end && *end == ',') { g = std::strtof(end + 1, &end); }
-            if (end && *end == ',') { b = std::strtof(end + 1, &end); }
-            overrides.background = {r, g, b};
-        } else if (std::strcmp(argv[i], "--profile") == 0 && i + 1 < argc) {
+        else if (std::strcmp(argv[i], "--background") == 0 && i + 1 < argc)
+            overrides.background = numbers<3>(argv[++i], true); // a single value is grey
+        else if (std::strcmp(argv[i], "--profile") == 0 && i + 1 < argc) {
             const std::string mode = argv[++i];
             if (mode == "times") profiling = Profiling::Times;
             else if (mode == "counts") profiling = Profiling::Counts;

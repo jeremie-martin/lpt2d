@@ -30,8 +30,9 @@ Three stages, each with one job:
    space* (`docs/LINE_SPACE.md`). This changes nothing of what light does,
    only how lines become pixels, and is checked against the exact image of
    the same pieces.
-3. **Display** (`src/shaders/postprocess.frag`). The look is applied: exposure,
-   glow, one curve from dark to white, colour.
+3. **Display** (`src/shaders/postprocess.frag`). The look balances and exposes
+   light, spreads glow and adjusts shadows and highlights. After the film
+   response, it shapes brightness and grades colour for the screen.
 
 The tracer is checked on its own against optics formulas
 (`tests/test_optics.py`), and the two ways of drawing against the same rays
@@ -93,6 +94,11 @@ goes back to the frame, and back again to where the free view was.
   several; a stroke is one undo step), measure, and one per kind of shape and
   light. `A` opens the list of things to add at the pointer, a right click the
   menu of what can be done there.
+- Open **Look** with `3`. For bright beams try pulling **Highlights** left,
+  then lift **Shadows**. Drag a dot on the brightness curve up or down, or
+  drag out from the centre of a colour wheel. Hold Shift for fine motion on
+  the curve or wheels. Double-click a control to reset it. Ctrl-click a slider
+  to type a value. See [Finishing a picture](docs/PICTURES.md#finishing-a-picture).
 - Look presets are whole looks kept as files in `looks/`. The Look tab lists
   them, tries each on the image as the pointer passes over it, and saves the
   current look as a new one.

@@ -12,7 +12,11 @@ uniform mat3 uToLight;       // from that to light as RenderSession::read_light(
 uniform sampler2D uBodies;   // what the insides of bodies that glow add to that, in the same colours
 uniform bool uAnyGlows;      // whether there are any
 uniform sampler2D uFill;     // the fills, in colours the display can show
-uniform float uExposure;     // 2^stops
+uniform vec3 uExposure;      // 2^stops including white balance
+uniform vec2 uZones;         // shadow and highlight stops
+uniform vec2 uGrade;         // largest handle displacement in quarters, strength of white balance
+uniform vec4 uCurve[4];      // Bezier controls for each quarter, in sqrt luminance
+uniform vec3 uShadowTone, uHighlightTone; // zero-luminance colour offsets
 uniform float uDepth;
 uniform float uColor;
 uniform float uWhite;
@@ -26,11 +30,12 @@ uniform bool uExcess;
 const vec3 LUMINANCE = vec3(0.2126, 0.7152, 0.0722);
 
 // How far a colour goes from the grey of its luminance, where 1 is the edge of what the display
-// shows: as far as it asked up to EASE, and from there ever more slowly, never past the edge.
-// Cut off at the edge instead, a spectrum has lines and lumps where one channel reaches it.
-const float EASE = 0.7;
+// shows: as far as it asked up to 1 - EASE, then ever more slowly, and at 1 + EASE it stands on the
+// edge. Cut off there instead, a spectrum has lines and lumps where one channel reaches it.
+const float EASE = 0.25;
 float easing(float share) { // what to multiply the distance by
-    return share <= EASE ? 1.0 : (1.0 - (1.0 - EASE) * exp((EASE - share) / (1.0 - EASE))) / share;
+    float late = clamp(share - (1.0 - EASE), 0.0, 2.0 * EASE);
+    return late == 0.0 ? 1.0 : min(share, 1.0 + EASE) / share - late * late / (4.0 * EASE * share);
 }
 
 // A saturated spectral colour lies outside the sRGB gamut and has a negative component: it is
@@ -39,6 +44,21 @@ vec3 intoGamut(vec3 light) {
     float grey = max(dot(light, LUMINANCE), 0.0);
     float share = (grey - min(light.r, min(light.g, light.b))) / max(grey, 1e-12);
     return max(grey + (light - grey) * easing(share), 0.0);
+}
+
+// At a corner the limiting channel changes. A hard max there can draw a
+// line after lifting a saturated colour. Round the intersection over width w,
+// first for two tied channels, then for all three. Both joins are quadratic
+// with zero initial slope. Fade the rounding out with the grade itself.
+float gamutShare(vec3 share, float grade) {
+    float hi = max(share.r, max(share.g, share.b));
+    if (grade == 0.0) return hi;
+    float lo = min(share.r, min(share.g, share.b));
+    float mid = max(min(share.r, share.g), min(max(share.r, share.g), share.b));
+    float w = 0.4 * smoothstep(0.0, 0.4, grade);
+    float two = max(0.0, w - (hi - mid));
+    float three = max(0.0, w - (hi - lo) - (mid - lo));
+    return hi + (3.0 * two * two + three * three) / max(12.0 * w, 1e-20);
 }
 
 // The light and the fill of this pixel, exposed: 1 is the display's white. Kept within what the
@@ -74,6 +94,16 @@ void main() {
     for (int i = 0; i < 5; ++i)
         if (uGlow[i] > 0.0) c += uGlow[i] * enlarged(uSpread[i], TexCoord);
 
+    // Separate stops of gain either side of 1/4 white. Even at full travel
+    // the gain falls by less than one stop per stop: brighter stays brighter.
+    float grade = length(uGrade);
+    if (uZones != vec2(0.0)) {
+        float ev = log2(max(dot(c, LUMINANCE), 1e-6));
+        float gain = uZones.x * (1.0 - smoothstep(-6.0, -2.0, ev)) + uZones.y * smoothstep(-2.0, 3.0, ev);
+        c *= exp2(gain);
+        grade += abs(gain);
+    }
+
     // Strong light is driven on to white, as on film: orange goes through yellow.
     float stops = log2(max(dot(c, LUMINANCE), 1e-6)) - log2(uWhite);
     c *= exp2(2.5 * smoothstep(0.0, 1.0, stops / uWhiteSoftness + 0.4));
@@ -92,8 +122,24 @@ void main() {
     // Colour, then into what the display can show, along the line to grey.
     vec3 grey = vec3(clamp(dot(c, LUMINANCE), 0.0, 1.0));
     vec3 away = (c - grey) * uColor;
+    if (uGrade.x > 0.0) {
+        float x = sqrt(grey.r) * 4.0;
+        int i = min(int(x), 3);
+        float t = x - float(i), s = 1.0 - t;
+        float v = dot(uCurve[i], vec4(s*s*s, 3.0*s*s*t, 3.0*s*t*t, t*t*t));
+        // Keep the ratios of the channels. The one gamut roll-off below
+        // also takes care of colours pushed outside it by a lift.
+        away *= v * v / max(grey.r, 1e-20);
+        grey = vec3(v * v);
+    }
+    if (uShadowTone != vec3(0.0) || uHighlightTone != vec3(0.0)) {
+        float high = smoothstep(0.25, 0.8, sqrt(grey.r));
+        vec3 tone = mix(uShadowTone, uHighlightTone, high);
+        away += grey * (1.0 - grey) * tone;
+        grade += length(tone);
+    }
     vec3 share = max(away / max(1.0 - grey, 1e-6), -away / max(grey, 1e-6));
-    c = clamp(grey + away * easing(max(share.r, max(share.g, share.b))), 0.0, 1.0);
+    c = clamp(grey + away * easing(gamutShare(share, grade)), 0.0, 1.0);
 
     // The background is behind the light: all of it where there is none, nothing of it in white.
     c += uBackground * (1.0 - c);

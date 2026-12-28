@@ -131,16 +131,31 @@ same at any ray count and image size.
 
 ```json
 "look": {"exposure": -2.5, "depth": 0.04, "color": 1.2, "white": 2.2, "white_softness": 3.0,
-         "glow": 0.0, "glow_spread": 0.3, "background": [0.0, 0.0, 0.0], "opacity": 1.0}
+         "glow": 0.0, "glow_spread": 0.3, "background": [0.0, 0.0, 0.0], "opacity": 1.0,
+         "warmth": 0.0, "tint": 0.0, "shadows": 0.0, "highlights": 0.0,
+         "curve": [0.25, 0.5, 0.75], "shadow_tone": [0.0, 0.0], "highlight_tone": [0.0, 0.0]}
 ```
 
-These are the defaults; what each does is in [GLOSSARY.md](GLOSSARY.md).
-`white` and `white_softness` are above 0; `depth`, `color` and `glow` at least
-0; `glow_spread`, `opacity` and each channel of `background` from 0 to 1. A
-look outside that is refused when it is loaded, saved or rendered with.
+All fields above are required in version 18, including in standalone look
+presets. For a file from before the finishing controls were added, copy the
+last two lines of fields into its look. These defaults preserve its pixels.
+See [Display](GLOSSARY.md#display-look) for how the controls work.
 
-The exposure belongs to the scene: a lamp of intensity 1 gives 1 / (2 pi r), a
-mirrored room far more. The GUI suggests one from the light in the image.
+- Every number must be finite. Exposure is in stops. `white` and `white_softness`
+  must be positive. `depth`, `color` and `glow` must be nonnegative.
+- `glow_spread`, `opacity` and each channel of `background` run from 0 to 1.
+- `warmth` and `tint` run from −1 to 1, `shadows` from −2 to 2, `highlights`
+  from −3 to 3.
+- `curve` holds three output brightnesses in strictly increasing order, each
+  strictly between 0 and 1.
+- `shadow_tone` and `highlight_tone` are each a pair `[x, y]` in the unit disc
+  (x² + y² ≤ 1). Right is red, up is towards yellow-green, left is cyan.
+
+Python uses the same names. For example, to keep the shot's exposure and
+bring out detail in a beam, use
+`shot.look = shot.look.with_overrides(highlights=-1.5, shadow_tone=(-0.2, -0.3))`.
+The corresponding CLI flags are `--highlights -1.5 --shadow-tone -0.2,-0.3`.
+The loader, writer and renderer reject invalid looks.
 
 ## Light Spectra
 

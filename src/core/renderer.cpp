@@ -1,6 +1,7 @@
 #include "renderer.h"
 
 #include "contacts.h"
+#include "finish.h"
 #include "glass.h"
 #include "lamp.h"
 
@@ -490,7 +491,8 @@ bool Renderer::create_pp_shader() {
                .bodies = at("uBodies"), .any_glows = at("uAnyGlows"), .exposure = at("uExposure"),
                .depth = at("uDepth"), .color = at("uColor"), .white = at("uWhite"), .white_softness = at("uWhiteSoftness"),
                .spread = at("uSpread"), .glow = at("uGlow"), .background = at("uBackground"), .opacity = at("uOpacity"),
-               .excess = at("uExcess")};
+               .excess = at("uExcess"), .zones = at("uZones"), .grade = at("uGrade"), .curve = at("uCurve"),
+               .shadow_tone = at("uShadowTone"), .highlight_tone = at("uHighlightTone")};
     return true;
 }
 
@@ -1348,12 +1350,25 @@ void Renderer::update_display(const Look& look, float frame_height) {
     float to_light[9];
     for (int i = 0; i < 9; ++i) to_light[i] = wxyz_to_rgb_matrix()[i] * per_ray();
     glUniformMatrix3fv(pp_loc_.to_light, 1, GL_TRUE, to_light); // row-major here, column-major in GL
-    glUniform1f(pp_loc_.exposure, std::exp2(look.exposure));
+    const Vec3 gain = exposure_gain(look);
+    glUniform3f(pp_loc_.exposure, gain.r, gain.g, gain.b);
+    glUniform2f(pp_loc_.zones, look.shadows, look.highlights);
+    float bend = 0;
+    for (int i = 0; i < 3; ++i) bend = std::max(bend, std::abs(look.curve[i] - Look{}.curve[i]));
+    glUniform2f(pp_loc_.grade, 4 * bend, std::hypot(look.warmth, look.tint));
+    if (bend > 0) glUniform4fv(pp_loc_.curve, 4, curve_segments(look).data());
+    const auto tone = [](GLint location, Vec2 point) {
+        const Vec3 c = wheel_color(point);
+        const float grey = luminance(c);
+        glUniform3f(location, c.r - grey, c.g - grey, c.b - grey);
+    };
+    tone(pp_loc_.shadow_tone, look.shadow_tone);
+    tone(pp_loc_.highlight_tone, look.highlight_tone);
     glUniform1f(pp_loc_.depth, look.depth);
     glUniform1f(pp_loc_.color, look.color);
     glUniform1f(pp_loc_.white, look.white);
     glUniform1f(pp_loc_.white_softness, look.white_softness);
-    glUniform3fv(pp_loc_.background, 1, look.background);
+    glUniform3fv(pp_loc_.background, 1, look.background.data());
     glUniform1f(pp_loc_.opacity, look.opacity);
     glUniform1fv(pp_loc_.glow, Glow::kCount, Glow::weights(look).data());
     glUniform1i(pp_loc_.light, 0);
