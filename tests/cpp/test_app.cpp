@@ -809,6 +809,13 @@ TEST(the_first_shape_of_a_new_shot_is_not_made_of_its_walls) {
     ASSERT_FALSE(app.doc.modified());
     ASSERT_TRUE(app.scene().materials.at(current_material(app)).kind == MaterialKind::Glass);
     ASSERT_TRUE(wearers(app.scene(), current_material(app)).empty());
+    ASSERT_EQ(material_for(app, Circle{}), current_material(app));
+    // A line cannot be of glass, and is not of the walls either.
+    const std::string line = material_for(app, Segment{});
+    ASSERT_TRUE(wearers(app.scene(), line).empty());
+    add_shape(app.scene(), Segment{"", {}, {0.5f, 0}, line});
+    ASSERT_TRUE(validate_scene(app.scene()));
+    ASSERT_EQ(material_for(app, Segment{}), line);
 }
 
 TEST(saving_over_a_file_someone_else_changed_says_so) {

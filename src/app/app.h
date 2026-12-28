@@ -248,6 +248,8 @@ void measure_light_shares(App& app);
 void apply_look(App& app, const Look& look, const std::string& name);
 // The material new shapes are given; the library gets a glass if it is empty.
 std::string current_material(App& app);
+// The current material, or a mirror where a shape drawn cannot be of that one.
+std::string material_for(App& app, const Shape& shape);
 
 void draw_menu_bar(App& app);
 void handle_shortcuts(App& app);

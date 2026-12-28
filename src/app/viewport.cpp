@@ -146,7 +146,7 @@ void place(App& app, std::span<const Vec2> points, bool closed = false) {
     Candidate c = candidate(app, points, closed);
     ObjectRef added;
     if (c.shape) {
-        shape_material_id(*c.shape) = current_material(app);
+        shape_material_id(*c.shape) = material_for(app, *c.shape);
         added = add_shape(app.scene(), std::move(*c.shape), app.editing_group);
     } else if (c.light) {
         added = add_light(app.scene(), std::move(*c.light), app.editing_group);

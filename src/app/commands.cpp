@@ -352,6 +352,19 @@ std::string current_material(App& app) {
     return app.material;
 }
 
+std::string material_for(App& app, const Shape& shape) {
+    const std::string id = current_material(app);
+    BodyMaterials body;
+    body.include(shape);
+    if (!body.conflict(app.scene().materials.at(id).kind)) return id;
+    // Glass cannot be a line. A mirror for all of them, not one that something else wears.
+    const Material* mirror = find_material(app.scene(), "mirror");
+    if (mirror && !body.conflict(mirror->kind)) return "mirror";
+    const std::string name = mirror ? next_scene_material_id(app.scene(), "mirror") : "mirror";
+    app.scene().materials[name] = mat_mirror(0.95f, 0.1f);
+    return name;
+}
+
 void set_tool(App& app, Tool tool) {
     end_comparison(app);
     app.tool = tool;
