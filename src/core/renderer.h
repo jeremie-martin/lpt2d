@@ -12,6 +12,7 @@
 #include "glow.h"
 #include "linespace.h"
 #include "measure.h"
+#include "neon.h"
 #include "scene.h"  // for Bounds (cached by value in Renderer)
 
 struct Look;
@@ -40,8 +41,8 @@ public:
     // Update only the viewport transform (for pan/zoom without re-uploading geometry)
     void update_viewport(const Bounds& bounds);
 
-    // Render what the insides of shapes show: the fill of each, and apart from it the light of the
-    // ones that glow, which is multiplied by `intensity` (TraceConfig) as the traced light is
+    // Render fills, plus the light seen in glowing bodies and neon lamps.
+    // The latter is multiplied by TraceConfig::intensity like the traced light.
     void upload_fills(const Scene& scene, const Bounds& bounds, float intensity);
 
     // Re-render cached fill geometry with updated viewport (for pan/zoom)
@@ -191,6 +192,7 @@ private:
     GLuint aces_hues_ = 0;
 
     Glow glow_;
+    NeonGlow neon_;
 
     float viewport_scale_ = 1.0f;
     float viewport_offset_x_ = 0.0f;

@@ -110,8 +110,11 @@ goes back to the frame, and back again to where the free view was.
 - The Lamps tab lists all that gives light: lights, materials that glow, the
   sky. Each has its brightness in stops, its colour, and a solo that shows its
   light alone in the preview. "Who lights the frame?" measures each source's
-  share of traced light before the look. Body glow and fill can be visible in
-  Solo, but neither contributes to the measured shares.
+  share of traced light before the look. The measurement leaves out fill,
+  body glow and the visible line and halo of a [neon](docs/AUTHORED.md#neon).
+- The **Neon** tool draws a lamp along a line, straight or curved, or a ring.
+  **Intensity** is how much it lights the room, **Glow** how bright the line
+  and its halo look, **Reach** how far the halo goes.
 - Hover an object in the picture to find its name and materials in **Scene**
   or its source in **Lamps**. Hover a row to outline what it represents,
   even with outlines off (`V`). Clicking in the picture brings the matching
@@ -122,8 +125,8 @@ goes back to the frame, and back again to where the free view was.
   to return. Drag a material row onto a shape to give it that material.
 - Select a shape to edit its material in **Properties**. Shift-click more
   shapes and choose a material from **Apply to … shapes** to change their
-  bodies together. Coatings and edge materials stay in place. **Edit**
-  switches the fields between the body and those other materials.
+  bodies together. Coatings and edge materials stay in place. If the
+  selection wears several materials, click one in the list to edit it.
   **Separate** gives the selection its own copy wherever it uses that
   material. **More** holds emission and fill, plus Duplicate and Delete
   when inspecting a library row. Press Esc to return to the sky controls.

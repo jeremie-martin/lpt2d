@@ -304,6 +304,51 @@ std::string read_surface_id(const Json& json, const std::map<std::string, Materi
     return id;
 }
 
+void read_line(const Json& json, std::vector<PathVertex>& points, bool& is_closed, std::string_view context,
+               const std::map<std::string, Material>* materials = nullptr) {
+    const Json& vertices = require_key(json, "vertices", context);
+    expect_array(vertices, std::string(context) + ".vertices");
+    for (size_t i = 0; i < vertices.size(); ++i) {
+        // [x, y], [x, y, radius] or [x, y, "smooth"], and after the corner (a radius of 0 is a
+        // sharp one) the surface of the edge that sets out from the vertex, if it has its own.
+        const std::string where = std::string(context) + ".vertices[" + std::to_string(i) + "]";
+        const Json& entry = vertices[i];
+        if (!entry.is_array() || entry.size() < 2 || entry.size() > 4)
+            fail(where + " must be [x, y], [x, y, radius] or [x, y, \"smooth\"], or either of the last two and a surface_id");
+        PathVertex vertex;
+        vertex.at = {read_float(entry[0], where + "[0]"), read_float(entry[1], where + "[1]")};
+        if (entry.size() >= 3) {
+            if (entry[2].is_string()) {
+                if (entry[2].get<std::string>() != "smooth")
+                    fail(where + "[2] must be a radius or \"smooth\"");
+                vertex.smooth = true;
+            } else {
+                vertex.radius = read_float(entry[2], where + "[2]");
+            }
+        }
+        if (entry.size() == 4) {
+            if (!materials) fail(where + " cannot have a surface on a neon light");
+            vertex.surface_id = read_surface_id(entry[3], *materials, where + "[3]");
+        }
+        points.push_back(vertex);
+    }
+    const Json& closed = require_key(json, "closed", context);
+    if (!closed.is_boolean()) fail(std::string(context) + ".closed must be true or false");
+    is_closed = closed.get<bool>();
+}
+
+Json write_vertices(const std::vector<PathVertex>& points) {
+    Json vertices = Json::array();
+    for (const PathVertex& v : points) {
+        Json entry = Json::array({v.at.x, v.at.y});
+        if (v.smooth) entry.push_back("smooth");
+        else if (v.radius > 0.0f || !v.surface_id.empty()) entry.push_back(v.radius);
+        if (!v.surface_id.empty()) entry.push_back(v.surface_id);
+        vertices.push_back(std::move(entry));
+    }
+    return vertices;
+}
+
 Shape read_shape(const Json& json, const std::map<std::string, Material>& materials,
                  std::string_view context) {
     const std::string type = read_required_string(json, "type", context);
@@ -353,32 +398,7 @@ Shape read_shape(const Json& json, const std::map<std::string, Material>& materi
         path.id = id;
         path.material_id = material_id;
         path.surface_id = surface_id;
-        const Json& vertices = require_key(json, "vertices", context);
-        expect_array(vertices, std::string(context) + ".vertices");
-        for (size_t i = 0; i < vertices.size(); ++i) {
-            // [x, y], [x, y, radius] or [x, y, "smooth"], and after the corner (a radius of 0 is a
-            // sharp one) the surface of the edge that sets out from the vertex, if it has its own.
-            const std::string where = std::string(context) + ".vertices[" + std::to_string(i) + "]";
-            const Json& entry = vertices[i];
-            if (!entry.is_array() || entry.size() < 2 || entry.size() > 4)
-                fail(where + " must be [x, y], [x, y, radius] or [x, y, \"smooth\"], or either of the last two and a surface_id");
-            PathVertex vertex;
-            vertex.at = {read_float(entry[0], where + "[0]"), read_float(entry[1], where + "[1]")};
-            if (entry.size() >= 3) {
-                if (entry[2].is_string()) {
-                    if (entry[2].get<std::string>() != "smooth")
-                        fail(where + "[2] must be a radius or \"smooth\"");
-                    vertex.smooth = true;
-                } else {
-                    vertex.radius = read_float(entry[2], where + "[2]");
-                }
-            }
-            if (entry.size() == 4) vertex.surface_id = read_surface_id(entry[3], materials, where + "[3]");
-            path.vertices.push_back(vertex);
-        }
-        const Json& closed = require_key(json, "closed", context);
-        if (!closed.is_boolean()) fail(std::string(context) + ".closed must be true or false");
-        path.closed = closed.get<bool>();
+        read_line(json, path.vertices, path.closed, context, &materials);
         if (const std::string fault = path_fault(path); !fault.empty())
             fail(std::string(context) + ": " + fault);
         return path;
@@ -411,15 +431,7 @@ Json write_shape(const Shape& shape) {
             return json;
         },
         [&](const Path& value) {
-            Json vertices = Json::array();
-            for (const PathVertex& v : value.vertices) {
-                Json entry = Json::array({v.at.x, v.at.y});
-                if (v.smooth) entry.push_back("smooth");
-                else if (v.radius > 0.0f || !v.surface_id.empty()) entry.push_back(v.radius);
-                if (!v.surface_id.empty()) entry.push_back(v.surface_id);
-                vertices.push_back(std::move(entry));
-            }
-            Json json = {{"id", value.id}, {"type", "path"}, {"vertices", std::move(vertices)},
+            Json json = {{"id", value.id}, {"type", "path"}, {"vertices", write_vertices(value.vertices)},
                          {"closed", value.closed}, {"material_id", value.material_id}};
             return json;
         },
@@ -502,6 +514,18 @@ Light read_light(const Json& json, std::string_view context) {
         light.spectrum = read_light_spectrum(require_key(json, "spectrum", context), std::string(context) + ".spectrum");
         return light;
     }
+    if (type == "neon") {
+        reject_unknown_keys(json, {"id", "type", "vertices", "closed", "width", "intensity", "glow", "reach", "spectrum"}, context);
+        NeonLight light;
+        light.id = id;
+        read_line(json, light.vertices, light.closed, context);
+        light.width = read_required_float(json, "width", context);
+        light.intensity = read_required_float(json, "intensity", context);
+        light.glow = read_required_float(json, "glow", context);
+        light.reach = read_required_float(json, "reach", context);
+        light.spectrum = read_light_spectrum(require_key(json, "spectrum", context), std::string(context) + ".spectrum");
+        return light;
+    }
     if (type == "projector") {
         reject_unknown_keys(json, {"id", "type", "position", "direction", "source_radius", "spread",
                                                                        "source", "softness", "intensity", "spectrum"}, context);
@@ -527,6 +551,11 @@ Json write_light(const Light& light) {
         [](const SegmentLight& value) { return Json{{"id", value.id}, {"type", "segment"}, {"a", vec2_json(value.a)},
                                                     {"b", vec2_json(value.b)}, {"intensity", value.intensity},
                                                     {"spectrum", write_light_spectrum(value.spectrum)}}; },
+        [](const NeonLight& value) {
+            return Json{{"id", value.id}, {"type", "neon"}, {"vertices", write_vertices(value.vertices)},
+                        {"closed", value.closed}, {"width", value.width}, {"intensity", value.intensity},
+                        {"glow", value.glow}, {"reach", value.reach}, {"spectrum", write_light_spectrum(value.spectrum)}};
+        },
         [](const ProjectorLight& value) {
             return Json{{"id", value.id}, {"type", "projector"}, {"position", vec2_json(value.position)},
                         {"direction", vec2_json(value.direction)}, {"source_radius", value.source_radius},

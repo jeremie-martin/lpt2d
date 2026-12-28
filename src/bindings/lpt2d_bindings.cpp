@@ -705,6 +705,23 @@ NB_MODULE(_lpt2d, m) {
             [](SegmentLight& l, LightSpectrum s) { l.spectrum = s; },
             nb::rv_policy::reference_internal);
 
+    nb::class_<NeonLight>(m, "NeonLight")
+        .def("__init__", [](NeonLight* l, std::string id, Vertices vertices, bool closed, float width,
+                            float intensity, float glow, float reach, nb::object spectrum) {
+            new (l) NeonLight{std::move(id), std::move(vertices), closed, width, intensity, glow, reach,
+                              parse_light_spectrum_arg(spectrum)};
+        }, "id"_a = "", "vertices"_a = Vertices{}, "closed"_a = false, "width"_a = NeonLight{}.width,
+           "intensity"_a = NeonLight{}.intensity, "glow"_a = NeonLight{}.glow, "reach"_a = NeonLight{}.reach,
+           "spectrum"_a = nb::none())
+        .def_rw("id", &NeonLight::id)
+        .def_rw("vertices", &NeonLight::vertices)
+        .def_rw("closed", &NeonLight::closed)
+        .def_rw("width", &NeonLight::width)
+        .def_rw("intensity", &NeonLight::intensity)
+        .def_rw("glow", &NeonLight::glow)
+        .def_rw("reach", &NeonLight::reach)
+        .def_rw("spectrum", &NeonLight::spectrum);
+
     nb::class_<ProjectorLight>(m, "ProjectorLight")
         .def("__init__", [](ProjectorLight* l, std::string id, Vec2 position, Vec2 direction,
                             float source_radius, float spread,

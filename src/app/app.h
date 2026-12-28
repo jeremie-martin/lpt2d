@@ -31,7 +31,7 @@
 
 struct GLFWwindow;
 
-enum class Tool { Select, Erase, Measure, Circle, Ellipse, Segment, Arc, Path, PointLight, SegmentLight, ProjectorLight };
+enum class Tool { Select, Erase, Measure, Circle, Ellipse, Segment, Arc, Path, PointLight, SegmentLight, NeonLight, ProjectorLight };
 inline constexpr int kToolCount = (int)Tool::ProjectorLight + 1;
 
 const char* tool_name(Tool tool);
@@ -39,7 +39,7 @@ const char* tool_keys(Tool tool); // its shortcut, or ""
 const char* tool_hint(Tool tool); // how it is used, in a line
 inline bool adds_object(Tool tool) { return tool >= Tool::Circle; }
 // The tool whose object is placed a click at a time: every outline that is not one of the others'.
-inline bool placed_by_clicks(Tool tool) { return tool == Tool::Path; }
+inline bool placed_by_clicks(Tool tool) { return tool == Tool::Path || tool == Tool::NeonLight; }
 
 // The handles of the shot's frame, shown when it can be seen.
 enum class FrameHandle { None, BottomLeft, BottomRight, TopRight, TopLeft, Label }; // dragging its label moves it

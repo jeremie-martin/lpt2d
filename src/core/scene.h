@@ -404,6 +404,21 @@ struct SegmentLight {
     bool operator==(const SegmentLight&) const = default;
 };
 
+// A line of isotropic emitters. Its appearance is independent of the power it sends out.
+struct NeonLight {
+    std::string id;
+    std::vector<PathVertex> vertices;
+    bool closed = false;
+    float width = 0.022f;
+    float intensity = 0.4f; // power per world unit along the line
+    float glow = 2.5f; // peak white contribution is six times this
+    float reach = 0.45f;
+    LightSpectrum spectrum = light_spectrum_range();
+
+    Path path() const { return {id, vertices, {}, closed}; }
+    bool operator==(const NeonLight&) const = default;
+};
+
 enum class ProjectorSource : int {
     Line,
     Ball,
@@ -440,7 +455,7 @@ struct ProjectorLight {
     bool operator==(const ProjectorLight&) const = default;
 };
 
-using Light = std::variant<PointLight, SegmentLight, ProjectorLight>;
+using Light = std::variant<PointLight, SegmentLight, ProjectorLight, NeonLight>;
 
 // --- Groups ---
 

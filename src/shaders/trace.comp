@@ -129,7 +129,7 @@ struct GPUMaterial {
 };
 
 struct GPULight {
-    uint type;    // 0 = point, 1 = segment, 2 = projector, 3 = the surface of a primitive, 4 = the sky
+    uint type;    // 0 = point, 1 = segment, 2 = projector, 3 = the surface of a primitive, 4 = the sky, 5 = neon arc
     uint around; // projector: rays start around a circle of its radius, not along its aperture; type 3: the surface that shines
     float level; // what its spectrum is multiplied by: for a black body, what brings its mean to 1
     float softness;
@@ -1143,6 +1143,14 @@ void main() {
         rd = direction(u_heading * TWO_PI);
     } else if (lt.type == 1u) {
         ro = mix(lt.pos_a, lt.pos_b, u_place);
+        rd = direction(u_heading * TWO_PI);
+    } else if (lt.type == 5u) {
+        // Invert arc length (neon.cpp), then evaluate the actual conic. Every
+        // point shines equally in all directions, including along the tangent.
+        float t = u_place, s = 1.0 - t;
+        float u = t + s * t * (s * (lt.spread - 1.0) - t * (lt.softness - 1.0));
+        vec3 w = conic_weights(lt.source_radius, u);
+        ro = (lt.pos_a * w.x + lt.dir * w.y + lt.pos_b * w.z) / (w.x + w.y + w.z);
         rd = direction(u_heading * TWO_PI);
     } else {
         ro = lt.pos_a;

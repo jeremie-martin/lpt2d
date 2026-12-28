@@ -34,6 +34,7 @@ Vertex: TypeAlias = (
 )
 PointLight: TypeAlias = _lpt2d.PointLight
 SegmentLight: TypeAlias = _lpt2d.SegmentLight
+NeonLight: TypeAlias = _lpt2d.NeonLight
 ProjectorLight: TypeAlias = _lpt2d.ProjectorLight
 LightSpectrum: TypeAlias = _lpt2d.LightSpectrum
 LightSpectrumType: TypeAlias = _lpt2d.LightSpectrumType
@@ -163,7 +164,7 @@ def emissive(
 # ─── Type aliases ────────────────────────────────────────────────
 
 Shape: TypeAlias = Circle | Segment | Arc | Ellipse | Path
-Light: TypeAlias = PointLight | SegmentLight | ProjectorLight
+Light: TypeAlias = PointLight | SegmentLight | ProjectorLight | NeonLight
 
 
 # ─── Scene convenience methods (monkey-patched onto C++ Scene) ───

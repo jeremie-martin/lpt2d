@@ -40,6 +40,7 @@ struct LightColour {
     Vec3 whole;
 };
 LightColour light_colour(const LightSpectrum& spectrum);
+Vec3 spectrum_rgb(const LightSpectrum& spectrum); // linear sRGB, possibly out of gamut
 
 // The light inside a closed shape of a material that glows, in linear sRGB and the unit of
 // RenderSession::read_light(). As there, a component can be negative: the light of bodies that
