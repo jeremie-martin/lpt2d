@@ -81,10 +81,10 @@ python examples/python/beam_chamber_starter.py --frame 0
 - Use the fewest rays that make the bound hold; helpers are in
   `tests/_render.py`.
 - `tests/test_optics.py` has the laws one ray obeys, `test_outlines.py` what a
-  path is traced as (no ray needed), `test_light_transport.py` and
-  `test_line_space.py` how rays are drawn, `test_light_sources.py` the amount
-  of light, `test_look.py` the display stage, `test_measures.py` the measures
-  of a picture.
+  path is traced as (no ray needed), `test_tubes.py` bars along a line,
+  `test_light_transport.py` and `test_line_space.py` how rays are drawn,
+  `test_light_sources.py` the amount of light, `test_look.py` the display
+  stage, `test_measures.py` the measures of a picture.
 
 `RenderResult.time_ms` is the frame time measured inside the renderer, without
 the creation of the session.
@@ -128,6 +128,8 @@ the creation of the session.
   and not carried from one piece of its path to the next (`trace.comp`,
   "Media"): media nest as deep as shapes do. A scene holds at most 1024
   separate bodies of them.
+- One closed `Path` can have a hole: an edge gone along twice, there and back,
+  is no surface (`drop_cuts` in `outline.cpp`). `tube()` makes its rings so.
 - A scene stands in a `sky`: light the same from every side, its intensity the
   light at any point of empty space. It is no `Light`: it has no place or id.
   A perfect mirror is not seen under it (`tests/test_light_sources.py`).
@@ -168,6 +170,7 @@ Main runtime layers:
   as: straight pieces and conic arcs sharing end points (`docs/OUTLINES.md`).
   `trace_shape` is a shape as traced where its group puts it; the renderer,
   the fill, scene bounds and the editor's picking all use it
+- `src/core/tube.*` - a bar of constant thickness along any line, as a path
 - `src/core/linespace.*` - line-space accumulation: how traced segments
   become pixels. Its accuracy is judged against the exact image of the same
   rays, which `exact_light` in `tests/_render.py` computes from

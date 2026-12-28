@@ -32,11 +32,14 @@ struct OutlinePiece {
 
 struct Outline {
     std::vector<OutlinePiece> pieces;
-    // A closed outline runs counter-clockwise: its inside is on the left of every piece.
+    // A closed outline runs counter-clockwise: its inside is on the left of every piece. It is one
+    // loop, or several where its path goes out to a hole and back along the same cut: the cut is
+    // left out, and a hole's loop runs clockwise.
     bool closed = false;
 
     float length() const;
     // Points along the outline, `per_curve` to a conic arc; a closed outline's first point is not repeated.
+    // They go over to a hole and back along the same line, so what they enclose is what the outline does.
     std::vector<Vec2> flatten(int per_curve) const;
     // The box that just holds it.
     Bounds bounds() const;

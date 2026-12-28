@@ -3,6 +3,7 @@
 #include "test_harness.h"
 #include "geometry.h"
 #include "outline.h"
+#include "tube.h"
 #include "scene.h"
 
 #include <cmath>
@@ -167,4 +168,32 @@ TEST(a_shape_is_traced_where_its_group_puts_it) {
     ASSERT_NEAR(traced.pieces.front().p0.y, 2.0f, 1e-6f);
     ASSERT_NEAR(traced.pieces.back().p2.x, -4.0f, 1e-6f);
     ASSERT_NEAR(traced.pieces.back().p2.y, 0.0f, 1e-6f);
+}
+
+// A path that goes out to a hole and back along the same cut: what is left is two loops, and the
+// points along them enclose the body and not the hole, for the fill, the areas and the picking.
+TEST(a_cut_gone_along_twice_is_no_part_of_an_outline) {
+    const Path frame{"frame", {{{0, 0}}, {{4, 0}}, {{4, 4}}, {{0, 4}}, {{0, 0}}, {{1, 1}}, {{1, 3}}, {{3, 3}}, {{3, 1}}, {{1, 1}}}, "m", true};
+    const Outline outline = trace_outline(frame);
+    ASSERT_TRUE(outline.closed);
+    REQUIRE_TRUE(outline.pieces.size() == 8);
+    ASSERT_NEAR(outline.length(), 16.0f + 8.0f, 1e-5f);
+    const std::vector<Vec2> points = shape_outline(frame);
+    ASSERT_NEAR(outline_area(points), 16.0f - 4.0f, 1e-5f);
+    ASSERT_TRUE(outline_contains(points, {0.5f, 0.4f}) && outline_contains(points, {3.5f, 2.0f}));
+    ASSERT_TRUE(!outline_contains(points, {2.0f, 2.1f}));
+}
+
+TEST(a_tube_follows_its_line_or_says_why_not) {
+    const Circle line{"ring", {1.0f, 2.0f}, 0.5f, "glass"};
+    const std::optional<Path> ring = tube(line, 0.2f);
+    REQUIRE_TRUE(ring.has_value());
+    ASSERT_TRUE(ring->id == "ring" && ring->material_id == "glass");
+    for (const OutlinePiece& piece : trace_outline(*ring).pieces)
+        for (float u : {0.0f, 0.3f, 0.5f, 1.0f})
+            ASSERT_NEAR(std::abs((piece.at(u) - line.center).length() - 0.5f), 0.1f, 1e-6f);
+    ASSERT_NEAR(shape_perimeter(*ring), TWO_PI * (0.6f + 0.4f), 1e-3f);
+    std::string error;
+    ASSERT_TRUE(!tube(line, 1.0f, &error).has_value());
+    ASSERT_TRUE(error.find("bends on a radius of 0.5") != std::string::npos);
 }

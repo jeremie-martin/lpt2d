@@ -21,6 +21,7 @@ from .builders import (
     slit,
     thick_arc,
     thick_segment,
+    tube,
     waveguide,
 )
 from .colors import resolve_color
@@ -144,5 +145,6 @@ __all__ = [
     "smoothstep",
     "thick_arc",
     "thick_segment",
+    "tube",
     "waveguide",
 ]

@@ -17,6 +17,7 @@
 #include "serialize.h"
 #include "session.h"
 #include "spectrum.h"
+#include "tube.h"
 
 #include <algorithm>
 #include <cmath>
@@ -919,6 +920,15 @@ NB_MODULE(_lpt2d, m) {
     "from (x0, y0) to (x2, y2) and otherwise a conic arc with weight w on (x1, y1), and whether they "
     "close; `placed` is the transform of the group the shape is in. Empty for a circle and an ellipse, "
     "which are traced as themselves.");
+
+    m.def("tube", [](const Shape& line, float thickness) {
+        std::string error;
+        std::optional<Path> made = tube(line, thickness, &error);
+        if (!made) throw nb::value_error(error.c_str());
+        return *made;
+    }, "line"_a, "thickness"_a,
+    "A bar of constant thickness along the line a shape is traced as: one closed path, with the line's id "
+    "and material. ValueError says why where there is none.");
 
     m.def("normalize_scene", [](PyScene& given) {
         // Ids are all it gives: each goes to the object that had none.

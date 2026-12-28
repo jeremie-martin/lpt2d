@@ -61,9 +61,40 @@ Each vertex says how the outline passes it:
   their edges with it as before. Nothing jumps when the points of a curve
   come into line.
 
+- A closed path that goes along a straight edge and later back along the very
+  same one (the same two points, bit for bit) has nothing between the two, and
+  both are left out: rays do not meet them, and they do not shine. This is how
+  one path has a hole: round the outside, along a cut to the hole, round it
+  the other way, and back along the cut. The inside is the ring, for glass, a
+  fill, emission and picking alike. Moving one end of the cut and not its
+  double opens it.
+
 All of this is geometry. What rays hit, the fill, the perimeter and the light
 of an emissive shape all follow the same outline; there are no shading normals
 that differ from the surface.
+
+## Bars Along A Line
+
+`tube(line, thickness)` (`src/core/tube.*`, `anim.tube`) is every point within
+half the thickness of a line, as one closed path. The line is what any shape is
+traced as.
+
+- Its outline is within 1e-4 of the thickness of being half the thickness from
+  the line, and within 1e-3 radians of the line's direction beside it. The
+  offset of a conic arc is not a conic, so a side is as many arcs as that
+  takes: about ten to a bend. The offset of a circular arc is one, and exact.
+- Where the line is smooth, each arc leaves in the direction the one before it
+  arrives in, to the rounding of the vertices (1e-5 radians), so a mirror
+  shows no joint. At a corner of the line the outside is an arc about it and
+  the inside a sharp corner; an open line ends in half circles.
+- Along a closed line the bar is a ring, one path with a cut. Two shapes would
+  not do: glass has no material that takes glass away, a fill would cover the
+  hole, and the inner outline would shine into the bar.
+- There is no bar, and it says where, when the line bends on a radius of half
+  the thickness or less, comes within a thickness of itself, or is too short
+  between two corners. A line that crosses itself (an 8) is so refused, and
+  one that branches (a T) is two bars: of one glass they are one body, and
+  bars that glow show brighter where they overlap, as fills add.
 
 ## In A Group
 

@@ -260,7 +260,9 @@ exact circular arc, to join with others into a closed shape with a round side.
 sides are smooth vertices placed so that the curve between them is the circle
 exactly; `biconvex_lens(...)`, `plano_convex_lens(...)` and
 `hemispherical_lens(...)` build a lens the same way, with convex faces that
-are exact circular arcs.
+are exact circular arcs. `tube(line, thickness, ...)` is a bar of constant
+thickness along points or along any shape's own line, with round ends; along a
+closed line it is a ring ([OUTLINES.md](OUTLINES.md), "Bars Along A Line").
 
 A shape's own numbers are checked on load and on save: a radius or a
 semi-axis must be positive, a path needs 2 vertices (3 when closed).

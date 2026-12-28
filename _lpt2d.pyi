@@ -775,6 +775,11 @@ def trace_outline(
     """The pieces a shape is traced as, where the transform of its group puts it."""
     ...
 
+def tube(line: Shape, thickness: float) -> Path:
+    """A bar of constant thickness along the line a shape is traced as: one closed path, with the
+    line's id and material. ValueError says why where there is none."""
+    ...
+
 # Measures: docs/FRAME_ANALYSIS.md says what each means and what it cannot tell. What has no answer
 # in the picture or the region is NaN.
 

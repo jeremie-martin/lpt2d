@@ -10,7 +10,9 @@ import math
 from collections.abc import Sequence
 from typing import Literal
 
-from .types import Circle, Ellipse, Path, Segment, Shape, Vertex
+import _lpt2d
+
+from .types import Arc, Circle, Ellipse, Path, Segment, Shape, Vertex
 
 
 def _shape_id(id_prefix: str | None, suffix: str) -> str:
@@ -477,6 +479,41 @@ def thick_segment(
         corner_radius=corner_radius,
         id=id,
     )
+
+
+def tube(
+    line: Shape | Sequence[Sequence[float | str]],
+    thickness: float,
+    material_id: str,
+    *,
+    closed: bool = False,
+    corner_radius: float = 0.0,
+    smooth: bool = False,
+    id: str = "",
+) -> Path:
+    """A bar of constant *thickness* along a line, as one closed path: an S, a spiral, a heart, a letter.
+
+    *line* is points, with corners as in :func:`polyline` (:func:`polygon` if *closed*), or any
+    shape: a curve, an arc, a circle. Its own material does not matter. The outline is at half the
+    thickness from the line everywhere, to 1e-4 of the thickness: the sides are smooth where the
+    line is, a corner is round outside and sharp inside, an end is a half circle.
+
+    Along a closed line the bar is a ring, with a hole in it. It is one shape still, so that glass
+    fills the ring, a mirror reflects outside and in the hole, and light shines both ways.
+
+    A line that bends on a radius of half the thickness or less, that comes within a thickness of
+    itself, or that is too short between two corners has no such outline: ValueError says where.
+    """
+    if not isinstance(line, (Path, Segment, Arc, Circle, Ellipse)):
+        if closed:
+            line = polygon(line, material_id, corner_radius=corner_radius, smooth=smooth)
+        else:
+            line = polyline(line, material_id, corner_radius=corner_radius, smooth=smooth)
+    elif closed or smooth or corner_radius:
+        raise ValueError("a line given as a shape has its own corners and is closed or not itself")
+    made = _lpt2d.tube(line, thickness)
+    made.id, made.material_id = id, material_id
+    return made
 
 
 # ─── Enhanced builders ──────────────────────────────────────────────────

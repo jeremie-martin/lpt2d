@@ -3,7 +3,10 @@
 #include "geometry.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
+#include <map>
 #include <variant>
 
 namespace {
@@ -15,6 +18,29 @@ bool same(Vec2 a, Vec2 b) { return a.x == b.x && a.y == b.y; }
 void append_line(Outline& out, Vec2 a, Vec2 b) {
     if (!same(a, b))
         out.pieces.push_back(line(a, b));
+}
+
+// A closed outline that goes along a straight piece and later back along the very same one has
+// nothing between the two: they are no part of its boundary, and rays do not meet them. It is how
+// one path goes round a hole: out to it, round it the other way, and back.
+void drop_cuts(std::vector<OutlinePiece>& pieces) {
+    using Ends = std::array<float, 4>;
+    std::map<Ends, std::vector<size_t>> open; // the straight pieces so far that nothing has gone back along
+    std::vector<bool> dropped(pieces.size(), false);
+    for (size_t i = 0; i < pieces.size(); ++i) {
+        const OutlinePiece& p = pieces[i];
+        if (!p.straight())
+            continue;
+        const auto back = open.find({p.p2.x, p.p2.y, p.p0.x, p.p0.y});
+        if (back == open.end() || back->second.empty()) {
+            open[{p.p0.x, p.p0.y, p.p2.x, p.p2.y}].push_back(i);
+        } else {
+            dropped[i] = dropped[back->second.back()] = true;
+            back->second.pop_back();
+        }
+    }
+    size_t i = 0;
+    std::erase_if(pieces, [&](const OutlinePiece&) { return dropped[i++]; });
 }
 
 Outline path_outline(const Path& authored) {
@@ -105,6 +131,8 @@ Outline path_outline(const Path& authored) {
         if (i < edges)
             append_line(out, along(i, leave[i]), along(i, arrive[i]));
     }
+    if (closed)
+        drop_cuts(out.pieces);
     return out;
 }
 
@@ -164,10 +192,14 @@ float Outline::length() const {
 std::vector<Vec2> Outline::flatten(int per_curve) const {
     std::vector<Vec2> points;
     const int steps = std::max(1, per_curve);
-    for (const OutlinePiece& p : pieces) {
+    for (size_t k = 0; k < pieces.size(); ++k) {
+        const OutlinePiece& p = pieces[k];
         const int count = p.straight() ? 1 : steps;
         for (int i = 0; i < count; ++i)
             points.push_back(p.at((float)i / (float)count));
+        // Over a cut to the next loop, and on the way back over the same points.
+        if (closed && !same(p.p2, pieces[(k + 1) % pieces.size()].p0))
+            points.push_back(p.p2);
     }
     if (!closed && !pieces.empty())
         points.push_back(pieces.back().p2);
