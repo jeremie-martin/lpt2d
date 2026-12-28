@@ -12,7 +12,9 @@
 #include <imgui_impl_opengl3.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <optional>
 #include <stdexcept>
@@ -169,6 +171,63 @@ void update_preview(App& app, const Scene& scene) {
     else say(app, "Exported " + path);
 }
 
+// ─── Keys ───────────────────────────────────────────────────────────────
+
+// Of the backend, which leaves it out of its header.
+ImGuiKey ImGui_ImplGlfw_KeyToImGuiKey(int key, int scancode);
+
+namespace {
+
+// Which modifiers are held is what the system says with every event. The backend asks GLFW instead, which
+// remembers what went down and never came up when a window manager took the rest of its own shortcut: after
+// Super+A no Ctrl+Z would be one until Super is pressed again. What is held along with Super is the window
+// manager's too.
+void set_modifiers(int held) {
+    if (held & GLFW_MOD_SUPER) held = 0;
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddKeyEvent(ImGuiMod_Ctrl, held & GLFW_MOD_CONTROL);
+    io.AddKeyEvent(ImGuiMod_Shift, held & GLFW_MOD_SHIFT);
+    io.AddKeyEvent(ImGuiMod_Alt, held & GLFW_MOD_ALT);
+}
+
+int modifier_of(int key) {
+    switch (key) {
+    case GLFW_KEY_LEFT_CONTROL: case GLFW_KEY_RIGHT_CONTROL: return GLFW_MOD_CONTROL;
+    case GLFW_KEY_LEFT_SHIFT: case GLFW_KEY_RIGHT_SHIFT: return GLFW_MOD_SHIFT;
+    case GLFW_KEY_LEFT_ALT: case GLFW_KEY_RIGHT_ALT: return GLFW_MOD_ALT;
+    case GLFW_KEY_LEFT_SUPER: case GLFW_KEY_RIGHT_SUPER: return GLFW_MOD_SUPER;
+    default: return 0;
+    }
+}
+
+// GLFW names a key by its place on an American keyboard. A letter or a sign is the key that types it, so that
+// Ctrl+Z is where Z is; the digit row is the digits on every keyboard, whatever it types without Shift.
+int key_as_typed(int key, int scancode) {
+    if ((key >= GLFW_KEY_0 && key <= GLFW_KEY_9) || key > GLFW_KEY_GRAVE_ACCENT) return key;
+    const char* name = glfwGetKeyName(key, scancode);
+    if (!name || !name[0] || name[1]) return key;
+    const char typed = (char)std::toupper((unsigned char)name[0]);
+    return std::isupper((unsigned char)typed) || std::strchr("`-=[]\\,;'./", typed) ? typed : key; // GLFW's codes are ASCII
+}
+
+void on_key(GLFWwindow*, int key, int scancode, int action, int held) {
+    if (action == GLFW_REPEAT) return; // ImGui repeats keys itself
+    ImGuiIO& io = ImGui::GetIO();
+    const bool down = action == GLFW_PRESS;
+    // The event of a modifier tells what was held before it.
+    const int own = modifier_of(key);
+    set_modifiers(down ? held | own : held & ~own);
+    if (down && (held & GLFW_MOD_SUPER)) return;
+    io.AddKeyEvent(ImGui_ImplGlfw_KeyToImGuiKey(key_as_typed(key, scancode), scancode), down);
+}
+
+void on_button(GLFWwindow*, int button, int action, int held) {
+    set_modifiers(held);
+    if (button < ImGuiMouseButton_COUNT) ImGui::GetIO().AddMouseButtonEvent(button, action == GLFW_PRESS);
+}
+
+} // namespace
+
 int run_app(const AppConfig& config) {
     if (!glfwInit()) throw std::runtime_error("GLFW could not start (is there a display?)");
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
@@ -186,13 +245,9 @@ int run_app(const AppConfig& config) {
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr; // the layout is fixed; nothing of it is worth a file in the working directory
-    // ImGui names a key after what it types, so that Ctrl+Z is where Z is. A French 4 and 6 are then an
-    // apostrophe and a minus: the digits are also the keys of the digit row, whatever they type.
-    glfwSetKeyCallback(window, [](GLFWwindow*, int key, int, int action, int) {
-        if (key >= GLFW_KEY_0 && key <= GLFW_KEY_9 && action != GLFW_REPEAT)
-            ImGui::GetIO().AddKeyEvent((ImGuiKey)(ImGuiKey_0 + (key - GLFW_KEY_0)), action == GLFW_PRESS);
-    });
-    ImGui_ImplGlfw_InitForOpenGL(window, true); // calls it before its own
+    ImGui_ImplGlfw_InitForOpenGL(window, true);
+    glfwSetKeyCallback(window, on_key); // in place of the backend's
+    glfwSetMouseButtonCallback(window, on_button);
     ImGui_ImplOpenGL3_Init("#version 430");
 
     int status = 0;

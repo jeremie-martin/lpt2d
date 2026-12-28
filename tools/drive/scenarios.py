@@ -255,6 +255,9 @@ def keyboard(s: Stage):
         "a disc drawn": lambda: (tool(e, 3), e.drag(middle, (middle[0] + 40, middle[1]))),
         "the menu of a lamp left": lambda: (e.click(*e.on("lamp_left"), button=1), e.key("esc")),
         "a comparison ended": lambda: (e.press("Compare"), e.press("Last Saved"), e.key("esc")),
+        "Super+A of the window manager": lambda: (moved(), e.do("lose super")),
+        "Super+Shift+S of the window manager": lambda: (moved(), e.do("lose super shift")),
+        "a neon being drawn": lambda: (moved(), tool(e, 10), *(e.click(middle[0] + 60 * i, middle[1] + 40) for i in range(3))),
     }
     for tab, label in (("3", "Exposure"), ("1", "Intensity"), ("1", "Id")):
         for how in ("dragged", "double click", "typed"):
@@ -269,12 +272,13 @@ def keyboard(s: Stage):
                     e.do("wheel 2")
                     e.do("frames 2")
                 else:
-                    e.drag(middle, (middle[0] + 60, middle[1]), button=1)
+                    e.drag(middle, (middle[0] + 60, middle[1]), button=2)
                 s.check(e.state["free_view"], f"{keys}, {name}: the view does not move")
                 e.key(zero)
                 s.check(not e.state["free_view"], f"{keys}, {name}: {zero} does not bring the frame back")
                 e.idle(1)
-                undo_all(e)
+                for _ in range(8):
+                    e.key("ctrl+z")
                 s.check(e.do("same start")["same"], f"{keys}, {name}: Ctrl+Z does not take it back")
                 e.key("esc")
                 e.key("esc")

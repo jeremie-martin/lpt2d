@@ -69,6 +69,7 @@ Bounds dragged_frame(const Bounds& before, FrameHandle h, Vec2 to, float aspect)
 }
 
 void begin_action(App& app, Pointer::Action action) {
+    app.doc.commit(); // what came just before is a step of its own
     app.pointer.action = action;
     app.pointer.before = app.doc.shot;
 }
@@ -356,7 +357,10 @@ void update_viewport(App& app, const Scene& outlined) {
             app.context_menu = true;
         }
     }
-    if (keys && p.action != Pointer::Idle && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) abandon(app);
+    // Ctrl+Z takes back what is under way: the last point of a line, or the whole of anything else.
+    const bool undone = keys && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z);
+    const bool by_points = p.action == Pointer::Place && placed_by_clicks(app.tool);
+    if (keys && p.action != Pointer::Idle && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || (undone && !by_points))) abandon(app);
 
     const Vec2 world = app.view.to_world(mouse);
     const bool released = !ImGui::IsMouseDown(ImGuiMouseButton_Left);
@@ -466,7 +470,7 @@ void update_viewport(App& app, const Scene& outlined) {
                 p.points.push_back(snapped(app, world));
                 p.smooth.push_back(0);
                 p.pressed_at = mouse;
-            } else if (keys && ImGui::IsKeyPressed(ImGuiKey_Backspace)) {
+            } else if (undone || (keys && ImGui::IsKeyPressed(ImGuiKey_Backspace))) {
                 p.points.pop_back();
                 p.smooth.pop_back();
                 p.pressed_at = mouse; // the point now last was not dragged at just now

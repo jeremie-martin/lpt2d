@@ -250,11 +250,11 @@ void ask(App& app, Prompt::Kind kind, std::string text) {
 // ─── Editing ────────────────────────────────────────────────────────────
 
 void undo(App& app) {
-    if (!app.doc.undo()) say(app, "Nothing to undo");
+    say(app, !app.doc.undo() ? "Nothing to undo" : app.doc.can_undo() ? "Undone" : "Undone: the shot is as it was opened");
 }
 
 void redo(App& app) {
-    if (!app.doc.redo()) say(app, "Nothing to redo");
+    say(app, app.doc.redo() ? "Redone" : "Nothing to redo");
 }
 
 void delete_selection(App& app) {
@@ -630,7 +630,9 @@ void handle_shortcuts(App& app) {
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::ClosePopupToLevel(ImGui::GetCurrentContext()->OpenPopupStack.Size - 1, true);
         return;
     }
-    if (io.WantCaptureKeyboard || app.pointer.action != Pointer::Idle || ImGui::GetDragDropPayload()) return;
+    // A line drawn click by click goes on for as long as one likes: only what takes back a point is its own.
+    const bool drawing = app.pointer.action == Pointer::Place && placed_by_clicks(app.tool);
+    if (io.WantCaptureKeyboard || (app.pointer.action != Pointer::Idle && !drawing) || ImGui::GetDragDropPayload()) return;
 
     // ImGui can already have consumed Escape and cleared a drag payload in NewFrame.
     const bool escape = ImGui::Shortcut(ImGuiKey_Escape | io.KeyMods, ImGuiInputFlags_RouteAlways);
@@ -644,7 +646,7 @@ void handle_shortcuts(App& app) {
             return;
         }
     }
-    if (escape) {
+    if (escape && !drawing) {
         // Escape backs out one step: of what is being drawn, of the tool, of the group, of the selection.
         if (app.tool != Tool::Select) set_tool(app, Tool::Select);
         else if (!app.selection.empty() || !app.inspected_material.empty()) {
@@ -665,7 +667,9 @@ void handle_shortcuts(App& app) {
     };
     for (const Command& c : kCommands)
         if (c.chord && (c.chord & ImGuiMod_Mask_) == held(c.chord) && ImGui::IsKeyPressed((ImGuiKey)(c.chord & ~ImGuiMod_Mask_), false)) {
+            if (drawing && (c.run == undo || c.chord == ImGuiKey_Backspace)) return;
             if (!c.enabled || c.enabled(app)) c.run(app);
+            else say(app, std::string(c.name) + (c.enabled == has_selection ? ": nothing is selected" : ": nothing to do"));
             return;
         }
 }

@@ -38,6 +38,7 @@ struct GLFWwindow {
     int width = 0, height = 0;
     double x = -1, y = -1;
     std::set<int> keys;
+    std::set<int> lost; // modifiers whose release went to somebody else: GLFW takes them for held, the system does not
     bool french = false; // the letters and the digit row of an AZERTY keyboard; qwerty else
     bool closing = false;
     void* user = nullptr;
@@ -106,10 +107,18 @@ int swapped(int key) {
     return d.window.french && at != places.end() ? at->second : key;
 }
 
+int held() {
+    const auto down = [](int left, int right) { return (d.window.keys.contains(left) && !d.window.lost.contains(left)) || d.window.keys.contains(right); };
+    return (down(GLFW_KEY_LEFT_CONTROL, GLFW_KEY_RIGHT_CONTROL) ? GLFW_MOD_CONTROL : 0) |
+           (down(GLFW_KEY_LEFT_SHIFT, GLFW_KEY_RIGHT_SHIFT) ? GLFW_MOD_SHIFT : 0) |
+           (down(GLFW_KEY_LEFT_ALT, GLFW_KEY_RIGHT_ALT) ? GLFW_MOD_ALT : 0) |
+           (down(GLFW_KEY_LEFT_SUPER, GLFW_KEY_RIGHT_SUPER) ? GLFW_MOD_SUPER : 0);
+}
+
 int key_code(const std::string& name) {
     if (name.size() == 1) return swapped(std::toupper((unsigned char)name[0]));
     static const std::map<std::string, int> codes = {
-        {"ctrl", GLFW_KEY_LEFT_CONTROL}, {"shift", GLFW_KEY_LEFT_SHIFT}, {"alt", GLFW_KEY_LEFT_ALT}, {"esc", GLFW_KEY_ESCAPE},
+        {"ctrl", GLFW_KEY_LEFT_CONTROL}, {"shift", GLFW_KEY_LEFT_SHIFT}, {"super", GLFW_KEY_LEFT_SUPER}, {"alt", GLFW_KEY_LEFT_ALT}, {"esc", GLFW_KEY_ESCAPE},
         {"enter", GLFW_KEY_ENTER}, {"tab", GLFW_KEY_TAB}, {"space", GLFW_KEY_SPACE}, {"del", GLFW_KEY_DELETE},
         {"backspace", GLFW_KEY_BACKSPACE}, {"home", GLFW_KEY_HOME}, {"end", GLFW_KEY_END}, {"up", GLFW_KEY_UP},
         {"down", GLFW_KEY_DOWN}, {"left", GLFW_KEY_LEFT}, {"right", GLFW_KEY_RIGHT}, {"f1", GLFW_KEY_F1}, {"f2", GLFW_KEY_F2}};
@@ -216,7 +225,7 @@ void obey(const std::string& line) {
     } else if (verb == "down" || verb == "up") {
         int button = 0;
         in >> button;
-        w.on_button(&w, button, verb == "down" ? GLFW_PRESS : GLFW_RELEASE, 0);
+        w.on_button(&w, button, verb == "down" ? GLFW_PRESS : GLFW_RELEASE, held());
     } else if (verb == "wheel") {
         double y = 0;
         in >> y;
@@ -224,13 +233,27 @@ void obey(const std::string& line) {
     } else if (verb == "press" || verb == "release") {
         const int key = key_code(tail());
         const bool down = verb == "press";
+        const int before = held(); // what X tells with the event of a modifier
+        w.lost.erase(key);
         if (down) w.keys.insert(key);
         else w.keys.erase(key);
-        w.on_key(&w, key, 0, down ? GLFW_PRESS : GLFW_RELEASE, 0);
+        w.on_key(&w, key, 0, down ? GLFW_PRESS : GLFW_RELEASE, before);
         const bool chord = w.keys.contains(GLFW_KEY_LEFT_CONTROL) || w.keys.contains(GLFW_KEY_LEFT_ALT);
         const bool digit = key >= '0' && key <= '9' && (!w.french || w.keys.contains(GLFW_KEY_LEFT_SHIFT));
         const bool typed = digit || (!w.french && (key == '.' || key == '-'));
         if (down && typed && !chord) w.on_char(&w, (unsigned)key);
+    } else if (verb == "lose") { // the window manager's shortcut: its keys go down here and come up there
+        std::istringstream names(tail());
+        std::set<int> keys;
+        for (std::string name; names >> name;) {
+            const int key = key_code(name);
+            const int before = held();
+            w.lost.erase(key); // pressed again after an earlier time
+            w.keys.insert(key);
+            w.on_key(&w, key, 0, GLFW_PRESS, before);
+            keys.insert(key);
+        }
+        w.lost = keys;
     } else if (verb == "keyboard") {
         w.french = tail() == "french";
     } else if (verb == "type") {
