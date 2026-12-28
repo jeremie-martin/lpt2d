@@ -54,7 +54,7 @@ TEST(hovering_the_saved_look_keeps_the_unsaved_shot) {
     const auto warm = app.preview.pixels();
     REQUIRE_TRUE(warm != saved);
 
-    // Open the first control in the Look tab, then move to the saved preset.
+    // Try a style first, then a whole preset.
     app.tab = PanelTab::Look;
     app.switch_tab = true;
     const auto panel = [&](ImVec2 at, bool down = false) {
@@ -69,7 +69,35 @@ TEST(hovering_the_saved_look_keeps_the_unsaved_shot) {
     const auto& children = ImGui::FindWindowByName("panel")->DC.ChildWindows;
     REQUIRE_TRUE(!children.empty());
     const ImVec2 top = children[0]->DC.CursorStartPos;
-    const ImVec2 combo{top.x + 24, top.y + 12};
+    const ImVec2 style{top.x + 24, top.y + 12};
+    panel(style);
+    panel(style, true);
+    panel(style);
+    panel(style);
+    const ImGuiWindow* styles = ImGui::FindWindowByName("##Combo_00");
+    REQUIRE_TRUE(styles && styles->Active);
+    const ImVec2 start = styles->DC.CursorStartPos;
+    const ImVec2 agx{start.x + 15, start.y + 5 + ImGui::GetTextLineHeight() + ImGui::GetTextLineHeightWithSpacing()};
+    panel(agx);
+    update_preview(app, app.scene());
+    const auto soft = app.preview.pixels();
+    ASSERT_TRUE(soft != warm && soft != saved);
+    ASSERT_EQ(app.doc.shot, edited);
+    panel(style);
+    update_preview(app, app.scene());
+    ASSERT_EQ(app.preview.pixels(), warm);
+    panel(agx);
+    panel(agx, true);
+    panel(agx);
+    update_preview(app, app.scene());
+    ASSERT_EQ(app.preview.pixels(), soft);
+    Shot styled = edited;
+    styled.look.style = FilmStyle::AgX;
+    ASSERT_EQ(app.doc.shot, styled);
+    REQUIRE_TRUE(app.doc.undo());
+    ASSERT_EQ(app.doc.shot, edited);
+
+    const ImVec2 combo{style.x, style.y + ImGui::GetFrameHeightWithSpacing()};
     panel(combo);
     panel(combo, true);
     panel(combo);

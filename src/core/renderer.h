@@ -188,6 +188,7 @@ private:
     // --- The display stage ---
     GLuint pp_program_ = 0;
     GLuint pp_vao_ = 0;
+    GLuint aces_hues_ = 0;
 
     Glow glow_;
 
@@ -202,7 +203,7 @@ private:
     // Uniforms of the display stage
     struct {
         GLint light, to_light, fill, bodies, any_glows, exposure, depth, color, white, white_softness, spread, glow, background, opacity, excess;
-        GLint zones, grade, curve, shadow_tone, highlight_tone;
+        GLint zones, grade, curve, shadow_tone, highlight_tone, style, style_gain;
     } pp_loc_{};
 
     bool create_framebuffers();

@@ -5,6 +5,19 @@
 #include <array>
 #include <cmath>
 
+// Fixed input gains. Match the default film response to 18% grey at default depth:
+// x = .18^2 / (.18 + .04), style(x * gain) = .13108252 linear (green channel).
+// Neither the picture nor the two film-only controls enter this calibration.
+inline float style_gain(FilmStyle style) {
+    switch (style) {
+        case FilmStyle::AgX: return 0.67746118f;
+        case FilmStyle::ACES2: return 1.54814901f;
+        case FilmStyle::Neutral: return 1.16167142f;
+        case FilmStyle::Film: return 1;
+    }
+    return 1;
+}
+
 // Shared by the Look panel and the display shader's uniforms. Each quarter of
 // the graph is a cubic Bezier with equally spaced x controls. The harmonic
 // mean of adjacent rises keeps the slope continuous and the curve increasing.

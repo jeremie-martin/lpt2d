@@ -464,6 +464,47 @@ void shot_tab(App& app) {
 
 // ─── Look tab ───────────────────────────────────────────────────────────
 
+// Both menus try a whole look. Only a click goes into the document and undo history.
+void look_option(App& app, const char* name, const Look& trial, float height = 0) {
+    if (ImGui::Selectable(name, trial == app.doc.shot.look, 0, {0, height}))
+        apply_look(app, trial, name);
+    else if (ImGui::IsItemHovered())
+        app.options.preview.tried_look = trial;
+}
+
+void style_picker(App& app) {
+    struct Option {
+        FilmStyle style;
+        const char* name;
+        const char* description;
+    };
+    static constexpr Option options[] = {
+        {FilmStyle::Film, "Film", "Bright orange turns yellow on its way to white."},
+        {FilmStyle::AgX, "AgX", "Bright colours soften to pastels."},
+        {FilmStyle::ACES2, "ACES 2", "Rich colours fade gently towards white."},
+        {FilmStyle::Neutral, "PBR Neutral", "Colours stay strong in bright light."},
+    };
+    const Look& look = app.doc.shot.look;
+    float width = ImGui::GetContentRegionAvail().x;
+    const char* current = "";
+    for (const auto& option : options) {
+        width = std::max(width, ImGui::CalcTextSize(option.description).x + 2 * ImGui::GetStyle().WindowPadding.x);
+        if (option.style == look.style) current = option.name;
+    }
+    ImGui::SetNextWindowSizeConstraints({width, 0}, {FLT_MAX, FLT_MAX});
+    if (!ImGui::BeginCombo("Film style", current)) return;
+    for (const auto& option : options) {
+        Look trial = look;
+        trial.style = option.style;
+        const ImVec2 pos = ImGui::GetCursorScreenPos();
+        const float line = ImGui::GetTextLineHeight();
+        look_option(app, option.name, trial, 2 * line);
+        ImGui::GetWindowDrawList()->AddText({pos.x, pos.y + line}, ImGui::GetColorU32(ImGuiCol_Text, 0.78f),
+                                           option.description);
+    }
+    ImGui::EndCombo();
+}
+
 // The presets as their files are now.
 void read_presets(App& app) {
     app.presets.clear();
@@ -488,10 +529,7 @@ void preset_picker(App& app) {
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", preset.error.c_str());
             continue;
         }
-        if (ImGui::Selectable(preset.name.c_str(), *preset.look == look))
-            apply_look(app, *preset.look, preset.name);
-        else if (ImGui::IsItemHovered())
-            app.options.preview.tried_look = preset.look;
+        look_option(app, preset.name.c_str(), *preset.look);
     }
     if (app.presets.empty()) ImGui::TextDisabled("No presets in %s", looks_directory().c_str());
     ImGui::EndCombo();
@@ -603,6 +641,8 @@ void look_tab(App& app) {
     Look& look = app.doc.shot.look;
 
     ImGui::Spacing();
+    style_picker(app);
+    hint("Hover to try a style with the current settings. Choose one to keep it.");
     preset_picker(app);
     hint("Hover to preview a preset. Only choosing one changes the shot's look. Undo restores your previous look.");
     if (ImGui::Button("Save as preset...")) {
@@ -641,8 +681,7 @@ void look_tab(App& app) {
             else say(app, "There is too little light in the image to go by");
         });
     }
-    hint("Set exposure once from the light now. What is brighter than 99% of it comes out nearly white before further "
-         "adjustments.");
+    hint("Set exposure once from the current light. The brightest 1% starts at 1.5 times white before styling.");
     balance("Warmth", &Look::warmth, IM_COL32(89, 157, 243, 175), IM_COL32(245, 168, 72, 175));
     hint("Blue to amber. Balances the light and fill before glow, keeping a neutral grey as bright.");
     balance("Tint", &Look::tint, IM_COL32(90, 209, 136, 175), IM_COL32(225, 105, 209, 175));
@@ -660,18 +699,20 @@ void look_tab(App& app) {
     slider("Highlights", &Look::highlights, -3, 3, "%.2f stops");
     hint("Pull left to bring back detail in bright lamps and beams before they turn white.");
     slider("Depth", &Look::depth, 0, 0.5f, "%.3f", log);
-    hint("How soon dim light sinks towards black. It never gets all the way.");
-    slider("White", &Look::white, 0.5f, 50, "%.2f", log);
-    hint("How many times the display's white the light must be to be shown white.");
-    slider("Softness", &Look::white_softness, 0.5f, 10, "%.1f stops");
-    hint("Over how many stops light gets there.");
+    hint("How soon dim light sinks towards black.");
+    if (look.style == FilmStyle::Film) {
+        slider("White", &Look::white, 0.5f, 50, "%.2f", log);
+        hint("How many times the display's white the light must be to be shown white.");
+        slider("Softness", &Look::white_softness, 0.5f, 10, "%.1f stops");
+        hint("Over how many stops light gets there.");
+    }
 
     section("Brightness curve");
     curve_editor(look, app.dpi);
 
     section("Colour");
     slider("Saturation", &Look::color, 0, 2, "%.2f");
-    hint("0 is grey, 1 the light's own colour, more is stronger. The wheels colour the result.");
+    hint("0 is grey, 1 the style's colour, more is stronger. The wheels colour the result.");
     const float width = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2;
     tone_wheel("Shadows", look.shadow_tone, width, app.dpi);
     ImGui::SameLine();

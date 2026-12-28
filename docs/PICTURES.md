@@ -77,6 +77,18 @@ Hover over **sunbeam** in the preset list to try cool shadows and warm
 highlights with a gentler roll-off on bright beams. Choosing the preset
 replaces the entire look, including exposure.
 
+Open **Film style** at the top of the tab. Moving down the menu previews each
+style on the same light with all your adjustments. Click to keep one, or move
+away to go back. Try the orange lamp in `shots/kernel_violet.json`.
+
+- **Film** takes the orange through yellow to a white core. This is the
+  original response and the default.
+- **AgX** softens the orange and turns the violet light pastel.
+- **ACES 2** keeps a rich violet around the lamp and a peach tint in the core.
+- **PBR Neutral** keeps the orange strong, with a smaller white centre.
+  This is Khronos PBR Neutral. The preset named `neutral` resets the whole
+  look to its defaults, including Film.
+
 1. Set **Exposure** by eye for the subject. **Suggest** makes a starting
    choice from the current light. A lamp entering the frame can change that
    choice a lot. For a film, pick a representative frame and keep its exposure.
@@ -86,8 +98,9 @@ replaces the entire look, including exposure.
    inside it. This reduces bright light before the film response loses detail.
    The glow around it can stay bright. Lift **Shadows** if the faint paths have
    disappeared. **Depth** sinks the darkest tones towards black. The three
-   pieces lit by their walls use 0.12. **White** and **Softness** set where and
-   how gradually strong colours turn white.
+   pieces lit by their walls use 0.12. In **Film** only, **White** and
+   **Softness** set where and how gradually strong colours turn white.
+   They reappear with your settings when you return to Film.
 3. Drag the three dots on **Brightness curve** to shape the resulting picture.
    Lower the left dot a little and raise the right one for contrast. The curve
    always rises, with black and white fixed. It cannot separate two parts of

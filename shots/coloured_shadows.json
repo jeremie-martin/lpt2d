@@ -10,6 +10,7 @@
     "height": 1080
   },
   "look": {
+    "style": "film",
     "exposure": -0.8,
     "depth": 0.03,
     "color": 1.2,

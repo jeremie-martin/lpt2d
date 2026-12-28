@@ -610,14 +610,32 @@ struct Canvas {
     bool operator==(const Canvas&) const = default;
 };
 
+enum class FilmStyle { Film, AgX, ACES2, Neutral };
+
+inline const char* film_style_to_string(FilmStyle style) {
+    switch (style) {
+        case FilmStyle::Film: return "film";
+        case FilmStyle::AgX: return "agx";
+        case FilmStyle::ACES2: return "aces2";
+        case FilmStyle::Neutral: return "neutral";
+    }
+    return nullptr;
+}
+
+inline std::optional<FilmStyle> parse_film_style(std::string_view name) {
+    for (auto style : {FilmStyle::Film, FilmStyle::AgX, FilmStyle::ACES2, FilmStyle::Neutral})
+        if (name == film_style_to_string(style)) return style;
+    return std::nullopt;
+}
+
 // From light to pixels (postprocess.frag). Light is what RenderSession::read_light() returns: per
 // ray traced and per unit of lamp intensity, so a look means the same at any ray count, image
 // size and zoom.
 struct Look {
     float exposure = -2.5f;      // stops: light, and fill with it, is multiplied by 2^exposure
     float depth = 0.04f;         // how soon dim light sinks towards black; it is never cut to it
-    float color = 1.2f;          // 0 grey, 1 as the light is, more is stronger
-    float white = 2.2f;          // how many times the display's white light must be to be shown white
+    float color = 1.2f;          // 0 grey, 1 as the style shows it, more is stronger
+    float white = 2.2f;          // film only: how many times the display's white light must be to be shown white
     float white_softness = 3.0f; // over how many stops it gets there
     float glow = 0.0f;           // how much of what is brighter than white spreads around it
     float glow_spread = 0.3f;    // from close about it (0) to wide (1)
@@ -629,6 +647,8 @@ struct Look {
     float shadows = 0.0f, highlights = 0.0f; // stops below and above 1/4 white
     std::array<float, 3> curve = {0.25f, 0.5f, 0.75f}; // output at those brightnesses, in sqrt luminance
     Vec2 shadow_tone{}, highlight_tone{}; // colour wheel positions, centre is neutral
+
+    FilmStyle style = FilmStyle::Film;
 
     bool operator==(const Look&) const = default;
 };

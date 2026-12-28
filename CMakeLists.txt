@@ -21,6 +21,7 @@ set(SHADER_FILES
     ${SHADER_DIR}/fill.frag
     ${SHADER_DIR}/postprocess.vert
     ${SHADER_DIR}/postprocess.frag
+    ${SHADER_DIR}/aces2.glsl
     ${SHADER_DIR}/glow.frag
     ${SHADER_DIR}/measure.comp
     ${SHADER_DIR}/linespace_deposit.comp

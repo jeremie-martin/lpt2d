@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+from _aces2 import aces2
 
 import _lpt2d
 from anim import Camera2D, Canvas, Look, Scene, Shot, TraceDefaults
@@ -281,6 +282,50 @@ def tone(point):
     return rgb - rgb @ LUMINANCE
 
 
+def agx(c):
+    """Sobotka AgX Base, input linear BT.709, undo the sRGB view's 2.2 power."""
+    inset = c @ [
+        [0.842479062253094, 0.0423282422610123, 0.0423756549057051],
+        [0.0784335999999992, 0.878468636469772, 0.0784336],
+        [0.0792237451477643, 0.0791661274605434, 0.879142973793104],
+    ]
+    x = np.clip((np.log2(np.maximum(inset, 1e-10)) + 12.47393) / 16.499999, 0, 1)
+    pivot = 10 / 16.5
+    power = np.where(x < pivot, 3, 3.25)
+    edge = np.where(x < pivot, pivot, 1 - pivot)
+    scale = (0.5**-power - (2 * edge) ** -power) ** (-1 / power)
+    d = 2 * (x - pivot)
+    return np.clip(0.5 + d / (1 + (abs(d) / scale) ** power) ** (1 / power), 0, 1) ** 2.2
+
+
+def neutral(c):
+    """Khronos PBR Neutral specification, linear Rec.709 in and out."""
+    x = c.min(-1, keepdims=True)
+    c = c - np.where(x <= 0.08, x - x**2 / 0.16, 0.04)
+    peak = c.max(-1, keepdims=True)
+    p = np.maximum(0.76, peak)
+    compressed = 1 - 0.24**2 / (p - 0.52)
+    g = 1 / (1 + 0.15 * (p - compressed))
+    return np.where(peak <= 0.76, c, compressed * (c / p * g + 1 - g))
+
+
+def develop(c, look):
+    """Depth and film response. Gains match 18% grey at the default depth."""
+    if look.style == "film":
+        stops = np.log2(np.maximum(c @ LUMINANCE, 1e-6)) - np.log2(look.white)
+        c = c * np.exp2(2.5 * smoothstep(0, 1, stops / look.white_softness + 0.4))[..., None]
+    c = c * c / (c + max(look.depth, 1e-5))
+    if look.style == "agx":
+        return agx(c * 0.67746118)
+    if look.style == "aces2":
+        return aces2(c * 1.54814901)
+    if look.style == "neutral":
+        return neutral(c * 1.16167142)
+    c = 0.18 * (c / 0.18) ** 1.05
+    y = c * (1.0 + c / look.white**2) / (1.0 + c)
+    return y / (1.0 + y**8) ** 0.125
+
+
 def shown(light: np.ndarray, look: Look, fill: np.ndarray | float = 0.0) -> np.ndarray:
     """What the display stage (postprocess.frag) makes of light, in levels of 0 to 255 before they
     are dithered and rounded. Written from what each step means, in double precision."""
@@ -290,6 +335,7 @@ def shown(light: np.ndarray, look: Look, fill: np.ndarray | float = 0.0) -> np.n
     c = np.maximum(grey + (light - grey) * easing(share), 0.0)
     balance = np.exp2([look.warmth, -look.tint, -look.warmth])
     c = (c + fill) * 2.0**look.exposure * balance / (balance @ LUMINANCE)
+    c = np.minimum(c, 1e10)
     if look.glow > 0.0:
         most = c.max(-1, keepdims=True)
         excess = np.maximum(c - 1.0, 0.0) * np.minimum(1.0, 40.0 / np.maximum(most, 1e-6))
@@ -298,14 +344,7 @@ def shown(light: np.ndarray, look: Look, fill: np.ndarray | float = 0.0) -> np.n
     ev = np.log2(np.maximum(c @ LUMINANCE, 1e-6))
     gain = look.shadows * (1 - smoothstep(-6, -2, ev)) + look.highlights * smoothstep(-2, 3, ev)
     c = c * np.exp2(gain)[..., None]
-    # Strong light is driven on to white.
-    stops = np.log2(np.maximum(c @ LUMINANCE, 1e-6)) - np.log2(look.white)
-    c = c * np.exp2(2.5 * smoothstep(0, 1, stops / look.white_softness + 0.4))[..., None]
-    # The toe, then the curve of each channel.
-    c = c * c / (c + max(look.depth, 1e-5))
-    c = 0.18 * (c / 0.18) ** 1.05
-    y = c * (1.0 + c / look.white**2) / (1.0 + c)
-    c = y / (1.0 + y**8) ** 0.125
+    c = develop(np.minimum(c, 1e12), look)
     # Colour, and into the gamut along the line to grey.
     grey = np.clip(c @ LUMINANCE, 0.0, 1.0)[..., None]
     away = (c - grey) * look.color
@@ -321,7 +360,8 @@ def shown(light: np.ndarray, look: Look, fill: np.ndarray | float = 0.0) -> np.n
     # Round the maximum where two or three channels compete at the display edge.
     grade = np.linalg.norm([bend, look.warmth, look.tint]) + np.abs(gain)[..., None]
     grade += np.linalg.norm(offset, axis=-1, keepdims=True)
-    w = 0.4 * smoothstep(0, 0.4, grade)
+    minimum = 0.0 if look.style == "film" else 0.1
+    w = minimum + (0.4 - minimum) * smoothstep(0, 0.4, grade)
     lo, mid, hi = np.split(np.sort(share, axis=-1), 3, axis=-1)
     two = np.maximum(0, w - (hi - mid))
     three = np.maximum(0, w - (hi + mid - 2 * lo))

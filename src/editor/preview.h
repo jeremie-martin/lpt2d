@@ -40,7 +40,7 @@ struct PreviewOptions {
     // into an image, which costs in proportion to its pixels. So render about
     // half a million pixels until the changes stop, then the frame at its size.
     bool coarse_while_changing = true;
-    std::optional<Look> tried_look{}; // only for the image under the preset picker
+    std::optional<Look> tried_look{}; // preview a style or preset without editing the shot
 };
 
 // A view of the shot other than its frame.
@@ -97,8 +97,8 @@ public:
     // Measured when asked for, at most a few times a second; empty before the first image. Between
     // two times they are of an earlier image, whose height they say.
     const Measures& measures(bool whole = true);
-    // An exposure to start from: the one that shows as nearly white what is brighter than 99% of
-    // the image, by the light in it now. Nothing if there is too little light to go by.
+    // Expose the 99th percentile of the current light to 1.5 before styling.
+    // Nothing if there is too little light to go by.
     std::optional<float> suggested_exposure();
 
     // The share of the traced light in the shot's frame that each source gives, largest first; the shares
