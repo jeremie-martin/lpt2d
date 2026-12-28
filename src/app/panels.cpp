@@ -421,8 +421,8 @@ void look_tab(App& app) {
     ImGui::EndDisabled();
 
     section("Background");
-    edit_color("Background", look.background);
-    hint("Shown where no light arrives.");
+    ImGui::ColorEdit3("Background", look.background, ImGuiColorEditFlags_Float);
+    hint("Linear RGB, shown where no light arrives.");
     ImGui::SliderFloat("Opacity", &look.opacity, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 
     section("Compare");

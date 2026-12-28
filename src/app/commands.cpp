@@ -550,8 +550,13 @@ void handle_shortcuts(App& app) {
         else app.editing_group.clear();
         return;
     }
+    // A frame can take longer than a quick tap: a Ctrl let go of in the frame its key arrived in still counts, or
+    // Ctrl+S would now and then be S, and scale the selection instead of saving.
+    ImGuiKeyChord mods = io.KeyMods;
+    for (const ImGuiKey mod : {ImGuiMod_Ctrl, ImGuiMod_Shift, ImGuiMod_Alt})
+        if (ImGui::IsKeyReleased(mod)) mods |= mod;
     for (const Command& c : kCommands)
-        if (c.chord && ImGui::IsKeyChordPressed(c.chord)) {
+        if (c.chord && (c.chord & ImGuiMod_Mask_) == mods && ImGui::IsKeyPressed((ImGuiKey)(c.chord & ~ImGuiMod_Mask_), false)) {
             // Backspace and Enter belong to the object being placed.
             if (app.pointer.action == Pointer::Place && c.chord == ImGuiKey_Backspace) continue;
             if (!c.enabled || c.enabled(app)) c.run(app);
