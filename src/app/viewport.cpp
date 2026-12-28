@@ -284,7 +284,7 @@ void update_viewport(App& app, const Scene& outlined) {
     // A row drag owns the mouse, even over the picture. Never drop through a floating window.
     if (const ImGuiPayload* payload = ImGui::GetDragDropPayload(); payload && payload->IsDataType(kMaterialPayload)) {
         p.hovered = {};
-        if (p.action != Pointer::Idle || app.options.show_held || !app.view.contains(mouse) ||
+        if (p.action != Pointer::Idle || app.comparison.active() || !app.view.contains(mouse) ||
             ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) return;
         const std::string id = static_cast<const char*>(payload->Data);
         const Material* m = find_material(app.scene(), id);

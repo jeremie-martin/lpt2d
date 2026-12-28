@@ -351,6 +351,7 @@ TEST(strip_appears_on_the_second_file_and_clicks_go_through_the_unsaved_question
     ASSERT_EQ(app.prompt.kind, Prompt::Unsaved);
     ASSERT_TRUE(app.prompt.text.contains("blue_v001.json"));
     fs::remove_all(dir);
+}
 
 TEST(hover_links_the_picture_and_the_lists_without_scrolling_or_tracing_again) {
     Editor editor;
