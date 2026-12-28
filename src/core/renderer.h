@@ -198,7 +198,6 @@ private:
     float viewport_scale_ = 1.0f;
     float viewport_offset_x_ = 0.0f;
     float viewport_offset_y_ = 0.0f;
-    std::vector<uint8_t> rgb_row_buffer_;
 
     Bounds last_upload_bounds_{}; // what the image shows of the world
     std::unique_ptr<Measurer> measurer_; // made by the first request

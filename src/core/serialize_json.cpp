@@ -22,6 +22,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -94,15 +95,12 @@ void expect_array(const Json& json, std::string_view context) {
     if (!json.is_array()) fail(std::string(context) + " must be an array");
 }
 
-void reject_unknown_keys(const Json& json, std::initializer_list<std::string_view> allowed,
-                         std::string_view context) {
+template <class Keys = std::initializer_list<std::string_view>>
+void reject_unknown_keys(const Json& json, const Keys& allowed, std::string_view context) {
     expect_object(json, context);
-    for (const auto& [key, _] : json.items()) {
-        bool ok = false;
-        for (std::string_view candidate : allowed)
-            if (candidate == key) { ok = true; break; }
-        if (!ok) fail("unknown key in " + std::string(context) + ": " + key);
-    }
+    for (const auto& [key, _] : json.items())
+        if (std::ranges::find(allowed, key) == allowed.end())
+            fail("unknown key in " + std::string(context) + ": " + key);
 }
 
 const Json& require_key(const Json& json, std::string_view key, std::string_view context) {
@@ -495,73 +493,82 @@ Light read_light(const Json& json, std::string_view context) {
     const std::string type = read_required_string(json, "type", context);
     const std::string id = read_required_string(json, "id", context);
     if (id.empty()) fail("light ids must be non-empty");
+    const auto finish = [&]<class T>(T& light) -> Light {
+        light.id = id;
+        light.intensity = read_required_float(json, "intensity", context);
+        if constexpr (std::is_same_v<T, NeonLight>) {
+            light.glow = read_required_float(json, "glow", context);
+            light.reach = read_required_float(json, "reach", context);
+        }
+        light.spectrum = read_light_spectrum(require_key(json, "spectrum", context), std::string(context) + ".spectrum");
+        return std::move(light);
+    };
     if (type == "point") {
         reject_unknown_keys(json, {"id", "type", "position", "intensity", "spectrum"}, context);
-        PointLight light{id, {}, 1.0f};
+        PointLight light;
         light.position = read_vec2(require_key(json, "position", context), std::string(context) + ".position");
-        light.intensity = read_required_float(json, "intensity", context);
-        light.spectrum = read_light_spectrum(require_key(json, "spectrum", context), std::string(context) + ".spectrum");
-        return light;
+        return finish(light);
     }
     if (type == "segment") {
         reject_unknown_keys(json, {"id", "type", "a", "b", "intensity", "spectrum"}, context);
-        SegmentLight light{id, {}, {}, 1.0f};
+        SegmentLight light;
         light.a = read_vec2(require_key(json, "a", context), std::string(context) + ".a");
         light.b = read_vec2(require_key(json, "b", context), std::string(context) + ".b");
-        light.intensity = read_required_float(json, "intensity", context);
-        light.spectrum = read_light_spectrum(require_key(json, "spectrum", context), std::string(context) + ".spectrum");
-        return light;
+        return finish(light);
     }
     if (type == "neon") {
         reject_unknown_keys(json, {"id", "type", "vertices", "closed", "width", "intensity", "glow", "reach", "spectrum"}, context);
         NeonLight light;
-        light.id = id;
         read_line(json, light.vertices, light.closed, context);
         light.width = read_required_float(json, "width", context);
-        light.intensity = read_required_float(json, "intensity", context);
-        light.glow = read_required_float(json, "glow", context);
-        light.reach = read_required_float(json, "reach", context);
-        light.spectrum = read_light_spectrum(require_key(json, "spectrum", context), std::string(context) + ".spectrum");
-        return light;
+        return finish(light);
     }
     if (type == "projector") {
         reject_unknown_keys(json, {"id", "type", "position", "direction", "source_radius", "spread",
                                                                        "source", "softness", "intensity", "spectrum"}, context);
-        ProjectorLight light{id, {}, {1.0f, 0.0f}, 0.03f, 0.1f, ProjectorSource::Line, 0.0f, 1.0f};
+        ProjectorLight light;
         light.position = read_vec2(require_key(json, "position", context), std::string(context) + ".position");
         light.direction = read_vec2(require_key(json, "direction", context), std::string(context) + ".direction");
         light.source_radius = read_required_float(json, "source_radius", context);
         light.spread = read_required_float(json, "spread", context);
         light.source = read_projector_source(require_key(json, "source", context), std::string(context) + ".source");
         light.softness = read_required_float(json, "softness", context);
-        light.intensity = read_required_float(json, "intensity", context);
-        light.spectrum = read_light_spectrum(require_key(json, "spectrum", context), std::string(context) + ".spectrum");
-        return light;
+        return finish(light);
     }
     fail("unknown light type: " + type);
 }
 
 Json write_light(const Light& light) {
-    return std::visit(overloaded{
-        [](const PointLight& value) { return Json{{"id", value.id}, {"type", "point"}, {"position", vec2_json(value.position)},
-                                                  {"intensity", value.intensity},
-                                                  {"spectrum", write_light_spectrum(value.spectrum)}}; },
-        [](const SegmentLight& value) { return Json{{"id", value.id}, {"type", "segment"}, {"a", vec2_json(value.a)},
-                                                    {"b", vec2_json(value.b)}, {"intensity", value.intensity},
-                                                    {"spectrum", write_light_spectrum(value.spectrum)}}; },
-        [](const NeonLight& value) {
-            return Json{{"id", value.id}, {"type", "neon"}, {"vertices", write_vertices(value.vertices)},
-                        {"closed", value.closed}, {"width", value.width}, {"intensity", value.intensity},
-                        {"glow", value.glow}, {"reach", value.reach}, {"spectrum", write_light_spectrum(value.spectrum)}};
-        },
-        [](const ProjectorLight& value) {
-            return Json{{"id", value.id}, {"type", "projector"}, {"position", vec2_json(value.position)},
-                        {"direction", vec2_json(value.direction)}, {"source_radius", value.source_radius},
-                        {"spread", value.spread},
-                        {"source", projector_source_to_string(value.source)},
-                        {"softness", value.softness}, {"intensity", value.intensity},
-                        {"spectrum", write_light_spectrum(value.spectrum)}};
-        },
+    return std::visit([]<class T>(const T& value) {
+        Json out{{"id", value.id}};
+        if constexpr (std::is_same_v<T, PointLight>) {
+            out["type"] = "point";
+            out["position"] = vec2_json(value.position);
+        } else if constexpr (std::is_same_v<T, SegmentLight>) {
+            out["type"] = "segment";
+            out["a"] = vec2_json(value.a);
+            out["b"] = vec2_json(value.b);
+        } else if constexpr (std::is_same_v<T, NeonLight>) {
+            out["type"] = "neon";
+            out["vertices"] = write_vertices(value.vertices);
+            out["closed"] = value.closed;
+            out["width"] = value.width;
+        } else {
+            out["type"] = "projector";
+            out["position"] = vec2_json(value.position);
+            out["direction"] = vec2_json(value.direction);
+            out["source_radius"] = value.source_radius;
+            out["spread"] = value.spread;
+            out["source"] = projector_source_to_string(value.source);
+            out["softness"] = value.softness;
+        }
+        out["intensity"] = value.intensity;
+        if constexpr (std::is_same_v<T, NeonLight>) {
+            out["glow"] = value.glow;
+            out["reach"] = value.reach;
+        }
+        out["spectrum"] = write_light_spectrum(value.spectrum);
+        return out;
     }, light);
 }
 
@@ -642,42 +649,43 @@ Canvas read_canvas(const Json& json, std::string_view context) {
 Json write_canvas(const Canvas& canvas) { return Json{{"width", canvas.width}, {"height", canvas.height}}; }
 
 Look read_look(const Json& json, std::string_view context) {
-    reject_unknown_keys(json, {"style", "exposure", "depth", "color", "white", "white_softness", "glow", "glow_spread",
-                               "background", "opacity", "warmth", "tint", "shadows", "highlights", "curve",
-                               "shadow_tone", "highlight_tone"}, context);
+    static const auto keys = [] {
+        std::vector<std::string_view> names{"style"};
+        look_fields([&](const char* name, auto) { names.push_back(name); });
+        return names;
+    }();
+    reject_unknown_keys(json, keys, context);
     Look look;
     if (!find_key(json, "style"))
         fail(std::string(context) + R"( requires key: style. Add "style": "film" to keep the original look.)");
     const auto style = read_required_string(json, "style", context);
     if (auto parsed = parse_film_style(style)) look.style = *parsed;
     else fail("invalid film style: " + style);
-    look.exposure = read_required_float(json, "exposure", context);
-    look.depth = read_required_float(json, "depth", context);
-    look.color = read_required_float(json, "color", context);
-    look.white = read_required_float(json, "white", context);
-    look.white_softness = read_required_float(json, "white_softness", context);
-    look.glow = read_required_float(json, "glow", context);
-    look.glow_spread = read_required_float(json, "glow_spread", context);
-    look.background = read_triple(require_key(json, "background", context), std::string(context) + ".background");
-    look.warmth = read_required_float(json, "warmth", context);
-    look.tint = read_required_float(json, "tint", context);
-    look.shadows = read_required_float(json, "shadows", context);
-    look.highlights = read_required_float(json, "highlights", context);
-    look.curve = read_triple(require_key(json, "curve", context), std::string(context) + ".curve");
-    look.shadow_tone = read_vec2(require_key(json, "shadow_tone", context), std::string(context) + ".shadow_tone");
-    look.highlight_tone = read_vec2(require_key(json, "highlight_tone", context), std::string(context) + ".highlight_tone");
-    look.opacity = read_required_float(json, "opacity", context);
+    // Opacity is written after background, but diagnosed last if several fields are bad.
+    std::string_view opacity_key;
+    look_fields([&]<class T>(const char* name, T Look::*field) {
+        if constexpr (std::is_same_v<T, float>) {
+            if (field == &Look::opacity) opacity_key = name;
+            else look.*field = read_required_float(json, name, context);
+        } else {
+            const Json& value = require_key(json, name, context);
+            const std::string path = std::string(context) + "." + name;
+            if constexpr (std::is_same_v<T, Vec2>) look.*field = read_vec2(value, path);
+            else look.*field = read_triple(value, path);
+        }
+    });
+    look.opacity = read_required_float(json, opacity_key, context);
     if (const std::string fault = look_fault(look); !fault.empty()) fail("Invalid look: " + fault);
     return look;
 }
 
 Json write_look(const Look& look) {
-    return Json{{"style", film_style_to_string(look.style)}, {"exposure", look.exposure}, {"depth", look.depth}, {"color", look.color},
-                {"white", look.white}, {"white_softness", look.white_softness},
-                {"glow", look.glow}, {"glow_spread", look.glow_spread},
-                {"background", look.background}, {"opacity", look.opacity},
-                {"warmth", look.warmth}, {"tint", look.tint}, {"shadows", look.shadows}, {"highlights", look.highlights},
-                {"curve", look.curve}, {"shadow_tone", vec2_json(look.shadow_tone)}, {"highlight_tone", vec2_json(look.highlight_tone)}};
+    Json out{{"style", film_style_to_string(look.style)}};
+    look_fields([&]<class T>(const char* name, T Look::*field) {
+        if constexpr (std::is_same_v<T, Vec2>) out[name] = vec2_json(look.*field);
+        else out[name] = look.*field;
+    });
+    return out;
 }
 
 TraceDefaults read_trace(const Json& json, std::string_view context) {

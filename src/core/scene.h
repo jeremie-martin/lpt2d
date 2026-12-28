@@ -493,6 +493,20 @@ struct Scene {
     bool operator==(const Scene&) const = default;
 };
 
+void for_each_shape(auto& scene, auto&& fn) {
+    for (auto& shape : scene.shapes) fn(shape);
+    for (auto& group : scene.groups)
+        for (auto& shape : group.shapes)
+            fn(shape);
+}
+
+void for_each_light(auto& scene, auto&& fn) {
+    for (auto& light : scene.lights) fn(light);
+    for (auto& group : scene.groups)
+        for (auto& light : group.lights)
+            fn(light);
+}
+
 struct Look;
 
 std::string shape_type_name(const Shape& shape);
@@ -670,6 +684,26 @@ struct Look {
 
     bool operator==(const Look&) const = default;
 };
+
+// In authored JSON order. Style has its own conversion to and from a name.
+void look_fields(auto f) {
+    f("exposure", &Look::exposure);
+    f("depth", &Look::depth);
+    f("color", &Look::color);
+    f("white", &Look::white);
+    f("white_softness", &Look::white_softness);
+    f("glow", &Look::glow);
+    f("glow_spread", &Look::glow_spread);
+    f("background", &Look::background);
+    f("opacity", &Look::opacity);
+    f("warmth", &Look::warmth);
+    f("tint", &Look::tint);
+    f("shadows", &Look::shadows);
+    f("highlights", &Look::highlights);
+    f("curve", &Look::curve);
+    f("shadow_tone", &Look::shadow_tone);
+    f("highlight_tone", &Look::highlight_tone);
+}
 
 struct TraceDefaults {
     int64_t rays = 10'000'000;

@@ -17,6 +17,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -49,15 +50,15 @@ struct CliOverrides {
 };
 
 static auto look_field(std::string_view flag) -> float Look::* {
-    static constexpr std::pair<std::string_view, float Look::*> fields[] = {
-        {"--exposure", &Look::exposure}, {"--warmth", &Look::warmth}, {"--tint", &Look::tint},
-        {"--glow", &Look::glow}, {"--glow-spread", &Look::glow_spread}, {"--look-depth", &Look::depth},
-        {"--shadows", &Look::shadows}, {"--highlights", &Look::highlights}, {"--white", &Look::white},
-        {"--white-softness", &Look::white_softness}, {"--color", &Look::color}, {"--opacity", &Look::opacity},
-    };
-    for (const auto& [name, field] : fields)
-        if (flag == name) return field;
-    return nullptr;
+    float Look::*result = nullptr;
+    look_fields([&]<class T>(const char* name, T Look::*field) {
+        if constexpr (std::is_same_v<T, float>) {
+            std::string option = field == &Look::depth ? "--look-depth" : std::string("--") + name;
+            std::replace(option.begin(), option.end(), '_', '-');
+            if (flag == option) result = field;
+        }
+    });
+    return result;
 }
 
 template <typename T = int>

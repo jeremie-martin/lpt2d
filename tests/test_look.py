@@ -9,6 +9,7 @@ import pytest
 from _aces2 import aces2
 from _measures import to_linear
 from _render import (
+    INVALID_LOOKS,
     LUMINANCE,
     agx,
     develop,
@@ -560,21 +561,10 @@ def test_postprocess_equals_rendering_with_that_look(look):
 @pytest.mark.parametrize(
     ("look", "message"),
     [
+        *INVALID_LOOKS,
         (dict(exposure=math.inf), "exposure must be finite"),
-        (dict(warmth=1.1), "warmth"),
         (dict(tint=math.nan), "tint"),
-        (dict(shadows=-2.01), "shadows"),
-        (dict(highlights=3.01), "highlights"),
-        (dict(curve=[0.3, 0.3, 0.75]), "curve"),
-        (dict(shadow_tone=[0.75, 0.75]), "shadow_tone"),
         (dict(highlight_tone=[math.nan, 0]), "highlight_tone"),
-        (dict(depth=-0.1), "depth must be >= 0"),
-        (dict(color=-1.0), "color must be >= 0"),
-        (dict(white=0.0), "white must be > 0"),
-        (dict(white_softness=0.0), "white_softness must be > 0"),
-        (dict(glow=-1.0), "glow must be >= 0"),
-        (dict(glow_spread=1.5), "glow_spread must be between 0 and 1"),
-        (dict(background=[0.0, 2.0, 0.0]), "background"),
         (dict(opacity=math.nan), "opacity must be between 0 and 1"),
     ],
     ids=lambda v: ",".join(v) if isinstance(v, dict) else "",

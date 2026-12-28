@@ -19,6 +19,24 @@ from anim import Camera2D, Canvas, Look, Scene, Shot, TraceDefaults
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# Invalid in a file and in a session. Only the session can be given infinities and NaNs.
+INVALID_LOOKS = [
+    (dict(warmth=1.1), "warmth"),
+    (dict(shadows=-2.01), "shadows"),
+    (dict(highlights=3.01), "highlights"),
+    (dict(curve=[0.3, 0.3, 0.75]), "curve"),
+    (dict(curve=[0.4, 0.3, 0.8]), "curve"),
+    (dict(curve=[0.1, 0.3, 1.0]), "curve"),
+    (dict(shadow_tone=[0.75, 0.75]), "shadow_tone"),
+    (dict(depth=-0.1), "depth must be >= 0"),
+    (dict(color=-1.0), "color must be >= 0"),
+    (dict(white=0.0), "white must be > 0"),
+    (dict(white_softness=0.0), "white_softness must be > 0"),
+    (dict(glow=-1.0), "glow must be >= 0"),
+    (dict(glow_spread=1.5), "glow_spread must be between 0 and 1"),
+    (dict(background=[0.0, 2.0, 0.0]), "background"),
+]
+
 WHITE_COLOUR = [1.0, 1.0, 1.0]
 # Every field of each kind of material (docs/AUTHORED.md), at the value that does the least.
 MATERIALS = {

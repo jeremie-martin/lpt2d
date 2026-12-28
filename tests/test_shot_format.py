@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from _render import pixels
+from _render import INVALID_LOOKS, pixels
 from PIL import Image
 
 import _lpt2d
@@ -371,18 +371,16 @@ def test_a_scene_that_means_nothing_is_refused_not_rendered(damage, message):
         ),
         (lambda d: d["look"].pop("style"), 'requires key: style.*"style": "film"'),
         (lambda d: d["look"].update(style="aces"), "invalid film style: aces"),
-        (lambda d: d["look"].update(shadows=-3), "look: shadows"),
+        *(
+            (lambda d, fields=fields: d["look"].update(fields), f"look: {message}")
+            for fields, message in INVALID_LOOKS
+        ),
         (lambda d: d["look"].update(curve=[0.1, 0.8]), "curve must contain exactly 3 numbers"),
-        (lambda d: d["look"].update(curve=[0.4, 0.3, 0.8]), "look: curve"),
-        (lambda d: d["look"].update(curve=[0.1, 0.3, 1.0]), "look: curve"),
-        (lambda d: d["look"].update(shadow_tone=[0.5, 1]), "look: shadow_tone"),
         (lambda d: d["look"].update(highlight_tone=[0.5, True]), "must be a number"),
         *(
             (lambda d, key=key: d["look"].update({key: 1.0}), f"unknown key in look: {key}")
             for key in ("tonemap", "normalize", "white_point", "gamma", "saturation", "vignette")
         ),
-        (lambda d: d["look"].update(white=0.0), "look: white must be > 0"),
-        (lambda d: d["look"].update(glow_spread=1.5), "glow_spread must be between 0 and 1"),
         (lambda d: d["shapes"][0].pop("material_id"), "requires key: material_id"),
         (lambda d: d["shapes"][0].update(material_id="gone"), "unknown material_id: gone"),
         (lambda d: d["shapes"][0].update(surface_id="gone"), "unknown surface_id: gone"),

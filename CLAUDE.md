@@ -94,7 +94,7 @@ the creation of the session.
 
 - Authored shot JSON is strict `version: 18`. A material is one of five kinds
   (`MaterialKind`) with a colour in linear sRGB; `gpu_material()` in
-  `renderer.cpp` is the only place a kind becomes numbers for the tracer.
+  `gpu_scene.cpp` is the only place a kind becomes numbers for the tracer.
 - Committed scene JSON uses named materials plus `material_id` bindings.
 - A closed shape of glass can have another material as its surface
   (`surface_id`), and an edge of a path one of its own (the fourth entry of the
@@ -174,11 +174,13 @@ The central authored document is `Shot`:
 
 Main runtime layers:
 
-- `src/core/scene.*` - scene model, validation, transforms, geometry helpers
+- `src/core/scene.*` - scene model, transforms, geometry helpers
+- `src/core/validation.cpp` - checks for scenes, looks, framing and trace settings
 - `src/core/serialize_json.cpp` - strict authored JSON save/load using
   `nlohmann::ordered_json`
 - `src/core/session.*` - `RenderSession`, the headless render entry point used
   by Python and CLI
+- `src/core/gpu_scene.*` - prepare the tracer's buffers from a scene, its bounds and canvas
 - `src/core/renderer.*` - GPU tracing, rasterization, post-process, readback
 - `src/core/measure.*` - the measures of a picture, on the GPU
   (`src/shaders/measure.comp`)
@@ -201,7 +203,9 @@ Main runtime layers:
   by the viewport's own camera).
   Tested in `tests/cpp/test_editor.cpp` and `tests/cpp/test_preview.cpp`
 - `src/app/` - the GUI's window: ImGui tools, panels, viewport, commands
-- `src/bindings/lpt2d_bindings.cpp` - nanobind bridge for the Python package
+- `src/bindings/` - nanobind bridge for the Python package. `lpt2d_bindings.cpp`
+  registers the model and shot I/O (`model.cpp`), picture measures
+  (`measures.cpp`) and rendering (`session.cpp`)
 - `anim/` - Python authoring: scene types, builders, tracks, rendering to video
 
 ## Project Layout

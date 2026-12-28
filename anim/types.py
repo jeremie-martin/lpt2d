@@ -154,11 +154,7 @@ def emissive(
     if color is not None:
         spectrum = LightSpectrum.colored(resolve_color(color))
     base = base if base is not None else absorber()
-    return Material(
-        kind=base.kind, ior=base.ior, dispersion=base.dispersion, absorption=base.absorption,
-        reflectance=base.reflectance, roughness=base.roughness, color=base.color, emission=emission,
-        fill=base.fill, glass=base.glass, emission_spectrum=spectrum,
-    )  # fmt: skip
+    return _lpt2d.mat_emissive(emission, base, spectrum if spectrum is not None else LightSpectrum())
 
 
 # ─── Type aliases ────────────────────────────────────────────────

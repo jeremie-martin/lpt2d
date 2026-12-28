@@ -1,0 +1,89 @@
+#include "bindings.h"
+
+#include <nanobind/ndarray.h>
+#include <nanobind/stl/optional.h>
+#include <nanobind/stl/string.h>
+
+#include "session.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+using namespace nb::literals;
+
+void bind_session(nb::module_& m) {
+    // ── RenderResult ─────────────────────────────────────────────
+    nb::class_<RenderResult>(m, "RenderResult")
+        .def_prop_ro("pixels", [](const RenderResult& r) {
+            return nb::bytes(reinterpret_cast<const char*>(r.pixels.data()), r.pixels.size());
+        })
+        .def_ro("width", &RenderResult::width)
+        .def_ro("height", &RenderResult::height)
+        .def_ro("total_rays", &RenderResult::total_rays)
+        .def_ro("time_ms", &RenderResult::time_ms);
+
+    // ── RenderSession ────────────────────────────────────────────
+    nb::class_<RenderSession>(m, "RenderSession")
+        .def("__init__", [](RenderSession* session, int width, int height, const std::string& profile) {
+            Profiling profiling = Profiling::Off;
+            if (profile == "times") profiling = Profiling::Times;
+            else if (profile == "counts") profiling = Profiling::Counts;
+            else if (profile != "off") throw std::invalid_argument("profile is 'off', 'times' or 'counts'");
+            new (session) RenderSession(width, height, profiling);
+        }, "width"_a, "height"_a, "profile"_a = "off")
+        .def("profile", [](RenderSession& session) {
+            const RenderProfile p = session.profile();
+            nb::dict out;
+            out["trace_ms"] = p.trace_ms;
+            out["deposit_ms"] = p.deposit_ms;
+            out["gather_ms"] = p.gather_ms;
+            out["segments"] = p.segments;
+            out["deposits"] = p.deposits;
+            out["bytes"] = p.bytes;
+            return out;
+        })
+        .def("close", &RenderSession::close)
+        .def("render_shot", [](RenderSession& s, const PyShot& shot, int frame) {
+            return s.render_shot(shot_of(shot), frame);
+        }, "shot"_a, "frame"_a = 0)
+        .def("render_frame", [](RenderSession& s, const PyScene& scene, const Bounds& bounds, const TraceConfig& trace_cfg,
+                                const Look& look, int64_t total_rays) {
+            return s.render_frame(scene_of(scene), bounds, trace_cfg, look, total_rays);
+        }, "scene"_a, "bounds"_a, "trace_cfg"_a, "look"_a, "total_rays"_a)
+        .def("postprocess", &RenderSession::postprocess, "look"_a)
+        .def("measure", &measure_frame, "what"_a, "maps"_a = nb::tuple(), "region"_a = nb::none(), "against"_a = nb::none())
+        .def("region", [](RenderSession& s, const PyShot& given, const std::optional<std::string>& shape,
+                          const std::optional<std::string>& material) {
+            if (shape.has_value() == material.has_value())
+                throw std::invalid_argument("region: name a shape or a material");
+            const Shot shot = shot_of(given);
+            const std::vector<uint8_t> mask = s.region(
+                shot, shape ? RenderSession::RegionOf::Shape : RenderSession::RegionOf::Material, shape ? *shape : *material);
+            auto* inside = new std::vector<uint8_t>(mask.size());
+            std::transform(mask.begin(), mask.end(), inside->begin(), [](uint8_t v) { return v ? 1 : 0; });
+            const size_t size[2] = {(size_t)shot.canvas.height, (size_t)shot.canvas.width};
+            nb::capsule owner(inside, [](void* p) noexcept { delete static_cast<std::vector<uint8_t>*>(p); });
+            return nb::ndarray<nb::numpy, bool, nb::ndim<2>>(reinterpret_cast<bool*>(inside->data()), 2, size, owner);
+        }, "shot"_a, nb::kw_only(), "shape"_a = nb::none(), "material"_a = nb::none())
+        .def("read_light", [](RenderSession& s) {
+            // Owned by the returned array: float32, shape (height, width, 3).
+            auto* light = new std::vector<float>(s.read_light());
+            const size_t shape[3] = {(size_t)s.height(), (size_t)s.width(), 3};
+            nb::capsule owner(light, [](void* p) noexcept { delete static_cast<std::vector<float>*>(p); });
+            return nb::ndarray<nb::numpy, float, nb::ndim<3>>(light->data(), 3, shape, owner);
+        })
+        .def("trace_paths", [](RenderSession& s, const PyShot& shot, int rays, int frame) {
+            // Owned by the returned array: float32, shape (segments, 12).
+            auto* segments = new std::vector<float>(s.trace_paths(shot_of(shot), rays, frame));
+            const size_t shape[2] = {segments->size() / 12, 12};
+            nb::capsule owner(segments, [](void* p) noexcept { delete static_cast<std::vector<float>*>(p); });
+            return nb::ndarray<nb::numpy, float, nb::ndim<2>>(segments->data(), 2, shape, owner);
+        }, "shot"_a, "rays"_a, "frame"_a = 0)
+        .def("resize", &RenderSession::resize, "width"_a, "height"_a)
+        .def_prop_ro("width", &RenderSession::width)
+        .def_prop_ro("height", &RenderSession::height);
+}

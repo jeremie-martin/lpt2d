@@ -45,11 +45,13 @@ find_library(EGL_LIBRARY EGL REQUIRED)
 # ── Core library ──────────────────────────────────────────────────
 add_library(lpt2d-core STATIC
     src/core/scene.cpp
+    src/core/validation.cpp
     src/core/geometry.cpp
     src/core/outline.cpp
     src/core/tube.cpp
     src/core/contacts.cpp
     src/core/scenes.cpp
+    src/core/gpu_scene.cpp
     src/core/renderer.cpp
     src/core/spectrum.cpp
     src/core/glass.cpp
@@ -204,6 +206,9 @@ if(LPT2D_BUILD_PYTHON)
         add_subdirectory(${PROJECT_SOURCE_DIR}/external/nanobind)
         nanobind_add_module(_lpt2d
             src/bindings/lpt2d_bindings.cpp
+            src/bindings/model.cpp
+            src/bindings/session.cpp
+            src/bindings/measures.cpp
         )
         target_link_libraries(_lpt2d PRIVATE lpt2d-core)
         lpt2d_enable_build_options(_lpt2d)
