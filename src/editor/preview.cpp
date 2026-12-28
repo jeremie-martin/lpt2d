@@ -207,9 +207,11 @@ std::vector<uint8_t> Preview::pixels() {
     return out;
 }
 
-const Measures& Preview::measures() {
-    if (measured_number_ != shown_number_ && now_seconds() - measured_at_ >= kMeasureSeconds) {
-        measures_ = measurer_.measure(shown_.texture, shown_.width, shown_.height, {.tone = true, .color = true, .detail = true, .edges = true});
+const Measures& Preview::measures(bool whole) {
+    const bool missing = whole && !measured_whole_ && shown_number_ > 0;
+    if (missing || (measured_number_ != shown_number_ && now_seconds() - measured_at_ >= kMeasureSeconds)) {
+        measures_ = measurer_.measure(shown_.texture, shown_.width, shown_.height, {.tone = true, .color = true, .detail = whole, .edges = whole});
+        measured_whole_ = whole;
         measured_number_ = shown_number_;
         measured_at_ = now_seconds();
     }

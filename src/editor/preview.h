@@ -90,10 +90,10 @@ public:
     double step_ms() const { return step_ms_; }
     double refresh_ms() const { return refresh_ms_; }
 
-    // What the Statistics window shows of the image as shown: tone, color, detail, edges.
+    // Measures of the image as shown: tone and color, and with `whole` detail and edges too, which take longer.
     // Measured when asked for, at most a few times a second; empty before the first image. Between
     // two times they are of an earlier image, whose height they say.
-    const Measures& measures();
+    const Measures& measures(bool whole = true);
     // An exposure to start from: the one that shows as nearly white what is brighter than 99% of
     // the image, by the light in it now. Nothing if there is too little light to go by.
     std::optional<float> suggested_exposure();
@@ -177,6 +177,7 @@ private:
     Measurer measurer_;
     uint64_t shown_number_ = 0, measured_number_ = 0; // of the image shown, and of the one measured
     double measured_at_ = 0.0;
+    bool measured_whole_ = false;
 
     struct Final {
         FrameTrace trace;

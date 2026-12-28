@@ -145,6 +145,7 @@ struct App {
     bool add_menu = false;           // open the menu of things to add, at the pointer
     bool context_menu = false;       // open the menu of what can be done here
 
+    float picture_height = 0.0f;     // of the panel's foot, as last drawn
     PanelTab tab = PanelTab::Scene;
     bool switch_tab = false;         // the tab was changed from the keyboard
     Prompt prompt;

@@ -5,6 +5,7 @@
 
 #include "headless.h"
 #include "objects.h"
+#include "picture.h"
 #include "preview.h"
 #include "scene_ops.h"
 #include "scenes.h"
@@ -221,6 +222,39 @@ TEST(statistics_are_of_the_image_as_shown) {
     shot.scene.lights.push_back(PointLight{});
     ctx.preview->light_shares(shot, 0);
     ASSERT_EQ(mean(), large);
+}
+
+// A picture whose lightness and hues are known: a quarter burnt, a quarter blue, half black.
+TEST(the_picture_panel_tells_burnt_black_and_blue) {
+    PreviewContext ctx;
+    REQUIRE_TRUE(ctx.preview.has_value());
+    ctx.use();
+    Shot shot;
+    shot.canvas = {64, 64};
+    shot.look.exposure = 0.0f;
+    shot.camera.bounds = Bounds{{-1.0f, -1.0f}, {1.0f, 1.0f}};
+    const auto quarter = [&](const char* id, Vec3 color, float fill, float x, float y) {
+        shot.scene.materials[id] = mat_diffuse(0.5f);
+        shot.scene.materials[id].color = color;
+        shot.scene.materials[id].fill = fill;
+        Path p;
+        p.id = id;
+        p.closed = true;
+        p.vertices = {{{x, y}}, {{x + 1.0f, y}}, {{x + 1.0f, y + 1.0f}}, {{x, y + 1.0f}}};
+        p.material_id = id;
+        shot.scene.shapes.push_back(p);
+    };
+    quarter("core", {1.0f, 1.0f, 1.0f}, 1000.0f, -1.0f, -1.0f);
+    quarter("sea", {0.0f, 0.0f, 1.0f}, 0.5f, 0.0f, 0.0f);
+    ctx.preview->update(shot, shot.scene, 0);
+    const Measures& m = ctx.preview->measures(false);
+    REQUIRE_TRUE(m.tone && m.color);
+    ASSERT_FALSE(m.edges.has_value()); // the slow ones are not made for it
+    ASSERT_NEAR((float)burnt(*m.tone), 0.25f, 1e-6f);
+    ASSERT_NEAR((float)m.tone->dark, 0.5f, 1e-6f);
+    ASSERT_EQ(std::string(main_hue(*m.color).name), std::string("blue"));
+    ASSERT_TRUE(main_hue(*m.color).share > 0.99);
+    ASSERT_TRUE(ctx.preview->measures(true).edges.has_value()); // and are when the statistics open, at once
 }
 
 // The exposure the Look panel suggests: what is brighter than 99% of the image comes out nearly

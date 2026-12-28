@@ -3,6 +3,7 @@
 
 #include "app.h"
 
+#include "picture.h"
 #include "widgets.h"
 
 #include <imgui.h>
@@ -127,7 +128,7 @@ void object_list(App& app) {
 
 void scene_tab(App& app) {
     section("Objects");
-    ImGui::BeginChild("objects", {0, 240 * app.dpi}, ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeY);
+    ImGui::BeginChild("objects", {0, 170 * app.dpi}, ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeY);
     object_list(app);
     ImGui::EndChild();
     draw_properties(app);
@@ -542,6 +543,72 @@ void stats_of(const Tone& tone, const Colors& color, const Detail& detail, const
     }
 }
 
+// ─── The picture ────────────────────────────────────────────────────────
+
+ImU32 gray(float lightness) { // of an L*
+    const float f = (lightness + 16.0f) / 116.0f, y = lightness > 8.0f ? f * f * f : lightness / 903.3f;
+    return ImGui::ColorConvertFloat4ToU32(swatch({y, y, y}));
+}
+
+ImU32 hue_color(float degrees) { // an Oklab hue, as strong as every hue can be shown
+    const float a = 0.12f * std::cos(degrees * PI / 180.0f), b = 0.12f * std::sin(degrees * PI / 180.0f), light = 0.72f;
+    const auto cube = [](float x) { return x * x * x; };
+    const float l = cube(light + 0.3963378f * a + 0.2158038f * b), m = cube(light - 0.1055613f * a - 0.0638542f * b),
+                s = cube(light - 0.0894842f * a - 1.2914855f * b);
+    return ImGui::ColorConvertFloat4ToU32(swatch({4.0767417f * l - 3.3077116f * m + 0.2309699f * s, -1.2684380f * l + 2.6097574f * m - 0.3413194f * s,
+                                                  -0.0041961f * l - 0.7034186f * m + 1.7076147f * s}));
+}
+
+// Bars side by side over the width there is, on a strip of the colour each stands for. `heights` are 0 to 1.
+template <class Color>
+void bars(const float* heights, int count, float height, float dpi, Color&& color) {
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float width = ImGui::GetContentRegionAvail().x, strip = 4 * dpi, step = width / (float)count;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(at, {at.x + width, at.y + height}, ImGui::GetColorU32(ImGuiCol_FrameBg));
+    for (int i = 0; i < count; ++i) {
+        const float x0 = at.x + (float)i * step, x1 = at.x + (float)(i + 1) * step, foot = at.y + height - strip;
+        dl->AddRectFilled({x0, foot}, {x1, at.y + height}, color(i));
+        dl->AddRectFilled({x0, foot - std::min(heights[i], 1.0f) * (height - strip - 2 * dpi)}, {x1, foot}, color(i));
+    }
+    ImGui::Dummy({width, height});
+}
+
+// How light the picture is and what colours it holds, under whichever tab is open.
+void draw_picture(App& app) {
+    if (!ImGui::CollapsingHeader("Picture", ImGuiTreeNodeFlags_DefaultOpen)) return; // closed, nothing is measured
+    const Measures& m = app.preview.measures(app.options.stats);
+    if (!m.tone) return;
+    const Tone& tone = *m.tone;
+    const Colors& colors = *m.color;
+
+    std::array<float, 100> lightness;
+    // The ends hold the black and the burnt pixels, which the figures below tell; between them is the picture.
+    const float most = std::max(1.0f, (float)*std::max_element(tone.histogram.begin() + 1, tone.histogram.end() - 1));
+    for (size_t i = 0; i < lightness.size(); ++i) lightness[i] = (float)tone.histogram[i] / most;
+    bars(lightness.data(), (int)lightness.size(), 52 * app.dpi, app.dpi, [](int i) { return gray((float)i + 0.5f); });
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("Pixels by lightness, from black to white");
+    char text[96];
+    ImGui::Text("Near black %.1f %%", 100.0 * tone.dark);
+    std::snprintf(text, sizeof text, "Burnt to white %.1f %%", 100.0 * burnt(tone));
+    ImGui::SameLine(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(text).x);
+    ImGui::TextUnformatted(text);
+
+    const MainHue main = main_hue(colors);
+    std::array<float, 36> hues{};
+    const double widest = *std::max_element(colors.hues.begin(), colors.hues.end());
+    if (*main.name)
+        for (size_t i = 0; i < hues.size(); ++i) hues[i] = (float)(colors.hues[i] / widest);
+    bars(hues.data(), (int)hues.size(), 52 * app.dpi, app.dpi, [](int i) { return hue_color(10.0f * (float)i + 5.0f); });
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("The picture's colour by hue: strong colours count for more than pale ones");
+    if (*main.name) ImGui::Text("%.0f %% of the colour is around %s", 100.0 * main.share, main.name);
+    else ImGui::TextUnformatted("Hardly any colour");
+    if (app.free_view) {
+        ImGui::SameLine();
+        ImGui::TextColored(color::guide_text, "(of the free view)");
+    }
+}
+
 } // namespace
 
 void draw_tool_bar(App& app, float top, float bottom, float width) {
@@ -593,7 +660,7 @@ void draw_side_panel(App& app, float top, float bottom, float width) {
             const ImGuiTabItemFlags flags = app.switch_tab && app.tab == which ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
             if (ImGui::BeginTabItem(name, nullptr, flags)) {
                 if (!app.switch_tab) app.tab = which;
-                ImGui::BeginChild("content");
+                ImGui::BeginChild("content", {0, -app.picture_height});
                 ImGui::PushItemWidth(-130 * app.dpi);
                 draw(app);
                 ImGui::PopItemWidth();
@@ -608,6 +675,10 @@ void draw_side_panel(App& app, float top, float bottom, float width) {
         app.switch_tab = false;
         ImGui::EndTabBar();
     }
+    // What the picture takes is known once it is drawn; the tab has the rest of the panel from the next frame on.
+    const float from = ImGui::GetCursorPosY();
+    draw_picture(app);
+    app.picture_height = ImGui::GetCursorPosY() - from;
     ImGui::PopItemWidth();
     ImGui::End();
 }
@@ -669,7 +740,7 @@ void draw_stats_window(App& app) {
         if (app.free_view) ImGui::TextColored(color::warning, "Of the free view as shown, 8-bit, after the look. 0: the frame's.");
         else ImGui::TextDisabled("Of the frame as shown, 8-bit, after the look.");
         const Measures& m = app.preview.measures();
-        if (m.tone) stats_of(*m.tone, *m.color, *m.detail, *m.edges, m.height, app.dpi);
+        if (m.edges) stats_of(*m.tone, *m.color, *m.detail, *m.edges, m.height, app.dpi);
     }
     ImGui::End();
 }

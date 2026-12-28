@@ -9,6 +9,7 @@
 #include "manipulate.h"
 #include "objects.h"
 #include "outline.h"
+#include "picture.h"
 #include "scene_ops.h"
 #include "scenes.h"
 #include "serialize.h"
@@ -646,6 +647,23 @@ TEST(a_material_made_separate_changes_only_the_selected_shapes) {
     ASSERT_EQ(shape_material_id(*shape_at(scene, {ObjectRef::Shape, b.id, group.id})), copy);
     ASSERT_EQ(shape_material_id(*shape_at(scene, {ObjectRef::Shape, ball.id, group.id})), std::string("glass"));
     ASSERT_EQ(shape_material_id(*shape_at(scene, c)), std::string("wall"));
+}
+
+// ─── The picture's colours ──────────────────────────────────────────────
+
+TEST(the_main_hue_is_where_most_of_the_colour_is) {
+    Colors colors;
+    colors.chroma = 0.1;
+    colors.hues[25] = 0.5, colors.hues[27] = 0.3, colors.hues[5] = 0.2; // 255 and 275 degrees, and some orange
+    ASSERT_EQ(std::string(main_hue(colors).name), std::string("blue"));
+    ASSERT_NEAR((float)main_hue(colors).share, 0.8f, 1e-6f);
+    colors.chroma = 0.001; // nearly grey: its hues are noise
+    ASSERT_EQ(std::string(main_hue(colors).name), std::string());
+    colors = {};
+    colors.chroma = 0.1;
+    colors.hues[35] = 0.5, colors.hues[1] = 0.5; // on either side of 0
+    ASSERT_EQ(std::string(main_hue(colors).name), std::string("pink"));
+    ASSERT_NEAR((float)main_hue(colors).share, 1.0f, 1e-6f);
 }
 
 // ─── The eraser's stroke ────────────────────────────────────────────────
