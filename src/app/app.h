@@ -106,6 +106,7 @@ struct Prompt {
     bool browsing_shots() const { return kind == Open || kind == Compare; }
     std::string listed, filter, replace;
     std::filesystem::file_time_type listed_time{};
+    bool changed_on_disk = false; // the file to replace is not the one that was opened or last saved
     std::filesystem::path version_file;
     std::optional<FileStamp> confirmed;
     std::vector<std::string> directories, files;

@@ -29,19 +29,6 @@
 #include <utility>
 #include <variant>
 
-// Thin wrappers over gl_shader_utils.{h,cpp} so existing call sites
-// inside renderer.cpp don't have to pass a label each time.
-
-static GLuint compile_shader(GLenum type, const char* src) {
-    return compile_gl_shader(type, src, "Shader");
-}
-static GLuint link_program(GLuint vert, GLuint frag) {
-    return link_gl_program(vert, frag, "Shader");
-}
-static GLuint link_compute(GLuint cs) {
-    return link_gl_compute(cs, "Compute shader");
-}
-
 // One seed per frame: the same for every frame in Deterministic mode, so
 // that noise does not flicker; different per frame in Decorrelated mode.
 static uint32_t trace_seed(const TraceConfig& cfg) {
@@ -284,19 +271,18 @@ bool Renderer::init() {
 }
 
 bool Renderer::hold(int width, int height) {
-    linespace_.reset();
     glow_.release();
     delete_framebuffers();
     width_ = width;
     height_ = height;
     // Line space first: it is what a GPU refuses, and it says so before anything is allocated.
-    auto linespace = std::make_unique<LineSpace>();
-    if (!linespace->init(width, height, profiling_) || !create_framebuffers()) {
+    if (!linespace_) linespace_ = std::make_unique<LineSpace>();
+    if (!linespace_->init(width, height, profiling_) || !create_framebuffers()) {
+        linespace_.reset();
         delete_framebuffers();
         width_ = height_ = 0; // holds nothing: any size asked for next is a new one
         return false;
     }
-    linespace_ = std::move(linespace);
     clear();
     return true;
 }
@@ -470,10 +456,8 @@ void Renderer::delete_inside_buffers() {
 
 bool Renderer::create_trace_shader(bool surfaces) {
     const std::string source = std::string("#version 430 core\n#define SURFACES ") + (surfaces ? "true" : "false") + "\n#line 1\n" + trace_comp;
-    GLuint cs = compile_shader(GL_COMPUTE_SHADER, source.c_str());
-    if (!cs) return false;
     GLuint& program = trace_programs_[surfaces];
-    program = link_compute(cs);
+    program = build_gl_program({{GL_COMPUTE_SHADER, source}}, "trace.comp");
     if (!program) return false;
 
     const auto sobol = sobol_directions();
@@ -484,10 +468,7 @@ bool Renderer::create_trace_shader(bool surfaces) {
 }
 
 bool Renderer::create_fill_shader() {
-    GLuint v = compile_shader(GL_VERTEX_SHADER, fill_vert);
-    GLuint f = compile_shader(GL_FRAGMENT_SHADER, fill_frag);
-    if (!v || !f) return false;
-    fill_program_ = link_program(v, f);
+    fill_program_ = build_gl_program({{GL_VERTEX_SHADER, fill_vert}, {GL_FRAGMENT_SHADER, fill_frag}}, "fill");
     if (!fill_program_) return false;
     fill_loc_bounds_min_ = glGetUniformLocation(fill_program_, "uBoundsMin");
     fill_loc_view_scale_ = glGetUniformLocation(fill_program_, "uViewScale");
@@ -497,10 +478,7 @@ bool Renderer::create_fill_shader() {
 }
 
 bool Renderer::create_pp_shader() {
-    GLuint v = compile_shader(GL_VERTEX_SHADER, postprocess_vert);
-    GLuint f = compile_shader(GL_FRAGMENT_SHADER, (std::string(postprocess_frag) + aces2_glsl).c_str());
-    if (!v || !f) return false;
-    pp_program_ = link_program(v, f);
+    pp_program_ = build_gl_program({{GL_VERTEX_SHADER, postprocess_vert}, {GL_FRAGMENT_SHADER, std::string(postprocess_frag) + aces2_glsl}}, "postprocess");
     if (!pp_program_) return false;
     const auto at = [&](const char* name) { return glGetUniformLocation(pp_program_, name); };
     pp_loc_ = {.light = at("uLight"), .to_light = at("uToLight"), .fill = at("uFill"),

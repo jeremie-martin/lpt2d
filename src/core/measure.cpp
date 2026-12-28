@@ -186,8 +186,7 @@ struct Program {
         if (!id) {
             const std::string source = "#version 430 core\n#define " + std::string(pass) + "\n#line 1\n" + measure_comp;
             const std::string label = std::string("measure.comp ") + pass;
-            const GLuint shader = compile_gl_shader(GL_COMPUTE_SHADER, source.c_str(), label.c_str());
-            id = shader ? link_gl_compute(shader, label.c_str()) : 0;
+            id = build_gl_program({{GL_COMPUTE_SHADER, source}}, label.c_str());
             if (!id) throw std::runtime_error("Measurer: " + label + " does not compile on this GPU");
         }
         glUseProgram(id);

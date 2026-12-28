@@ -267,7 +267,6 @@ void lamp_color(LightSpectrum& spectrum) {
     }
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Its colour. Click to change it");
     if (!ImGui::BeginPopup("colour")) return;
-    if (ImGui::IsKeyReleased(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
     ImGui::PushItemWidth(15 * ImGui::GetFontSize());
     if (ImGui::ColorPicker3("##picker", picked, ImGuiColorEditFlags_NoSidePreview | ImGuiColorEditFlags_NoInputs)) set_color(spectrum, unswatch(picked));
     ImGui::TextDisabled("Hue and strength: brightness has its slider.");
@@ -473,14 +472,6 @@ void shot_tab(App& app) {
 // ─── Look tab ───────────────────────────────────────────────────────────
 
 // Both menus try a whole look. Only a click goes into the document and undo history.
-bool begin_look_menu(const char* label, const char* current, ImGuiComboFlags flags = 0) {
-    if (!ImGui::BeginCombo(label, current, flags)) return false;
-    if (!ImGui::IsKeyReleased(ImGuiKey_Escape)) return true;
-    ImGui::CloseCurrentPopup();
-    ImGui::EndCombo();
-    return false;
-}
-
 void look_option(App& app, const char* name, const Look& trial, float height = 0) {
     if (ImGui::Selectable(name, trial == app.doc.shot.look, 0, {0, height}))
         apply_look(app, trial, name);
@@ -508,7 +499,7 @@ void style_picker(App& app) {
         if (option.style == look.style) current = option.name;
     }
     ImGui::SetNextWindowSizeConstraints({width, 0}, {FLT_MAX, FLT_MAX});
-    if (!begin_look_menu("Film style", current)) return;
+    if (!ImGui::BeginCombo("Film style", current)) return;
     for (const auto& option : options) {
         Look trial = look;
         trial.style = option.style;
@@ -536,7 +527,7 @@ void preset_picker(App& app) {
     const Look& look = app.doc.shot.look;
     if (app.presets.empty()) read_presets(app);
     const auto current = std::find_if(app.presets.begin(), app.presets.end(), [&](const App::Preset& p) { return p.look == look; });
-    if (!begin_look_menu("Preset", current != app.presets.end() ? current->name.c_str() : "Custom", ImGuiComboFlags_HeightLarge))
+    if (!ImGui::BeginCombo("Preset", current != app.presets.end() ? current->name.c_str() : "Custom", ImGuiComboFlags_HeightLarge))
         return;
     if (ImGui::IsWindowAppearing()) read_presets(app);
     for (const App::Preset& preset : app.presets) {
@@ -852,7 +843,9 @@ const Measures& picture_measures(App& app) {
 // How light the picture is and what colours it holds, under whichever tab is open.
 void draw_picture(App& app) {
     const char* title = app.comparison.active() ? "Picture (current shot)###picture" : "Picture###picture";
-    if (!ImGui::CollapsingHeader(title, ImGuiTreeNodeFlags_DefaultOpen)) return; // closed, nothing is measured
+    // Closed, nothing is measured. A low window opens with it closed: the fields need the room.
+    const bool room = ImGui::GetIO().DisplaySize.y >= 760 * app.dpi;
+    if (!ImGui::CollapsingHeader(title, room ? ImGuiTreeNodeFlags_DefaultOpen : 0)) return;
     const Measures& m = picture_measures(app);
     if (!m.tone) return;
     const Tone& tone = *m.tone;
@@ -867,7 +860,10 @@ void draw_picture(App& app) {
     char text[96];
     ImGui::Text("Near black %.1f %%", 100.0 * tone.dark);
     std::snprintf(text, sizeof text, "Burnt to white %.1f %%", 100.0 * burnt(tone));
-    ImGui::SameLine(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(text).x);
+    const float right = ImGui::GetWindowContentRegionMax().x - ImGui::CalcTextSize(text).x;
+    ImGui::SameLine();
+    if (ImGui::GetCursorPosX() <= right) ImGui::SetCursorPosX(right);
+    else ImGui::NewLine();
     ImGui::TextUnformatted(text);
 
     const MainHue main = main_hue(colors);
@@ -893,8 +889,6 @@ bool material_combo(App& app, const char* label, std::string& material_id, const
     const MaterialMap& library = app.scene().materials;
     const char* shown = material_id.empty() ? (none ? none : "Mixed materials") : material_id.c_str();
     if (!ImGui::BeginCombo(label, shown, ImGuiComboFlags_HeightLarge)) return false;
-    // Keep the popup open through the key press so Escape does not also clear the selection.
-    if (ImGui::IsKeyReleased(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
     bool changed = false;
     if (none && ImGui::Selectable(none, material_id.empty())) {
         material_id.clear();
@@ -1112,6 +1106,7 @@ void draw_prompt(App& app) {
         if (own_file) {
             ImGui::TextDisabled("Save replaces the current file.");
             ImGui::SetItemTooltip("%s", app.doc.path.c_str());
+            if (prompt.changed_on_disk) ImGui::TextColored(color::error, "It has changed on disk since it was opened: Save would lose those changes.");
         } else ImGui::TextDisabled("Save will ask for a new file name.");
         ImGui::PopTextWrapPos();
         ImGui::Spacing();
@@ -1146,12 +1141,14 @@ void draw_prompt(App& app) {
         if (!preset) accept |= browse(app, width);
         if (!prompt.replace.empty() && prompt.text != prompt.replace) {
             prompt.replace.clear();
+            prompt.changed_on_disk = false;
             prompt.error.clear();
         }
         const bool replacing = !prompt.replace.empty();
         if (replacing) {
             ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
             ImGui::TextColored(color::warning, "Replace the existing %s %s?", preset ? "preset" : "file", prompt.replace.c_str());
+            if (prompt.changed_on_disk) ImGui::TextColored(color::error, "It has changed on disk since it was opened: those changes would be lost.");
             ImGui::PopTextWrapPos();
         }
         const char* action = preset || prompt.kind == Prompt::SaveAs ? "Save" : title;

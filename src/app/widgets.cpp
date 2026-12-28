@@ -89,7 +89,8 @@ ImVec4 material_swatch(const Material& m) {
 }
 
 bool drag_vec2(const char* label, Vec2& value, float speed) {
-    return ImGui::DragFloat2(label, &value.x, speed, 0.0f, 0.0f, "%.4f");
+    // Within what a scene can be traced at: "inf" and 1e30 can be typed.
+    return ImGui::DragFloat2(label, &value.x, speed, -1e6f, 1e6f, "%.4f", ImGuiSliderFlags_AlwaysClamp);
 }
 
 bool drag_angle(const char* label, float& radians, float min_degrees, float max_degrees) {

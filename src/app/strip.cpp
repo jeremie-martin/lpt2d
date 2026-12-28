@@ -22,7 +22,6 @@ void compare(App& app, const fs::path& file) {
 
 void version_menu(App& app, const fs::path& file) {
     if (!ImGui::BeginPopupContextItem()) return;
-    if (ImGui::IsKeyReleased(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
     const bool current = file == app.doc.path;
     ImGui::TextDisabled("%s", file.filename().c_str());
     ImGui::Separator();
@@ -202,7 +201,6 @@ void draw_compare_menu(App& app) {
     if (ImGui::Button("Compare")) ImGui::OpenPopup("compare");
     ImGui::SetItemTooltip("Compare with the last save, a version or another shot");
     if (ImGui::BeginPopup("compare")) {
-        if (ImGui::IsKeyReleased(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
         if (ImGui::MenuItem("Last Saved", nullptr, false, !app.doc.path.empty())) compare_last_saved(app);
         if (app.strip.files.size() > 1) {
             ImGui::Separator();

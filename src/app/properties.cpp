@@ -144,7 +144,7 @@ void edit_path(App& app, Path& p, bool edges) {
         ImGui::PushID(i);
         ImGui::SetNextItemWidth(150 * ImGui::GetFontSize() / 15.0f);
         Vec2 point = v.at;
-        if (ImGui::DragFloat2("##at", &point.x, 0.005f, 0.0f, 0.0f, "%.4f")) move_vertex(p, i, point);
+        if (drag_vec2("##at", point)) move_vertex(p, i, point);
         ImGui::BeginDisabled(end); // an end has no corner
         ImGui::SameLine();
         ImGui::SetNextItemWidth(72 * ImGui::GetFontSize() / 15.0f);
@@ -300,7 +300,6 @@ void edit_material(Material& m, const BodyMaterials& bodies) {
     const char* const kinds[] = {"Glass", "Mirror", "Splitter", "Diffuse", "Absorber"};
     // The numbers of the other kinds are kept, so trying one and coming back loses nothing.
     if (ImGui::BeginCombo("Kind", kinds[(int)m.kind])) {
-        if (ImGui::IsKeyReleased(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
         for (int i = 0; i < (int)std::size(kinds); ++i) {
             const auto kind = (MaterialKind)i;
             const char* why = bodies.conflict(kind);
@@ -324,7 +323,6 @@ void edit_material(Material& m, const BodyMaterials& bodies) {
             ImGui::TextDisabled("Bends light at its surface; fades it inside.");
             // One of the catalogue, or a glass of its own two numbers.
             if (ImGui::BeginCombo("Glass", m.glass.empty() ? "Of its own" : m.glass.c_str())) {
-                if (ImGui::IsKeyReleased(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
                 if (ImGui::Selectable("Of its own", m.glass.empty())) m.glass.clear();
                 for (const Glass& glass : glasses()) {
                     if (ImGui::Selectable(glass.name, m.glass == glass.name)) set_glass(m, glass.name);

@@ -57,6 +57,7 @@ public:
     LineSpace& operator=(const LineSpace&) = delete;
 
     // `lmax` is the longest hierarchy ray in rows, a power of two from 2 to 128.
+    // Again for another size: only what depends on it is made anew, the programs stay.
     bool init(int width, int height, Profiling profiling = Profiling::Off, int lmax = 16);
     void shutdown();
 
@@ -79,6 +80,8 @@ public:
     }
 
 private:
+    bool build_programs(bool counting);
+    void release(); // everything but the programs
     void clear_slots();
 
     int width_ = 0, height_ = 0, lmax_ = 0;

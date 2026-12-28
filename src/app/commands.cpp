@@ -8,6 +8,7 @@
 #include "widgets.h"
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <algorithm>
 #include <cmath>
@@ -55,6 +56,9 @@ const char* tool_hint(Tool tool) { return kTools[(int)tool].hint; }
 
 namespace {
 
+// What a first shape is made of: it shows the light.
+std::string first_glass(Scene& scene) { return material_named(scene, "glass", mat_glass(1.56f, 0.038f, 0.3f)); }
+
 // A document replaces another: nothing of the view refers to the old one any more.
 void show_document(App& app, Shot shot, std::string path) {
     app.doc.open(std::move(shot), std::move(path));
@@ -83,7 +87,9 @@ void new_shot(App& app) {
     const float half_width = 1.0f;
     shot.camera.bounds = Bounds{{-half_width, -half_width / shot.canvas.aspect()}, {half_width, half_width / shot.canvas.aspect()}};
     add_box_walls(shot.scene, half_width, half_width / shot.canvas.aspect(), material_named(shot.scene, "wall", mat_mirror(0.95f, 0.1f)));
+    const std::string glass = first_glass(shot.scene);
     show_document(app, std::move(shot), {});
+    app.material = glass; // not the walls'
 }
 
 std::string shot_name(const App& app) {
@@ -108,12 +114,20 @@ std::optional<Shot> read_shot(const std::string& name_or_path, fs::path& path, s
         if (error) *error = "Cannot open " + name_or_path;
         return {};
     }
+    std::string why;
     try {
-        return try_load_shot_json(path, error);
+        if (auto shot = try_load_shot_json(path, &why)) return shot;
     } catch (const std::ios_base::failure& e) {
-        if (error) *error = e.what();
-        return {};
+        why = e.what();
     }
+    if (error) *error = path.filename().string() + ": " + why;
+    return {};
+}
+
+// Whether the file is not the one that was opened or last saved.
+bool changed_on_disk(const App& app) {
+    std::error_code ec;
+    return fs::exists(app.doc.path, ec) && try_load_shot_json(app.doc.path) != app.doc.last_saved();
 }
 
 } // namespace
@@ -180,6 +194,7 @@ bool save_shot(App& app, SaveMode mode, std::string path) {
             ask(app, Prompt::SaveAs, path);
             prompt.replace = path;
             prompt.confirmed = file_stamp(path);
+            prompt.changed_on_disk = changed_on_disk(app);
             return false;
         }
         if (mode == SaveMode::Replace && prompt.kind == Prompt::Unsaved) {
@@ -221,6 +236,7 @@ void unless_modified(App& app, std::string before, std::function<void()> action)
     } else {
         ask(app, Prompt::Unsaved, std::move(before));
         app.prompt.confirmed = file_stamp(app.doc.path);
+        app.prompt.changed_on_disk = changed_on_disk(app);
         app.prompt.then = std::move(action);
     }
 }
@@ -331,7 +347,7 @@ void next_corner_kind(App& app) {
 std::string current_material(App& app) {
     if (!find_material(app.scene(), app.material))
         app.material = app.scene().materials.empty()
-            ? material_named(app.scene(), "glass", mat_glass(1.56f, 0.038f, 0.3f))
+            ? first_glass(app.scene())
             : app.scene().materials.begin()->first;
     return app.material;
 }
@@ -569,7 +585,6 @@ void draw_context_menus(App& app) {
     if (std::exchange(app.context_menu, false)) ImGui::OpenPopup("context");
     if (std::exchange(app.add_menu, false)) ImGui::OpenPopup("add");
     if (ImGui::BeginPopup("context")) {
-        if (ImGui::IsKeyReleased(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
         if (!app.selection.empty()) {
             menu_items(app, "Edit", {"Cut", "Copy", "Duplicate", "Delete"});
             ImGui::Separator();
@@ -587,7 +602,6 @@ void draw_context_menus(App& app) {
         ImGui::EndPopup();
     }
     if (ImGui::BeginPopup("add")) {
-        if (ImGui::IsKeyReleased(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
         ImGui::TextDisabled("Add");
         add_tools_menu(app);
         ImGui::EndPopup();
@@ -597,9 +611,13 @@ void draw_context_menus(App& app) {
 void handle_shortcuts(App& app) {
     const ImGuiIO& io = ImGui::GetIO();
     // Active widgets, questions and viewport gestures get their own keys.
-    if (io.WantTextInput || io.WantCaptureKeyboard || app.prompt.kind != Prompt::None || app.preview.rendering_final()) return;
-    if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) return; // a menu or a combo has them
-    if (app.pointer.action != Pointer::Idle || ImGui::GetDragDropPayload()) return;
+    if (io.WantTextInput || app.prompt.kind != Prompt::None || app.preview.rendering_final()) return;
+    if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) { // a menu or a combo has them
+        // Escape closes the last one opened, and does nothing else.
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::ClosePopupToLevel(ImGui::GetCurrentContext()->OpenPopupStack.Size - 1, true);
+        return;
+    }
+    if (io.WantCaptureKeyboard || app.pointer.action != Pointer::Idle || ImGui::GetDragDropPayload()) return;
 
     // ImGui can already have consumed Escape and cleared a drag payload in NewFrame.
     const bool escape = ImGui::Shortcut(ImGuiKey_Escape | io.KeyMods, ImGuiInputFlags_RouteAlways);
