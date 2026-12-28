@@ -77,6 +77,8 @@ public:
     unsigned texture() const { return shown_.texture; }
     int width() const { return width_; }
     int height() const { return height_; }
+    // The selected preview resolution, unaffected by temporary reductions while dragging.
+    Canvas requested_size() const { return requested_; }
     // Whether the image has fewer pixels than the canvas or the view it shows.
     bool reduced() const { return width_ < full_width_; }
 
@@ -116,11 +118,8 @@ public:
     // The finished frame: RGB8, top row first. Empty until it is done; handed over once.
     std::vector<uint8_t> take_final();
 
-    // Keep a copy of the image as shown now, to compare later ones with.
-    void hold();
-    void release_held();
-    unsigned held_texture() const { return held_.texture; }
-    Bounds held_bounds() const { return held_bounds_; }
+    // Transfer the finished texture to a reference picture, releasing the renderer separately.
+    unsigned take_texture();
     // The world rectangle the image covers.
     Bounds image_bounds() const { return image_bounds_; }
 
@@ -133,7 +132,6 @@ private:
     void restart(const Shot& shot, const Scene& scene, int frame, const std::optional<FreeView>& view, int divisor);
     void trace_step(bool first);
     void refresh();
-    void copy_display_to(Image& image);
     void show(); // what the display texture holds
     // How high the shot's frame is in pixels of the image, whether or not all of it is seen.
     float frame_height() const;
@@ -153,6 +151,7 @@ private:
     bool free_ = false;
     bool stale_ = false; // the renderer was used for something else: start again whatever is asked
     Bounds camera_{};  // as uploaded: the shot's camera, or the free view
+    Canvas requested_{0, 0};
     int full_width_ = 0, full_height_ = 0; // the raster before any reduction
     Bounds image_bounds_{{-1, -1}, {1, 1}};
     TraceConfig trace_{};
@@ -172,8 +171,7 @@ private:
     float shown_frame_height_ = 0.0f;
     int64_t shown_rays_ = -1;
 
-    Image shown_, held_;
-    Bounds held_bounds_{};
+    Image shown_;
     unsigned copy_fbo_[2] = {0, 0};
 
     Measures measures_{};
@@ -188,4 +186,28 @@ private:
     };
     std::optional<Final> final_;
     std::vector<uint8_t> final_pixels_;
+};
+
+// A second, independent preview. While it traces, the window can already show
+// its progress. Once finished, only the mip-mapped texture needs to stay on the GPU.
+class Reference {
+public:
+    ~Reference() { clear(); }
+    void select(Shot shot);
+    void clear();
+    // One step after presenting the window. Match the current preview's raster,
+    // preserving the reference's framing, or share the same free camera.
+    void step(Canvas size, int frame, std::optional<Bounds> free_bounds = {});
+    bool complete() const { return texture_ != 0; }
+    unsigned texture() const { return rendering_ ? rendering_->texture() : texture_; }
+    float aspect() const { return raster_.aspect(); }
+    float progress() const;
+
+private:
+    Shot shot_, scaled_;
+    Canvas raster_{0, 0};
+    int frame_ = 0;
+    std::optional<FreeView> view_;
+    std::optional<Preview> rendering_;
+    unsigned texture_ = 0;
 };

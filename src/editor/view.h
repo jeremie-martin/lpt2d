@@ -48,3 +48,44 @@ struct ViewTransform {
         camera.center = camera.center + (anchor - to_world(screen));
     }
 };
+
+// Comparison inspects two already rendered pictures. Coordinates are relative
+// to the pane, so either side can drive the same zoom and pan without retracing.
+struct CompareView {
+    bool paired = false;
+    float split = 0.5f;
+    float zoom = 1.0f;
+    Vec2 pan{};
+
+    Vec2 pane_size(Vec2 size) const { return {paired ? size.x * 0.5f : size.x, size.y}; }
+
+    void zoom_about(Vec2 mouse, Vec2 size, float factor) {
+        const Vec2 pane = pane_size(size);
+        if (paired && mouse.x >= pane.x) mouse.x -= pane.x;
+        const float next = std::clamp(zoom * factor, 1.0f, 64.0f);
+        const Vec2 anchor = mouse - pane * 0.5f;
+        pan = next == 1.0f ? Vec2{} : anchor - (anchor - pan) * (next / zoom);
+        zoom = next;
+    }
+
+    float fitted_height(Vec2 area, float aspect) const {
+        return std::min(pane_size(area).x / aspect, area.y);
+    }
+
+    // Keep the same detail centred when going between a half and a whole pane.
+    void side_by_side(bool on, Vec2 area, float aspect) {
+        if (paired == on) return;
+        const float before = fitted_height(area, aspect);
+        paired = on;
+        if (before > 0) pan = pan * (fitted_height(area, aspect) / before);
+    }
+
+    // Both images are fitted to the same pane and clipped to their own side.
+    Bounds picture(Vec2 size, Vec2 area, float aspect, bool right) const {
+        const Vec2 pane = pane_size(size);
+        const Vec2 center = pane * 0.5f + pan + Vec2{paired && right ? pane.x : 0.0f, 0.0f};
+        const float height = fitted_height(area, aspect) * zoom;
+        const Vec2 half = Vec2{aspect, 1.0f} * (0.5f * height);
+        return {center - half, center + half};
+    }
+};

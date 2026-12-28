@@ -1,9 +1,17 @@
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <iosfwd>
 #include <string>
+
+// The browser and the writer must agree on which files belong to a shot.
+struct FileVersion {
+    std::string stem;
+    uint64_t number = 0;
+};
+FileVersion version_of(const std::filesystem::path& file);
 
 // Create never replaces a file, even one that appears during a render.
 // Version claims the next available _vNNN.json in the same way.

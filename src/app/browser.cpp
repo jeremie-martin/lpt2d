@@ -11,6 +11,25 @@
 
 namespace fs = std::filesystem;
 
+void draw_thumbnail(Bounds rect, unsigned texture, int width, int height) {
+    const Vec2 center = (rect.min + rect.max) * 0.5f, size = rect.max - rect.min;
+    const float scale = std::min(size.x / width, size.y / height);
+    const Vec2 half = Vec2{(float)width, (float)height} * (0.5f * scale);
+    ImGui::GetWindowDrawList()->AddImage(ImTextureRef((ImTextureID)texture), im(center - half), im(center + half), {0, 1}, {1, 0});
+}
+
+const Thumbnails::Tile* draw_file_thumbnail(App& app, const fs::path& path, Bounds rect) {
+    const auto* picture = app.thumbnails.find(path);
+    if (picture && picture->texture) {
+        draw_thumbnail(rect, picture->texture, picture->width, picture->height);
+    } else {
+        const char* text = picture ? "No preview" : "...";
+        const Vec2 pos = (rect.min + rect.max - vec(ImGui::CalcTextSize(text))) * 0.5f;
+        ImGui::GetWindowDrawList()->AddText(im(pos), ImGui::GetColorU32(ImGuiCol_TextDisabled), text);
+    }
+    return picture;
+}
+
 namespace {
 
 void list_folder(Prompt& prompt, const fs::path& folder) {
@@ -43,20 +62,9 @@ bool tile(App& app, const fs::path& path, ImVec2 size) {
     ImDrawList& draw = *ImGui::GetWindowDrawList();
     const ImVec2 end{p.x + size.x, p.y + size.y};
     const float w = size.x - 8 * s, h = size.y - ImGui::GetTextLineHeight() - 14 * s;
-    const ImVec2 centre{p.x + size.x / 2, p.y + 4 * s + h / 2};
     draw.AddRectFilled(p, end, ImGui::GetColorU32(hot ? ImGuiCol_ButtonHovered : current ? ImGuiCol_HeaderActive : ImGuiCol_FrameBg), 4 * s);
     draw.AddRectFilled({p.x + 4 * s, p.y + 4 * s}, {end.x - 4 * s, p.y + 4 * s + h}, IM_COL32(11, 12, 16, 255));
-    const auto* picture = app.thumbnails.find(path);
-    if (picture && picture->texture) {
-        const float scale = std::min(w / picture->width, h / picture->height);
-        const float x = picture->width * scale / 2, y = picture->height * scale / 2;
-        draw.AddImage(ImTextureRef((ImTextureID)picture->texture), {centre.x - x, centre.y - y}, {centre.x + x, centre.y + y},
-                      {0, 1}, {1, 0});
-    } else {
-        const char* text = picture ? "No preview" : "...";
-        const ImVec2 extent = ImGui::CalcTextSize(text);
-        draw.AddText({centre.x - extent.x / 2, centre.y - extent.y / 2}, ImGui::GetColorU32(ImGuiCol_TextDisabled), text);
-    }
+    const auto* picture = draw_file_thumbnail(app, path, {{p.x + 4 * s, p.y + 4 * s}, {end.x - 4 * s, p.y + 4 * s + h}});
     if (hot || current) draw.AddRect(p, end, current ? color::active : color::hovered, 4 * s, 0, 2 * s);
     const std::string label = file_caption(path.stem().string(), w - 10 * s);
     draw.AddText({p.x + 9 * s, p.y + 9 * s + h}, current ? color::active : ImGui::GetColorU32(ImGuiCol_Text), label.c_str());
@@ -74,7 +82,7 @@ bool pictures(App& app, const fs::path& folder, bool changed) {
     const bool filtering = ImGui::InputTextWithHint("##filter", "Filter by name", &prompt.filter);
     if (filtering) prompt.error.clear();
     ImGui::SameLine();
-    ImGui::TextDisabled("Click a shot to open it");
+    ImGui::TextDisabled("%s", prompt.kind == Prompt::Compare ? "Click a shot to compare" : "Click a shot to open it");
     std::vector<const std::string*> matches;
     int current = 0;
     const fs::path active(app.doc.path);
@@ -123,7 +131,7 @@ bool pictures(App& app, const fs::path& folder, bool changed) {
 
 bool browse(App& app, float width) {
     Prompt& prompt = app.prompt;
-    const bool opening = prompt.kind == Prompt::Open;
+    const bool opening = prompt.browsing_shots();
     std::error_code ec;
     const fs::path typed(expand_home(prompt.text));
     const bool directory = fs::is_directory(typed, ec);
@@ -185,9 +193,10 @@ bool accept_file(App& app) {
     std::string path = expand_home(prompt.text);
     std::error_code ec;
     if (fs::is_directory(path, ec)) {
-        if (prompt.kind != Prompt::Open) prompt.error = "Choose a file name";
+        if (!prompt.browsing_shots()) prompt.error = "Choose a file name";
         return false;
     }
+    if (prompt.kind == Prompt::Compare) return compare_with(app, path, &prompt.error);
     if (prompt.kind == Prompt::Open) return open_shot(app, path, &prompt.error);
 
     const bool exporting = prompt.kind == Prompt::Export;

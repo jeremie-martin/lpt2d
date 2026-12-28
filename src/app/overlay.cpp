@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <variant>
 
 namespace {
@@ -301,27 +302,84 @@ void draw_notes(const Painter& paint, const App& app) {
     }
 }
 
+void draw_comparison(const Painter& paint, const App& app) {
+    const auto& comparison = app.comparison;
+    const auto& reference = app.reference;
+    const bool solo = reference_only() && reference.texture();
+    CompareView view = comparison.view;
+    const bool both = reference.texture() && !solo;
+    const Vec2 origin = app.view.origin, size = app.view.size;
+    const Vec2 area = app.free_view ? size : app.frame_area;
+    const float current_aspect = app.free_view ? size.x / size.y : app.doc.shot.canvas.aspect();
+    const float other_aspect = app.free_view || !reference.texture() ? current_aspect : reference.aspect();
+    if (!both) view.side_by_side(false, area, current_aspect);
+    const float divider = both ? (view.paired ? 0.5f : view.split) * size.x : 0.0f;
+    const float s = paint.dpi;
+    const auto picture = [&](unsigned texture, float aspect, bool current) {
+        const Bounds box = view.picture(size, area, aspect, current);
+        const Vec2 start = origin + Vec2{current ? divider : 0, 0};
+        const Vec2 end = origin + Vec2{current || solo ? size.x : divider, size.y};
+        paint.dl->PushClipRect(im(start), im(end), true);
+        paint.dl->AddImage(ImTextureRef((ImTextureID)texture), im(origin + box.min), im(origin + box.max), {0, 1}, {1, 0});
+        paint.dl->PopClipRect();
+    };
+    if (reference.texture()) picture(reference.texture(), other_aspect, false);
+    if (!solo && app.preview.texture()) picture(app.preview.texture(), current_aspect, true);
+
+    const float x = origin.x + divider;
+    if (both) {
+        paint.dl->AddLine({x, origin.y}, {x, origin.y + size.y}, IM_COL32(12, 14, 18, 210), 3 * s);
+        if (!view.paired) {
+            const float y = origin.y + size.y / 2;
+            const ImU32 ink = comparison.wiping ? color::active : color::handle;
+            paint.dl->AddLine({x, origin.y}, {x, origin.y + size.y}, ink, s);
+            paint.dl->AddCircleFilled({x, y}, 13 * s, color::backdrop);
+            paint.dl->AddCircle({x, y}, 13 * s, ink, 0, s);
+            for (float side : {-1.0f, 1.0f})
+                paint.dl->AddTriangleFilled({x + side * 8 * s, y}, {x + side * 3 * s, y - 4 * s},
+                                            {x + side * 3 * s, y + 4 * s}, ink);
+        }
+    }
+    std::string name = std::filesystem::path(comparison.path).filename();
+    if (comparison.path == app.doc.path) name += "   Last saved";
+    if (!reference.complete()) name += "   Rendering " + std::to_string((int)(100 * reference.progress())) + "%";
+    const float width = size.x * 0.5f - 28 * s;
+    // Keep names close to the pictures even when two wide frames sit in tall panes.
+    const auto label = [&](const std::string& text, bool current, float aspect, ImU32 ink) {
+        const Bounds box = view.picture(size, area, aspect, current);
+        const std::string caption = file_caption(text, width);
+        const float length = ImGui::CalcTextSize(caption.c_str()).x;
+        const float inset = std::clamp((view.pane_size(size).x - (box.max.x - box.min.x)) / 2,
+                                       12 * s, std::max(12 * s, size.x / 2 - length - 10 * s));
+        const float left = current ? size.x - inset - length : inset;
+        const float top = std::clamp(box.min.y - ImGui::GetTextLineHeight() - 9 * s, 12 * s, std::max(12 * s, size.y - 24 * s));
+        paint.label({origin.x + left, origin.y + top}, caption.c_str(), ink);
+    };
+    label(name, false, other_aspect, ImGui::GetColorU32(color::guide_text));
+    if (!solo) {
+        std::string current = shot_name(app) + (app.doc.modified() ? " *" : "") + "   Current";
+        if (app.visibility.filters()) current += " (filtered)";
+        label(current, true, current_aspect, color::active);
+    }
+}
+
 } // namespace
 
 void draw_viewport(App& app, const Scene& outlined) {
-    const bool held = app.options.show_held && app.preview.held_texture();
-    ViewTransform view = app.view;
-    if (held && !app.free_view) view.fit(app.preview.held_bounds());
+    const ViewTransform& view = app.view;
     const Painter paint{ImGui::GetBackgroundDrawList(), view, app.dpi};
     paint.dl->PushClipRect(im(view.origin), im(view.origin + view.size));
     paint.dl->AddRectFilled(im(view.origin), im(view.origin + view.size), color::backdrop);
-
-    if (const unsigned texture = held ? app.preview.held_texture() : app.preview.texture()) {
-        const Bounds image = held ? app.preview.held_bounds() : app.preview.image_bounds();
+    if (app.comparison.active()) {
+        draw_comparison(paint, app);
+        paint.dl->PopClipRect();
+        return;
+    }
+    if (const unsigned texture = app.preview.texture()) {
+        const Bounds image = app.preview.image_bounds();
         // The texture's first row is the bottom of the image.
         paint.dl->AddImage(ImTextureRef((ImTextureID)texture), paint.at({image.min.x, image.max.y}), paint.at({image.max.x, image.min.y}),
                            {0, 1}, {1, 0});
-    }
-    if (held) {
-        const std::string label = "Held   " + file_caption(app.held_label, view.size.x - 190 * app.dpi) + "     `  Back to current";
-        paint.label({view.origin.x + 12 * app.dpi, view.origin.y + 12 * app.dpi}, label.c_str(), ImGui::ColorConvertFloat4ToU32(color::warning));
-        paint.dl->PopClipRect();
-        return;
     }
     if (app.free_view && app.options.dim_outside) dim_outside_frame(paint, app);
     if (app.options.grid) draw_grid(paint, app);

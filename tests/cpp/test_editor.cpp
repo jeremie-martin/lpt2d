@@ -14,6 +14,8 @@
 #include "scenes.h"
 #include "serialize.h"
 #include "tube.h"
+#include "versions.h"
+#include "view.h"
 
 #include <algorithm>
 #include <cmath>
@@ -219,6 +221,93 @@ TEST(document_versions_branch_after_the_last_sibling_and_keep_history) {
     ASSERT_FALSE(fs::exists(dir / "two_blocks_v011.json"));
     ASSERT_EQ(try_load_shot_json(doc.path), latest);
     fs::remove_all(dir);
+}
+
+TEST(versions_find_the_base_and_only_numeric_siblings_in_save_order) {
+    namespace fs = std::filesystem;
+    const fs::path dir = temp_json("lpt2d_strip");
+    REQUIRE_TRUE(fs::create_directory(dir));
+    const fs::path base = dir / "mine_violet.json", current = dir / "mine_violet_v010.json";
+    Document doc;
+    REQUIRE_TRUE(doc.save(current));
+    ASSERT_EQ(shot_versions(current), std::vector<fs::path>{current});
+    const std::vector<fs::path> expected{base, dir / "mine_violet_v000.json", dir / "mine_violet_v2.json", current,
+                                         dir / "mine_violet_v1000.json"};
+    for (const auto& path : expected)
+        if (path != current) fs::copy_file(current, path);
+    for (const auto* name : {"mine_violet_v3.png", "mine_violet_v3a.json", "mine_violet2_v009.json", "mine_violet_v.json"})
+        fs::copy_file(current, dir / name);
+    fs::create_directory(dir / "mine_violet_v003.json");
+    fs::create_symlink(dir / "missing", dir / "mine_violet_v004.json");
+    ASSERT_EQ(shot_versions(current), expected);
+    ASSERT_EQ(shot_versions(base), expected);
+    REQUIRE_TRUE(doc.save_version());
+    ASSERT_EQ(doc.path, dir / "mine_violet_v1001.json");
+    ASSERT_EQ(shot_versions(base).back(), doc.path);
+    fs::remove_all(dir);
+}
+
+TEST(renaming_a_version_keeps_history_and_never_replaces_a_sibling) {
+    namespace fs = std::filesystem;
+    const fs::path dir = temp_json("lpt2d_strip_rename");
+    REQUIRE_TRUE(fs::create_directory(dir));
+    Document doc;
+    const auto base = dir / "blue.json", first = dir / "blue_v001.json", next = dir / "blue_v002.json";
+    REQUIRE_TRUE(doc.save(base));
+    const Shot original = doc.shot;
+    doc.shot.name = "first";
+    REQUIRE_TRUE(doc.save_version());
+    const Shot saved = doc.shot;
+    doc.shot.name = "unsaved";
+    std::string error;
+    ASSERT_FALSE(rename_version(doc, first, "blue", error));
+    ASSERT_FALSE(rename_version(doc, first, "../escape", error));
+    ASSERT_FALSE(trash_version(doc, first, error));
+    fs::create_hard_link(first, next);
+    ASSERT_FALSE(can_trash_version(doc, next));
+    fs::remove(next);
+    fs::create_symlink(dir / "missing", next);
+    ASSERT_FALSE(rename_version(doc, first, next.filename(), error));
+    ASSERT_TRUE(fs::is_symlink(next));
+    fs::remove(next);
+    ASSERT_EQ(doc.path, first);
+    ASSERT_EQ(try_load_shot_json(base), original);
+    REQUIRE_TRUE(rename_version(doc, first, "blue_v002", error));
+    ASSERT_EQ(doc.path, next);
+    ASSERT_FALSE(fs::exists(first));
+    ASSERT_EQ(try_load_shot_json(next), saved);
+    ASSERT_EQ(doc.shot.name, "unsaved");
+    ASSERT_TRUE(doc.modified());
+    REQUIRE_TRUE(doc.undo());
+    ASSERT_FALSE(doc.modified());
+    REQUIRE_TRUE(doc.undo());
+    ASSERT_EQ(doc.shot, original);
+    ASSERT_EQ(doc.last_saved(), saved);
+    fs::remove_all(dir);
+}
+
+TEST(comparison_zoom_keeps_the_point_under_either_pointer_aligned) {
+    CompareView view;
+    const Vec2 size{1200, 800};
+    view.paired = true;
+    const auto point = [&](bool right) {
+        const Bounds box = view.picture(size, size * 0.9f, 1.5f, right);
+        return box.min + (box.max - box.min) * 0.25f;
+    };
+    const Vec2 left = point(false), right = point(true);
+    view.zoom_about(right, size, 2);
+    ASSERT_EQ(point(true), right);
+    ASSERT_EQ(point(false), left);
+    view.pan = view.pan + Vec2{17, 34};
+    ASSERT_NEAR(point(true).x - point(false).x, 600, 0.001f);
+    ASSERT_NEAR(point(true).y, left.y + 34, 0.001f);
+    const Vec2 before = point(false) - view.pane_size(size) * 0.5f;
+    view.side_by_side(false, size * 0.9f, 1.5f);
+    const Vec2 after = point(false) - view.pane_size(size) * 0.5f;
+    ASSERT_NEAR(after.x, 2 * before.x, 0.001f);
+    ASSERT_NEAR(after.y, 2 * before.y, 0.001f);
+    view.split = 0.25f;
+    ASSERT_EQ(point(true), point(false));
 }
 
 TEST(document_concurrent_versions_never_replace_another_file) {

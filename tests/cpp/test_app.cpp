@@ -170,3 +170,157 @@ TEST(export_honors_the_replacement_decision_made_before_rendering) {
     ASSERT_TRUE(content.starts_with("\x89PNG"));
     fs::remove(path);
 }
+
+TEST(switching_versions_only_continues_after_a_successful_save_or_discard) {
+    Editor editor;
+    App& app = editor.app;
+    const auto folder = fs::temp_directory_path() / "lpt2d_switch";
+    REQUIRE_TRUE(fs::create_directory(folder));
+    const auto base = folder / "shot.json";
+    const auto first = folder / "shot_v001.json";
+    const auto second = folder / "shot_v002.json";
+    REQUIRE_TRUE(app.doc.save(base));
+    const Shot original = app.doc.shot;
+    app.doc.shot.name = "first";
+    REQUIRE_TRUE(app.doc.save_version());
+    const Shot saved = app.doc.shot;
+    app.doc.shot.name = "edits";
+    const Shot edited = app.doc.shot;
+    const auto prompt_frame = [&](ImGuiKey key, bool down) {
+        ImGui::GetIO().AddKeyEvent(key, down);
+        ImGui::NewFrame();
+        draw_prompt(app);
+        ImGui::Render();
+    };
+    REQUIRE_TRUE(open_shot(app, base));
+    ASSERT_EQ(app.prompt.kind, Prompt::Unsaved);
+    prompt_frame(ImGuiKey_Escape, true);
+    prompt_frame(ImGuiKey_Escape, false);
+    ASSERT_EQ(app.prompt.kind, Prompt::None);
+    ASSERT_EQ(app.doc.shot, edited);
+    ASSERT_EQ(app.doc.path, first);
+
+    // A failed write stays in this question, with its continuation still pending.
+    app.doc.shot.scene.shapes.push_back(Circle{"disc", {}, 1, "missing"});
+    REQUIRE_TRUE(open_shot(app, base));
+    prompt_frame(ImGuiKey_Enter, true);
+    prompt_frame(ImGuiKey_Enter, false);
+    ASSERT_EQ(app.prompt.kind, Prompt::Unsaved);
+    ASSERT_FALSE(app.prompt.error.empty());
+    ASSERT_EQ(app.doc.path, first);
+    ASSERT_FALSE(fs::exists(second));
+    prompt_frame(ImGuiKey_Escape, true);
+    prompt_frame(ImGuiKey_Escape, false);
+    app.doc.shot = edited;
+
+    REQUIRE_TRUE(open_shot(app, base));
+    prompt_frame(ImGuiKey_Enter, true);
+    prompt_frame(ImGuiKey_Enter, false);
+    ASSERT_EQ(app.prompt.kind, Prompt::None);
+    ASSERT_EQ(app.doc.path, base);
+    ASSERT_EQ(app.doc.shot, original);
+    ASSERT_EQ(try_load_shot_json(first), saved);
+    ASSERT_EQ(try_load_shot_json(second), edited);
+    ASSERT_EQ(shot_versions(base).size(), (size_t)3);
+    fs::remove_all(folder);
+}
+
+TEST(comparing_last_saved_uses_the_document_snapshot_and_never_opens_a_file) {
+    Editor editor;
+    App& app = editor.app;
+    app.scene().materials["paper"] = mat_absorber();
+    app.scene().materials["paper"].fill = 1;
+    app.scene().shapes.push_back(Circle{"disc", {}, 0.8f, "paper"});
+    const auto path = fs::temp_directory_path() / "lpt2d_compare.json";
+    REQUIRE_TRUE(app.doc.save(path));
+    update_preview(app, app.scene());
+    const auto pixels = [](unsigned texture) {
+        std::vector<uint8_t> rgb(64 * 64 * 3);
+        glBindTexture(GL_TEXTURE_2D, texture);
+        glGetTexImage(GL_TEXTURE_2D, 0, GL_RGB, GL_UNSIGNED_BYTE, rgb.data());
+        return rgb;
+    };
+    const auto saved = pixels(app.preview.texture());
+    app.doc.shot.look.warmth = 1;
+    update_preview(app, app.scene());
+    const auto edited = pixels(app.preview.texture());
+    REQUIRE_TRUE(saved != edited);
+    fs::remove(path); // last saved belongs to this session, regardless of later changes on disk
+    REQUIRE_TRUE(compare_with(app, path));
+    app.reference.step(app.doc.shot.canvas, app.frame);
+    REQUIRE_TRUE(app.reference.complete());
+    ASSERT_EQ(pixels(app.reference.texture()), saved);
+    ASSERT_EQ(pixels(app.preview.texture()), edited);
+    std::string error;
+    ASSERT_FALSE(compare_with(app, path.string() + ".missing", &error));
+    ASSERT_FALSE(error.empty());
+    ASSERT_TRUE(app.comparison.active());
+    ASSERT_TRUE(app.doc.modified());
+    ASSERT_EQ(app.prompt.kind, Prompt::None);
+
+    const auto key = [&](ImGuiKey which, bool down) {
+        ImGui::GetIO().AddKeyEvent(which, down);
+        ImGui::NewFrame();
+        handle_shortcuts(app);
+        const bool alone = reference_only();
+        ImGui::Render();
+        return alone;
+    };
+    ASSERT_TRUE(key(ImGuiKey_GraveAccent, true));
+    ASSERT_FALSE(key(ImGuiKey_GraveAccent, false));
+    ASSERT_TRUE(app.comparison.active());
+    key(ImGuiKey_Escape, true);
+    ASSERT_FALSE(app.comparison.active());
+    ASSERT_TRUE(app.doc.modified());
+    ASSERT_EQ(pixels(app.preview.texture()), edited);
+}
+
+TEST(strip_appears_on_the_second_file_and_clicks_go_through_the_unsaved_question) {
+    Editor editor;
+    App& app = editor.app;
+    const auto dir = fs::temp_directory_path() / "lpt2d_strip_click";
+    REQUIRE_TRUE(fs::create_directory(dir));
+    const auto base = dir / "blue.json";
+    REQUIRE_TRUE(app.doc.save(base));
+    app.strip.enabled = true;
+    const auto strip_frame = [&](ImVec2 mouse = {}, bool down = false) {
+        ImGui::GetIO().AddMousePosEvent(mouse.x, mouse.y);
+        ImGui::GetIO().AddMouseButtonEvent(0, down);
+        ImGui::NewFrame();
+        app.view.size = {1000, 800};
+        draw_strip(app);
+        ImGui::Render();
+    };
+    strip_frame();
+    ASSERT_EQ(app.view.size.y, 800);
+    app.doc.shot.name = "first version";
+    REQUIRE_TRUE(save_shot(app, SaveMode::Version));
+    strip_frame();
+    strip_frame();
+    REQUIRE_TRUE(app.strip.live.has_value());
+    ASSERT_TRUE(app.view.size.y < 800 && app.view.size.y > 720);
+
+    // The plus tile ends the row. It writes edits and switches to the new file.
+    const auto* window = ImGui::FindWindowByName("versions");
+    REQUIRE_TRUE(window && window->Active);
+    const ImVec2 plus{window->DC.CursorMaxPos.x - 15, window->DC.CursorMaxPos.y - 15};
+    app.doc.shot.name = "second version";
+    strip_frame(plus);
+    strip_frame(plus, true);
+    strip_frame(plus);
+    const auto second = dir / "blue_v002.json";
+    REQUIRE_TRUE(app.doc.path == second);
+    ASSERT_EQ(try_load_shot_json(second), app.doc.shot);
+    app.doc.shot.name = "still editing";
+    strip_frame();
+    REQUIRE_TRUE(app.strip.live.has_value());
+    const ImVec2 previous{app.strip.live->min.x - 35, app.strip.live->min.y + 10};
+    strip_frame(previous);
+    strip_frame(previous, true);
+    strip_frame(previous);
+    ASSERT_EQ(app.doc.path, second);
+    ASSERT_EQ(app.doc.shot.name, "still editing");
+    ASSERT_EQ(app.prompt.kind, Prompt::Unsaved);
+    ASSERT_TRUE(app.prompt.text.contains("blue_v001.json"));
+    fs::remove_all(dir);
+}

@@ -176,6 +176,7 @@ void transform_keys(App& app) {
 } // namespace
 
 void start_transform(App& app, Gesture::Kind kind) {
+    end_comparison(app);
     if (app.pointer.action == Pointer::Idle) begin_gesture(app, Pointer::Transform, kind, pointer_world(app));
 }
 

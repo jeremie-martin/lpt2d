@@ -20,6 +20,7 @@
 #include "preview.h"
 #include "scene_ops.h"
 #include "thumbnails.h"
+#include "versions.h"
 #include "view.h"
 
 #include <functional>
@@ -91,18 +92,20 @@ struct ViewOptions {
     bool stats = false;
     bool shortcuts = false;
     PreviewOptions preview;
-    bool show_held = false; // show the held image instead of the current one
 };
 
 // A question that needs an answer before anything else: a path to type, or changes to save.
 struct Prompt {
-    enum Kind { None, Open, SaveAs, Version, Export, SavePreset, Unsaved } kind = None;
+    enum Kind { None, Open, Compare, SaveAs, Version, Export, SavePreset, Unsaved, Rename, Trash } kind = None;
     std::string text;               // the path, preset name or pending action
     std::string error;
     std::function<void()> then;     // after saving or explicitly discarding changes
     bool opened = false;
     // The directory being browsed, as last listed.
+    bool browsing_shots() const { return kind == Open || kind == Compare; }
     std::string listed, filter, replace;
+    std::filesystem::path version_file;
+    std::filesystem::file_time_type version_time{};
     std::vector<std::string> directories, files;
 };
 
@@ -116,7 +119,21 @@ struct App {
     int frame = 0; // the frame number the shot is rendered at; not part of the shot
     Preview preview;
     Thumbnails thumbnails;
-    std::string held_label;
+    struct Strip {
+        bool enabled = strip_enabled();
+        std::string listed;
+        std::vector<std::filesystem::path> files;
+        double refresh_at = 0;
+        std::optional<Bounds> live; // screen rectangle of the current picture
+        bool reveal = false; // scroll the current tile into view
+    } strip;
+    Reference reference;
+    struct Comparison {
+        std::string path; // the current path means the document as last saved
+        CompareView view;
+        bool wiping = false, panning = false;
+        bool active() const { return !path.empty(); }
+    } comparison;
 
     Selection selection;
     std::string editing_group; // the group whose members are edited; empty at top level
@@ -126,6 +143,7 @@ struct App {
     std::string selection_wears; // the active shape and its material, as the Materials section last saw them
 
     ViewTransform view;
+    Vec2 frame_area{}; // available to the fitted picture, after margins
     bool free_view = false;                // the viewport looks elsewhere than at the frame
     std::optional<ViewCamera> free_camera; // where the free view last looked, to go back to
     ViewOptions options;
@@ -184,7 +202,8 @@ void update_preview(App& app, const Scene& scene);
 // ─── commands.cpp ───────────────────────────────────────────────────────
 
 std::string shot_name(const App& app);
-void hold_image(App& app);
+bool compare_with(App& app, const std::string& path, std::string* error = nullptr);
+void end_comparison(App& app);
 void new_shot(App& app);
 bool open_shot(App& app, const std::string& name_or_path, std::string* error = nullptr);
 // Save from a command or the unsaved question. A missing name leads to the browser.
@@ -229,6 +248,16 @@ void draw_shortcuts_window(App& app);
 // The menu a right click opens in the viewport, and the one of things to add.
 void draw_context_menus(App& app);
 
+// ─── strip.cpp ──────────────────────────────────────────────────────────
+
+void toggle_strip(App& app);
+void draw_strip(App& app); // takes its height out of the viewport
+void draw_live_tile(const App& app);
+void draw_compare_menu(App& app);
+bool version_prompt(App& app, bool& cancel);
+void update_comparison(App& app);
+bool reference_only();
+
 // ─── viewport.cpp ───────────────────────────────────────────────────────
 
 // `outlined` is the scene as it is outlined and can be picked: without hidden objects.
@@ -259,6 +288,8 @@ void frame_label_rect(const App& app, Vec2& min, Vec2& max);
 void draw_viewport(App& app, const Scene& outlined);
 
 // ─── browser.cpp ────────────────────────────────────────────────────────
+void draw_thumbnail(Bounds rect, unsigned texture, int width, int height);
+const Thumbnails::Tile* draw_file_thumbnail(App& app, const std::filesystem::path& path, Bounds rect);
 bool browse(App& app, float width);
 bool accept_file(App& app);
 
