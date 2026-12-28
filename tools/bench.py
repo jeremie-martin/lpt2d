@@ -4,6 +4,7 @@
     python tools/bench.py prism mirrors --size 3840x2160
     python tools/bench.py --save .scratch/before.json
     python tools/bench.py --against .scratch/before.json
+    python tools/bench.py prism --measures --size 1920x1080 --repeat 30
 
 Not part of the test suite. Each scene is rendered `--repeat` times in one
 session after a frame that warms it up, and the fastest frame is kept: the
@@ -11,6 +12,10 @@ frame time is that of a session that measures nothing, and the split into
 tracing, depositing into line space and gathering it is that of a second
 session that waits for the GPU after each step (docs/LINE_SPACE.md). `--counts`
 adds the segments traced and the deposits made, from a third.
+
+`--measures` times the measures of a rendered frame instead (docs/FRAME_ANALYSIS.md),
+each group by itself, from the call to the numbers in Python; `look` is the
+display stage alone, the frame read back and nothing measured.
 
 Timings on a shared GPU move by several percent from run to run: compare two
 runs made one after the other, and nothing else running on the GPU.
@@ -21,7 +26,10 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
+
+import numpy as np
 
 import _lpt2d
 
@@ -71,6 +79,36 @@ def measure(shot, repeat: int, counts: bool) -> dict:
     return out
 
 
+def time_measures(shot, repeat: int) -> dict:
+    """The fastest and the median of `repeat` calls of each group of measures, in ms."""
+    width, height = shot.canvas.width, shot.canvas.height
+    session = _lpt2d.RenderSession(width, height)
+    frame = np.frombuffer(session.render_shot(shot).pixels, np.uint8).reshape(height, width, 3)
+    region = np.zeros((height, width), bool)
+    region[height // 4 : 3 * height // 4, width // 4 : 3 * width // 4] = True
+    calls = {
+        "look": lambda: session.postprocess(shot.look),
+        "tone": lambda: session.measure("tone"),
+        "color": lambda: session.measure("color"),
+        "detail": lambda: session.measure("detail"),
+        "tone+color+detail": lambda: session.measure("tone", "color", "detail"),
+        "edges": lambda: session.measure("edges"),
+        "separation": lambda: session.measure("separation", region=region),
+        "against": lambda: session.measure(against=frame),
+    }
+    out = {}
+    for name, call in calls.items():
+        call()  # the first makes what it needs on the GPU
+        times = []
+        for _ in range(repeat):
+            start = time.perf_counter()
+            call()
+            times.append(1e3 * (time.perf_counter() - start))
+        out[name] = (min(times), sorted(times)[repeat // 2])
+    session.close()
+    return out
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("scenes", nargs="*", help="built-in scenes by name (default: all)")
@@ -78,6 +116,7 @@ def main() -> int:
     parser.add_argument("--rays", type=int, help="rays instead of each scene's own")
     parser.add_argument("--repeat", type=int, default=2, help="frames timed per scene, at least 1 (default 2)")
     parser.add_argument("--counts", action="store_true", help="also count segments and deposits")
+    parser.add_argument("--measures", action="store_true", help="time the measures of a frame instead")
     parser.add_argument("--save", type=Path, help="write the measurements as JSON")
     parser.add_argument("--against", type=Path, help="a file written by --save, to compare frame times with")
     args = parser.parse_args()
@@ -86,6 +125,13 @@ def main() -> int:
         parser.error("--repeat must be at least 1")
     names = args.scenes or sorted(path.stem for path in (ROOT / "scenes").glob("*.json"))
     size = tuple(int(side) for side in args.size.lower().split("x")) if args.size else None
+    if args.measures:
+        if args.save or args.against:
+            parser.error("--measures only prints")
+        for name in names:
+            for group, (best, median) in time_measures(load(name, size, args.rays), args.repeat).items():
+                print(f"{name:15} {group:18} best {best:6.2f} ms, median {median:6.2f} ms", flush=True)
+        return 0
     before = json.loads(args.against.read_text()) if args.against else {}
 
     head = f"{'scene':15} {'frame':>8} {'trace':>8} {'deposit':>8} {'gather':>8} {'Mrays/s':>8}"
