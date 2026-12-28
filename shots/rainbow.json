@@ -35,7 +35,7 @@
     "seed_mode": "deterministic"
   },
   "materials": {
-    "p": {
+    "prism_glass": {
       "type": "glass",
       "ior": 1.5,
       "dispersion": 0.15,
@@ -45,243 +45,63 @@
       "emission": 0.0,
       "fill": 0.08
     },
-    "w0": {
-      "type": "glass",
-      "ior": 1.2,
-      "dispersion": 0.0,
-      "absorption": 0.05,
-      "color": [0.5271151, 0.39157248, 1.0],
-      "roughness": 0.6,
-      "emission": 0.0,
-      "fill": 0.07
-    },
-    "w0_": {
-      "type": "splitter",
-      "reflectance": 0.9,
-      "color": [1.0, 1.0, 1.0],
-      "roughness": 1.0,
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "w1": {
-      "type": "glass",
-      "ior": 1.2,
-      "dispersion": 0.0,
-      "absorption": 0.05,
-      "color": [0.5271151, 0.39157248, 1.0],
-      "roughness": 0.6,
-      "emission": 0.0,
-      "fill": 0.07
-    },
-    "w10": {
-      "type": "glass",
-      "ior": 1.2,
-      "dispersion": 0.0,
-      "absorption": 0.05,
-      "color": [0.5271151, 0.39157248, 1.0],
-      "roughness": 0.6,
-      "emission": 0.0,
-      "fill": 0.07
-    },
-    "w10_": {
-      "type": "splitter",
-      "reflectance": 0.9,
-      "color": [1.0, 1.0, 1.0],
-      "roughness": 1.0,
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "w1_": {
-      "type": "splitter",
-      "reflectance": 0.9,
-      "color": [1.0, 1.0, 1.0],
-      "roughness": 1.0,
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "w2": {
-      "type": "glass",
-      "ior": 1.2,
-      "dispersion": 0.0,
-      "absorption": 0.05,
-      "color": [0.5271151, 0.39157248, 1.0],
-      "roughness": 0.6,
-      "emission": 0.0,
-      "fill": 0.07
-    },
-    "w2_": {
-      "type": "splitter",
-      "reflectance": 0.9,
-      "color": [1.0, 1.0, 1.0],
-      "roughness": 1.0,
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "w3": {
-      "type": "glass",
-      "ior": 1.2,
-      "dispersion": 0.0,
-      "absorption": 0.05,
-      "color": [0.5271151, 0.39157248, 1.0],
-      "roughness": 0.6,
-      "emission": 0.0,
-      "fill": 0.07
-    },
-    "w3_": {
-      "type": "splitter",
-      "reflectance": 0.9,
-      "color": [1.0, 1.0, 1.0],
-      "roughness": 1.0,
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "w4": {
-      "type": "glass",
-      "ior": 1.2,
-      "dispersion": 0.0,
-      "absorption": 0.05,
-      "color": [0.5271151, 0.39157248, 1.0],
-      "roughness": 0.6,
-      "emission": 0.0,
-      "fill": 0.07
-    },
-    "w4_": {
-      "type": "splitter",
-      "reflectance": 0.9,
-      "color": [1.0, 1.0, 1.0],
-      "roughness": 1.0,
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "w5": {
-      "type": "glass",
-      "ior": 1.2,
-      "dispersion": 0.0,
-      "absorption": 0.05,
-      "color": [0.5271151, 0.39157248, 1.0],
-      "roughness": 0.6,
-      "emission": 0.0,
-      "fill": 0.07
-    },
-    "w5_": {
-      "type": "splitter",
-      "reflectance": 0.9,
-      "color": [1.0, 1.0, 1.0],
-      "roughness": 1.0,
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "w6": {
-      "type": "glass",
-      "ior": 1.2,
-      "dispersion": 0.0,
-      "absorption": 0.05,
-      "color": [0.5271151, 0.39157248, 1.0],
-      "roughness": 0.6,
-      "emission": 0.0,
-      "fill": 0.07
-    },
-    "w6_": {
-      "type": "splitter",
-      "reflectance": 0.9,
-      "color": [1.0, 1.0, 1.0],
-      "roughness": 1.0,
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "w7": {
-      "type": "glass",
-      "ior": 1.2,
-      "dispersion": 0.0,
-      "absorption": 0.05,
-      "color": [0.5271151, 0.39157248, 1.0],
-      "roughness": 0.6,
-      "emission": 0.0,
-      "fill": 0.07
-    },
-    "w7_": {
-      "type": "splitter",
-      "reflectance": 0.9,
-      "color": [1.0, 1.0, 1.0],
-      "roughness": 1.0,
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "w8": {
-      "type": "glass",
-      "ior": 1.2,
-      "dispersion": 0.0,
-      "absorption": 0.05,
-      "color": [0.5271151, 0.39157248, 1.0],
-      "roughness": 0.6,
-      "emission": 0.0,
-      "fill": 0.07
-    },
-    "w8_": {
-      "type": "splitter",
-      "reflectance": 0.9,
-      "color": [1.0, 1.0, 1.0],
-      "roughness": 1.0,
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "w9": {
-      "type": "glass",
-      "ior": 1.2,
-      "dispersion": 0.0,
-      "absorption": 0.05,
-      "color": [0.5271151, 0.39157248, 1.0],
-      "roughness": 0.6,
-      "emission": 0.0,
-      "fill": 0.07
-    },
-    "w9_": {
-      "type": "splitter",
-      "reflectance": 0.9,
-      "color": [1.0, 1.0, 1.0],
-      "roughness": 1.0,
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "wall": {
+    "room_outside": {
       "type": "diffuse",
       "reflectance": 0.76,
       "color": [1.0, 0.95, 0.92],
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "step_glass": {
+      "type": "glass",
+      "ior": 1.2,
+      "dispersion": 0.0,
+      "absorption": 0.05,
+      "color": [0.5271151, 0.39157248, 1.0],
+      "roughness": 0.6,
+      "emission": 0.0,
+      "fill": 0.07
+    },
+    "step_shell": {
+      "type": "splitter",
+      "reflectance": 0.9,
+      "color": [1.0, 1.0, 1.0],
+      "roughness": 1.0,
       "emission": 0.0,
       "fill": 0.0
     }
   },
   "shapes": [
     {
-      "id": "wall_bottom",
+      "id": "room_wall_01",
       "type": "segment",
       "a": [-2.6, -1.6],
       "b": [2.6, -1.6],
-      "material_id": "wall"
+      "material_id": "room_outside"
     },
     {
-      "id": "wall_top",
+      "id": "room_wall_02",
       "type": "segment",
       "a": [2.6, 1.6],
       "b": [-2.6, 1.6],
-      "material_id": "wall"
+      "material_id": "room_outside"
     },
     {
-      "id": "wall_left",
+      "id": "room_wall_03",
       "type": "segment",
       "a": [-2.6, 1.6],
       "b": [-2.6, -1.6],
-      "material_id": "wall"
+      "material_id": "room_outside"
     },
     {
-      "id": "wall_right",
+      "id": "room_wall_04",
       "type": "segment",
       "a": [2.6, -1.6],
       "b": [2.6, 1.6],
-      "material_id": "wall"
+      "material_id": "room_outside"
     },
     {
-      "id": "path_0",
+      "id": "prism",
       "type": "path",
       "vertices": [
         [-1.1016049, 0.979632, 0.02],
@@ -289,276 +109,12 @@
         [-1.5272505, 0.30611458, 0.02]
       ],
       "closed": true,
-      "material_id": "p"
-    },
-    {
-      "id": "path_1",
-      "type": "path",
-      "vertices": [
-        [-1.5635, -1.1, 0.035],
-        [-1.5635, -0.94, 0.035],
-        [-1.2765, -0.94, 0.035],
-        [-1.2765, -1.1, 0.035]
-      ],
-      "closed": true,
-      "material_id": "w0"
-    },
-    {
-      "id": "path_2",
-      "type": "path",
-      "vertices": [
-        [-1.5535, -1.09, 0.025],
-        [-1.5535, -0.95, 0.025],
-        [-1.2865, -0.95, 0.025],
-        [-1.2865, -1.09, 0.025]
-      ],
-      "closed": true,
-      "material_id": "w0_"
-    },
-    {
-      "id": "path_3",
-      "type": "path",
-      "vertices": [
-        [-1.2485, -1.1, 0.035],
-        [-1.2485, -0.865, 0.035],
-        [-0.9615, -0.865, 0.035],
-        [-0.9615, -1.1, 0.035]
-      ],
-      "closed": true,
-      "material_id": "w1"
-    },
-    {
-      "id": "path_4",
-      "type": "path",
-      "vertices": [
-        [-1.2385, -1.09, 0.025],
-        [-1.2385, -0.875, 0.025],
-        [-0.9715, -0.875, 0.025],
-        [-0.9715, -1.09, 0.025]
-      ],
-      "closed": true,
-      "material_id": "w1_"
-    },
-    {
-      "id": "path_5",
-      "type": "path",
-      "vertices": [
-        [-0.9335, -1.1, 0.035],
-        [-0.9335, -0.79, 0.035],
-        [-0.6465, -0.79, 0.035],
-        [-0.6465, -1.1, 0.035]
-      ],
-      "closed": true,
-      "material_id": "w2"
-    },
-    {
-      "id": "path_6",
-      "type": "path",
-      "vertices": [
-        [-0.9235, -1.09, 0.025],
-        [-0.9235, -0.8, 0.025],
-        [-0.6565, -0.8, 0.025],
-        [-0.6565, -1.09, 0.025]
-      ],
-      "closed": true,
-      "material_id": "w2_"
-    },
-    {
-      "id": "path_7",
-      "type": "path",
-      "vertices": [
-        [-0.6185, -1.1, 0.035],
-        [-0.6185, -0.715, 0.035],
-        [-0.3315, -0.715, 0.035],
-        [-0.3315, -1.1, 0.035]
-      ],
-      "closed": true,
-      "material_id": "w3"
-    },
-    {
-      "id": "path_8",
-      "type": "path",
-      "vertices": [
-        [-0.6085, -1.09, 0.025],
-        [-0.6085, -0.725, 0.025],
-        [-0.3415, -0.725, 0.025],
-        [-0.3415, -1.09, 0.025]
-      ],
-      "closed": true,
-      "material_id": "w3_"
-    },
-    {
-      "id": "path_9",
-      "type": "path",
-      "vertices": [
-        [-0.3035, -1.1, 0.035],
-        [-0.3035, -0.64, 0.035],
-        [-0.0165, -0.64, 0.035],
-        [-0.0165, -1.1, 0.035]
-      ],
-      "closed": true,
-      "material_id": "w4"
-    },
-    {
-      "id": "path_10",
-      "type": "path",
-      "vertices": [
-        [-0.2935, -1.09, 0.025],
-        [-0.2935, -0.65, 0.025],
-        [-0.0265, -0.65, 0.025],
-        [-0.0265, -1.09, 0.025]
-      ],
-      "closed": true,
-      "material_id": "w4_"
-    },
-    {
-      "id": "path_11",
-      "type": "path",
-      "vertices": [
-        [0.0115, -1.1, 0.035],
-        [0.0115, -0.565, 0.035],
-        [0.2985, -0.565, 0.035],
-        [0.2985, -1.1, 0.035]
-      ],
-      "closed": true,
-      "material_id": "w5"
-    },
-    {
-      "id": "path_12",
-      "type": "path",
-      "vertices": [
-        [0.0215, -1.09, 0.025],
-        [0.0215, -0.575, 0.025],
-        [0.2885, -0.575, 0.025],
-        [0.2885, -1.09, 0.025]
-      ],
-      "closed": true,
-      "material_id": "w5_"
-    },
-    {
-      "id": "path_13",
-      "type": "path",
-      "vertices": [
-        [0.3265, -1.1, 0.035],
-        [0.3265, -0.49, 0.035],
-        [0.6135, -0.49, 0.035],
-        [0.6135, -1.1, 0.035]
-      ],
-      "closed": true,
-      "material_id": "w6"
-    },
-    {
-      "id": "path_14",
-      "type": "path",
-      "vertices": [
-        [0.3365, -1.09, 0.025],
-        [0.3365, -0.5, 0.025],
-        [0.6035, -0.5, 0.025],
-        [0.6035, -1.09, 0.025]
-      ],
-      "closed": true,
-      "material_id": "w6_"
-    },
-    {
-      "id": "path_15",
-      "type": "path",
-      "vertices": [
-        [0.6415, -1.1, 0.035],
-        [0.6415, -0.415, 0.035],
-        [0.9285, -0.415, 0.035],
-        [0.9285, -1.1, 0.035]
-      ],
-      "closed": true,
-      "material_id": "w7"
-    },
-    {
-      "id": "path_16",
-      "type": "path",
-      "vertices": [
-        [0.6515, -1.09, 0.025],
-        [0.6515, -0.425, 0.025],
-        [0.9185, -0.425, 0.025],
-        [0.9185, -1.09, 0.025]
-      ],
-      "closed": true,
-      "material_id": "w7_"
-    },
-    {
-      "id": "path_17",
-      "type": "path",
-      "vertices": [
-        [0.9565, -1.1, 0.035],
-        [0.9565, -0.34, 0.035],
-        [1.2435, -0.34, 0.035],
-        [1.2435, -1.1, 0.035]
-      ],
-      "closed": true,
-      "material_id": "w8"
-    },
-    {
-      "id": "path_18",
-      "type": "path",
-      "vertices": [
-        [0.9665, -1.09, 0.025],
-        [0.9665, -0.35, 0.025],
-        [1.2335, -0.35, 0.025],
-        [1.2335, -1.09, 0.025]
-      ],
-      "closed": true,
-      "material_id": "w8_"
-    },
-    {
-      "id": "path_19",
-      "type": "path",
-      "vertices": [
-        [1.2715, -1.1, 0.035],
-        [1.2715, -0.265, 0.035],
-        [1.5585, -0.265, 0.035],
-        [1.5585, -1.1, 0.035]
-      ],
-      "closed": true,
-      "material_id": "w9"
-    },
-    {
-      "id": "path_20",
-      "type": "path",
-      "vertices": [
-        [1.2815, -1.09, 0.025],
-        [1.2815, -0.275, 0.025],
-        [1.5485, -0.275, 0.025],
-        [1.5485, -1.09, 0.025]
-      ],
-      "closed": true,
-      "material_id": "w9_"
-    },
-    {
-      "id": "path_21",
-      "type": "path",
-      "vertices": [
-        [1.5865, -1.1, 0.035],
-        [1.5865, -0.19, 0.035],
-        [1.8735, -0.19, 0.035],
-        [1.8735, -1.1, 0.035]
-      ],
-      "closed": true,
-      "material_id": "w10"
-    },
-    {
-      "id": "path_22",
-      "type": "path",
-      "vertices": [
-        [1.5965, -1.09, 0.025],
-        [1.5965, -0.2, 0.025],
-        [1.8635, -0.2, 0.025],
-        [1.8635, -1.09, 0.025]
-      ],
-      "closed": true,
-      "material_id": "w10_"
+      "material_id": "prism_glass"
     }
   ],
   "lights": [
     {
-      "id": "projector_light_0",
+      "id": "sun_middle_left",
       "type": "projector",
       "position": [-2.332698, 0.20142779],
       "direction": [0.966997, 0.25478753],
@@ -573,7 +129,7 @@
       }
     },
     {
-      "id": "projector_light_1",
+      "id": "wash_top_left",
       "type": "projector",
       "position": [-2.4, 1.4],
       "direction": [0.8637789, -0.503871],
@@ -588,7 +144,7 @@
       }
     },
     {
-      "id": "projector_light_2",
+      "id": "wash_top_right",
       "type": "projector",
       "position": [2.45, 1.2],
       "direction": [-0.86824316, -0.49613893],
@@ -611,5 +167,391 @@
       "wavelength_max": 780.0
     }
   },
-  "groups": []
+  "groups": [
+    {
+      "id": "step_01",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "step_01_body",
+          "type": "path",
+          "vertices": [
+            [-1.5635, -1.1, 0.035],
+            [-1.5635, -0.94, 0.035],
+            [-1.2765, -0.94, 0.035],
+            [-1.2765, -1.1, 0.035]
+          ],
+          "closed": true,
+          "material_id": "step_glass"
+        },
+        {
+          "id": "step_01_shell",
+          "type": "path",
+          "vertices": [
+            [-1.5535, -1.09, 0.025],
+            [-1.5535, -0.95, 0.025],
+            [-1.2865, -0.95, 0.025],
+            [-1.2865, -1.09, 0.025]
+          ],
+          "closed": true,
+          "material_id": "step_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "step_02",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "step_02_body",
+          "type": "path",
+          "vertices": [
+            [-1.2485, -1.1, 0.035],
+            [-1.2485, -0.865, 0.035],
+            [-0.9615, -0.865, 0.035],
+            [-0.9615, -1.1, 0.035]
+          ],
+          "closed": true,
+          "material_id": "step_glass"
+        },
+        {
+          "id": "step_02_shell",
+          "type": "path",
+          "vertices": [
+            [-1.2385, -1.09, 0.025],
+            [-1.2385, -0.875, 0.025],
+            [-0.9715, -0.875, 0.025],
+            [-0.9715, -1.09, 0.025]
+          ],
+          "closed": true,
+          "material_id": "step_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "step_03",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "step_03_body",
+          "type": "path",
+          "vertices": [
+            [-0.9335, -1.1, 0.035],
+            [-0.9335, -0.79, 0.035],
+            [-0.6465, -0.79, 0.035],
+            [-0.6465, -1.1, 0.035]
+          ],
+          "closed": true,
+          "material_id": "step_glass"
+        },
+        {
+          "id": "step_03_shell",
+          "type": "path",
+          "vertices": [
+            [-0.9235, -1.09, 0.025],
+            [-0.9235, -0.8, 0.025],
+            [-0.6565, -0.8, 0.025],
+            [-0.6565, -1.09, 0.025]
+          ],
+          "closed": true,
+          "material_id": "step_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "step_04",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "step_04_body",
+          "type": "path",
+          "vertices": [
+            [-0.6185, -1.1, 0.035],
+            [-0.6185, -0.715, 0.035],
+            [-0.3315, -0.715, 0.035],
+            [-0.3315, -1.1, 0.035]
+          ],
+          "closed": true,
+          "material_id": "step_glass"
+        },
+        {
+          "id": "step_04_shell",
+          "type": "path",
+          "vertices": [
+            [-0.6085, -1.09, 0.025],
+            [-0.6085, -0.725, 0.025],
+            [-0.3415, -0.725, 0.025],
+            [-0.3415, -1.09, 0.025]
+          ],
+          "closed": true,
+          "material_id": "step_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "step_05",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "step_05_body",
+          "type": "path",
+          "vertices": [
+            [-0.3035, -1.1, 0.035],
+            [-0.3035, -0.64, 0.035],
+            [-0.0165, -0.64, 0.035],
+            [-0.0165, -1.1, 0.035]
+          ],
+          "closed": true,
+          "material_id": "step_glass"
+        },
+        {
+          "id": "step_05_shell",
+          "type": "path",
+          "vertices": [
+            [-0.2935, -1.09, 0.025],
+            [-0.2935, -0.65, 0.025],
+            [-0.0265, -0.65, 0.025],
+            [-0.0265, -1.09, 0.025]
+          ],
+          "closed": true,
+          "material_id": "step_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "step_06",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "step_06_body",
+          "type": "path",
+          "vertices": [
+            [0.0115, -1.1, 0.035],
+            [0.0115, -0.565, 0.035],
+            [0.2985, -0.565, 0.035],
+            [0.2985, -1.1, 0.035]
+          ],
+          "closed": true,
+          "material_id": "step_glass"
+        },
+        {
+          "id": "step_06_shell",
+          "type": "path",
+          "vertices": [
+            [0.0215, -1.09, 0.025],
+            [0.0215, -0.575, 0.025],
+            [0.2885, -0.575, 0.025],
+            [0.2885, -1.09, 0.025]
+          ],
+          "closed": true,
+          "material_id": "step_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "step_07",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "step_07_body",
+          "type": "path",
+          "vertices": [
+            [0.3265, -1.1, 0.035],
+            [0.3265, -0.49, 0.035],
+            [0.6135, -0.49, 0.035],
+            [0.6135, -1.1, 0.035]
+          ],
+          "closed": true,
+          "material_id": "step_glass"
+        },
+        {
+          "id": "step_07_shell",
+          "type": "path",
+          "vertices": [
+            [0.3365, -1.09, 0.025],
+            [0.3365, -0.5, 0.025],
+            [0.6035, -0.5, 0.025],
+            [0.6035, -1.09, 0.025]
+          ],
+          "closed": true,
+          "material_id": "step_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "step_08",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "step_08_body",
+          "type": "path",
+          "vertices": [
+            [0.6415, -1.1, 0.035],
+            [0.6415, -0.415, 0.035],
+            [0.9285, -0.415, 0.035],
+            [0.9285, -1.1, 0.035]
+          ],
+          "closed": true,
+          "material_id": "step_glass"
+        },
+        {
+          "id": "step_08_shell",
+          "type": "path",
+          "vertices": [
+            [0.6515, -1.09, 0.025],
+            [0.6515, -0.425, 0.025],
+            [0.9185, -0.425, 0.025],
+            [0.9185, -1.09, 0.025]
+          ],
+          "closed": true,
+          "material_id": "step_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "step_09",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "step_09_body",
+          "type": "path",
+          "vertices": [
+            [0.9565, -1.1, 0.035],
+            [0.9565, -0.34, 0.035],
+            [1.2435, -0.34, 0.035],
+            [1.2435, -1.1, 0.035]
+          ],
+          "closed": true,
+          "material_id": "step_glass"
+        },
+        {
+          "id": "step_09_shell",
+          "type": "path",
+          "vertices": [
+            [0.9665, -1.09, 0.025],
+            [0.9665, -0.35, 0.025],
+            [1.2335, -0.35, 0.025],
+            [1.2335, -1.09, 0.025]
+          ],
+          "closed": true,
+          "material_id": "step_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "step_10",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "step_10_body",
+          "type": "path",
+          "vertices": [
+            [1.2715, -1.1, 0.035],
+            [1.2715, -0.265, 0.035],
+            [1.5585, -0.265, 0.035],
+            [1.5585, -1.1, 0.035]
+          ],
+          "closed": true,
+          "material_id": "step_glass"
+        },
+        {
+          "id": "step_10_shell",
+          "type": "path",
+          "vertices": [
+            [1.2815, -1.09, 0.025],
+            [1.2815, -0.275, 0.025],
+            [1.5485, -0.275, 0.025],
+            [1.5485, -1.09, 0.025]
+          ],
+          "closed": true,
+          "material_id": "step_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "step_11",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "step_11_body",
+          "type": "path",
+          "vertices": [
+            [1.5865, -1.1, 0.035],
+            [1.5865, -0.19, 0.035],
+            [1.8735, -0.19, 0.035],
+            [1.8735, -1.1, 0.035]
+          ],
+          "closed": true,
+          "material_id": "step_glass"
+        },
+        {
+          "id": "step_11_shell",
+          "type": "path",
+          "vertices": [
+            [1.5965, -1.09, 0.025],
+            [1.5965, -0.2, 0.025],
+            [1.8635, -0.2, 0.025],
+            [1.8635, -1.09, 0.025]
+          ],
+          "closed": true,
+          "material_id": "step_shell"
+        }
+      ],
+      "lights": []
+    }
+  ]
 }

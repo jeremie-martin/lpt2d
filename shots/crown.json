@@ -35,17 +35,7 @@
     "seed_mode": "deterministic"
   },
   "materials": {
-    "b": {
-      "type": "glass",
-      "ior": 1.2,
-      "dispersion": 0.0,
-      "absorption": 1.6,
-      "color": [1.0, 0.47932017, 0.31398872],
-      "roughness": 0.6,
-      "emission": 0.0,
-      "fill": 0.06
-    },
-    "b2": {
+    "blue_ball": {
       "type": "glass",
       "ior": 1.2,
       "dispersion": 0.0,
@@ -55,7 +45,7 @@
       "emission": 0.0,
       "fill": 0.06
     },
-    "b2_": {
+    "blue_ball_shell": {
       "type": "splitter",
       "reflectance": 0.65,
       "color": [0.6033918, 0.76766926, 0.89382374],
@@ -63,7 +53,17 @@
       "emission": 0.0,
       "fill": 0.0
     },
-    "b_": {
+    "coral_ball": {
+      "type": "glass",
+      "ior": 1.2,
+      "dispersion": 0.0,
+      "absorption": 1.6,
+      "color": [1.0, 0.47932017, 0.31398872],
+      "roughness": 0.6,
+      "emission": 0.0,
+      "fill": 0.06
+    },
+    "coral_ball_shell": {
       "type": "splitter",
       "reflectance": 0.65,
       "color": [1.0, 0.7136261, 0.6226938],
@@ -71,7 +71,7 @@
       "emission": 0.0,
       "fill": 0.0
     },
-    "k": {
+    "dark_ball": {
       "type": "glass",
       "ior": 1.2,
       "dispersion": 0.0,
@@ -81,7 +81,7 @@
       "emission": 0.0,
       "fill": 0.1
     },
-    "k_": {
+    "dark_ball_shell": {
       "type": "splitter",
       "reflectance": 0.55,
       "color": [0.47175044, 0.4827312, 0.59423786],
@@ -89,7 +89,7 @@
       "emission": 0.0,
       "fill": 0.0
     },
-    "wall": {
+    "room_outside": {
       "type": "diffuse",
       "reflectance": 0.75,
       "color": [0.25, 0.3, 1.0],
@@ -103,1017 +103,37 @@
   },
   "shapes": [
     {
-      "id": "wall_bottom",
+      "id": "room_wall_01",
       "type": "segment",
       "a": [-2.6, -1.7],
       "b": [2.6, -1.7],
-      "material_id": "wall"
+      "material_id": "room_outside"
     },
     {
-      "id": "wall_top",
+      "id": "room_wall_02",
       "type": "segment",
       "a": [2.6, 1.7],
       "b": [-2.6, 1.7],
-      "material_id": "wall"
+      "material_id": "room_outside"
     },
     {
-      "id": "wall_left",
+      "id": "room_wall_03",
       "type": "segment",
       "a": [-2.6, 1.7],
       "b": [-2.6, -1.7],
-      "material_id": "wall"
+      "material_id": "room_outside"
     },
     {
-      "id": "wall_right",
+      "id": "room_wall_04",
       "type": "segment",
       "a": [2.6, -1.7],
       "b": [2.6, 1.7],
-      "material_id": "wall"
-    },
-    {
-      "id": "circle_0",
-      "type": "circle",
-      "center": [-0.2, 0.03],
-      "radius": 0.4,
-      "material_id": "k"
-    },
-    {
-      "id": "circle_1",
-      "type": "circle",
-      "center": [-0.2, 0.03],
-      "radius": 0.388,
-      "material_id": "k_"
-    },
-    {
-      "id": "circle_2",
-      "type": "circle",
-      "center": [0.4, 0.03],
-      "radius": 0.066,
-      "material_id": "b2"
-    },
-    {
-      "id": "circle_3",
-      "type": "circle",
-      "center": [0.4, 0.03],
-      "radius": 0.058,
-      "material_id": "b2_"
-    },
-    {
-      "id": "circle_4",
-      "type": "circle",
-      "center": [0.33127362, 0.3088339],
-      "radius": 0.066,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_5",
-      "type": "circle",
-      "center": [0.33127362, 0.3088339],
-      "radius": 0.058,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_6",
-      "type": "circle",
-      "center": [0.14083885, 0.5237903],
-      "radius": 0.066,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_7",
-      "type": "circle",
-      "center": [0.14083885, 0.5237903],
-      "radius": 0.058,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_8",
-      "type": "circle",
-      "center": [-0.12767799, 0.6256253],
-      "radius": 0.066,
-      "material_id": "b2"
-    },
-    {
-      "id": "circle_9",
-      "type": "circle",
-      "center": [-0.12767799, 0.6256253],
-      "radius": 0.058,
-      "material_id": "b2_"
-    },
-    {
-      "id": "circle_10",
-      "type": "circle",
-      "center": [-0.41276294, 0.59100974],
-      "radius": 0.066,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_11",
-      "type": "circle",
-      "center": [-0.41276294, 0.59100974],
-      "radius": 0.058,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_12",
-      "type": "circle",
-      "center": [-0.64910644, 0.42787358],
-      "radius": 0.066,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_13",
-      "type": "circle",
-      "center": [-0.64910644, 0.42787358],
-      "radius": 0.058,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_14",
-      "type": "circle",
-      "center": [-0.7825651, 0.1735894],
-      "radius": 0.066,
-      "material_id": "b2"
-    },
-    {
-      "id": "circle_15",
-      "type": "circle",
-      "center": [-0.7825651, 0.1735894],
-      "radius": 0.058,
-      "material_id": "b2_"
-    },
-    {
-      "id": "circle_16",
-      "type": "circle",
-      "center": [-0.7825651, -0.1135894],
-      "radius": 0.066,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_17",
-      "type": "circle",
-      "center": [-0.7825651, -0.1135894],
-      "radius": 0.058,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_18",
-      "type": "circle",
-      "center": [-0.64910644, -0.3678736],
-      "radius": 0.066,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_19",
-      "type": "circle",
-      "center": [-0.64910644, -0.3678736],
-      "radius": 0.058,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_20",
-      "type": "circle",
-      "center": [-0.41276294, -0.53100973],
-      "radius": 0.066,
-      "material_id": "b2"
-    },
-    {
-      "id": "circle_21",
-      "type": "circle",
-      "center": [-0.41276294, -0.53100973],
-      "radius": 0.058,
-      "material_id": "b2_"
-    },
-    {
-      "id": "circle_22",
-      "type": "circle",
-      "center": [-0.12767799, -0.5656253],
-      "radius": 0.066,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_23",
-      "type": "circle",
-      "center": [-0.12767799, -0.5656253],
-      "radius": 0.058,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_24",
-      "type": "circle",
-      "center": [0.14083885, -0.46379033],
-      "radius": 0.066,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_25",
-      "type": "circle",
-      "center": [0.14083885, -0.46379033],
-      "radius": 0.058,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_26",
-      "type": "circle",
-      "center": [0.33127362, -0.24883391],
-      "radius": 0.066,
-      "material_id": "b2"
-    },
-    {
-      "id": "circle_27",
-      "type": "circle",
-      "center": [0.33127362, -0.24883391],
-      "radius": 0.058,
-      "material_id": "b2_"
-    },
-    {
-      "id": "circle_28",
-      "type": "circle",
-      "center": [0.5925578, 0.24036187],
-      "radius": 0.082,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_29",
-      "type": "circle",
-      "center": [0.5925578, 0.24036187],
-      "radius": 0.074,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_30",
-      "type": "circle",
-      "center": [0.4384757, 0.5445374],
-      "radius": 0.082,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_31",
-      "type": "circle",
-      "center": [0.4384757, 0.5445374],
-      "radius": 0.074,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_32",
-      "type": "circle",
-      "center": [0.17399536, 0.7597448],
-      "radius": 0.082,
-      "material_id": "b2"
-    },
-    {
-      "id": "circle_33",
-      "type": "circle",
-      "center": [0.17399536, 0.7597448],
-      "radius": 0.074,
-      "material_id": "b2_"
-    },
-    {
-      "id": "circle_34",
-      "type": "circle",
-      "center": [-0.15515219, 0.84877264],
-      "radius": 0.082,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_35",
-      "type": "circle",
-      "center": [-0.15515219, 0.84877264],
-      "radius": 0.074,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_36",
-      "type": "circle",
-      "center": [-0.49205434, 0.7962273],
-      "radius": 0.082,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_37",
-      "type": "circle",
-      "center": [-0.49205434, 0.7962273],
-      "radius": 0.074,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_38",
-      "type": "circle",
-      "center": [-0.77845764, 0.61119425],
-      "radius": 0.082,
-      "material_id": "b2"
-    },
-    {
-      "id": "circle_39",
-      "type": "circle",
-      "center": [-0.77845764, 0.61119425],
-      "radius": 0.074,
-      "material_id": "b2_"
-    },
-    {
-      "id": "circle_40",
-      "type": "circle",
-      "center": [-0.96484035, 0.32566747],
-      "radius": 0.082,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_41",
-      "type": "circle",
-      "center": [-0.96484035, 0.32566747],
-      "radius": 0.074,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_42",
-      "type": "circle",
-      "center": [-1.0189753, -0.010982919],
-      "radius": 0.082,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_43",
-      "type": "circle",
-      "center": [-1.0189753, -0.010982919],
-      "radius": 0.074,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_44",
-      "type": "circle",
-      "center": [-0.9315018, -0.340547],
-      "radius": 0.082,
-      "material_id": "b2"
-    },
-    {
-      "id": "circle_45",
-      "type": "circle",
-      "center": [-0.9315018, -0.340547],
-      "radius": 0.074,
-      "material_id": "b2_"
-    },
-    {
-      "id": "circle_46",
-      "type": "circle",
-      "center": [-0.71754515, -0.6060401],
-      "radius": 0.082,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_47",
-      "type": "circle",
-      "center": [-0.71754515, -0.6060401],
-      "radius": 0.074,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_48",
-      "type": "circle",
-      "center": [-0.4141002, -0.76155615],
-      "radius": 0.082,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_49",
-      "type": "circle",
-      "center": [-0.4141002, -0.76155615],
-      "radius": 0.074,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_50",
-      "type": "circle",
-      "center": [-0.07363537, -0.7802049],
-      "radius": 0.082,
-      "material_id": "b2"
-    },
-    {
-      "id": "circle_51",
-      "type": "circle",
-      "center": [-0.07363537, -0.7802049],
-      "radius": 0.074,
-      "material_id": "b2_"
-    },
-    {
-      "id": "circle_52",
-      "type": "circle",
-      "center": [0.24497986, -0.65876186],
-      "radius": 0.082,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_53",
-      "type": "circle",
-      "center": [0.24497986, -0.65876186],
-      "radius": 0.074,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_54",
-      "type": "circle",
-      "center": [0.486654, -0.41822568],
-      "radius": 0.082,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_55",
-      "type": "circle",
-      "center": [0.486654, -0.41822568],
-      "radius": 0.074,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_56",
-      "type": "circle",
-      "center": [0.6095995, -0.100187175],
-      "radius": 0.082,
-      "material_id": "b2"
-    },
-    {
-      "id": "circle_57",
-      "type": "circle",
-      "center": [0.6095995, -0.100187175],
-      "radius": 0.074,
-      "material_id": "b2_"
-    },
-    {
-      "id": "circle_58",
-      "type": "circle",
-      "center": [0.88455456, 0.13881843],
-      "radius": 0.102,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_59",
-      "type": "circle",
-      "center": [0.88455456, 0.13881843],
-      "radius": 0.094,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_60",
-      "type": "circle",
-      "center": [0.7720072, 0.5232564],
-      "radius": 0.102,
-      "material_id": "b2"
-    },
-    {
-      "id": "circle_61",
-      "type": "circle",
-      "center": [0.7720072, 0.5232564],
-      "radius": 0.094,
-      "material_id": "b2_"
-    },
-    {
-      "id": "circle_62",
-      "type": "circle",
-      "center": [0.52818495, 0.84107745],
-      "radius": 0.102,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_63",
-      "type": "circle",
-      "center": [0.52818495, 0.84107745],
-      "radius": 0.094,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_64",
-      "type": "circle",
-      "center": [0.1860173, 1.049358],
-      "radius": 0.102,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_65",
-      "type": "circle",
-      "center": [0.1860173, 1.049358],
-      "radius": 0.094,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_66",
-      "type": "circle",
-      "center": [-0.20828415, 1.1199685],
-      "radius": 0.102,
-      "material_id": "b2"
-    },
-    {
-      "id": "circle_67",
-      "type": "circle",
-      "center": [-0.20828415, 1.1199685],
-      "radius": 0.094,
-      "material_id": "b2_"
-    },
-    {
-      "id": "circle_68",
-      "type": "circle",
-      "center": [-0.6014668, 1.0433728],
-      "radius": 0.102,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_69",
-      "type": "circle",
-      "center": [-0.6014668, 1.0433728],
-      "radius": 0.094,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_70",
-      "type": "circle",
-      "center": [-0.9404291, 0.82991546],
-      "radius": 0.102,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_71",
-      "type": "circle",
-      "center": [-0.9404291, 0.82991546],
-      "radius": 0.094,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_72",
-      "type": "circle",
-      "center": [-1.1793923, 0.5084251],
-      "radius": 0.102,
-      "material_id": "b2"
-    },
-    {
-      "id": "circle_73",
-      "type": "circle",
-      "center": [-1.1793923, 0.5084251],
-      "radius": 0.094,
-      "material_id": "b2_"
-    },
-    {
-      "id": "circle_74",
-      "type": "circle",
-      "center": [-1.2860832, 0.12232079],
-      "radius": 0.102,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_75",
-      "type": "circle",
-      "center": [-1.2860832, 0.12232079],
-      "radius": 0.094,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_76",
-      "type": "circle",
-      "center": [-1.2460926, -0.27625197],
-      "radius": 0.102,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_77",
-      "type": "circle",
-      "center": [-1.2460926, -0.27625197],
-      "radius": 0.094,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_78",
-      "type": "circle",
-      "center": [-1.0648214, -0.6334637],
-      "radius": 0.102,
-      "material_id": "b2"
-    },
-    {
-      "id": "circle_79",
-      "type": "circle",
-      "center": [-1.0648214, -0.6334637],
-      "radius": 0.094,
-      "material_id": "b2_"
-    },
-    {
-      "id": "circle_80",
-      "type": "circle",
-      "center": [-0.76675117, -0.90107095],
-      "radius": 0.102,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_81",
-      "type": "circle",
-      "center": [-0.76675117, -0.90107095],
-      "radius": 0.094,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_82",
-      "type": "circle",
-      "center": [-0.3921381, -1.0429319],
-      "radius": 0.102,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_83",
-      "type": "circle",
-      "center": [-0.3921381, -1.0429319],
-      "radius": 0.094,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_84",
-      "type": "circle",
-      "center": [0.008424292, -1.0398875],
-      "radius": 0.102,
-      "material_id": "b2"
-    },
-    {
-      "id": "circle_85",
-      "type": "circle",
-      "center": [0.008424292, -1.0398875],
-      "radius": 0.094,
-      "material_id": "b2_"
-    },
-    {
-      "id": "circle_86",
-      "type": "circle",
-      "center": [0.38083783, -0.8923489],
-      "radius": 0.102,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_87",
-      "type": "circle",
-      "center": [0.38083783, -0.8923489],
-      "radius": 0.094,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_88",
-      "type": "circle",
-      "center": [0.674806, -0.6202419],
-      "radius": 0.102,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_89",
-      "type": "circle",
-      "center": [0.674806, -0.6202419],
-      "radius": 0.094,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_90",
-      "type": "circle",
-      "center": [0.85062677, -0.26031613],
-      "radius": 0.102,
-      "material_id": "b2"
-    },
-    {
-      "id": "circle_91",
-      "type": "circle",
-      "center": [0.85062677, -0.26031613],
-      "radius": 0.094,
-      "material_id": "b2_"
-    },
-    {
-      "id": "circle_92",
-      "type": "circle",
-      "center": [1.1499782, 0.47040784],
-      "radius": 0.128,
-      "material_id": "b2"
-    },
-    {
-      "id": "circle_93",
-      "type": "circle",
-      "center": [1.1499782, 0.47040784],
-      "radius": 0.12,
-      "material_id": "b2_"
-    },
-    {
-      "id": "circle_94",
-      "type": "circle",
-      "center": [0.9338324, 0.8848825],
-      "radius": 0.128,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_95",
-      "type": "circle",
-      "center": [0.9338324, 0.8848825],
-      "radius": 0.12,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_96",
-      "type": "circle",
-      "center": [0.59481835, 1.2067174],
-      "radius": 0.128,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_97",
-      "type": "circle",
-      "center": [0.59481835, 1.2067174],
-      "radius": 0.12,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_98",
-      "type": "circle",
-      "center": [-1.1455938, 1.0893642],
-      "radius": 0.128,
-      "material_id": "b2"
-    },
-    {
-      "id": "circle_99",
-      "type": "circle",
-      "center": [-1.1455938, 1.0893642],
-      "radius": 0.12,
-      "material_id": "b2_"
-    },
-    {
-      "id": "circle_100",
-      "type": "circle",
-      "center": [-1.4383339, 0.72493106],
-      "radius": 0.128,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_101",
-      "type": "circle",
-      "center": [-1.4383339, 0.72493106],
-      "radius": 0.12,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_102",
-      "type": "circle",
-      "center": [-1.5968813, 0.28519145],
-      "radius": 0.128,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_103",
-      "type": "circle",
-      "center": [-1.5968813, 0.28519145],
-      "radius": 0.12,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_104",
-      "type": "circle",
-      "center": [-1.6040549, -0.18220215],
-      "radius": 0.128,
-      "material_id": "b2"
-    },
-    {
-      "id": "circle_105",
-      "type": "circle",
-      "center": [-1.6040549, -0.18220215],
-      "radius": 0.12,
-      "material_id": "b2_"
-    },
-    {
-      "id": "circle_106",
-      "type": "circle",
-      "center": [-1.4590775, -0.6266003],
-      "radius": 0.128,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_107",
-      "type": "circle",
-      "center": [-1.4590775, -0.6266003],
-      "radius": 0.12,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_108",
-      "type": "circle",
-      "center": [-1.1776594, -0.9998457],
-      "radius": 0.128,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_109",
-      "type": "circle",
-      "center": [-1.1776594, -0.9998457],
-      "radius": 0.12,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_110",
-      "type": "circle",
-      "center": [-0.79029673, -1.2614913],
-      "radius": 0.128,
-      "material_id": "b2"
-    },
-    {
-      "id": "circle_111",
-      "type": "circle",
-      "center": [-0.79029673, -1.2614913],
-      "radius": 0.12,
-      "material_id": "b2_"
-    },
-    {
-      "id": "circle_112",
-      "type": "circle",
-      "center": [0.5583315, -1.1705555],
-      "radius": 0.128,
-      "material_id": "b2"
-    },
-    {
-      "id": "circle_113",
-      "type": "circle",
-      "center": [0.5583315, -1.1705555],
-      "radius": 0.12,
-      "material_id": "b2_"
-    },
-    {
-      "id": "circle_114",
-      "type": "circle",
-      "center": [0.9070627, -0.8592762],
-      "radius": 0.128,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_115",
-      "type": "circle",
-      "center": [0.9070627, -0.8592762],
-      "radius": 0.12,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_116",
-      "type": "circle",
-      "center": [1.1358265, -0.45163006],
-      "radius": 0.128,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_117",
-      "type": "circle",
-      "center": [1.1358265, -0.45163006],
-      "radius": 0.12,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_118",
-      "type": "circle",
-      "center": [1.2198328, 0.008208142],
-      "radius": 0.128,
-      "material_id": "b2"
-    },
-    {
-      "id": "circle_119",
-      "type": "circle",
-      "center": [1.2198328, 0.008208142],
-      "radius": 0.12,
-      "material_id": "b2_"
-    },
-    {
-      "id": "circle_120",
-      "type": "circle",
-      "center": [1.6033225, 0.39555156],
-      "radius": 0.16,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_121",
-      "type": "circle",
-      "center": [1.6033225, 0.39555156],
-      "radius": 0.152,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_122",
-      "type": "circle",
-      "center": [1.4154577, 0.91084975],
-      "radius": 0.16,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_123",
-      "type": "circle",
-      "center": [1.4154577, 0.91084975],
-      "radius": 0.152,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_124",
-      "type": "circle",
-      "center": [-1.7705672, 0.9886025],
-      "radius": 0.16,
-      "material_id": "b2"
-    },
-    {
-      "id": "circle_125",
-      "type": "circle",
-      "center": [-1.7705672, 0.9886025],
-      "radius": 0.152,
-      "material_id": "b2_"
-    },
-    {
-      "id": "circle_126",
-      "type": "circle",
-      "center": [-1.9833443, 0.48308173],
-      "radius": 0.16,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_127",
-      "type": "circle",
-      "center": [-1.9833443, 0.48308173],
-      "radius": 0.152,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_128",
-      "type": "circle",
-      "center": [-2.0376635, -0.06269739],
-      "radius": 0.16,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_129",
-      "type": "circle",
-      "center": [-2.0376635, -0.06269739],
-      "radius": 0.152,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_130",
-      "type": "circle",
-      "center": [-1.9286983, -0.60023993],
-      "radius": 0.16,
-      "material_id": "b2"
-    },
-    {
-      "id": "circle_131",
-      "type": "circle",
-      "center": [-1.9286983, -0.60023993],
-      "radius": 0.152,
-      "material_id": "b2_"
-    },
-    {
-      "id": "circle_132",
-      "type": "circle",
-      "center": [-1.6661305, -1.0817829],
-      "radius": 0.16,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_133",
-      "type": "circle",
-      "center": [-1.6661305, -1.0817829],
-      "radius": 0.152,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_134",
-      "type": "circle",
-      "center": [1.2101529, -1.1519766],
-      "radius": 0.16,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_135",
-      "type": "circle",
-      "center": [1.2101529, -1.1519766],
-      "radius": 0.152,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_136",
-      "type": "circle",
-      "center": [1.4958975, -0.6838149],
-      "radius": 0.16,
-      "material_id": "b"
-    },
-    {
-      "id": "circle_137",
-      "type": "circle",
-      "center": [1.4958975, -0.6838149],
-      "radius": 0.152,
-      "material_id": "b_"
-    },
-    {
-      "id": "circle_138",
-      "type": "circle",
-      "center": [1.6309541, -0.1522275],
-      "radius": 0.16,
-      "material_id": "b2"
-    },
-    {
-      "id": "circle_139",
-      "type": "circle",
-      "center": [1.6309541, -0.1522275],
-      "radius": 0.152,
-      "material_id": "b2_"
+      "material_id": "room_outside"
     }
   ],
   "lights": [
     {
-      "id": "point_light_0",
+      "id": "lamp_middle_left",
       "type": "point",
       "position": [-0.619849, 0.19194694],
       "intensity": 2.4,
@@ -1123,7 +143,7 @@
       }
     },
     {
-      "id": "point_light_1",
+      "id": "lamp_middle_right",
       "type": "point",
       "position": [0.219849, -0.13194694],
       "intensity": 2.4,
@@ -1133,7 +153,7 @@
       }
     },
     {
-      "id": "projector_light_0",
+      "id": "wash_top_right",
       "type": "projector",
       "position": [2.4, 1.5],
       "direction": [-0.87929195, -0.47628316],
@@ -1148,7 +168,7 @@
       }
     },
     {
-      "id": "projector_light_1",
+      "id": "wash_top_left",
       "type": "projector",
       "position": [-2.4, 1.5],
       "direction": [0.8160245, -0.57801735],
@@ -1163,7 +183,7 @@
       }
     },
     {
-      "id": "projector_light_2",
+      "id": "wash_bottom_right",
       "type": "projector",
       "position": [2.4, -1.5],
       "direction": [-0.87621593, 0.48191875],
@@ -1186,5 +206,1756 @@
       "wavelength_max": 780.0
     }
   },
-  "groups": []
+  "groups": [
+    {
+      "id": "dark_ball",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "dark_ball_body",
+          "type": "circle",
+          "center": [-0.2, 0.03],
+          "radius": 0.4,
+          "material_id": "dark_ball"
+        },
+        {
+          "id": "dark_ball_shell",
+          "type": "circle",
+          "center": [-0.2, 0.03],
+          "radius": 0.388,
+          "material_id": "dark_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "blue_ball_01",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "blue_ball_01_body",
+          "type": "circle",
+          "center": [0.4, 0.03],
+          "radius": 0.066,
+          "material_id": "blue_ball"
+        },
+        {
+          "id": "blue_ball_01_shell",
+          "type": "circle",
+          "center": [0.4, 0.03],
+          "radius": 0.058,
+          "material_id": "blue_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_01",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_01_body",
+          "type": "circle",
+          "center": [0.33127362, 0.3088339],
+          "radius": 0.066,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_01_shell",
+          "type": "circle",
+          "center": [0.33127362, 0.3088339],
+          "radius": 0.058,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_02",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_02_body",
+          "type": "circle",
+          "center": [0.14083885, 0.5237903],
+          "radius": 0.066,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_02_shell",
+          "type": "circle",
+          "center": [0.14083885, 0.5237903],
+          "radius": 0.058,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "blue_ball_02",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "blue_ball_02_body",
+          "type": "circle",
+          "center": [-0.12767799, 0.6256253],
+          "radius": 0.066,
+          "material_id": "blue_ball"
+        },
+        {
+          "id": "blue_ball_02_shell",
+          "type": "circle",
+          "center": [-0.12767799, 0.6256253],
+          "radius": 0.058,
+          "material_id": "blue_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_03",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_03_body",
+          "type": "circle",
+          "center": [-0.41276294, 0.59100974],
+          "radius": 0.066,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_03_shell",
+          "type": "circle",
+          "center": [-0.41276294, 0.59100974],
+          "radius": 0.058,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_04",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_04_body",
+          "type": "circle",
+          "center": [-0.64910644, 0.42787358],
+          "radius": 0.066,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_04_shell",
+          "type": "circle",
+          "center": [-0.64910644, 0.42787358],
+          "radius": 0.058,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "blue_ball_03",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "blue_ball_03_body",
+          "type": "circle",
+          "center": [-0.7825651, 0.1735894],
+          "radius": 0.066,
+          "material_id": "blue_ball"
+        },
+        {
+          "id": "blue_ball_03_shell",
+          "type": "circle",
+          "center": [-0.7825651, 0.1735894],
+          "radius": 0.058,
+          "material_id": "blue_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_05",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_05_body",
+          "type": "circle",
+          "center": [-0.7825651, -0.1135894],
+          "radius": 0.066,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_05_shell",
+          "type": "circle",
+          "center": [-0.7825651, -0.1135894],
+          "radius": 0.058,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_06",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_06_body",
+          "type": "circle",
+          "center": [-0.64910644, -0.3678736],
+          "radius": 0.066,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_06_shell",
+          "type": "circle",
+          "center": [-0.64910644, -0.3678736],
+          "radius": 0.058,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "blue_ball_04",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "blue_ball_04_body",
+          "type": "circle",
+          "center": [-0.41276294, -0.53100973],
+          "radius": 0.066,
+          "material_id": "blue_ball"
+        },
+        {
+          "id": "blue_ball_04_shell",
+          "type": "circle",
+          "center": [-0.41276294, -0.53100973],
+          "radius": 0.058,
+          "material_id": "blue_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_07",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_07_body",
+          "type": "circle",
+          "center": [-0.12767799, -0.5656253],
+          "radius": 0.066,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_07_shell",
+          "type": "circle",
+          "center": [-0.12767799, -0.5656253],
+          "radius": 0.058,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_08",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_08_body",
+          "type": "circle",
+          "center": [0.14083885, -0.46379033],
+          "radius": 0.066,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_08_shell",
+          "type": "circle",
+          "center": [0.14083885, -0.46379033],
+          "radius": 0.058,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "blue_ball_05",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "blue_ball_05_body",
+          "type": "circle",
+          "center": [0.33127362, -0.24883391],
+          "radius": 0.066,
+          "material_id": "blue_ball"
+        },
+        {
+          "id": "blue_ball_05_shell",
+          "type": "circle",
+          "center": [0.33127362, -0.24883391],
+          "radius": 0.058,
+          "material_id": "blue_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_09",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_09_body",
+          "type": "circle",
+          "center": [0.5925578, 0.24036187],
+          "radius": 0.082,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_09_shell",
+          "type": "circle",
+          "center": [0.5925578, 0.24036187],
+          "radius": 0.074,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_10",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_10_body",
+          "type": "circle",
+          "center": [0.4384757, 0.5445374],
+          "radius": 0.082,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_10_shell",
+          "type": "circle",
+          "center": [0.4384757, 0.5445374],
+          "radius": 0.074,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "blue_ball_06",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "blue_ball_06_body",
+          "type": "circle",
+          "center": [0.17399536, 0.7597448],
+          "radius": 0.082,
+          "material_id": "blue_ball"
+        },
+        {
+          "id": "blue_ball_06_shell",
+          "type": "circle",
+          "center": [0.17399536, 0.7597448],
+          "radius": 0.074,
+          "material_id": "blue_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_11",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_11_body",
+          "type": "circle",
+          "center": [-0.15515219, 0.84877264],
+          "radius": 0.082,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_11_shell",
+          "type": "circle",
+          "center": [-0.15515219, 0.84877264],
+          "radius": 0.074,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_12",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_12_body",
+          "type": "circle",
+          "center": [-0.49205434, 0.7962273],
+          "radius": 0.082,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_12_shell",
+          "type": "circle",
+          "center": [-0.49205434, 0.7962273],
+          "radius": 0.074,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "blue_ball_07",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "blue_ball_07_body",
+          "type": "circle",
+          "center": [-0.77845764, 0.61119425],
+          "radius": 0.082,
+          "material_id": "blue_ball"
+        },
+        {
+          "id": "blue_ball_07_shell",
+          "type": "circle",
+          "center": [-0.77845764, 0.61119425],
+          "radius": 0.074,
+          "material_id": "blue_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_13",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_13_body",
+          "type": "circle",
+          "center": [-0.96484035, 0.32566747],
+          "radius": 0.082,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_13_shell",
+          "type": "circle",
+          "center": [-0.96484035, 0.32566747],
+          "radius": 0.074,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_14",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_14_body",
+          "type": "circle",
+          "center": [-1.0189753, -0.010982919],
+          "radius": 0.082,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_14_shell",
+          "type": "circle",
+          "center": [-1.0189753, -0.010982919],
+          "radius": 0.074,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "blue_ball_08",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "blue_ball_08_body",
+          "type": "circle",
+          "center": [-0.9315018, -0.340547],
+          "radius": 0.082,
+          "material_id": "blue_ball"
+        },
+        {
+          "id": "blue_ball_08_shell",
+          "type": "circle",
+          "center": [-0.9315018, -0.340547],
+          "radius": 0.074,
+          "material_id": "blue_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_15",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_15_body",
+          "type": "circle",
+          "center": [-0.71754515, -0.6060401],
+          "radius": 0.082,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_15_shell",
+          "type": "circle",
+          "center": [-0.71754515, -0.6060401],
+          "radius": 0.074,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_16",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_16_body",
+          "type": "circle",
+          "center": [-0.4141002, -0.76155615],
+          "radius": 0.082,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_16_shell",
+          "type": "circle",
+          "center": [-0.4141002, -0.76155615],
+          "radius": 0.074,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "blue_ball_09",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "blue_ball_09_body",
+          "type": "circle",
+          "center": [-0.07363537, -0.7802049],
+          "radius": 0.082,
+          "material_id": "blue_ball"
+        },
+        {
+          "id": "blue_ball_09_shell",
+          "type": "circle",
+          "center": [-0.07363537, -0.7802049],
+          "radius": 0.074,
+          "material_id": "blue_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_17",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_17_body",
+          "type": "circle",
+          "center": [0.24497986, -0.65876186],
+          "radius": 0.082,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_17_shell",
+          "type": "circle",
+          "center": [0.24497986, -0.65876186],
+          "radius": 0.074,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_18",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_18_body",
+          "type": "circle",
+          "center": [0.486654, -0.41822568],
+          "radius": 0.082,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_18_shell",
+          "type": "circle",
+          "center": [0.486654, -0.41822568],
+          "radius": 0.074,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "blue_ball_10",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "blue_ball_10_body",
+          "type": "circle",
+          "center": [0.6095995, -0.100187175],
+          "radius": 0.082,
+          "material_id": "blue_ball"
+        },
+        {
+          "id": "blue_ball_10_shell",
+          "type": "circle",
+          "center": [0.6095995, -0.100187175],
+          "radius": 0.074,
+          "material_id": "blue_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_19",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_19_body",
+          "type": "circle",
+          "center": [0.88455456, 0.13881843],
+          "radius": 0.102,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_19_shell",
+          "type": "circle",
+          "center": [0.88455456, 0.13881843],
+          "radius": 0.094,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "blue_ball_11",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "blue_ball_11_body",
+          "type": "circle",
+          "center": [0.7720072, 0.5232564],
+          "radius": 0.102,
+          "material_id": "blue_ball"
+        },
+        {
+          "id": "blue_ball_11_shell",
+          "type": "circle",
+          "center": [0.7720072, 0.5232564],
+          "radius": 0.094,
+          "material_id": "blue_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_20",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_20_body",
+          "type": "circle",
+          "center": [0.52818495, 0.84107745],
+          "radius": 0.102,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_20_shell",
+          "type": "circle",
+          "center": [0.52818495, 0.84107745],
+          "radius": 0.094,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_21",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_21_body",
+          "type": "circle",
+          "center": [0.1860173, 1.049358],
+          "radius": 0.102,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_21_shell",
+          "type": "circle",
+          "center": [0.1860173, 1.049358],
+          "radius": 0.094,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "blue_ball_12",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "blue_ball_12_body",
+          "type": "circle",
+          "center": [-0.20828415, 1.1199685],
+          "radius": 0.102,
+          "material_id": "blue_ball"
+        },
+        {
+          "id": "blue_ball_12_shell",
+          "type": "circle",
+          "center": [-0.20828415, 1.1199685],
+          "radius": 0.094,
+          "material_id": "blue_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_22",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_22_body",
+          "type": "circle",
+          "center": [-0.6014668, 1.0433728],
+          "radius": 0.102,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_22_shell",
+          "type": "circle",
+          "center": [-0.6014668, 1.0433728],
+          "radius": 0.094,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_23",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_23_body",
+          "type": "circle",
+          "center": [-0.9404291, 0.82991546],
+          "radius": 0.102,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_23_shell",
+          "type": "circle",
+          "center": [-0.9404291, 0.82991546],
+          "radius": 0.094,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "blue_ball_13",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "blue_ball_13_body",
+          "type": "circle",
+          "center": [-1.1793923, 0.5084251],
+          "radius": 0.102,
+          "material_id": "blue_ball"
+        },
+        {
+          "id": "blue_ball_13_shell",
+          "type": "circle",
+          "center": [-1.1793923, 0.5084251],
+          "radius": 0.094,
+          "material_id": "blue_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_24",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_24_body",
+          "type": "circle",
+          "center": [-1.2860832, 0.12232079],
+          "radius": 0.102,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_24_shell",
+          "type": "circle",
+          "center": [-1.2860832, 0.12232079],
+          "radius": 0.094,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_25",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_25_body",
+          "type": "circle",
+          "center": [-1.2460926, -0.27625197],
+          "radius": 0.102,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_25_shell",
+          "type": "circle",
+          "center": [-1.2460926, -0.27625197],
+          "radius": 0.094,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "blue_ball_14",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "blue_ball_14_body",
+          "type": "circle",
+          "center": [-1.0648214, -0.6334637],
+          "radius": 0.102,
+          "material_id": "blue_ball"
+        },
+        {
+          "id": "blue_ball_14_shell",
+          "type": "circle",
+          "center": [-1.0648214, -0.6334637],
+          "radius": 0.094,
+          "material_id": "blue_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_26",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_26_body",
+          "type": "circle",
+          "center": [-0.76675117, -0.90107095],
+          "radius": 0.102,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_26_shell",
+          "type": "circle",
+          "center": [-0.76675117, -0.90107095],
+          "radius": 0.094,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_27",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_27_body",
+          "type": "circle",
+          "center": [-0.3921381, -1.0429319],
+          "radius": 0.102,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_27_shell",
+          "type": "circle",
+          "center": [-0.3921381, -1.0429319],
+          "radius": 0.094,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "blue_ball_15",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "blue_ball_15_body",
+          "type": "circle",
+          "center": [0.008424292, -1.0398875],
+          "radius": 0.102,
+          "material_id": "blue_ball"
+        },
+        {
+          "id": "blue_ball_15_shell",
+          "type": "circle",
+          "center": [0.008424292, -1.0398875],
+          "radius": 0.094,
+          "material_id": "blue_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_28",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_28_body",
+          "type": "circle",
+          "center": [0.38083783, -0.8923489],
+          "radius": 0.102,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_28_shell",
+          "type": "circle",
+          "center": [0.38083783, -0.8923489],
+          "radius": 0.094,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_29",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_29_body",
+          "type": "circle",
+          "center": [0.674806, -0.6202419],
+          "radius": 0.102,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_29_shell",
+          "type": "circle",
+          "center": [0.674806, -0.6202419],
+          "radius": 0.094,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "blue_ball_16",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "blue_ball_16_body",
+          "type": "circle",
+          "center": [0.85062677, -0.26031613],
+          "radius": 0.102,
+          "material_id": "blue_ball"
+        },
+        {
+          "id": "blue_ball_16_shell",
+          "type": "circle",
+          "center": [0.85062677, -0.26031613],
+          "radius": 0.094,
+          "material_id": "blue_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "blue_ball_17",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "blue_ball_17_body",
+          "type": "circle",
+          "center": [1.1499782, 0.47040784],
+          "radius": 0.128,
+          "material_id": "blue_ball"
+        },
+        {
+          "id": "blue_ball_17_shell",
+          "type": "circle",
+          "center": [1.1499782, 0.47040784],
+          "radius": 0.12,
+          "material_id": "blue_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_30",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_30_body",
+          "type": "circle",
+          "center": [0.9338324, 0.8848825],
+          "radius": 0.128,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_30_shell",
+          "type": "circle",
+          "center": [0.9338324, 0.8848825],
+          "radius": 0.12,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_31",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_31_body",
+          "type": "circle",
+          "center": [0.59481835, 1.2067174],
+          "radius": 0.128,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_31_shell",
+          "type": "circle",
+          "center": [0.59481835, 1.2067174],
+          "radius": 0.12,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "blue_ball_18",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "blue_ball_18_body",
+          "type": "circle",
+          "center": [-1.1455938, 1.0893642],
+          "radius": 0.128,
+          "material_id": "blue_ball"
+        },
+        {
+          "id": "blue_ball_18_shell",
+          "type": "circle",
+          "center": [-1.1455938, 1.0893642],
+          "radius": 0.12,
+          "material_id": "blue_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_32",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_32_body",
+          "type": "circle",
+          "center": [-1.4383339, 0.72493106],
+          "radius": 0.128,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_32_shell",
+          "type": "circle",
+          "center": [-1.4383339, 0.72493106],
+          "radius": 0.12,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_33",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_33_body",
+          "type": "circle",
+          "center": [-1.5968813, 0.28519145],
+          "radius": 0.128,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_33_shell",
+          "type": "circle",
+          "center": [-1.5968813, 0.28519145],
+          "radius": 0.12,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "blue_ball_19",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "blue_ball_19_body",
+          "type": "circle",
+          "center": [-1.6040549, -0.18220215],
+          "radius": 0.128,
+          "material_id": "blue_ball"
+        },
+        {
+          "id": "blue_ball_19_shell",
+          "type": "circle",
+          "center": [-1.6040549, -0.18220215],
+          "radius": 0.12,
+          "material_id": "blue_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_34",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_34_body",
+          "type": "circle",
+          "center": [-1.4590775, -0.6266003],
+          "radius": 0.128,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_34_shell",
+          "type": "circle",
+          "center": [-1.4590775, -0.6266003],
+          "radius": 0.12,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_35",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_35_body",
+          "type": "circle",
+          "center": [-1.1776594, -0.9998457],
+          "radius": 0.128,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_35_shell",
+          "type": "circle",
+          "center": [-1.1776594, -0.9998457],
+          "radius": 0.12,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "blue_ball_20",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "blue_ball_20_body",
+          "type": "circle",
+          "center": [-0.79029673, -1.2614913],
+          "radius": 0.128,
+          "material_id": "blue_ball"
+        },
+        {
+          "id": "blue_ball_20_shell",
+          "type": "circle",
+          "center": [-0.79029673, -1.2614913],
+          "radius": 0.12,
+          "material_id": "blue_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "blue_ball_21",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "blue_ball_21_body",
+          "type": "circle",
+          "center": [0.5583315, -1.1705555],
+          "radius": 0.128,
+          "material_id": "blue_ball"
+        },
+        {
+          "id": "blue_ball_21_shell",
+          "type": "circle",
+          "center": [0.5583315, -1.1705555],
+          "radius": 0.12,
+          "material_id": "blue_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_36",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_36_body",
+          "type": "circle",
+          "center": [0.9070627, -0.8592762],
+          "radius": 0.128,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_36_shell",
+          "type": "circle",
+          "center": [0.9070627, -0.8592762],
+          "radius": 0.12,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_37",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_37_body",
+          "type": "circle",
+          "center": [1.1358265, -0.45163006],
+          "radius": 0.128,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_37_shell",
+          "type": "circle",
+          "center": [1.1358265, -0.45163006],
+          "radius": 0.12,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "blue_ball_22",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "blue_ball_22_body",
+          "type": "circle",
+          "center": [1.2198328, 0.008208142],
+          "radius": 0.128,
+          "material_id": "blue_ball"
+        },
+        {
+          "id": "blue_ball_22_shell",
+          "type": "circle",
+          "center": [1.2198328, 0.008208142],
+          "radius": 0.12,
+          "material_id": "blue_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_38",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_38_body",
+          "type": "circle",
+          "center": [1.6033225, 0.39555156],
+          "radius": 0.16,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_38_shell",
+          "type": "circle",
+          "center": [1.6033225, 0.39555156],
+          "radius": 0.152,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_39",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_39_body",
+          "type": "circle",
+          "center": [1.4154577, 0.91084975],
+          "radius": 0.16,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_39_shell",
+          "type": "circle",
+          "center": [1.4154577, 0.91084975],
+          "radius": 0.152,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "blue_ball_23",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "blue_ball_23_body",
+          "type": "circle",
+          "center": [-1.7705672, 0.9886025],
+          "radius": 0.16,
+          "material_id": "blue_ball"
+        },
+        {
+          "id": "blue_ball_23_shell",
+          "type": "circle",
+          "center": [-1.7705672, 0.9886025],
+          "radius": 0.152,
+          "material_id": "blue_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_40",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_40_body",
+          "type": "circle",
+          "center": [-1.9833443, 0.48308173],
+          "radius": 0.16,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_40_shell",
+          "type": "circle",
+          "center": [-1.9833443, 0.48308173],
+          "radius": 0.152,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_41",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_41_body",
+          "type": "circle",
+          "center": [-2.0376635, -0.06269739],
+          "radius": 0.16,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_41_shell",
+          "type": "circle",
+          "center": [-2.0376635, -0.06269739],
+          "radius": 0.152,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "blue_ball_24",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "blue_ball_24_body",
+          "type": "circle",
+          "center": [-1.9286983, -0.60023993],
+          "radius": 0.16,
+          "material_id": "blue_ball"
+        },
+        {
+          "id": "blue_ball_24_shell",
+          "type": "circle",
+          "center": [-1.9286983, -0.60023993],
+          "radius": 0.152,
+          "material_id": "blue_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_42",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_42_body",
+          "type": "circle",
+          "center": [-1.6661305, -1.0817829],
+          "radius": 0.16,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_42_shell",
+          "type": "circle",
+          "center": [-1.6661305, -1.0817829],
+          "radius": 0.152,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_43",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_43_body",
+          "type": "circle",
+          "center": [1.2101529, -1.1519766],
+          "radius": 0.16,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_43_shell",
+          "type": "circle",
+          "center": [1.2101529, -1.1519766],
+          "radius": 0.152,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "coral_ball_44",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "coral_ball_44_body",
+          "type": "circle",
+          "center": [1.4958975, -0.6838149],
+          "radius": 0.16,
+          "material_id": "coral_ball"
+        },
+        {
+          "id": "coral_ball_44_shell",
+          "type": "circle",
+          "center": [1.4958975, -0.6838149],
+          "radius": 0.152,
+          "material_id": "coral_ball_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "blue_ball_25",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "blue_ball_25_body",
+          "type": "circle",
+          "center": [1.6309541, -0.1522275],
+          "radius": 0.16,
+          "material_id": "blue_ball"
+        },
+        {
+          "id": "blue_ball_25_shell",
+          "type": "circle",
+          "center": [1.6309541, -0.1522275],
+          "radius": 0.152,
+          "material_id": "blue_ball_shell"
+        }
+      ],
+      "lights": []
+    }
+  ]
 }

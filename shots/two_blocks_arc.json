@@ -55,106 +55,10 @@
       "emission": 0.0,
       "fill": 0.2
     },
-    "blue_skin": {
+    "blue_shell": {
       "type": "splitter",
       "reflectance": 0.45,
       "color": [0.58978367, 0.6226938, 1.0],
-      "roughness": 1.0,
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "fade_01": {
-      "type": "splitter",
-      "reflectance": 0.9252908,
-      "color": [1.0, 0.8713671, 0.7758222],
-      "roughness": 1.0,
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "fade_02": {
-      "type": "splitter",
-      "reflectance": 0.8900391,
-      "color": [1.0, 0.8713671, 0.7758222],
-      "roughness": 1.0,
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "fade_03": {
-      "type": "splitter",
-      "reflectance": 0.82572484,
-      "color": [1.0, 0.8713671, 0.7758222],
-      "roughness": 1.0,
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "fade_04": {
-      "type": "splitter",
-      "reflectance": 0.7388064,
-      "color": [1.0, 0.8713671, 0.7758222],
-      "roughness": 1.0,
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "fade_05": {
-      "type": "splitter",
-      "reflectance": 0.6357422,
-      "color": [1.0, 0.8713671, 0.7758222],
-      "roughness": 1.0,
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "fade_06": {
-      "type": "splitter",
-      "reflectance": 0.52299047,
-      "color": [1.0, 0.8713671, 0.7758222],
-      "roughness": 1.0,
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "fade_07": {
-      "type": "splitter",
-      "reflectance": 0.40700954,
-      "color": [1.0, 0.8713671, 0.7758222],
-      "roughness": 1.0,
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "fade_08": {
-      "type": "splitter",
-      "reflectance": 0.29425782,
-      "color": [1.0, 0.8713671, 0.7758222],
-      "roughness": 1.0,
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "fade_09": {
-      "type": "splitter",
-      "reflectance": 0.19119358,
-      "color": [1.0, 0.8713671, 0.7758222],
-      "roughness": 1.0,
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "fade_10": {
-      "type": "splitter",
-      "reflectance": 0.104275174,
-      "color": [1.0, 0.8713671, 0.7758222],
-      "roughness": 1.0,
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "fade_11": {
-      "type": "splitter",
-      "reflectance": 0.039960936,
-      "color": [1.0, 0.8713671, 0.7758222],
-      "roughness": 1.0,
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "fade_12": {
-      "type": "splitter",
-      "reflectance": 0.0047092014,
-      "color": [1.0, 0.8713671, 0.7758222],
       "roughness": 1.0,
       "emission": 0.0,
       "fill": 0.0
@@ -179,7 +83,14 @@
       "emission": 0.0,
       "fill": 0.0
     },
-    "room": {
+    "right_wall": {
+      "type": "diffuse",
+      "reflectance": 0.93,
+      "color": [1.0, 0.8713671, 0.7758222],
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "room_outside": {
       "type": "diffuse",
       "reflectance": 0.8,
       "color": [0.95, 0.92, 1.0],
@@ -196,7 +107,7 @@
       "emission": 0.0,
       "fill": 0.18
     },
-    "rose_skin": {
+    "rose_shell": {
       "type": "splitter",
       "reflectance": 0.45,
       "color": [1.0, 0.56872326, 0.5854107],
@@ -210,33 +121,10 @@
       "emission": 0.0,
       "fill": 0.0
     },
-    "wall_bottom": {
-      "type": "mirror",
-      "reflectance": 0.94,
-      "color": [1.0, 0.8713671, 0.82278574],
-      "roughness": 0.06,
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "wall_left": {
+    "walls": {
       "type": "mirror",
       "reflectance": 0.94,
       "color": [1.0, 0.92158186, 0.8713671],
-      "roughness": 0.06,
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "wall_right": {
-      "type": "diffuse",
-      "reflectance": 0.93,
-      "color": [1.0, 0.8713671, 0.7758222],
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "wall_top": {
-      "type": "mirror",
-      "reflectance": 0.94,
-      "color": [1.0, 1.0, 1.0],
       "roughness": 0.06,
       "emission": 0.0,
       "fill": 0.0
@@ -244,80 +132,32 @@
   },
   "shapes": [
     {
-      "id": "room_1",
+      "id": "room_outside_1",
       "type": "segment",
       "a": [-2.6, -1.9],
       "b": [2.6, -1.9],
-      "material_id": "room"
+      "material_id": "room_outside"
     },
     {
-      "id": "room_2",
+      "id": "room_outside_2",
       "type": "segment",
       "a": [2.6, 1.9],
       "b": [-2.6, 1.9],
-      "material_id": "room"
+      "material_id": "room_outside"
     },
     {
-      "id": "room_3",
+      "id": "room_outside_3",
       "type": "segment",
       "a": [-2.6, 1.9],
       "b": [-2.6, -1.9],
-      "material_id": "room"
+      "material_id": "room_outside"
     },
     {
-      "id": "room_4",
+      "id": "room_outside_4",
       "type": "segment",
       "a": [2.6, -1.9],
       "b": [2.6, 1.9],
-      "material_id": "room"
-    },
-    {
-      "id": "block_top",
-      "type": "path",
-      "vertices": [
-        [-0.225, 0.1785, 0.12],
-        [-0.225, 1.7785, 0.12],
-        [1.125, 1.7785, 0.12],
-        [1.125, 0.1785, 0.12, "polished"]
-      ],
-      "closed": true,
-      "material_id": "blue_glass"
-    },
-    {
-      "id": "block_top_skin",
-      "type": "path",
-      "vertices": [
-        [-0.215, 0.1885, 0.11],
-        [-0.215, 1.7685, 0.11],
-        [1.115, 1.7685, 0.11],
-        [1.115, 0.1885, 0.11]
-      ],
-      "closed": true,
-      "material_id": "blue_skin"
-    },
-    {
-      "id": "block_bottom",
-      "type": "path",
-      "vertices": [
-        [-0.225, -1.7785, 0.12],
-        [-0.225, -0.1785, 0.12, "polished"],
-        [1.125, -0.1785, 0.12],
-        [1.125, -1.7785, 0.12]
-      ],
-      "closed": true,
-      "material_id": "rose_glass"
-    },
-    {
-      "id": "block_bottom_skin",
-      "type": "path",
-      "vertices": [
-        [-0.215, -1.7685, 0.11],
-        [-0.215, -0.1885, 0.11],
-        [1.115, -0.1885, 0.11],
-        [1.115, -1.7685, 0.11]
-      ],
-      "closed": true,
-      "material_id": "rose_skin"
+      "material_id": "room_outside"
     },
     {
       "id": "ball",
@@ -408,126 +248,42 @@
       "type": "segment",
       "a": [-1.7797778, -1.002],
       "b": [-1.7797778, 1.002],
-      "material_id": "wall_left"
+      "material_id": "walls"
     },
     {
       "id": "wall_top",
       "type": "segment",
       "a": [-1.7797778, 1.002],
       "b": [-0.225, 1.002],
-      "material_id": "wall_top"
+      "material_id": "walls"
     },
     {
       "id": "wall_bottom",
       "type": "segment",
       "a": [-1.7797778, -1.002],
       "b": [-0.225, -1.002],
-      "material_id": "wall_bottom"
+      "material_id": "walls"
     },
     {
       "id": "wall_right",
       "type": "segment",
       "a": [1.7797778, -1.002],
-      "b": [1.7797778, -0.75],
-      "material_id": "wall_right"
-    },
-    {
-      "id": "wall_right_fade_1",
-      "type": "segment",
-      "a": [1.7797778, -0.75],
-      "b": [1.7797778, -0.705],
-      "material_id": "fade_01"
-    },
-    {
-      "id": "wall_right_fade_2",
-      "type": "segment",
-      "a": [1.7797778, -0.705],
-      "b": [1.7797778, -0.66],
-      "material_id": "fade_02"
-    },
-    {
-      "id": "wall_right_fade_3",
-      "type": "segment",
-      "a": [1.7797778, -0.66],
-      "b": [1.7797778, -0.615],
-      "material_id": "fade_03"
-    },
-    {
-      "id": "wall_right_fade_4",
-      "type": "segment",
-      "a": [1.7797778, -0.615],
-      "b": [1.7797778, -0.57],
-      "material_id": "fade_04"
-    },
-    {
-      "id": "wall_right_fade_5",
-      "type": "segment",
-      "a": [1.7797778, -0.57],
-      "b": [1.7797778, -0.525],
-      "material_id": "fade_05"
-    },
-    {
-      "id": "wall_right_fade_6",
-      "type": "segment",
-      "a": [1.7797778, -0.525],
-      "b": [1.7797778, -0.48],
-      "material_id": "fade_06"
-    },
-    {
-      "id": "wall_right_fade_7",
-      "type": "segment",
-      "a": [1.7797778, -0.48],
-      "b": [1.7797778, -0.435],
-      "material_id": "fade_07"
-    },
-    {
-      "id": "wall_right_fade_8",
-      "type": "segment",
-      "a": [1.7797778, -0.435],
-      "b": [1.7797778, -0.39],
-      "material_id": "fade_08"
-    },
-    {
-      "id": "wall_right_fade_9",
-      "type": "segment",
-      "a": [1.7797778, -0.39],
-      "b": [1.7797778, -0.345],
-      "material_id": "fade_09"
-    },
-    {
-      "id": "wall_right_fade_10",
-      "type": "segment",
-      "a": [1.7797778, -0.345],
-      "b": [1.7797778, -0.3],
-      "material_id": "fade_10"
-    },
-    {
-      "id": "wall_right_fade_11",
-      "type": "segment",
-      "a": [1.7797778, -0.3],
-      "b": [1.7797778, -0.255],
-      "material_id": "fade_11"
-    },
-    {
-      "id": "wall_right_fade_12",
-      "type": "segment",
-      "a": [1.7797778, -0.255],
-      "b": [1.7797778, -0.21],
-      "material_id": "fade_12"
+      "b": [1.86, -0.42],
+      "material_id": "right_wall"
     },
     {
       "id": "wall_bottom_right",
       "type": "segment",
       "a": [1.125, -1.002],
       "b": [1.7797778, -1.002],
-      "material_id": "wall_right"
+      "material_id": "right_wall"
     },
     {
       "id": "wall_top_right",
       "type": "segment",
       "a": [1.125, 1.002],
       "b": [1.27, 1.002],
-      "material_id": "wall_right"
+      "material_id": "right_wall"
     },
     {
       "id": "neon",
@@ -655,5 +411,76 @@
       "wavelength_max": 780.0
     }
   },
-  "groups": []
+  "groups": [
+    {
+      "id": "block_top",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "block_top_body",
+          "type": "path",
+          "vertices": [
+            [-0.225, 0.1785, 0.12],
+            [-0.225, 1.7785, 0.12],
+            [1.125, 1.7785, 0.12],
+            [1.125, 0.1785, 0.12, "polished"]
+          ],
+          "closed": true,
+          "material_id": "blue_glass"
+        },
+        {
+          "id": "block_top_shell",
+          "type": "path",
+          "vertices": [
+            [-0.215, 0.1885, 0.11],
+            [-0.215, 1.7685, 0.11],
+            [1.115, 1.7685, 0.11],
+            [1.115, 0.1885, 0.11]
+          ],
+          "closed": true,
+          "material_id": "blue_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "block_bottom",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "block_bottom_body",
+          "type": "path",
+          "vertices": [
+            [-0.225, -1.7785, 0.12],
+            [-0.225, -0.1785, 0.12, "polished"],
+            [1.125, -0.1785, 0.12],
+            [1.125, -1.7785, 0.12]
+          ],
+          "closed": true,
+          "material_id": "rose_glass"
+        },
+        {
+          "id": "block_bottom_shell",
+          "type": "path",
+          "vertices": [
+            [-0.215, -1.7685, 0.11],
+            [-0.215, -0.1885, 0.11],
+            [1.115, -0.1885, 0.11],
+            [1.115, -1.7685, 0.11]
+          ],
+          "closed": true,
+          "material_id": "rose_shell"
+        }
+      ],
+      "lights": []
+    }
+  ]
 }

@@ -35,61 +35,7 @@
     "seed_mode": "deterministic"
   },
   "materials": {
-    "0": {
-      "type": "glass",
-      "ior": 1.2,
-      "dispersion": 0.0,
-      "absorption": 5.0,
-      "color": [0.58407843, 0.54572445, 0.8307699],
-      "roughness": 0.6,
-      "emission": 0.0,
-      "fill": 0.18
-    },
-    "0_": {
-      "type": "splitter",
-      "reflectance": 0.76,
-      "color": [0.729651, 0.7047209, 0.8900004],
-      "roughness": 1.0,
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "1": {
-      "type": "glass",
-      "ior": 1.2,
-      "dispersion": 0.0,
-      "absorption": 5.0,
-      "color": [0.58407843, 0.54572445, 0.8307699],
-      "roughness": 0.6,
-      "emission": 0.0,
-      "fill": 0.18
-    },
-    "1_": {
-      "type": "splitter",
-      "reflectance": 0.76,
-      "color": [0.729651, 0.7047209, 0.8900004],
-      "roughness": 1.0,
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "2": {
-      "type": "glass",
-      "ior": 1.2,
-      "dispersion": 0.0,
-      "absorption": 5.0,
-      "color": [0.58407843, 0.54572445, 0.8307699],
-      "roughness": 0.6,
-      "emission": 0.0,
-      "fill": 0.18
-    },
-    "2_": {
-      "type": "splitter",
-      "reflectance": 0.76,
-      "color": [0.729651, 0.7047209, 0.8900004],
-      "roughness": 1.0,
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "l0": {
+    "lens_glass_1": {
       "type": "glass",
       "ior": 1.66,
       "dispersion": 0.014,
@@ -99,15 +45,7 @@
       "emission": 0.0,
       "fill": 0.1
     },
-    "l0_": {
-      "type": "splitter",
-      "reflectance": 0.018,
-      "color": [1.0, 1.0, 1.0],
-      "roughness": 0.85,
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "l1": {
+    "lens_glass_2": {
       "type": "glass",
       "ior": 1.61,
       "dispersion": 0.014,
@@ -117,15 +55,7 @@
       "emission": 0.0,
       "fill": 0.1
     },
-    "l1_": {
-      "type": "splitter",
-      "reflectance": 0.018,
-      "color": [1.0, 1.0, 1.0],
-      "roughness": 0.85,
-      "emission": 0.0,
-      "fill": 0.0
-    },
-    "l2": {
+    "lens_glass_3": {
       "type": "glass",
       "ior": 1.66,
       "dispersion": 0.014,
@@ -135,7 +65,7 @@
       "emission": 0.0,
       "fill": 0.1
     },
-    "l2_": {
+    "lens_shell": {
       "type": "splitter",
       "reflectance": 0.018,
       "color": [1.0, 1.0, 1.0],
@@ -143,7 +73,25 @@
       "emission": 0.0,
       "fill": 0.0
     },
-    "wall": {
+    "pillar_glass": {
+      "type": "glass",
+      "ior": 1.2,
+      "dispersion": 0.0,
+      "absorption": 5.0,
+      "color": [0.58407843, 0.54572445, 0.8307699],
+      "roughness": 0.6,
+      "emission": 0.0,
+      "fill": 0.18
+    },
+    "pillar_shell": {
+      "type": "splitter",
+      "reflectance": 0.76,
+      "color": [0.729651, 0.7047209, 0.8900004],
+      "roughness": 1.0,
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "room_outside": {
       "type": "diffuse",
       "reflectance": 0.64,
       "color": [0.8, 0.84, 1.0],
@@ -153,277 +101,37 @@
   },
   "shapes": [
     {
-      "id": "wall_bottom",
+      "id": "room_wall_01",
       "type": "segment",
       "a": [-2.57, -1.85],
       "b": [2.57, -1.85],
-      "material_id": "wall"
+      "material_id": "room_outside"
     },
     {
-      "id": "wall_top",
+      "id": "room_wall_02",
       "type": "segment",
       "a": [2.57, 1.85],
       "b": [-2.57, 1.85],
-      "material_id": "wall"
+      "material_id": "room_outside"
     },
     {
-      "id": "wall_left",
+      "id": "room_wall_03",
       "type": "segment",
       "a": [-2.57, 1.85],
       "b": [-2.57, -1.85],
-      "material_id": "wall"
+      "material_id": "room_outside"
     },
     {
-      "id": "wall_right",
+      "id": "room_wall_04",
       "type": "segment",
       "a": [2.57, -1.85],
       "b": [2.57, 1.85],
-      "material_id": "wall"
-    },
-    {
-      "id": "path_0",
-      "type": "path",
-      "vertices": [
-        [-1.0776062, -0.406],
-        [-1.22, -0.22797045, "smooth"],
-        [-1.22, 0.22797045, "smooth"],
-        [-1.0776062, 0.406],
-        [-0.98239386, 0.406],
-        [-0.84, 0.22797045, "smooth"],
-        [-0.84, -0.22797045, "smooth"],
-        [-0.98239386, -0.406]
-      ],
-      "closed": true,
-      "material_id": "l0"
-    },
-    {
-      "id": "path_1",
-      "type": "path",
-      "vertices": [
-        [-1.0722908, -0.395],
-        [-1.209, -0.22115749, "smooth"],
-        [-1.209, 0.22115749, "smooth"],
-        [-1.0722908, 0.395],
-        [-0.9877092, 0.395],
-        [-0.851, 0.22115749, "smooth"],
-        [-0.851, -0.22115749, "smooth"],
-        [-0.9877092, -0.395]
-      ],
-      "closed": true,
-      "material_id": "l0_"
-    },
-    {
-      "id": "path_2",
-      "type": "path",
-      "vertices": [
-        [-1.1265, -1.682, 0.063],
-        [-1.1265, -0.416, 0.063],
-        [-0.9335, -0.416, 0.063],
-        [-0.9335, -1.682, 0.063]
-      ],
-      "closed": true,
-      "material_id": "0"
-    },
-    {
-      "id": "path_3",
-      "type": "path",
-      "vertices": [
-        [-1.1165, -1.672, 0.053],
-        [-1.1165, -0.426, 0.053],
-        [-0.9435, -0.426, 0.053],
-        [-0.9435, -1.672, 0.053]
-      ],
-      "closed": true,
-      "material_id": "0_"
-    },
-    {
-      "id": "path_4",
-      "type": "path",
-      "vertices": [
-        [-1.1265, 0.416, 0.063],
-        [-1.1265, 1.682, 0.063],
-        [-0.9335, 1.682, 0.063],
-        [-0.9335, 0.416, 0.063]
-      ],
-      "closed": true,
-      "material_id": "0"
-    },
-    {
-      "id": "path_5",
-      "type": "path",
-      "vertices": [
-        [-1.1165, 0.426, 0.053],
-        [-1.1165, 1.672, 0.053],
-        [-0.9435, 1.672, 0.053],
-        [-0.9435, 0.426, 0.053]
-      ],
-      "closed": true,
-      "material_id": "0_"
-    },
-    {
-      "id": "path_6",
-      "type": "path",
-      "vertices": [
-        [-0.036368236, -0.515],
-        [-0.19, -0.28041527, "smooth"],
-        [-0.19, 0.28041527, "smooth"],
-        [-0.036368236, 0.515],
-        [0.036368236, 0.515],
-        [0.19, 0.28041527, "smooth"],
-        [0.19, -0.28041527, "smooth"],
-        [0.036368236, -0.515]
-      ],
-      "closed": true,
-      "material_id": "l1"
-    },
-    {
-      "id": "path_7",
-      "type": "path",
-      "vertices": [
-        [-0.030400539, -0.504],
-        [-0.179, -0.27390656, "smooth"],
-        [-0.179, 0.27390656, "smooth"],
-        [-0.030400539, 0.504],
-        [0.030400539, 0.504],
-        [0.179, 0.27390656, "smooth"],
-        [0.179, -0.27390656, "smooth"],
-        [0.030400539, -0.504]
-      ],
-      "closed": true,
-      "material_id": "l1_"
-    },
-    {
-      "id": "path_8",
-      "type": "path",
-      "vertices": [
-        [-0.0965, -1.791, 0.063],
-        [-0.0965, -0.525, 0.063],
-        [0.0965, -0.525, 0.063],
-        [0.0965, -1.791, 0.063]
-      ],
-      "closed": true,
-      "material_id": "1"
-    },
-    {
-      "id": "path_9",
-      "type": "path",
-      "vertices": [
-        [-0.0865, -1.781, 0.053],
-        [-0.0865, -0.535, 0.053],
-        [0.0865, -0.535, 0.053],
-        [0.0865, -1.781, 0.053]
-      ],
-      "closed": true,
-      "material_id": "1_"
-    },
-    {
-      "id": "path_10",
-      "type": "path",
-      "vertices": [
-        [-0.0965, 0.525, 0.063],
-        [-0.0965, 1.791, 0.063],
-        [0.0965, 1.791, 0.063],
-        [0.0965, 0.525, 0.063]
-      ],
-      "closed": true,
-      "material_id": "1"
-    },
-    {
-      "id": "path_11",
-      "type": "path",
-      "vertices": [
-        [-0.0865, 0.535, 0.053],
-        [-0.0865, 1.781, 0.053],
-        [0.0865, 1.781, 0.053],
-        [0.0865, 0.535, 0.053]
-      ],
-      "closed": true,
-      "material_id": "1_"
-    },
-    {
-      "id": "path_12",
-      "type": "path",
-      "vertices": [
-        [0.75239384, -0.406],
-        [0.61, -0.22797045, "smooth"],
-        [0.61, 0.22797045, "smooth"],
-        [0.75239384, 0.406],
-        [0.8476061, 0.406],
-        [0.99, 0.22797045, "smooth"],
-        [0.99, -0.22797045, "smooth"],
-        [0.8476061, -0.406]
-      ],
-      "closed": true,
-      "material_id": "l2"
-    },
-    {
-      "id": "path_13",
-      "type": "path",
-      "vertices": [
-        [0.75770926, -0.395],
-        [0.621, -0.22115749, "smooth"],
-        [0.621, 0.22115749, "smooth"],
-        [0.75770926, 0.395],
-        [0.84229076, 0.395],
-        [0.979, 0.22115749, "smooth"],
-        [0.979, -0.22115749, "smooth"],
-        [0.84229076, -0.395]
-      ],
-      "closed": true,
-      "material_id": "l2_"
-    },
-    {
-      "id": "path_14",
-      "type": "path",
-      "vertices": [
-        [0.7035, -1.682, 0.063],
-        [0.7035, -0.416, 0.063],
-        [0.8965, -0.416, 0.063],
-        [0.8965, -1.682, 0.063]
-      ],
-      "closed": true,
-      "material_id": "2"
-    },
-    {
-      "id": "path_15",
-      "type": "path",
-      "vertices": [
-        [0.7135, -1.672, 0.053],
-        [0.7135, -0.426, 0.053],
-        [0.8865, -0.426, 0.053],
-        [0.8865, -1.672, 0.053]
-      ],
-      "closed": true,
-      "material_id": "2_"
-    },
-    {
-      "id": "path_16",
-      "type": "path",
-      "vertices": [
-        [0.7035, 0.416, 0.063],
-        [0.7035, 1.682, 0.063],
-        [0.8965, 1.682, 0.063],
-        [0.8965, 0.416, 0.063]
-      ],
-      "closed": true,
-      "material_id": "2"
-    },
-    {
-      "id": "path_17",
-      "type": "path",
-      "vertices": [
-        [0.7135, 0.426, 0.053],
-        [0.7135, 1.672, 0.053],
-        [0.8865, 1.672, 0.053],
-        [0.8865, 0.426, 0.053]
-      ],
-      "closed": true,
-      "material_id": "2_"
+      "material_id": "room_outside"
     }
   ],
   "lights": [
     {
-      "id": "projector_light_0",
+      "id": "wash_top_left_1",
       "type": "projector",
       "position": [-1.5, 1.09],
       "direction": [0.2544933, -0.9670745],
@@ -438,7 +146,7 @@
       }
     },
     {
-      "id": "projector_light_1",
+      "id": "wash_bottom_left_2",
       "type": "projector",
       "position": [-1.5, -1.14],
       "direction": [-0.13463256, 0.99089557],
@@ -453,7 +161,7 @@
       }
     },
     {
-      "id": "projector_light_2",
+      "id": "wash_bottom_left_3",
       "type": "projector",
       "position": [-0.46, -1.09],
       "direction": [0.2544933, 0.9670745],
@@ -468,7 +176,7 @@
       }
     },
     {
-      "id": "projector_light_3",
+      "id": "wash_top_left_4",
       "type": "projector",
       "position": [-0.46, 1.14],
       "direction": [-0.13463256, -0.99089557],
@@ -483,7 +191,7 @@
       }
     },
     {
-      "id": "projector_light_4",
+      "id": "wash_top_right_5",
       "type": "projector",
       "position": [0.46, 1.09],
       "direction": [0.2544933, -0.9670745],
@@ -498,7 +206,7 @@
       }
     },
     {
-      "id": "projector_light_5",
+      "id": "wash_bottom_right_6",
       "type": "projector",
       "position": [0.46, -1.14],
       "direction": [-0.13463256, 0.99089557],
@@ -513,7 +221,7 @@
       }
     },
     {
-      "id": "projector_light_6",
+      "id": "wash_bottom_right_7",
       "type": "projector",
       "position": [1.5, -1.09],
       "direction": [0.2544933, 0.9670745],
@@ -528,7 +236,7 @@
       }
     },
     {
-      "id": "projector_light_7",
+      "id": "wash_top_right_8",
       "type": "projector",
       "position": [1.5, 1.14],
       "direction": [-0.13463256, -0.99089557],
@@ -543,7 +251,7 @@
       }
     },
     {
-      "id": "projector_light_8",
+      "id": "sun_middle_left_9",
       "type": "projector",
       "position": [-2.3, 0.046383694],
       "direction": [0.99985033, -0.017299265],
@@ -566,5 +274,345 @@
       "wavelength_max": 780.0
     }
   },
-  "groups": []
+  "groups": [
+    {
+      "id": "lens_01",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "lens_01_body",
+          "type": "path",
+          "vertices": [
+            [-1.0776062, -0.406],
+            [-1.22, -0.22797045, "smooth"],
+            [-1.22, 0.22797045, "smooth"],
+            [-1.0776062, 0.406],
+            [-0.98239386, 0.406],
+            [-0.84, 0.22797045, "smooth"],
+            [-0.84, -0.22797045, "smooth"],
+            [-0.98239386, -0.406]
+          ],
+          "closed": true,
+          "material_id": "lens_glass_1"
+        },
+        {
+          "id": "lens_01_shell",
+          "type": "path",
+          "vertices": [
+            [-1.0722908, -0.395],
+            [-1.209, -0.22115749, "smooth"],
+            [-1.209, 0.22115749, "smooth"],
+            [-1.0722908, 0.395],
+            [-0.9877092, 0.395],
+            [-0.851, 0.22115749, "smooth"],
+            [-0.851, -0.22115749, "smooth"],
+            [-0.9877092, -0.395]
+          ],
+          "closed": true,
+          "material_id": "lens_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "pillar_01",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "pillar_01_body",
+          "type": "path",
+          "vertices": [
+            [-1.1265, -1.682, 0.063],
+            [-1.1265, -0.416, 0.063],
+            [-0.9335, -0.416, 0.063],
+            [-0.9335, -1.682, 0.063]
+          ],
+          "closed": true,
+          "material_id": "pillar_glass"
+        },
+        {
+          "id": "pillar_01_shell",
+          "type": "path",
+          "vertices": [
+            [-1.1165, -1.672, 0.053],
+            [-1.1165, -0.426, 0.053],
+            [-0.9435, -0.426, 0.053],
+            [-0.9435, -1.672, 0.053]
+          ],
+          "closed": true,
+          "material_id": "pillar_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "pillar_02",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "pillar_02_body",
+          "type": "path",
+          "vertices": [
+            [-1.1265, 0.416, 0.063],
+            [-1.1265, 1.682, 0.063],
+            [-0.9335, 1.682, 0.063],
+            [-0.9335, 0.416, 0.063]
+          ],
+          "closed": true,
+          "material_id": "pillar_glass"
+        },
+        {
+          "id": "pillar_02_shell",
+          "type": "path",
+          "vertices": [
+            [-1.1165, 0.426, 0.053],
+            [-1.1165, 1.672, 0.053],
+            [-0.9435, 1.672, 0.053],
+            [-0.9435, 0.426, 0.053]
+          ],
+          "closed": true,
+          "material_id": "pillar_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "lens_02",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "lens_02_body",
+          "type": "path",
+          "vertices": [
+            [-0.036368236, -0.515],
+            [-0.19, -0.28041527, "smooth"],
+            [-0.19, 0.28041527, "smooth"],
+            [-0.036368236, 0.515],
+            [0.036368236, 0.515],
+            [0.19, 0.28041527, "smooth"],
+            [0.19, -0.28041527, "smooth"],
+            [0.036368236, -0.515]
+          ],
+          "closed": true,
+          "material_id": "lens_glass_2"
+        },
+        {
+          "id": "lens_02_shell",
+          "type": "path",
+          "vertices": [
+            [-0.030400539, -0.504],
+            [-0.179, -0.27390656, "smooth"],
+            [-0.179, 0.27390656, "smooth"],
+            [-0.030400539, 0.504],
+            [0.030400539, 0.504],
+            [0.179, 0.27390656, "smooth"],
+            [0.179, -0.27390656, "smooth"],
+            [0.030400539, -0.504]
+          ],
+          "closed": true,
+          "material_id": "lens_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "pillar_03",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "pillar_03_body",
+          "type": "path",
+          "vertices": [
+            [-0.0965, -1.791, 0.063],
+            [-0.0965, -0.525, 0.063],
+            [0.0965, -0.525, 0.063],
+            [0.0965, -1.791, 0.063]
+          ],
+          "closed": true,
+          "material_id": "pillar_glass"
+        },
+        {
+          "id": "pillar_03_shell",
+          "type": "path",
+          "vertices": [
+            [-0.0865, -1.781, 0.053],
+            [-0.0865, -0.535, 0.053],
+            [0.0865, -0.535, 0.053],
+            [0.0865, -1.781, 0.053]
+          ],
+          "closed": true,
+          "material_id": "pillar_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "pillar_04",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "pillar_04_body",
+          "type": "path",
+          "vertices": [
+            [-0.0965, 0.525, 0.063],
+            [-0.0965, 1.791, 0.063],
+            [0.0965, 1.791, 0.063],
+            [0.0965, 0.525, 0.063]
+          ],
+          "closed": true,
+          "material_id": "pillar_glass"
+        },
+        {
+          "id": "pillar_04_shell",
+          "type": "path",
+          "vertices": [
+            [-0.0865, 0.535, 0.053],
+            [-0.0865, 1.781, 0.053],
+            [0.0865, 1.781, 0.053],
+            [0.0865, 0.535, 0.053]
+          ],
+          "closed": true,
+          "material_id": "pillar_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "lens_03",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "lens_03_body",
+          "type": "path",
+          "vertices": [
+            [0.75239384, -0.406],
+            [0.61, -0.22797045, "smooth"],
+            [0.61, 0.22797045, "smooth"],
+            [0.75239384, 0.406],
+            [0.8476061, 0.406],
+            [0.99, 0.22797045, "smooth"],
+            [0.99, -0.22797045, "smooth"],
+            [0.8476061, -0.406]
+          ],
+          "closed": true,
+          "material_id": "lens_glass_3"
+        },
+        {
+          "id": "lens_03_shell",
+          "type": "path",
+          "vertices": [
+            [0.75770926, -0.395],
+            [0.621, -0.22115749, "smooth"],
+            [0.621, 0.22115749, "smooth"],
+            [0.75770926, 0.395],
+            [0.84229076, 0.395],
+            [0.979, 0.22115749, "smooth"],
+            [0.979, -0.22115749, "smooth"],
+            [0.84229076, -0.395]
+          ],
+          "closed": true,
+          "material_id": "lens_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "pillar_05",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "pillar_05_body",
+          "type": "path",
+          "vertices": [
+            [0.7035, -1.682, 0.063],
+            [0.7035, -0.416, 0.063],
+            [0.8965, -0.416, 0.063],
+            [0.8965, -1.682, 0.063]
+          ],
+          "closed": true,
+          "material_id": "pillar_glass"
+        },
+        {
+          "id": "pillar_05_shell",
+          "type": "path",
+          "vertices": [
+            [0.7135, -1.672, 0.053],
+            [0.7135, -0.426, 0.053],
+            [0.8865, -0.426, 0.053],
+            [0.8865, -1.672, 0.053]
+          ],
+          "closed": true,
+          "material_id": "pillar_shell"
+        }
+      ],
+      "lights": []
+    },
+    {
+      "id": "pillar_06",
+      "transform": {
+        "translate": [0.0, 0.0],
+        "rotate": 0.0,
+        "scale": [1.0, 1.0]
+      },
+      "shapes": [
+        {
+          "id": "pillar_06_body",
+          "type": "path",
+          "vertices": [
+            [0.7035, 0.416, 0.063],
+            [0.7035, 1.682, 0.063],
+            [0.8965, 1.682, 0.063],
+            [0.8965, 0.416, 0.063]
+          ],
+          "closed": true,
+          "material_id": "pillar_glass"
+        },
+        {
+          "id": "pillar_06_shell",
+          "type": "path",
+          "vertices": [
+            [0.7135, 0.426, 0.053],
+            [0.7135, 1.672, 0.053],
+            [0.8865, 1.672, 0.053],
+            [0.8865, 0.426, 0.053]
+          ],
+          "closed": true,
+          "material_id": "pillar_shell"
+        }
+      ],
+      "lights": []
+    }
+  ]
 }
