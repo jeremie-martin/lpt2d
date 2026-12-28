@@ -143,14 +143,32 @@ contains `study.json` and `study_v002.json`, either gives you
 `study_v003.json`. A built-in shot gets its numbered version in your home
 folder. An untitled shot asks for a base name.
 
-The menu bar marks unsaved changes with `*`. **Copy Path** (`Ctrl+Shift+C`)
-copies the current file's absolute path. Before switching shots or quitting
-with changes, choose **Save**, **Save New Version**, **Discard** or **Cancel**.
-Saving continues the original action once the file is written.
+Once a shot has versions, the strip below the picture shows the original
+and numbered files in order. Click one to open it or **+** to save a new
+version. The current file is outlined in blue. An asterisk marks edits on
+its tile and in the menu bar. **View → Version Strip** remembers whether
+to show the strip. **Copy Path** (`Ctrl+Shift+C`) copies the open file's
+absolute path.
 
-To compare versions, choose **Hold Image** (`Ctrl+H`), open another shot
-and press the backtick key to switch back and forth. The held image keeps
-its original label. Edits and saves always apply to the current shot.
+Before switching shots or quitting with changes, press Enter to **Save New
+Version**, or choose **Save**, **Discard** or **Cancel**. Saving continues
+the original action once the file is written.
+
+Right-click a tile and choose **Compare with This**, or use **Compare**
+in the menu bar to pick a version, **Last Saved** (before your edits) or
+**Another Shot**. The reference renders in the background at preview size
+with its own ray count and look. The green label names the reference and
+the blue one names the current shot. Edits and saves apply to the current shot.
+
+- Drag the divider to wipe between pictures, or choose **Side by side**.
+- Zoom with the wheel and drag to pan both pictures. `0` resets the comparison.
+- Hold the backtick key to see the reference alone. Release to return.
+- Press Esc or click **End Compare** to go back to editing the picture.
+
+The tile menu also offers **Rename**. Changing the base name moves the file
+out of that set of versions. Where the desktop provides `gio trash`, **Move
+to Trash** asks for confirmation and moves a closed file to the desktop
+trash. Built-in shots and symbolic links are protected.
 
 ## Test
 

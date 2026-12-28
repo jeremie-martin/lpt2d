@@ -46,8 +46,14 @@ void frame(App& app) {
     const float panel = app.options.panel ? std::floor(std::min(400 * app.dpi, 0.5f * io.DisplaySize.x)) : 0.0f;
     app.view.origin = {tools, top};
     app.view.size = {std::max(io.DisplaySize.x - panel - tools, 1.0f), std::max(io.DisplaySize.y - top - status, 1.0f)};
+    // Take the strip out of the margins first, leaving room for the frame's label above.
+    app.frame_area = app.view.size * 0.9f;
+    draw_strip(app);
+    app.frame_area.y = std::min(app.frame_area.y, std::max(0.9f * app.view.size.y, app.view.size.y - 52 * app.dpi));
+    if (app.prompt.browsing_shots()) app.thumbnails.cancel(); // visible browser tiles take priority
     // The frame view shows the frame, whatever becomes of the window or of the frame (once it is let go of).
-    if (!app.free_view && app.pointer.action != Pointer::DragFrame) app.view.fit(frame_bounds(app.doc.shot));
+    if (!app.free_view && app.pointer.action != Pointer::DragFrame)
+        app.view.camera.fit(frame_bounds(app.doc.shot), app.frame_area.x, app.frame_area.y);
     draw_tool_bar(app, top, io.DisplaySize.y - status, tools);
     if (app.options.panel) draw_side_panel(app, top, io.DisplaySize.y - status, panel);
     draw_status_bar(app, status);
@@ -69,9 +75,8 @@ void frame(App& app) {
         outlined = &filtered;
     }
     if (!app.preview.rendering_final() && !prompting && app.prompt.kind == Prompt::None) {
-        if (app.options.show_held && !io.WantCaptureMouse && (ImGui::IsMouseClicked(0) || io.MouseWheel != 0))
-            app.options.show_held = false;
-        update_viewport(app, *outlined);
+        if (app.comparison.active()) update_comparison(app);
+        else update_viewport(app, *outlined);
     }
     app.selection.prune(app.scene());
     app.doc.settle(ImGui::GetTime(), app.editing());
@@ -86,6 +91,7 @@ void frame(App& app) {
     if (app.visibility.solo) filtered = visible_scene(app.scene(), app.visibility);
     update_preview(app, app.visibility.solo ? filtered : *outlined);
 
+    draw_live_tile(app);
     draw_viewport(app, *outlined);
     ImGui::Render();
     int width, height;
@@ -98,8 +104,20 @@ void frame(App& app) {
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     glfwSwapBuffers(app.window);
     set_title(app);
-    if (app.prompt.kind != Prompt::Open) app.thumbnails.cancel();
-    else if (app.thumbnails.render_one()) glfwPostEmptyEvent();
+    // Background work uses independent renderers, one small submission between frames.
+    if (app.thumbnails.render_one()) glfwPostEmptyEvent();
+    if (app.comparison.active() && !app.render_failed && !app.preview.rendering_final() && !app.prompt.browsing_shots()) {
+        const Preview& preview = app.preview;
+        const bool pending = !app.reference.complete();
+        if (!try_render(app, "Comparison", [&] {
+                app.reference.step(preview.requested_size(), app.frame,
+                                   preview.free() ? std::optional(preview.image_bounds()) : std::nullopt);
+            })) {
+            end_comparison(app);
+        } else if (pending || !app.reference.complete()) {
+            glfwPostEmptyEvent();
+        }
+    }
 }
 
 } // namespace

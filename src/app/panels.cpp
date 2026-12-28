@@ -555,15 +555,6 @@ void look_tab(App& app) {
     if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) look.background = {};
     hint("Linear RGB, shown where no light arrives.");
     slider("Opacity", &Look::opacity, 0, 1, "%.2f");
-
-    section("Compare");
-    ImGui::BeginDisabled(app.options.show_held);
-    if (ImGui::Button("Hold this image")) hold_image(app);
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::BeginDisabled(app.preview.held_texture() == 0);
-    ImGui::Checkbox("Show the held image", &app.options.show_held);
-    ImGui::EndDisabled();
 }
 
 std::string lower(std::string text) {
@@ -676,7 +667,7 @@ const Measures& picture_measures(App& app) {
 
 // How light the picture is and what colours it holds, under whichever tab is open.
 void draw_picture(App& app) {
-    const char* title = app.options.show_held ? "Picture (current shot)###picture" : "Picture###picture";
+    const char* title = app.comparison.active() ? "Picture (current shot)###picture" : "Picture###picture";
     if (!ImGui::CollapsingHeader(title, ImGuiTreeNodeFlags_DefaultOpen)) return; // closed, nothing is measured
     const Measures& m = picture_measures(app);
     if (!m.tone) return;
@@ -818,6 +809,8 @@ void draw_status_bar(App& app, float height) {
     const bool speaking = !app.message.empty() && ImGui::GetTime() - app.message_at < 6.0;
     if (speaking) {
         right = app.message;
+    } else if (app.comparison.active()) {
+        right = "Wheel to zoom     Drag to pan     0 to reset     Esc to end comparison";
     } else if (const Vec2 mouse = vec(ImGui::GetMousePos()); app.view.contains(mouse)) {
         const Vec2 world = app.view.to_world(mouse);
         std::snprintf(text, sizeof text, "x %.3f   y %.3f     %.0f px per unit", world.x, world.y, app.view.camera.zoom);
@@ -875,6 +868,9 @@ void draw_prompt(App& app) {
     switch (prompt.kind) {
     case Prompt::None: return;
     case Prompt::Open: title = "Open"; break;
+    case Prompt::Compare: title = "Compare with"; break;
+    case Prompt::Rename: title = "Rename version"; break;
+    case Prompt::Trash: title = "Move version to trash?"; break;
     case Prompt::SaveAs: title = "Save As"; break;
     case Prompt::Version: title = "Save New Version"; break;
     case Prompt::Export: title = "Export PNG"; break;
@@ -902,16 +898,25 @@ void draw_prompt(App& app) {
         } else ImGui::TextDisabled("Save will ask for a new file name.");
         ImGui::PopTextWrapPos();
         ImGui::Spacing();
-        if (ImGui::Button("Save")) done = save_shot(app, SaveMode::Replace);
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.36f, 0.61f, 1.0f));
+        const bool version = ImGui::Button("Save New Version  [Enter]") || ImGui::IsKeyPressed(ImGuiKey_Enter, false);
+        ImGui::PopStyleColor();
         ImGui::SameLine();
-        if (ImGui::Button("Save New Version")) done = save_shot(app, SaveMode::Version);
+        const bool save = ImGui::Button("Save");
         ImGui::SameLine();
-        done |= ImGui::Button("Discard");
+        const bool discard = ImGui::Button("Discard");
         ImGui::SameLine();
         cancel |= ImGui::Button("Cancel");
+        if (!cancel) {
+            if (version) done = save_shot(app, SaveMode::Version);
+            else if (save) done = save_shot(app, SaveMode::Replace);
+            else done = discard;
+        }
+    } else if (prompt.kind == Prompt::Rename || prompt.kind == Prompt::Trash) {
+        done = version_prompt(app, cancel);
     } else {
         const bool preset = prompt.kind == Prompt::SavePreset;
-        const bool opening = prompt.kind == Prompt::Open;
+        const bool opening = prompt.browsing_shots();
         const bool version = prompt.kind == Prompt::Version;
         if (version) ImGui::TextUnformatted("Choose a base name. The next available _vNNN.json will be added.");
         else if (preset) ImGui::Text("Name of the preset (a file in %s):", looks_directory().c_str());

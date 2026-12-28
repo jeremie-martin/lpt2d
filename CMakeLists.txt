@@ -92,6 +92,7 @@ lpt2d_register_analysis_sources(lpt2d-core IWYU)
 # ── Editor library: the GUI's logic, without a window ─────────────
 add_library(lpt2d-editor STATIC
     src/editor/document.cpp
+    src/editor/versions.cpp
     src/editor/thumbnails.cpp
     src/editor/objects.cpp
     src/editor/manipulate.cpp
@@ -142,6 +143,7 @@ lpt2d_enable_build_options(lpt2d-imgui)
 
 add_library(lpt2d-app STATIC
     src/app/browser.cpp
+    src/app/strip.cpp
     src/app/app.cpp
     src/app/commands.cpp
     src/app/viewport.cpp

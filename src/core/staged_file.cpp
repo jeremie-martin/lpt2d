@@ -14,14 +14,7 @@
 
 namespace fs = std::filesystem;
 
-namespace {
-
-struct Version {
-    std::string stem;
-    uint64_t number = 0;
-};
-
-Version version_of(const fs::path& file) {
+FileVersion version_of(const fs::path& file) {
     std::string stem = file.stem().string();
     const size_t pos = stem.rfind("_v");
     if (pos != std::string::npos && pos > 0) {
@@ -32,6 +25,8 @@ Version version_of(const fs::path& file) {
     }
     return {stem};
 }
+
+namespace {
 
 // Publish in one step without replacing a file that appeared after the dialog.
 // A no-replace rename also works on filesystems that do not support hard links.
@@ -49,10 +44,10 @@ std::error_code publish_new(const fs::path& staged, const fs::path& target) {
 // we publish the file, so claim its name with an operation that cannot replace.
 std::error_code publish_version(const fs::path& folder, const fs::path& staged, fs::path& target) {
     std::error_code ec;
-    Version last = version_of(target);
+    FileVersion last = version_of(target);
     for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
         if (it->path().extension() != ".json") continue;
-        const Version other = version_of(it->path());
+        const FileVersion other = version_of(it->path());
         if (other.stem == last.stem) last.number = std::max(last.number, other.number);
     }
     if (ec) return ec;

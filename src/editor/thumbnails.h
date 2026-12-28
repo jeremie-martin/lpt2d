@@ -7,7 +7,7 @@
 #include <string>
 
 // Only the visible tiles request images. A miss schedules at most one small render
-// after the window has been drawn. Nothing runs while the browser is closed.
+// after the window has been drawn, shared by the browser and the version strip.
 class Thumbnails {
 public:
     struct Tile {

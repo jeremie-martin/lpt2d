@@ -45,7 +45,7 @@ bool Thumbnails::render_one() {
             throw std::runtime_error("Cannot preview this canvas or trace depth");
 
         // Keep the trace buffer small, even for a deep shot. Use a separate renderer so
-        // the preview keeps all its rays and its held image.
+        // the preview keeps all its rays.
         if (!renderer_.width()) {
             if (!renderer_.init()) throw std::runtime_error("Cannot initialise thumbnails");
             renderer_.set_clip_to_view(true);

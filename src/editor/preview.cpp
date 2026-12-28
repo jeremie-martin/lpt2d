@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <stdexcept>
+#include <utility>
 
 namespace {
 
@@ -40,8 +41,7 @@ double now_seconds() {
 
 Preview::~Preview() {
     // The GL objects go with the context; Renderer's destructor releases its own.
-    for (Image* image : {&shown_, &held_})
-        if (image->texture) glDeleteTextures(1, &image->texture);
+    if (shown_.texture) glDeleteTextures(1, &shown_.texture);
     if (copy_fbo_[0]) glDeleteFramebuffers(2, copy_fbo_);
 }
 
@@ -117,6 +117,7 @@ void Preview::update(const Shot& shot, const Scene& scene, int frame, const Prev
     }
     const int full_width = view ? view->width : shot.canvas.width, full_height = view ? view->height : shot.canvas.height;
     int divisor = std::clamp(options.divisor, 1, 16);
+    requested_ = {std::max(1, full_width / divisor), std::max(1, full_height / divisor)};
     while (changing_ && divisor < 16 && (int64_t)(full_width / divisor) * (full_height / divisor) > kCoarsePixels)
         divisor *= 2;
 
@@ -140,8 +141,8 @@ void Preview::update(const Shot& shot, const Scene& scene, int frame, const Prev
 void Preview::trace_step(bool first) {
     const int64_t wanted = (int64_t)(rays_per_ms_ * (first ? kFirstStepMs : kStepMs));
     TraceConfig step = trace_;
-    step.batch_size = (int)std::clamp<int64_t>(wanted, 500, std::min<int64_t>(trace_dispatch_limit(trace_, renderer_),
-                                                                             target_rays_ - rays()));
+    const int64_t limit = std::min<int64_t>(trace_dispatch_limit(trace_, renderer_), target_rays_ - rays());
+    step.batch_size = (int)std::min(limit, std::max<int64_t>(500, wanted));
     const double t0 = now_seconds();
     renderer_.trace_and_draw(step);
     renderer_.finish();
@@ -171,7 +172,8 @@ void Preview::refresh() {
 // The renderer's display texture belongs to it and is rewritten in place. The
 // window draws a copy, which can be mip-mapped (the frame is usually shown
 // smaller than it is) and kept while the next frame starts.
-void Preview::copy_display_to(Image& image) {
+void Preview::show() {
+    Image& image = shown_;
     if (!copy_fbo_[0]) glGenFramebuffers(2, copy_fbo_);
     if (!image.texture || image.width != width_ || image.height != height_) {
         if (image.texture) glDeleteTextures(1, &image.texture);
@@ -197,10 +199,7 @@ void Preview::copy_display_to(Image& image) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, free_ ? GL_LINEAR : GL_NEAREST);
     glGenerateMipmap(GL_TEXTURE_2D);
     glBindTexture(GL_TEXTURE_2D, 0);
-}
 
-void Preview::show() {
-    copy_display_to(shown_);
     ++shown_number_;
 }
 
@@ -289,14 +288,54 @@ std::vector<uint8_t> Preview::take_final() {
     return final_ ? std::vector<uint8_t>{} : std::move(final_pixels_);
 }
 
-void Preview::hold() {
-    if (!shown_.texture) return;
-    // The display texture still holds what is shown: nothing has been drawn to it since the last refresh.
-    copy_display_to(held_);
-    held_bounds_ = image_bounds_;
+unsigned Preview::take_texture() {
+    stale_ = true;
+    return std::exchange(shown_, {}).texture;
 }
 
-void Preview::release_held() {
-    if (held_.texture) glDeleteTextures(1, &held_.texture);
-    held_ = {};
+void Reference::clear() {
+    rendering_.reset();
+    if (texture_) glDeleteTextures(1, &texture_);
+    texture_ = 0;
+}
+
+void Reference::select(Shot shot) {
+    if (!(shot == shot_)) clear();
+    shot_ = std::move(shot);
+}
+
+void Reference::step(Canvas size, int frame, std::optional<Bounds> free_bounds) {
+    std::optional<FreeView> view;
+    if (free_bounds) view = FreeView{*free_bounds, size.width, size.height};
+    else {
+        const float aspect = shot_.canvas.aspect();
+        if (aspect > size.aspect()) size.height = std::max(1, (int)std::round(size.width / aspect));
+        else size.width = std::max(1, (int)std::round(size.height * aspect));
+    }
+    if (size != raster_ || frame != frame_ || view != view_) clear();
+    if (complete()) return;
+    if (!rendering_) {
+        raster_ = size;
+        frame_ = frame;
+        view_ = view;
+        rendering_.emplace();
+        scaled_ = shot_;
+        // Resolve the authored camera before changing the raster.
+        if (!view) {
+            scaled_.camera = {};
+            scaled_.camera.bounds = camera_bounds(shot_);
+            scaled_.canvas = raster_;
+        }
+    }
+    rendering_->update(scaled_, scaled_.scene, frame, {.coarse_while_changing = false}, view_);
+    if (rendering_->complete()) {
+        texture_ = rendering_->take_texture();
+        rendering_.reset();
+    }
+}
+
+float Reference::progress() const {
+    if (complete()) return 1.0f;
+    if (!rendering_ || rendering_->rays_of_frame() <= 0) return 0.0f;
+    return (float)((double)rendering_->rays() / (double)rendering_->rays_of_frame());
 }

@@ -65,9 +65,61 @@ struct PreviewContext {
     }
 };
 
+std::vector<uint8_t> pixels(unsigned texture, int w, int h) {
+    std::vector<uint8_t> rgb((size_t)w * h * 3);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glGetTexImage(GL_TEXTURE_2D, 0, GL_RGB, GL_UNSIGNED_BYTE, rgb.data());
+    return rgb;
+}
+
 } // namespace
 
-TEST(browsing_is_lazy_and_keeps_the_preview_and_held_image_intact) {
+TEST(reference_traces_the_other_frame_at_preview_size_and_keeps_both_images) {
+    PreviewContext ctx;
+    REQUIRE_TRUE(ctx.preview.has_value());
+    ctx.use();
+    Shot other = small_shot("prism", 2'000'000);
+    ctx.final_frame(other);
+    const auto expected = pixels(ctx.preview->texture(), 480, 270);
+    const Shot current = small_shot("diamond", 200'000);
+    ctx.preview->update(current, current.scene, 0);
+    const auto before = pixels(ctx.preview->texture(), 480, 270);
+    const int64_t rays = ctx.preview->rays();
+
+    other.canvas = {1920, 1080};
+    Reference reference;
+    reference.select(other);
+    reference.step(current.canvas, 0);
+    REQUIRE_TRUE(reference.progress() > 0 && reference.progress() < 1);
+    while (!reference.complete()) reference.step(current.canvas, 0);
+    const auto saved = reference.texture();
+    glBindTexture(GL_TEXTURE_2D, saved);
+    GLint width = 0, height = 0;
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &width);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &height);
+    REQUIRE_TRUE(width == 480 && height == 270);
+    const auto finished = pixels(saved, width, height);
+    std::printf("    comparison reference vs final frame: %.1f dB\n", psnr(expected, finished));
+    ASSERT_TRUE(psnr(expected, finished) > 45.0);
+    ASSERT_EQ(ctx.preview->rays(), rays);
+    ASSERT_EQ(pixels(ctx.preview->texture(), 480, 270), before);
+
+    ctx.preview->update(current, current.scene, 0);
+    ASSERT_TRUE(ctx.preview->rays() > rays);
+    reference.select(other);
+    reference.step(current.canvas, 0);
+    ASSERT_TRUE(reference.complete());
+    ASSERT_EQ(reference.texture(), saved);
+    ASSERT_EQ(pixels(saved, width, height), finished);
+    other.look.exposure -= 3;
+    reference.select(other);
+    ASSERT_FALSE(reference.complete());
+    while (!reference.complete()) reference.step(current.canvas, 0);
+    ASSERT_TRUE(psnr(expected, pixels(reference.texture(), width, height)) < 30.0);
+}
+
+TEST(browsing_is_lazy_and_keeps_the_preview_intact) {
     namespace fs = std::filesystem;
     const fs::path path = fs::temp_directory_path() / "lpt2d_test_thumbnail.json";
     const fs::path bad = fs::temp_directory_path() / "lpt2d_test_broken.json";
@@ -80,14 +132,6 @@ TEST(browsing_is_lazy_and_keeps_the_preview_and_held_image_intact) {
     ctx.use();
     Preview& preview = *ctx.preview;
     preview.update(shot, shot.scene, 0);
-    preview.hold();
-    const auto pixels = [](unsigned texture, int w, int h) {
-        std::vector<uint8_t> rgb((size_t)w * h * 3);
-        glBindTexture(GL_TEXTURE_2D, texture);
-        glPixelStorei(GL_PACK_ALIGNMENT, 1);
-        glGetTexImage(GL_TEXTURE_2D, 0, GL_RGB, GL_UNSIGNED_BYTE, rgb.data());
-        return rgb;
-    };
     const int64_t rays = preview.rays();
     const auto before = pixels(preview.texture(), 480, 270);
     Thumbnails tiles;
@@ -125,7 +169,6 @@ TEST(browsing_is_lazy_and_keeps_the_preview_and_held_image_intact) {
 
     const Shot next = small_shot("diamond", 20'000);
     preview.update(next, next.scene, 0);
-    ASSERT_EQ(pixels(preview.held_texture(), 480, 270), before);
     ASSERT_TRUE(pixels(preview.texture(), 480, 270) != before);
     fs::remove(path);
     fs::remove(bad);
@@ -251,6 +294,7 @@ TEST(preview_is_coarse_while_the_shot_keeps_changing_and_full_size_after) {
         ctx.preview->update(shot, shot.scene, 0);
     }
     ASSERT_EQ(ctx.preview->width(), 960);
+    ASSERT_EQ(ctx.preview->requested_size(), shot.canvas); // no new reference render during a drag
     ASSERT_FALSE(ctx.preview->complete());
     // Same frame as the full-size one, seen through fewer pixels.
     const Bounds frame = frame_bounds(shot);

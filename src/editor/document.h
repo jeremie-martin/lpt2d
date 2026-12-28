@@ -39,6 +39,7 @@ public:
 
     // Whether the shot differs from the file (or from the shot it was opened as).
     bool modified() const { return !(shot == saved_); }
+    const Shot& last_saved() const { return saved_; }
     // A personal file name even for a built-in or an untitled shot.
     std::string suggested_path() const;
     // Only an explicitly confirmed replacement may overwrite an existing file.

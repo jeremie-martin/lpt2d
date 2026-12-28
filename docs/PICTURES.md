@@ -71,10 +71,11 @@ alike. The same pebbles under the same lamp, each way:
 
 ## Finishing a picture
 
-In **Look** (`3`), use **Hold this image** before trying a change. **Show the
-held image** lets you compare the same framing. Hover over **sunbeam** in the
-preset list to try cool shadows and warm highlights with a gentler roll-off
-on bright beams. Choosing the preset replaces the entire look, including exposure.
+After trying a change in **Look** (`3`), choose **Compare → Last Saved** in the
+menu bar. Drag the divider to see what changed. Esc ends the comparison.
+Hover over **sunbeam** in the preset list to try cool shadows and warm
+highlights with a gentler roll-off on bright beams. Choosing the preset
+replaces the entire look, including exposure.
 
 1. Set **Exposure** by eye for the subject. **Suggest** makes a starting
    choice from the current light. A lamp entering the frame can change that
