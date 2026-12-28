@@ -267,7 +267,7 @@ void LineSpace::deposit(GLuint segments, GLuint traced_count, size_t capacity, c
         glDispatchComputeIndirect(0);
     }
     glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, 0);
-    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT); // the counts are read back
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, 0);
     glUseProgram(0);
     if (profile_) {

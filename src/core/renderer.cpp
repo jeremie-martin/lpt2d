@@ -1339,8 +1339,8 @@ void Renderer::trace(const TraceConfig& cfg, int num_dispatches) {
     last_trace_rays_ = (int64_t)rays;
     total_rays_ += last_trace_rays_;
 
-    // What was traced is read next, by the deposit or by read_segments.
-    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+    // What was traced is read next, by the deposit or by read_segments, and the count is set back.
+    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
 
     last_trace_intensity_ = cfg.intensity;
     last_trace_capacity_ = max_segs;
