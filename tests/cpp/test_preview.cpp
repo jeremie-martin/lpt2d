@@ -599,3 +599,23 @@ TEST(neon_preview_without_rays_and_export_match_the_session) {
     ASSERT_TRUE(lit.pixels != unlit.pixels);
     ASSERT_EQ(ctx.final_frame(shot), lit.pixels);
 }
+
+TEST(move_assignment_releases_only_the_old_sessions_resources) {
+    RenderSession destination(16, 16);
+    RenderSession source(16, 16);
+    Shot shot = small_shot("prism", 2000);
+    shot.canvas = {16, 16};
+    source.render_shot(shot);
+    const auto before = source.read_light();
+    REQUIRE_TRUE(*std::max_element(before.begin(), before.end()) > 0);
+    destination = std::move(source);
+    ASSERT_EQ(destination.read_light(), before);
+}
+
+TEST(the_line_space_border_must_fit_the_texture) {
+    RenderSession context(16, 16);
+    GLint side = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &side);
+    LineSpace space;
+    ASSERT_FALSE(space.init(side, 1, Profiling::Off));
+}

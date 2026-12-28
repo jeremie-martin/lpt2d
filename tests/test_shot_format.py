@@ -301,6 +301,9 @@ def test_saving_names_what_has_no_id_and_writes_nothing_the_loader_would_refuse(
             "only a closed shape of glass has a surface",
         ),
         (lambda scene: setattr(scene.lights[0], "intensity", -1.0), "intensity must be >= 0"),
+        (lambda scene: setattr(scene.lights[0], "position", (np.nan, 0)), "position must be finite"),
+        (lambda scene: setattr(scene.lights[1], "b", (0, np.inf)), "a and b must be finite"),
+        (lambda scene: setattr(scene.lights[2], "direction", (np.inf, 0)), "direction must be finite"),
         (lambda scene: setattr(scene.sky, "intensity", -0.1), "sky: intensity must be >= 0"),
         (
             lambda scene: setattr(scene.sky, "spectrum", LightSpectrum.blackbody(100.0)),
@@ -340,6 +343,18 @@ def test_a_scene_that_means_nothing_is_refused_not_rendered(damage, message):
             r'version 17 .*"absorber" has a "color" now.* spectrum of its own, white if none is given',
         ),
         (lambda d: d.update(version=2**32 + 18), "Unsupported shot version"),
+        (lambda d: d["canvas"].update(width=2**32 + 1), "canvas.width"),
+        (lambda d: d["trace"].update(depth=1 - 2**32), "trace.depth"),
+        (lambda d: d["trace"].update(rays=2**63), "trace.rays"),
+        (lambda d: d["canvas"].update(height=0), "canvas.height"),
+        (lambda d: d["camera"].update(width=-1), "camera"),
+        (lambda d: d.update(camera={"bounds": [1, 0, 1, 1]}), "camera"),
+        (lambda d: d["trace"].update(batch=0), "trace.batch"),
+        (lambda d: d["trace"].update(depth=-1), "trace.depth"),
+        (lambda d: d["trace"].update(rays=-1), "trace.rays"),
+        (lambda d: d["trace"].update(intensity=-1), "trace.intensity"),
+        (lambda d: d["shapes"][2].update(sweep=-0.1), "sweep"),
+        (lambda d: d["shapes"][2].update(sweep=7), "sweep"),
         (lambda d: d["materials"]["ember"].pop("color"), "requires key: color"),
         *(
             (lambda d, key=key: d["look"].pop(key), f"requires key: {key}")
@@ -523,6 +538,32 @@ def cli(*args) -> subprocess.CompletedProcess:
     return subprocess.run([CLI, *map(str, args)], capture_output=True, text=True, timeout=60)
 
 
+@pytest.mark.parametrize(
+    ("flag", "bad"),
+    [
+        ("--width", "96px"),
+        ("--height", 2**32 + 1),
+        ("--rays", 2**63),
+        ("--frame", "first"),
+        ("--intensity", "bright"),
+        ("--background", "0.5,0.1"),
+    ],
+)
+def test_cli_does_not_publish_partially_parsed_numbers(tmp_path, flag, bad):
+    path = tmp_path / "last.json"
+    path.write_bytes(b"previous")
+    run = cli("--scene", "prism", "--save-shot", path, flag, bad)
+    assert run.returncode == 1 and run.stderr
+    assert path.read_bytes() == b"previous"
+
+
+def test_cli_reports_render_failure_without_aborting(tmp_path):
+    path = tmp_path / "out.png"
+    run = cli("--scene", "prism", "--width", 30000, "--height", 30000, "--output", path)
+    assert run.returncode == 1 and "cannot hold an image" in run.stderr
+    assert not path.exists()
+
+
 def test_cli_saves_the_same_shot_with_its_overrides(tmp_path):
     data = saved(full_shot(), tmp_path / "a.json")
     run = cli("--scene", tmp_path / "a.json", "--save-shot", tmp_path / "b.json",
@@ -622,3 +663,13 @@ def test_version_17_diagnostic_leads_to_a_loadable_look(tmp_path):
         old["look"][field] = neutral[field]
     path.write_text(json.dumps(old))
     assert saved(Shot.load(path), tmp_path / "again.json") == prism
+
+
+def test_material_names_round_trip_without_truncation(tmp_path):
+    shot = Shot(scene=Scene(materials={"a": Material(kind="mirror"), "a\0b": Material(kind="glass")},
+                            shapes=[Circle(id="disc", material_id="a\0b")]))
+    path = tmp_path / "names.json"
+    shot.save(path)
+    loaded = Shot.load(path).scene
+    assert loaded.materials["a"].kind == "mirror"
+    assert loaded.materials[loaded.shapes[0].material_id].kind == "glass"

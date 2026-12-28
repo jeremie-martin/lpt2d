@@ -173,9 +173,7 @@ Bounds light_bounds(const Light& l) {
                                       {light.position.x + r, light.position.y + r},
                                   };
                               }
-                              Vec2 dir = light.direction.length_sq() > 1e-6f
-                                  ? light.direction.normalized()
-                                  : Vec2{1.0f, 0.0f};
+                              const Vec2 dir = light.direction.normalized();
                               Vec2 tangent = dir.perp() * light.source_radius;
                               Vec2 a = light.position - tangent;
                               Vec2 b = light.position + tangent;
@@ -224,6 +222,8 @@ Bounds compute_bounds(const Scene& scene, float padding) {
     }
 
     if (lo.x > hi.x) return {{-1, -1}, {1, 1}};
+    // A point has no extent to pad. Give it the empty scene's view, centred on the point.
+    if (lo == hi && padding > 0) return {lo - Vec2{1, 1}, hi + Vec2{1, 1}};
     Vec2 size = hi - lo;
     float pad = std::max(size.x, size.y) * padding;
     return {lo - Vec2{pad, pad}, hi + Vec2{pad, pad}};
@@ -305,7 +305,8 @@ Light transform_light(const Light& l, const Transform2D& t) {
             // directions like any other: an even scale leaves the angle
             // between them as it is, an uneven one opens or closes it. A beam
             // wider than half a turn is followed by the edges of what it leaves out.
-            r.direction = t.apply_direction(pl.direction);
+            const Vec2 direction = std::isnormal(pl.direction.length_sq()) ? pl.direction : pl.direction.normalized();
+            r.direction = t.apply_direction(direction);
             if (std::abs(t.scale.x) != std::abs(t.scale.y) && pl.spread > 0.0f && pl.spread < TWO_PI) {
                 const float axis = std::atan2(pl.direction.y, pl.direction.x);
                 const bool wide = pl.spread > PI;
@@ -326,8 +327,8 @@ Light transform_light(const Light& l, const Transform2D& t) {
                 r.spread = wide ? TWO_PI - between : between;
             }
             // The aperture lies across the beam, and is scaled as that direction is.
-            const Vec2 across = t.apply_direction({-pl.direction.y, pl.direction.x});
-            r.source_radius = pl.source_radius * across.length() / std::max(pl.direction.length(), 1e-30f);
+            const Vec2 across = t.apply_direction(direction.perp());
+            r.source_radius = pl.source_radius * across.length() / std::max(direction.length(), 1e-30f);
             return r;
         },
     }, l);

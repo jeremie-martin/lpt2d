@@ -86,10 +86,11 @@ void ensure_entity_id(T& entity, std::string_view prefix, std::set<std::string>&
     }
 }
 
+bool finite(Vec2 p) { return std::isfinite(p.x) && std::isfinite(p.y); }
+
 } // namespace
 
 std::string shape_fault(const Shape& shape) {
-    const auto finite = [](Vec2 p) { return std::isfinite(p.x) && std::isfinite(p.y); };
     return std::visit(overloaded{
         [&](const Circle& c) -> std::string {
             if (!finite(c.center)) return "center must be finite";
@@ -292,18 +293,25 @@ std::string look_fault(const Look& look) {
 }
 
 std::string light_fault(const Light& light) {
-    return std::visit([&](const auto& l) {
+    return std::visit([](const auto& l) -> std::string {
+        using T = std::decay_t<decltype(l)>;
+        if constexpr (std::is_same_v<T, SegmentLight>) {
+            if (!finite(l.a) || !finite(l.b)) return "a and b must be finite";
+        } else if constexpr (!std::is_same_v<T, NeonLight>) { // its line is checked as a path
+            if (!finite(l.position)) return "position must be finite";
+        }
         std::string own;
-        if constexpr (std::is_same_v<std::decay_t<decltype(l)>, NeonLight>) {
+        if constexpr (std::is_same_v<T, NeonLight>) {
             own = first_of({path_fault(l.path()), above_zero("width", l.width), above_zero("reach", l.reach),
                             out_of("glow", l.glow, 0.0f, kMost, ">= 0")});
             for (const PathVertex& v : l.vertices)
                 if (!v.surface_id.empty()) return std::string("neon has no surface");
             if (own.empty() && trace_outline(l.path()).pieces.empty()) own = "neon needs a line of positive length";
         }
-        if constexpr (std::is_same_v<std::decay_t<decltype(l)>, ProjectorLight>) {
-            own = first_of({l.direction.length_sq() > 0.0f ? std::string() : std::string("direction must have a length"),
-                            out_of("source_radius", l.source_radius, 0.0f, kMost, ">= 0"),
+        if constexpr (std::is_same_v<T, ProjectorLight>) {
+            if (!finite(l.direction)) return "direction must be finite";
+            if (l.direction == Vec2{}) return "direction must have a length";
+            own = first_of({out_of("source_radius", l.source_radius, 0.0f, kMost, ">= 0"),
                             out_of("spread", l.spread, 0.0f, TWO_PI, "an angle between 0 and 2 pi"),
                             out_of("softness", l.softness, 0.0f, 1.0f, "between 0 and 1")});
         }
@@ -608,6 +616,25 @@ void add_box_walls(Scene& scene, float half_w, float half_h, std::string_view ma
 }
 
 // --- Shot types ---
+
+std::string framing_fault(const Camera2D& camera, const Canvas& canvas) {
+    if (canvas.width < 1) return "canvas.width must be positive";
+    if (canvas.height < 1) return "canvas.height must be positive";
+    if (camera.bounds || camera.width) {
+        const Bounds view = camera.resolve(canvas.aspect(), {});
+        const Vec2 size = view.max - view.min;
+        if (!finite(size) || size.x <= 0 || size.y <= 0)
+            return "camera must have finite, positive width and height";
+    }
+    return {};
+}
+
+std::string trace_fault(const TraceConfig& trace, int64_t rays) {
+    if (rays < 0) return "trace.rays must be >= 0";
+    if (trace.batch_size < 1) return "trace.batch must be positive";
+    if (trace.depth < 1) return "trace.depth must be positive";
+    return out_of("trace.intensity", trace.intensity, 0, kMost, ">= 0");
+}
 
 Bounds Camera2D::resolve(float aspect, const Bounds& fallback) const {
     if (bounds) return *bounds;

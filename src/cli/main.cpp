@@ -7,11 +7,14 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <iostream>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -57,13 +60,24 @@ static auto look_field(std::string_view flag) -> float Look::* {
     return nullptr;
 }
 
+template <typename T = int>
+static T integer(std::string_view text) {
+    T value;
+    const char* end = text.data() + text.size();
+    const auto [next, error] = std::from_chars(text.data(), end, value);
+    if (error != std::errc{} || next != end)
+        throw std::invalid_argument("Expected an integer in range, got '" + std::string(text) + "'");
+    return value;
+}
+
 template <size_t N>
 static std::array<float, N> numbers(const char* text, bool repeat_first = false) {
     std::array<float, N> values;
     for (size_t i = 0; i < N; ++i) {
         char* end;
         values[i] = std::strtof(text, &end);
-        if (repeat_first && end != text && *end == '\0') {
+        if (!std::isfinite(values[i])) throw std::invalid_argument("Expected a finite number");
+        if (repeat_first && i == 0 && end != text && *end == '\0') {
             std::fill(values.begin() + i + 1, values.end(), values[0]);
             return values;
         }
@@ -144,7 +158,7 @@ static Shot resolve_shot(const std::string& arg) {
     std::exit(1);
 }
 
-int main(int argc, char** argv) {
+int main(int argc, char** argv) try {
     std::string scene_name = "three_spheres";
     std::string output = "output.png";
     std::string save_shot_path;
@@ -162,15 +176,15 @@ int main(int argc, char** argv) {
         else if (std::strcmp(argv[i], "--save-shot") == 0 && i + 1 < argc)
             save_shot_path = argv[++i];
         else if (std::strcmp(argv[i], "--width") == 0 && i + 1 < argc)
-            overrides.width = std::atoi(argv[++i]);
+            overrides.width = integer(argv[++i]);
         else if (std::strcmp(argv[i], "--height") == 0 && i + 1 < argc)
-            overrides.height = std::atoi(argv[++i]);
+            overrides.height = integer(argv[++i]);
         else if (std::strcmp(argv[i], "--rays") == 0 && i + 1 < argc)
-            overrides.rays = std::strtoll(argv[++i], nullptr, 10);
+            overrides.rays = integer<int64_t>(argv[++i]);
         else if (std::strcmp(argv[i], "--batch") == 0 && i + 1 < argc)
-            overrides.batch = std::atoi(argv[++i]);
+            overrides.batch = integer(argv[++i]);
         else if (std::strcmp(argv[i], "--depth") == 0 && i + 1 < argc)
-            overrides.depth = std::atoi(argv[++i]);
+            overrides.depth = integer(argv[++i]);
         else if (std::strcmp(argv[i], "--seed-mode") == 0 && i + 1 < argc) {
             const char* value = argv[++i];
             if (auto mode = parse_seed_mode(value)) overrides.seed_mode = *mode;
@@ -186,7 +200,7 @@ int main(int argc, char** argv) {
                 return 1;
             }
         } else if (std::strcmp(argv[i], "--frame") == 0 && i + 1 < argc) {
-            frame = std::atoi(argv[++i]);
+            frame = integer(argv[++i]);
             if (frame < 0) {
                 std::cerr << "Frame index must be >= 0\n";
                 return 1;
@@ -202,7 +216,7 @@ int main(int argc, char** argv) {
             const auto [x, y] = numbers<2>(argv[++i]);
             overrides.highlight_tone = {x, y};
         } else if (std::strcmp(argv[i], "--intensity") == 0 && i + 1 < argc)
-            overrides.intensity = (float)std::atof(argv[++i]);
+            overrides.intensity = numbers<1>(argv[++i])[0];
         else if (std::strcmp(argv[i], "--background") == 0 && i + 1 < argc)
             overrides.background = numbers<3>(argv[++i], true); // a single value is grey
         else if (std::strcmp(argv[i], "--profile") == 0 && i + 1 < argc) {
@@ -228,6 +242,9 @@ int main(int argc, char** argv) {
     // Load shot and apply CLI overrides
     Shot shot = resolve_shot(scene_name);
     overrides.apply_to(shot);
+    if (auto why = framing_fault(shot.camera, shot.canvas); !why.empty()) throw std::invalid_argument(why);
+    if (auto why = trace_fault(shot.trace.to_trace_config(frame), shot.trace.rays); !why.empty())
+        throw std::invalid_argument(why);
     if (const std::string fault = look_fault(shot.look); !fault.empty()) {
         std::cerr << "Invalid look: " << fault << "\n";
         return 1;
@@ -275,4 +292,7 @@ int main(int argc, char** argv) {
     }
 
     return 0;
+} catch (const std::exception& error) {
+    std::cerr << "lpt2d-cli: " << error.what() << "\n";
+    return 1;
 }

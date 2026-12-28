@@ -100,21 +100,35 @@ void refuse_faulty(const Look& look) {
         throw std::invalid_argument("RenderSession: look: " + fault);
 }
 
+Bounds shot_bounds(const Shot& shot) {
+    if (auto why = framing_fault(shot.camera, shot.canvas); !why.empty())
+        throw std::invalid_argument("RenderSession: " + why);
+    return shot.camera.resolve(shot.canvas.aspect(), compute_bounds(shot.scene));
+}
+
+void refuse_faulty(const TraceConfig& trace, int64_t rays) {
+    if (auto why = trace_fault(trace, rays); !why.empty())
+        throw std::invalid_argument("RenderSession: " + why);
+}
+
 } // namespace
 
 RenderSession::RenderSession(RenderSession&&) noexcept = default;
-RenderSession& RenderSession::operator=(RenderSession&&) noexcept = default;
+RenderSession& RenderSession::operator=(RenderSession&& other) noexcept {
+    if (this != &other) {
+        close(); // destroy our renderer in its own context, even when other's is current
+        impl_ = std::move(other.impl_);
+    }
+    return *this;
+}
 
 RenderResult RenderSession::render_shot(const Shot& shot, int frame) {
     use();
+    const Bounds bounds = shot_bounds(shot);
 
     // Resize if canvas dimensions changed
     if (shot.canvas.width != impl_->width || shot.canvas.height != impl_->height)
         resize(shot.canvas.width, shot.canvas.height);
-
-    // Resolve camera bounds
-    Bounds scene_bounds = compute_bounds(shot.scene);
-    Bounds bounds = shot.camera.resolve(shot.canvas.aspect(), scene_bounds);
 
     TraceConfig tcfg = shot.trace.to_trace_config(frame);
     int64_t total_rays = shot.trace.rays;
@@ -127,6 +141,7 @@ RenderResult RenderSession::render_frame(const Scene& scene, const Bounds& bound
                                           int64_t total_rays) {
     refuse_faulty(scene);
     refuse_faulty(look);
+    refuse_faulty(trace_cfg, total_rays);
     use();
 
     auto t0 = std::chrono::steady_clock::now();
@@ -180,7 +195,7 @@ Measures RenderSession::measure(const MeasureRequest& request) {
 std::vector<uint8_t> RenderSession::region(const Shot& shot, RegionOf kind, const std::string& name) {
     refuse_faulty(shot.scene);
     use();
-    const Bounds bounds = shot.camera.resolve(shot.canvas.aspect(), compute_bounds(shot.scene));
+    const Bounds bounds = shot_bounds(shot);
     bool found = false, closed = false;
     std::vector<uint8_t> mask =
         impl_->renderer.region(shot.scene, bounds, shot.canvas.width, shot.canvas.height, [&](const Shape& shape) {
@@ -217,16 +232,17 @@ std::vector<float> RenderSession::trace_paths(const Shot& shot, int rays, int fr
     use();
     if (rays <= 0 || rays > 4'000'000)
         throw std::invalid_argument("RenderSession::trace_paths: rays must be between 1 and 4,000,000");
+    TraceConfig cfg = shot.trace.to_trace_config(frame);
+    cfg.batch_size = rays;
+    refuse_faulty(cfg, rays);
+    const Bounds bounds = shot_bounds(shot);
     auto& r = impl_->renderer;
     impl_->has_current_frame = false;
-    const Bounds bounds = shot.camera.resolve(shot.canvas.aspect(), compute_bounds(shot.scene));
-    r.upload_scene(shot.scene, bounds);
+    r.upload_scene(shot.scene, bounds, shot.canvas);
     r.clear();
     std::vector<float> segments;
     if (r.num_lights() == 0)
         return segments;
-    TraceConfig cfg = shot.trace.to_trace_config(frame);
-    cfg.batch_size = rays;
     r.set_clip_to_view(false);
     try {
         r.trace(cfg);

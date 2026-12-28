@@ -26,7 +26,7 @@ Bounds light_bounds(const Light& l);
 
 // ─── Scene bounds ─────────────────────────────────────────────────
 
-// Of all that is traced and all lights; -1 to 1 where there is nothing.
+// Of all that is traced and all lights. Auto-fit uses a two-unit square for an empty scene or a single point.
 Bounds compute_bounds(const Scene& scene, float padding = 0.05f);
 
 // ─── Transform helpers ───────────────────────────────────────────

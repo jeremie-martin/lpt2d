@@ -272,3 +272,20 @@ TEST(a_tube_follows_its_line_or_says_why_not) {
     ASSERT_TRUE(!tube(line, 1.0f, {}, &error).has_value());
     ASSERT_TRUE(error.find("bends on a radius of 0.5") != std::string::npos);
 }
+
+TEST(a_projectors_aperture_depends_on_direction_not_magnitude) {
+    ProjectorLight beam;
+    beam.source_radius = 0.5f;
+    for (float length : {1e-4f, 1.0f, 1e20f}) {
+        beam.direction = {0, length};
+        ASSERT_EQ(light_bounds(beam), (Bounds{{-0.5f, 0}, {0.5f, 0}}));
+    }
+}
+
+TEST(auto_fit_centres_a_lone_point_light_in_a_nonempty_view) {
+    Scene scene;
+    scene.lights.push_back(PointLight{"lamp", {3, -7}});
+    const auto bounds = compute_bounds(scene);
+    ASSERT_TRUE(bounds.max.x > bounds.min.x && bounds.max.y > bounds.min.y);
+    ASSERT_EQ((bounds.max + bounds.min) * 0.5f, (Vec2{3, -7}));
+}

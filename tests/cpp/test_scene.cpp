@@ -2,11 +2,13 @@
 
 #include "test_harness.h"
 #include "scene.h"
+#include "scenes.h"
 #include "serialize.h"
 
 #include <filesystem>
 #include <functional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -31,6 +33,16 @@ std::string temp_path(const char* name) {
 }
 
 } // namespace
+
+TEST(missing_builtin_is_never_an_empty_shot) {
+    const auto missing = temp_path("lpt2d_missing_builtin.json");
+    try {
+        load_builtin_scene({"gone", missing});
+        test::fail("missing built-in loaded successfully");
+    } catch (const std::runtime_error& error) {
+        ASSERT_TRUE(std::string(error.what()).find(missing) != std::string::npos);
+    }
+}
 
 TEST(validate_scene_says_what_is_wrong) {
     ASSERT_TRUE(validate_scene(Scene{}));

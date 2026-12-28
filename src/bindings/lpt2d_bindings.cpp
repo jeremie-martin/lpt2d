@@ -279,7 +279,7 @@ PyGroup as_python(const Group& g) { return PyGroup{g.id, g.transform, as_list(g.
 PyScene as_python(const Scene& scene) {
     PyScene out{as_list(scene.shapes), as_list(scene.lights), nb::list(), nb::dict(), scene.sky};
     for (const Group& g : scene.groups) out.groups.append(nb::cast(as_python(g)));
-    for (const auto& [name, material] : scene.materials) out.materials[nb::str(name.c_str())] = nb::cast(material);
+    for (const auto& [name, material] : scene.materials) out.materials[nb::cast(name)] = nb::cast(material);
     return out;
 }
 
