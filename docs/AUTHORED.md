@@ -17,7 +17,8 @@ This repo treats authored shot JSON as a strict `version: 18` format.
 ### From version 17 to 18
 
 - Set the shot's `version` to `18`. In its `look` and in each standalone
-  preset, copy the seven neutral finishing fields from [Look](#look).
+  preset, add `"style": "film"` and copy the seven neutral finishing fields
+  from [Look](#look).
   These are `warmth`, `tint`, `shadows`, `highlights`, `curve`, `shadow_tone`
   and `highlight_tone`. Presets have no version key.
 - The light a material sends out is no longer of its `color`. A material of
@@ -134,17 +135,22 @@ returns, per ray traced and per unit of lamp intensity, so a look means the
 same at any ray count and image size.
 
 ```json
-"look": {"exposure": -2.5, "depth": 0.04, "color": 1.2, "white": 2.2, "white_softness": 3.0,
+"look": {"style": "film", "exposure": -2.5, "depth": 0.04, "color": 1.2, "white": 2.2, "white_softness": 3.0,
          "glow": 0.0, "glow_spread": 0.3, "background": [0.0, 0.0, 0.0], "opacity": 1.0,
          "warmth": 0.0, "tint": 0.0, "shadows": 0.0, "highlights": 0.0,
          "curve": [0.25, 0.5, 0.75], "shadow_tone": [0.0, 0.0], "highlight_tone": [0.0, 0.0]}
 ```
 
 All fields above are required in version 18, including in standalone look
-presets. For a file from before the finishing controls were added, copy the
-last two lines of fields into its look. These defaults preserve its pixels.
-See [Display](GLOSSARY.md#display-look) for how the controls work.
+presets. For an earlier version 18 file missing `style`, add `"style": "film"`
+inside the look to keep its pixels. If the seven finishing fields are also
+missing, copy the last two lines above. Standalone presets contain just the
+object inside `look`. See [Display](GLOSSARY.md#display-look) for the controls.
 
+- `style` is one of `"film"` (default), `"agx"`, `"aces2"` and `"neutral"`.
+  Change it with `shot.look.style = "aces2"` in Python or `--style aces2` on
+  the CLI. Only Film uses `white` and `white_softness`. Other styles preserve
+  both settings so switching back restores the picture.
 - Every number must be finite. Exposure is in stops. `white` and `white_softness`
   must be positive. `depth`, `color` and `glow` must be nonnegative.
 - `glow_spread`, `opacity` and each channel of `background` run from 0 to 1.

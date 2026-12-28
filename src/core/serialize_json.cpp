@@ -615,10 +615,15 @@ Canvas read_canvas(const Json& json, std::string_view context) {
 Json write_canvas(const Canvas& canvas) { return Json{{"width", canvas.width}, {"height", canvas.height}}; }
 
 Look read_look(const Json& json, std::string_view context) {
-    reject_unknown_keys(json, {"exposure", "depth", "color", "white", "white_softness", "glow", "glow_spread",
+    reject_unknown_keys(json, {"style", "exposure", "depth", "color", "white", "white_softness", "glow", "glow_spread",
                                "background", "opacity", "warmth", "tint", "shadows", "highlights", "curve",
                                "shadow_tone", "highlight_tone"}, context);
     Look look;
+    if (!find_key(json, "style"))
+        fail(std::string(context) + R"( requires key: style. Add "style": "film" to keep the original look.)");
+    const auto style = read_required_string(json, "style", context);
+    if (auto parsed = parse_film_style(style)) look.style = *parsed;
+    else fail("invalid film style: " + style);
     look.exposure = read_required_float(json, "exposure", context);
     look.depth = read_required_float(json, "depth", context);
     look.color = read_required_float(json, "color", context);
@@ -640,7 +645,7 @@ Look read_look(const Json& json, std::string_view context) {
 }
 
 Json write_look(const Look& look) {
-    return Json{{"exposure", look.exposure}, {"depth", look.depth}, {"color", look.color},
+    return Json{{"style", film_style_to_string(look.style)}, {"exposure", look.exposure}, {"depth", look.depth}, {"color", look.color},
                 {"white", look.white}, {"white_softness", look.white_softness},
                 {"glow", look.glow}, {"glow_spread", look.glow_spread},
                 {"background", look.background}, {"opacity", look.opacity},
@@ -732,7 +737,8 @@ void check_version(const Json& root) {
              "An \"absorber\" has a \"color\" now, that of its fill: give it [1, 1, 1]. The light of one whose \"emission\" is "
              "above 0 no longer has its \"color\" but a spectrum of its own, white if none is given: to keep it as it was, give it "
              "\"emission_spectrum\": {\"type\": \"color\", \"color\": [r, g, b]} with the numbers of its \"color\". "
-             "In the shot's look and in standalone presets, add the seven neutral finishing fields from docs/AUTHORED.md#look: "
+             "In the shot's look and in standalone presets, add \"style\": \"film\" and the seven "
+             "neutral finishing fields from docs/AUTHORED.md#look: "
              "warmth, tint, shadows, highlights, curve, shadow_tone and highlight_tone.");
     // Compared as it is written, before it is made an int, which a large number would wrap to.
     if (*version != Json(SHOT_JSON_VERSION))

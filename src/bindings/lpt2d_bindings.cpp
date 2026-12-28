@@ -115,6 +115,11 @@ template <> struct type_caster<Vec3> {
 
 // ─── Helpers ─────────────────────────────────────────────────────
 
+static FilmStyle parse_style_arg(const std::string& name) {
+    if (auto style = parse_film_style(name)) return *style;
+    throw nb::value_error(("Invalid film style: " + name).c_str());
+}
+
 static SeedMode parse_seed_mode_arg(nb::object obj) {
     if (nb::isinstance<nb::str>(obj)) {
         auto s = nb::cast<std::string>(obj);
@@ -825,13 +830,22 @@ NB_MODULE(_lpt2d, m) {
 
     // ── Look ─────────────────────────────────────────────────────
     nb::class_<Look>(m, "Look")
-        .def(nb::init<float, float, float, float, float, float, float, std::array<float, 3>, float,
-                      float, float, float, float, std::array<float, 3>, Vec2, Vec2>(),
+        .def("__init__", [](Look* look, float exposure, float depth, float color, float white, float softness,
+                            float glow, float spread, std::array<float, 3> background, float opacity,
+                            float warmth, float tint, float shadows, float highlights, std::array<float, 3> curve,
+                            Vec2 shadow_tone, Vec2 highlight_tone, const std::string& style) {
+            new (look) Look{exposure, depth, color, white, softness, glow, spread, background, opacity,
+                            warmth, tint, shadows, highlights, curve, shadow_tone, highlight_tone, parse_style_arg(style)};
+        },
            "exposure"_a = Look{}.exposure, "depth"_a = Look{}.depth, "color"_a = Look{}.color, "white"_a = Look{}.white,
            "white_softness"_a = Look{}.white_softness, "glow"_a = Look{}.glow, "glow_spread"_a = Look{}.glow_spread,
            "background"_a = Look{}.background, "opacity"_a = Look{}.opacity,
            "warmth"_a = Look{}.warmth, "tint"_a = Look{}.tint, "shadows"_a = Look{}.shadows, "highlights"_a = Look{}.highlights,
-           "curve"_a = Look{}.curve, "shadow_tone"_a = Look{}.shadow_tone, "highlight_tone"_a = Look{}.highlight_tone)
+           "curve"_a = Look{}.curve, "shadow_tone"_a = Look{}.shadow_tone, "highlight_tone"_a = Look{}.highlight_tone,
+           "style"_a = "film")
+        .def_prop_rw("style",
+            [](const Look& look) { return film_style_to_string(look.style); },
+            [](Look& look, const std::string& style) { look.style = parse_style_arg(style); })
         .def_rw("exposure", &Look::exposure)
         .def_rw("depth", &Look::depth)
         .def_rw("color", &Look::color)

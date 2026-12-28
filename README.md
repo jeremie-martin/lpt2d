@@ -94,8 +94,13 @@ goes back to the frame, and back again to where the free view was.
   several; a stroke is one undo step), measure, and one per kind of shape and
   light. `A` opens the list of things to add at the pointer, a right click the
   menu of what can be done there.
-- Open **Look** with `3`. For bright beams try pulling **Highlights** left,
-  then lift **Shadows**. Drag a dot on the brightness curve up or down, or
+- Open **Look** with `3`. Hover over a **Film style** to try it at the same
+  exposure. Film is the original response. Try AgX for pastel highlights,
+  ACES 2 for rich colour or PBR Neutral for clean, bright hues. Choosing a
+  style changes just that setting. Use `Look(style="agx")` in Python or
+  `--style agx` on the CLI. Older version 18 files need
+  [`"style": "film"`](docs/AUTHORED.md#look) in their look.
+- For bright beams try pulling **Highlights** left, then lift **Shadows**. Drag a dot on the brightness curve up or down, or
   drag out from the centre of a colour wheel. Hold Shift for fine motion on
   the curve or wheels. Double-click a control to reset it. Ctrl-click a slider
   to type a value. See [Finishing a picture](docs/PICTURES.md#finishing-a-picture).

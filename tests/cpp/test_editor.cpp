@@ -928,6 +928,7 @@ TEST(look_presets_are_files_in_a_directory) {
     Look warm, cold;
     warm.color = 1.5f;
     cold.color = 0.5f;
+    cold.style = FilmStyle::AgX;
     std::string error;
     Look none; // a look that means nothing is not written: it could not be read back
     none.white = 0.0f;

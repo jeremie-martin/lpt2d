@@ -270,6 +270,7 @@ std::string material_fault(const Material& m) {
 }
 
 std::string look_fault(const Look& look) {
+    if (!film_style_to_string(look.style)) return "invalid film style";
     const auto& [low, mid, high] = look.curve;
     if (!(0 < low && low < mid && mid < high && high < 1))
         return "curve must have three increasing values strictly between 0 and 1";

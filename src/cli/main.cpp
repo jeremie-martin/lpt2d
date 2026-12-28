@@ -23,6 +23,7 @@ struct CliOverrides {
     std::optional<int> batch, depth;
     std::optional<float> intensity;
     std::optional<SeedMode> seed_mode;
+    std::optional<FilmStyle> style;
     std::vector<std::pair<float Look::*, float>> look;
     std::optional<std::array<float, 3>> background, curve;
     std::optional<Vec2> shadow_tone, highlight_tone;
@@ -36,6 +37,7 @@ struct CliOverrides {
         if (intensity) shot.trace.intensity = *intensity;
         if (seed_mode) shot.trace.seed_mode = *seed_mode;
         for (const auto& [field, value] : look) shot.look.*field = value;
+        if (style) shot.look.style = *style;
         if (curve) shot.look.curve = *curve;
         if (shadow_tone) shot.look.shadow_tone = *shadow_tone;
         if (highlight_tone) shot.look.highlight_tone = *highlight_tone;
@@ -87,6 +89,7 @@ static void print_usage() {
               << "  --depth <int>            Max ray depth (overrides shot trace)\n"
               << "  --seed-mode <mode>       deterministic|decorrelated (overrides shot trace)\n"
               << "  --frame <int>      Runtime frame index for decorrelated seed mode (default: 0)\n"
+              << "  --style <name>           film|agx|aces2|neutral (overrides shot look)\n"
               << "  --exposure <float>       Exposure in stops (overrides shot look)\n"
               << "  --warmth <float>         Blue to amber (-1 to 1)\n"
               << "  --tint <float>           Green to magenta (-1 to 1)\n"
@@ -96,9 +99,9 @@ static void print_usage() {
               << "  --shadow-tone <x,y>      Shadow colour on the unit disc (red at 1,0)\n"
               << "  --highlight-tone <x,y>   Highlight colour on the same disc\n"
               << "  --look-depth <float>     How soon dim light sinks towards black (overrides shot look)\n"
-              << "  --color <float>          0 grey, 1 as the light is, more is stronger (overrides shot look)\n"
-              << "  --white <float>          How many times display white is shown white (overrides shot look)\n"
-              << "  --white-softness <float> Over how many stops it gets there (overrides shot look)\n"
+              << "  --color <float>          0 grey, 1 as the style shows it, more is stronger (overrides shot look)\n"
+              << "  --white <float>          How many times display white is shown white (film only)\n"
+              << "  --white-softness <float> Over how many stops it gets there (film only)\n"
               << "  --glow <float>           How much of what is brighter than white spreads (overrides shot look)\n"
               << "  --glow-spread <float>    From close (0) to wide (1) (overrides shot look)\n"
               << "  --background <r,g,b>     Where no light arrives, linear RGB 0-1 (overrides shot look)\n"
@@ -173,6 +176,13 @@ int main(int argc, char** argv) {
             if (auto mode = parse_seed_mode(value)) overrides.seed_mode = *mode;
             else {
                 std::cerr << "Invalid seed mode: " << value << "\n";
+                return 1;
+            }
+        } else if (std::strcmp(argv[i], "--style") == 0 && i + 1 < argc) {
+            const char* value = argv[++i];
+            overrides.style = parse_film_style(value);
+            if (!overrides.style) {
+                std::cerr << "Invalid film style: " << value << "\n";
                 return 1;
             }
         } else if (std::strcmp(argv[i], "--frame") == 0 && i + 1 < argc) {

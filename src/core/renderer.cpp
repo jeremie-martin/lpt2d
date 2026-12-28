@@ -337,6 +337,7 @@ void Renderer::shutdown() {
     auto del_buf = [](GLuint& b) {
         if (b) { glDeleteBuffers(1, &b); b = 0; }
     };
+    del_buf(aces_hues_);
     del_buf(circle_ssbo_);
     del_buf(segment_ssbo_);
     del_buf(conic_ssbo_);
@@ -495,7 +496,7 @@ bool Renderer::create_fill_shader() {
 
 bool Renderer::create_pp_shader() {
     GLuint v = compile_shader(GL_VERTEX_SHADER, postprocess_vert);
-    GLuint f = compile_shader(GL_FRAGMENT_SHADER, postprocess_frag);
+    GLuint f = compile_shader(GL_FRAGMENT_SHADER, (std::string(postprocess_frag) + aces2_glsl).c_str());
     if (!v || !f) return false;
     pp_program_ = link_program(v, f);
     if (!pp_program_) return false;
@@ -505,7 +506,16 @@ bool Renderer::create_pp_shader() {
                .depth = at("uDepth"), .color = at("uColor"), .white = at("uWhite"), .white_softness = at("uWhiteSoftness"),
                .spread = at("uSpread"), .glow = at("uGlow"), .background = at("uBackground"), .opacity = at("uOpacity"),
                .excess = at("uExcess"), .zones = at("uZones"), .grade = at("uGrade"), .curve = at("uCurve"),
-               .shadow_tone = at("uShadowTone"), .highlight_tone = at("uHighlightTone")};
+               .shadow_tone = at("uShadowTone"), .highlight_tone = at("uHighlightTone"),
+               .style = at("uStyle"), .style_gain = at("uStyleGain")};
+
+    static constexpr float hues[] = {
+#include "aces2.inc"
+    };
+    static_assert(std::size(hues) == 362 * 5);
+    glGenBuffers(1, &aces_hues_);
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, aces_hues_);
+    glBufferData(GL_SHADER_STORAGE_BUFFER, sizeof(hues), hues, GL_STATIC_DRAW);
     return true;
 }
 
@@ -1396,6 +1406,9 @@ void Renderer::update_display(const Look& look, float frame_height) {
     };
     tone(pp_loc_.shadow_tone, look.shadow_tone);
     tone(pp_loc_.highlight_tone, look.highlight_tone);
+    glUniform1i(pp_loc_.style, static_cast<int>(look.style));
+    glUniform1f(pp_loc_.style_gain, style_gain(look.style));
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, aces_hues_);
     glUniform1f(pp_loc_.depth, look.depth);
     glUniform1f(pp_loc_.color, look.color);
     glUniform1f(pp_loc_.white, look.white);

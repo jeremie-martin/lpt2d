@@ -6,8 +6,21 @@ import math
 
 import numpy as np
 import pytest
+from _aces2 import aces2
 from _measures import to_linear
-from _render import LUMINANCE, light, make_shot, pixels, render, scene_shot, shown, unshown
+from _render import (
+    LUMINANCE,
+    agx,
+    develop,
+    light,
+    make_shot,
+    neutral,
+    pixels,
+    render,
+    scene_shot,
+    shown,
+    unshown,
+)
 
 import _lpt2d
 from anim import Circle, Ellipse, Look, PointLight, diffuse, glass, measure
@@ -43,6 +56,9 @@ def assert_same_pixels(a, b, *, max_diff: int = 1, max_changed: float = 1e-3):
     "look",
     [
         Look(),
+        Look(style="agx"),
+        Look(style="aces2"),
+        Look(style="neutral"),
         Look(warmth=-1, tint=0.35, shadows=2, highlights=-3),
         Look(exposure=-1, curve=(0.1, 0.6, 0.9), shadow_tone=(0, -1), highlight_tone=(0.6, 0.8)),
         Look(
@@ -66,6 +82,9 @@ def assert_same_pixels(a, b, *, max_diff: int = 1, max_changed: float = 1e-3):
     ],
     ids=[
         "default",
+        "agx",
+        "aces2",
+        "neutral",
         "balance",
         "grade",
         "together",
@@ -91,6 +110,108 @@ def test_pixels_are_what_the_formula_makes_of_the_light(look):
         error = seen - wanted
         assert np.abs(error).max() < (1.5 + 0.33 if look.glow else 1.5 + 0.1)
         assert abs(error.mean()) < 0.1  # the dither favours neither way
+
+
+# Linear Rec.709 values before our grade or grey match. AgX from OCIO 2.5.0
+# Linear BT.709 -> AgX Base (sobotka/AgX a66ad4b), decoded with power 2.2.
+# ACES from tools/aces2.py processor().getDefaultCPUProcessor().applyRGB.
+# Neutral from KhronosGroup/ToneMapping PBR_Neutral/pbrNeutral.glsl.
+# fmt: off
+@pytest.mark.parametrize(("response", "gain", "expected"), [
+    (agx, 0.67746118, [
+        [0.00902031, 0.01887759, 0.04216506], [0.21765921, 0.21763018, 0.21762836],
+        [0.54960465, 0.05003302, 0.05010527], [0.10297032, 0.55980057, 0.10297032],
+        [0.10405684, 0.10397776, 0.55998760], [0.59128308, 0.59124124, 0.59123868],
+        [0.84566164, 0.56022608, 0.32572281], [0.39399856, 0.80890530, 0.69467151],
+        [0.62721783, 0.58371925, 0.97179943], [0.97578198, 0.92568749, 1.00000000],
+        [0.94780374, 0.94773674, 1.00000000], [1.00000000, 1.00000000, 1.00000000],
+    ]),
+    (aces2, 1.54814901, [
+        [0.00057678, 0.00287753, 0.00817878], [0.09999912, 0.09999943, 0.09999929],
+        [0.55400777, 0.00882544, 0.00330276], [0.04720827, 0.51437926, 0.03391520],
+        [0.00000000, 0.00000000, 0.51340008], [0.45756534, 0.45756602, 0.45756584],
+        [1.00000000, 0.42274636, 0.21634078], [0.37528825, 0.77708077, 0.56775999],
+        [0.32726866, 0.35795945, 1.00000000], [0.88733292, 0.86532730, 1.00000000],
+        [0.87377214, 0.89152288, 1.00000000], [1.00000000, 1.00000000, 1.00000000],
+    ]),
+    (neutral, 1.16167142, [
+        [0.00062500, 0.01062500, 0.03062500], [0.14000000, 0.14000000, 0.14000000],
+        [0.88000000, 0.01555992, 0.01555992], [0.01555992, 0.88000000, 0.01555992],
+        [0.01555992, 0.01555992, 0.88000000], [0.86909091, 0.86909091, 0.86909091],
+        [0.98325581, 0.43396873, 0.31381218], [0.23915146, 0.97639344, 0.59506138],
+        [0.62695893, 0.61944193, 0.99497848], [0.88867902, 0.86869156, 0.99861004],
+        [0.93636638, 0.93636638, 0.99942099], [0.99998848, 0.99865667, 0.99865667],
+    ]),
+])
+def test_style_against_source(response, gain, expected):
+    colours = np.array([
+        [0.01, 0.02, 0.04], [0.18]*3, [1, 0, 0], [0, 1, 0], [0, 0, 1], [1]*3,
+        [4, 0.8, 0.1], [0.1, 3, 1.5], [0.25, 0.01, 12], [9, 3, 42], [0, 0, 100], [5000, 0, 0],
+    ])
+    np.testing.assert_allclose(response(colours), expected, atol=6e-6, rtol=0)
+    # Put the same swatches through the shader. Cancel the grey match with
+    # exposure, invert the toe on the fill, halve saturation to avoid the
+    # gamut roll-off. Allow for half-float fill and averaging dithered bytes.
+    session = _lpt2d.RenderSession(64, 64)
+    try:
+        for rgb, reference in zip(colours, expected, strict=True):
+            fill = (rgb + np.sqrt(rgb**2 + 4 * 0.04 * gain * rgb)) / 2
+            shot = disc_shot(
+                float(fill.max()), color=tuple(fill / fill.max()), radius=0.9,
+                size=(64, 64), rays=1, exposure=-math.log2(gain), style=response.__name__,
+            )
+            shot.look.color = 0.5
+            image = pixels(session.render_shot(shot.to_cpp()))
+            seen = to_linear(image[12:52, 12:52].mean(axis=(0, 1)) / 255)
+            wanted = (np.array(reference) + reference @ LUMINANCE) / 2
+            np.testing.assert_allclose(seen, wanted, atol=0.001, rtol=0)
+    finally:
+        session.close()
+# fmt: on
+
+
+@pytest.mark.parametrize("style", ["agx", "aces2", "neutral"])
+def test_style_keeps_middle_grey_and_ignores_film_controls(style):
+    grey = np.full(3, 0.18)
+    look = Look(style=style, exposure=0)
+    np.testing.assert_allclose(develop(grey, look), develop(grey, Look()), atol=3e-5)
+
+    session = _lpt2d.RenderSession(160, 160)
+    try:
+        session.render_shot(lens_shot(rays=50_000).to_cpp())
+        light = np.array(session.read_light(), dtype=float)
+        grade = look.with_overrides(
+            glow=0.08,
+            warmth=0.3,
+            tint=-0.2,
+            depth=0.02,
+            shadows=1,
+            highlights=-1,
+            color=1.35,
+            curve=(0.22, 0.55, 0.84),
+            shadow_tone=(0.2, -0.3),
+            highlight_tone=(-0.45, 0.1),
+            background=(0.01, 0.03, 0.0),
+            opacity=0.85,
+        )
+        result = session.postprocess(grade)
+        assert (
+            result.pixels
+            == session.postprocess(grade.with_overrides(white=9, white_softness=1)).pixels
+        )
+        assert result.pixels != session.postprocess(grade.with_overrides(style="film")).pixels
+        assert np.max(abs(pixels(result) - shown(light, grade))) < 1.85
+    finally:
+        session.close()
+
+
+def test_invalid_style_does_not_replace_a_valid_one():
+    with pytest.raises(ValueError, match="film style"):
+        Look(style="aces")
+    original = Look(style="agx")
+    with pytest.raises(ValueError, match="film style"):
+        original.style = "auto"
+    assert original.style == "agx"
 
 
 def test_a_pixel_shows_its_fill_exposed_like_light():
@@ -241,13 +362,31 @@ def test_strong_orange_light_passes_yellow_on_its_way_to_white():
 
 
 @pytest.mark.parametrize("pure", [(-0.6, 1.0, -0.1), (0.12, -0.06, 1.2), (-0.7, 0.7, 0.5)])
-def test_a_pure_colour_comes_into_the_gamut_without_a_kink(pure):
+@pytest.mark.parametrize("style", ["film", "agx", "aces2", "neutral"])
+def test_a_pure_colour_comes_into_the_gamut_without_a_kink(pure, style):
     """From a colour no display shows to grey, evenly: cut off at the edge of the gamut, the way
     bends there, which draws a line across a spectrum. The shader is held to `shown` elsewhere."""
     part = np.linspace(0.0, 1.0, 801)[:, None]
     line = 2.0 * (np.array(pure) * (1.0 - part) + 0.18 * part)
-    levels = shown(line[None], Look(exposure=-1.0))[0]
+    levels = shown(line[None], Look(style=style, exposure=-1.0))[0]
     assert np.abs(np.diff(levels, 2, axis=0)).max() < 0.05
+
+
+@pytest.mark.parametrize("style", ["agx", "aces2", "neutral"])
+def test_style_takes_pure_primaries_to_white(style):
+    ramp = np.geomspace(0.001, 1e6, 4096)[:, None, None] * np.eye(3)
+    levels = develop(ramp, Look(style=style))
+    assert np.isfinite(levels).all()
+    assert levels[-1].min() > 0.99999
+    assert np.all(np.diag(develop(np.eye(3), Look(style=style))) > 0.1)
+    assert np.max(abs(np.diff(levels, axis=0))) < 0.02
+
+    # A lit red disc, even after the exposure gain has overflowed. Its
+    # unlit surroundings stay black.
+    shot = disc_shot(1, radius=0.5, color=(1, 0, 0), exposure=500, style=style)
+    image = pixels(render(shot))
+    assert (image[60:100, 60:100] == 255).all()
+    assert (image[:20, :20] == 0).all()
 
 
 def test_a_colour_far_out_of_the_gamut_is_shown_as_pure_as_the_display_can():
@@ -393,6 +532,7 @@ def _conic_point(piece, u: float) -> np.ndarray:
     "look",
     [
         dict(exposure=-1.0),
+        dict(style="aces2", glow=0.1, warmth=0.5, highlights=-1),
         dict(shadows=1.5, highlights=-2, warmth=0.5, tint=0.5),
         dict(curve=(0.4, 0.55, 0.6), shadow_tone=(-0.4, -0.8), highlight_tone=(0.5, 0.1)),
         dict(depth=0.2, color=0.5),

@@ -19,6 +19,8 @@ uniform vec4 uCurve[4];      // Bezier controls for each quarter, in sqrt lumina
 uniform vec3 uShadowTone, uHighlightTone; // zero-luminance colour offsets
 uniform float uDepth;
 uniform float uColor;
+uniform int uStyle; // FilmStyle in scene.h
+uniform float uStyleGain;
 uniform float uWhite;
 uniform float uWhiteSoftness;
 uniform sampler2D uSpread[5]; // the excess, spread by each of the gaussians of glow.h ...
@@ -49,13 +51,14 @@ vec3 intoGamut(vec3 light) {
 // At a corner the limiting channel changes. A hard max there can draw a
 // line after lifting a saturated colour. Round the intersection over width w,
 // first for two tied channels, then for all three. Both joins are quadratic
-// with zero initial slope. Fade the rounding out with the grade itself.
+// with zero initial slope. Film fades this out with the grade. The other
+// styles need some rounding even ungraded, especially near pure blue.
 float gamutShare(vec3 share, float grade) {
     float hi = max(share.r, max(share.g, share.b));
-    if (grade == 0.0) return hi;
+    if (uStyle == 0 && grade == 0.0) return hi;
     float lo = min(share.r, min(share.g, share.b));
     float mid = max(min(share.r, share.g), min(max(share.r, share.g), share.b));
-    float w = 0.4 * smoothstep(0.0, 0.4, grade);
+    float w = mix(uStyle == 0 ? 0.0 : 0.1, 0.4, smoothstep(0.0, 0.4, grade));
     float two = max(0.0, w - (hi - mid));
     float three = max(0.0, w - (hi - lo) - (mid - lo));
     return hi + (3.0 * two * two + three * three) / max(12.0 * w, 1e-20);
@@ -84,6 +87,64 @@ vec3 enlarged(sampler2D image, vec2 uv) {
            high.y * (low.x * texture(image, vec2(a.x, b.y)).rgb + high.x * texture(image, b).rgb);
 }
 
+// Troy Sobotka's AgX Base for sRGB, https://github.com/sobotka/AgX
+// (a66ad4b, config.ocio) and AgX-S2O3/generate_config.py. No licence
+// stated upstream. Independent evaluation of the published maths, no
+// copied LUT. Kraken inset, log allocation and default hyperbolic contrast.
+// Undo the config's 2.2 display exponent to grade in linear RGB.
+vec3 agx(vec3 rgb) {
+    vec3 inset = mat3(0.8424790623, 0.0423282423, 0.0423756549,
+                      0.0784336000, 0.8784686365, 0.0784336000,
+                      0.0792237451, 0.0791661275, 0.8791429738) * rgb;
+    vec3 x = clamp((log2(max(inset, 1e-10)) + 12.47393) / 16.499999, 0.0, 1.0);
+    const float pivot = 10.0 / 16.5;
+    vec3 d = 2.0 * (x - pivot);
+    bvec3 shoulder = greaterThanEqual(d, vec3(0.0));
+    vec3 p = mix(vec3(3.0), vec3(3.25), shoulder);
+    // k = 0.5^(-p) - |d at endpoint|^(-p) so the ends land at 0 and 1.
+    vec3 k = mix(vec3(7.438484375), vec3(7.34342112), shoulder);
+    return pow(clamp(0.5 + d / pow(1.0 + k * pow(abs(d), p), 1.0 / p), 0.0, 1.0), vec3(2.2));
+}
+
+// Khronos PBR Neutral specification (2024 The Khronos Group Inc., CC BY 4.0)
+// https://github.com/KhronosGroup/ToneMapping/tree/main/PBR_Neutral
+// In linear Rec.709. Remove the neutral pedestal, then compress the peak.
+vec3 neutral(vec3 c) {
+    float x = min(c.r, min(c.g, c.b));
+    c -= x <= 0.08 ? x - x*x / 0.16 : 0.04;
+    float peak = max(c.r, max(c.g, c.b));
+    if (peak <= 0.76) return c;
+    float compressed = 1.0 - 0.24*0.24 / (peak - 0.52);
+    float chroma = 1.0 / (1.0 + 0.15 * (peak - compressed));
+    return compressed * mix(vec3(1.0), c / peak, chroma);
+}
+
+vec3 aces2(vec3 rgb); // aces2.glsl
+
+vec3 develop(vec3 c) {
+    if (uStyle == 0) {
+        // Film drives strong light on to white before the toe. Orange passes through yellow.
+        float stops = log2(max(dot(c, LUMINANCE), 1e-6)) - log2(uWhite);
+        c *= exp2(2.5 * smoothstep(0.0, 1.0, stops / uWhiteSoftness + 0.4));
+    }
+
+    // Dim light sinks, by its share of itself and the depth: it is never cut to zero.
+    c *= c / (c + max(uDepth, 1e-5));
+    if (uStyle == 1) return agx(c * uStyleGain);
+    if (uStyle == 2) return aces2(c * uStyleGain);
+    if (uStyle == 3) return neutral(c * uStyleGain);
+
+    c = 0.18 * pow(c / 0.18, vec3(1.05));
+
+    // One curve per channel, which reaches white near uWhite: y / (1 + y^8)^(1/8), written for
+    // y > 1 so that y^8 cannot overflow.
+    vec3 y = c * (1.0 + c / uWhite / uWhite) / (1.0 + c);
+    vec3 under = min(y, 1.0), over = 1.0 / max(y, 1.0);
+    c = mix(under / pow(1.0 + pow(under, vec3(8.0)), vec3(0.125)), 1.0 / pow(1.0 + pow(over, vec3(8.0)), vec3(0.125)),
+            greaterThan(y, vec3(1.0)));
+    return c;
+}
+
 void main() {
     vec3 c = exposed();
     float most = max(c.r, max(c.g, c.b));
@@ -104,20 +165,7 @@ void main() {
         grade += abs(gain);
     }
 
-    // Strong light is driven on to white, as on film: orange goes through yellow.
-    float stops = log2(max(dot(c, LUMINANCE), 1e-6)) - log2(uWhite);
-    c *= exp2(2.5 * smoothstep(0.0, 1.0, stops / uWhiteSoftness + 0.4));
-
-    // Dim light sinks, by its share of itself and the depth: it is never cut to zero.
-    c *= c / (c + max(uDepth, 1e-5));
-    c = 0.18 * pow(c / 0.18, vec3(1.05));
-
-    // One curve per channel, which reaches white near uWhite: y / (1 + y^8)^(1/8), written for
-    // y > 1 so that y^8 cannot overflow.
-    vec3 y = c * (1.0 + c / uWhite / uWhite) / (1.0 + c);
-    vec3 under = min(y, 1.0), over = 1.0 / max(y, 1.0);
-    c = mix(under / pow(1.0 + pow(under, vec3(8.0)), vec3(0.125)), 1.0 / pow(1.0 + pow(over, vec3(8.0)), vec3(0.125)),
-            greaterThan(y, vec3(1.0)));
+    c = develop(min(c, 1e12));
 
     // Colour, then into what the display can show, along the line to grey.
     vec3 grey = vec3(clamp(dot(c, LUMINANCE), 0.0, 1.0));
