@@ -25,6 +25,7 @@
 #include "renderer.h"
 #include "scene.h"
 #include "session.h"
+#include "sources.h"
 
 #include <cstdint>
 #include <optional>
@@ -49,9 +50,9 @@ struct FreeView {
     bool operator==(const FreeView&) const = default;
 };
 
-// How much of the light in the frame comes from one light.
+// How much of the light in the frame comes from one source.
 struct LightShare {
-    ObjectRef light; // without an id: the surfaces that shine, together
+    Source source;
     float share = 0.0f;
 };
 
@@ -89,16 +90,16 @@ public:
     double step_ms() const { return step_ms_; }
     double refresh_ms() const { return refresh_ms_; }
 
-    // What the Statistics window shows of the image as shown: tone, color, detail, edges.
+    // Measures of the image as shown: tone and color, and with `whole` detail and edges too, which take longer.
     // Measured when asked for, at most a few times a second; empty before the first image. Between
     // two times they are of an earlier image, whose height they say.
-    const Measures& measures();
+    const Measures& measures(bool whole = true);
     // An exposure to start from: the one that shows as nearly white what is brighter than 99% of
     // the image, by the light in it now. Nothing if there is too little light to go by.
     std::optional<float> suggested_exposure();
 
-    // The share of the light in the shot's frame that each light gives, largest first; the shares
-    // add up to 1. Measured on the light itself, before the look, with a short render per light
+    // The share of the light in the shot's frame that each source gives, largest first; the shares
+    // add up to 1. Measured on the light itself, before the look, with a short render per source
     // on a small raster: the image is started again afterwards. Empty if nothing shines.
     std::vector<LightShare> light_shares(const Shot& shot, int frame);
 
@@ -176,6 +177,7 @@ private:
     Measurer measurer_;
     uint64_t shown_number_ = 0, measured_number_ = 0; // of the image shown, and of the one measured
     double measured_at_ = 0.0;
+    bool measured_whole_ = false;
 
     struct Final {
         FrameTrace trace;

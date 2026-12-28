@@ -91,14 +91,11 @@ void erase(App& app, const std::vector<ObjectRef>& objects) {
     remove_objects(app.scene(), gone);
 }
 
-// Shift and the wheel: the selected lights, brighter or dimmer by a tenth a notch.
-void scale_selected_lights(App& app, float factor) {
-    const auto scale = [&](Light& light) { std::visit([&](auto& l) { l.intensity *= factor; }, light); };
-    for (const ObjectRef& ref : app.selection.items) {
-        if (Light* light = light_at(app.scene(), ref)) scale(*light);
-        else if (Group* group = group_at(app.scene(), ref))
-            for (Light& member : group->lights) scale(member);
-    }
+// Shift and the wheel: the selected lamps, brighter or dimmer by a tenth a notch.
+void scale_selected_lamps(App& app, float factor) {
+    Scene& scene = app.scene();
+    for (const Source& source : sources(scene))
+        if (selected(scene, app.selection, source)) set_brightness(scene, source, factor * brightness(scene, source));
 }
 
 // What a move can be lined up with: the frame, and whatever could be selected alongside and is not.
@@ -285,7 +282,7 @@ void update_viewport(App& app, const Scene& outlined) {
     // to abandon. Either makes the view a free one. A right click that goes nowhere asks for the menu.
     // (With Shift held, the wheel arrives as a sideways one.)
     if (over && io.KeyShift && (io.MouseWheel != 0.0f || io.MouseWheelH != 0.0f)) {
-        scale_selected_lights(app, std::pow(1.1f, io.MouseWheel + io.MouseWheelH));
+        scale_selected_lamps(app, std::pow(1.1f, io.MouseWheel + io.MouseWheelH));
     } else if (over && io.MouseWheel != 0.0f) {
         app.view.zoom_about(mouse, std::pow(1.15f, io.MouseWheel));
         app.free_view = true;

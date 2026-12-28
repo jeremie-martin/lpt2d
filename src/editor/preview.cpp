@@ -207,9 +207,11 @@ std::vector<uint8_t> Preview::pixels() {
     return out;
 }
 
-const Measures& Preview::measures() {
-    if (measured_number_ != shown_number_ && now_seconds() - measured_at_ >= kMeasureSeconds) {
-        measures_ = measurer_.measure(shown_.texture, shown_.width, shown_.height, {.tone = true, .color = true, .detail = true, .edges = true});
+const Measures& Preview::measures(bool whole) {
+    const bool missing = whole && !measured_whole_ && shown_number_ > 0;
+    if (missing || (measured_number_ != shown_number_ && now_seconds() - measured_at_ >= kMeasureSeconds)) {
+        measures_ = measurer_.measure(shown_.texture, shown_.width, shown_.height, {.tone = true, .color = true, .detail = whole, .edges = whole});
+        measured_whole_ = whole;
         measured_number_ = shown_number_;
         measured_at_ = now_seconds();
     }
@@ -248,20 +250,13 @@ std::vector<LightShare> Preview::light_shares(const Shot& shot, int frame) {
     renderer_.resize(std::max(1, (int)(shot.canvas.width * shrink)), std::max(1, (int)(shot.canvas.height * shrink)));
     stale_ = true;
 
+    // Light adds up: what each gives alone is what it gives with the others.
     std::vector<LightShare> shares;
-    Visibility only;
-    float lights = 0.0f;
-    for_each_placed(shot.scene, [](const ObjectRef&, const Traced&) {}, [&](const ObjectRef& ref, const Light&) {
-        only.solo = ref;
-        shares.push_back({ref, mean_light(shot, visible_scene(shot.scene, only), frame)});
-        lights += shares.back().share;
-    });
-    // Light adds up: what the lights do not account for comes from the sky and the surfaces that shine.
-    const bool surfaces = shot.scene.sky.intensity > 0.0f ||
-                          std::any_of(shot.scene.materials.begin(), shot.scene.materials.end(),
-                                      [](const auto& entry) { return entry.second.emission > 0.0f; });
-    const float all = surfaces ? std::max(mean_light(shot, shot.scene, frame), lights) : lights;
-    if (surfaces) shares.push_back({{}, all - lights});
+    float all = 0.0f;
+    for (const Source& source : sources(shot.scene)) {
+        shares.push_back({source, mean_light(shot, visible_scene(shot.scene, {{}, source}), frame)});
+        all += shares.back().share;
+    }
     if (!(all > 0.0f)) return {};
     for (LightShare& s : shares) s.share /= all;
     std::stable_sort(shares.begin(), shares.end(), [](const LightShare& a, const LightShare& b) { return a.share > b.share; });

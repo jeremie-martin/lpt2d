@@ -5,15 +5,21 @@
 
 #include "headless.h"
 #include "objects.h"
+#include "picture.h"
 #include "preview.h"
 #include "scene_ops.h"
 #include "scenes.h"
 #include "session.h"
+#include "serialize.h"
+#include "thumbnails.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <numeric>
 #include <optional>
 #include <thread>
 #include <variant>
@@ -60,6 +66,70 @@ struct PreviewContext {
 };
 
 } // namespace
+
+TEST(browsing_is_lazy_and_keeps_the_preview_and_held_image_intact) {
+    namespace fs = std::filesystem;
+    const fs::path path = fs::temp_directory_path() / "lpt2d_test_thumbnail.json";
+    const fs::path bad = fs::temp_directory_path() / "lpt2d_test_broken.json";
+    std::ofstream(bad) << "{}";
+    Shot shot = small_shot("prism", 500'000);
+    REQUIRE_TRUE(save_shot_json(shot, path));
+
+    PreviewContext ctx;
+    REQUIRE_TRUE(ctx.preview.has_value());
+    ctx.use();
+    Preview& preview = *ctx.preview;
+    preview.update(shot, shot.scene, 0);
+    preview.hold();
+    const auto pixels = [](unsigned texture, int w, int h) {
+        std::vector<uint8_t> rgb((size_t)w * h * 3);
+        glBindTexture(GL_TEXTURE_2D, texture);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glGetTexImage(GL_TEXTURE_2D, 0, GL_RGB, GL_UNSIGNED_BYTE, rgb.data());
+        return rgb;
+    };
+    const int64_t rays = preview.rays();
+    const auto before = pixels(preview.texture(), 480, 270);
+    Thumbnails tiles;
+    ASSERT_FALSE(tiles.render_one());
+    ASSERT_FALSE(tiles.find(path));
+    tiles.cancel(); // the browser was closed before the render
+    ASSERT_FALSE(tiles.render_one());
+    ASSERT_FALSE(tiles.find(path));
+    ASSERT_FALSE(tiles.find(bad));
+    REQUIRE_TRUE(tiles.render_one());
+    ASSERT_FALSE(tiles.render_one()); // only one request per pass
+    const auto* first = tiles.find(path);
+    REQUIRE_TRUE(first && first->texture);
+    ASSERT_EQ(first->width * 9, first->height * 16);
+    const auto original = pixels(first->texture, first->width, first->height);
+    ASSERT_FALSE(tiles.render_one()); // a hit costs no render
+    ASSERT_FALSE(tiles.find(bad));
+    REQUIRE_TRUE(tiles.render_one());
+    const auto* broken = tiles.find(bad);
+    REQUIRE_TRUE(broken && !broken->texture && !broken->error.empty());
+
+    // Replace the same file on disk. The new look must show up on the same tile.
+    const auto previous_time = fs::last_write_time(path);
+    shot.look.exposure -= 4;
+    REQUIRE_TRUE(save_shot_json(shot, path));
+    fs::last_write_time(path, previous_time + std::chrono::seconds(2));
+    ASSERT_FALSE(tiles.find(path));
+    REQUIRE_TRUE(tiles.render_one());
+    const auto* second = tiles.find(path);
+    REQUIRE_TRUE(second && second->texture);
+    const auto darker = pixels(second->texture, second->width, second->height);
+    ASSERT_TRUE(std::accumulate(darker.begin(), darker.end(), 0) < std::accumulate(original.begin(), original.end(), 0));
+    ASSERT_EQ(preview.rays(), rays);
+    ASSERT_EQ(pixels(preview.texture(), 480, 270), before);
+
+    const Shot next = small_shot("diamond", 20'000);
+    preview.update(next, next.scene, 0);
+    ASSERT_EQ(pixels(preview.held_texture(), 480, 270), before);
+    ASSERT_TRUE(pixels(preview.texture(), 480, 270) != before);
+    fs::remove(path);
+    fs::remove(bad);
+}
 
 TEST(preview_final_frame_is_the_headless_frame_bit_for_bit) {
     for (const char* name : {"prism", "three_spheres"}) {
@@ -223,6 +293,39 @@ TEST(statistics_are_of_the_image_as_shown) {
     ASSERT_EQ(mean(), large);
 }
 
+// A picture whose lightness and hues are known: a quarter burnt, a quarter blue, half black.
+TEST(the_picture_panel_tells_burnt_black_and_blue) {
+    PreviewContext ctx;
+    REQUIRE_TRUE(ctx.preview.has_value());
+    ctx.use();
+    Shot shot;
+    shot.canvas = {64, 64};
+    shot.look.exposure = 0.0f;
+    shot.camera.bounds = Bounds{{-1.0f, -1.0f}, {1.0f, 1.0f}};
+    const auto quarter = [&](const char* id, Vec3 color, float fill, float x, float y) {
+        shot.scene.materials[id] = mat_diffuse(0.5f);
+        shot.scene.materials[id].color = color;
+        shot.scene.materials[id].fill = fill;
+        Path p;
+        p.id = id;
+        p.closed = true;
+        p.vertices = {{{x, y}}, {{x + 1.0f, y}}, {{x + 1.0f, y + 1.0f}}, {{x, y + 1.0f}}};
+        p.material_id = id;
+        shot.scene.shapes.push_back(p);
+    };
+    quarter("core", {1.0f, 1.0f, 1.0f}, 1000.0f, -1.0f, -1.0f);
+    quarter("sea", {0.0f, 0.0f, 1.0f}, 0.5f, 0.0f, 0.0f);
+    ctx.preview->update(shot, shot.scene, 0);
+    const Measures& m = ctx.preview->measures(false);
+    REQUIRE_TRUE(m.tone && m.color);
+    ASSERT_FALSE(m.edges.has_value()); // the slow ones are not made for it
+    ASSERT_NEAR((float)burnt(*m.tone), 0.25f, 1e-6f);
+    ASSERT_NEAR((float)m.tone->dark, 0.5f, 1e-6f);
+    ASSERT_EQ(std::string(main_hue(*m.color).name), std::string("blue"));
+    ASSERT_TRUE(main_hue(*m.color).share > 0.99);
+    ASSERT_TRUE(ctx.preview->measures(true).edges.has_value()); // and are when the statistics open, at once
+}
+
 // The exposure the Look panel suggests: what is brighter than 99% of the image comes out nearly
 // white, whatever the lamps' strength, and from a small image early in the frame too.
 TEST(suggested_exposure_follows_the_light) {
@@ -363,7 +466,7 @@ TEST(a_free_view_keeps_its_light_while_the_frame_is_moved) {
 }
 
 // Light adds up: two lights that differ only in intensity share the frame in proportion.
-TEST(light_shares_follow_the_lights_intensities) {
+TEST(light_shares_follow_the_sources_intensities) {
     Shot shot;
     shot.canvas = {480, 270};
     shot.camera.bounds = Bounds{{-1.6f, -0.9f}, {1.6f, 0.9f}};
@@ -383,7 +486,7 @@ TEST(light_shares_follow_the_lights_intensities) {
     ctx.preview->update(shot, shot.scene, 0);
     const std::vector<LightShare> shares = ctx.preview->light_shares(shot, 0);
     ASSERT_EQ(shares.size(), (size_t)2);
-    ASSERT_TRUE(shares[0].light.id == "strong");
+    ASSERT_TRUE(shares[0].source.light.id == "strong");
     ASSERT_NEAR(shares[0].share, 0.75f, 0.01f);
     ASSERT_NEAR(shares[1].share, 0.25f, 0.01f);
 
@@ -407,23 +510,25 @@ TEST(light_shares_follow_the_lights_intensities) {
     float total = 0.0f, surface = -1.0f, pointing_away = -1.0f;
     for (const LightShare& s : with_surface) {
         total += s.share;
-        if (!s.light) surface = s.share;
-        if (s.light.id == "away") pointing_away = s.share;
+        if (s.source.kind == Source::Surface) surface = s.share;
+        if (s.source.light.id == "away") pointing_away = s.share;
     }
     ASSERT_NEAR(total, 1.0f, 1e-4f);
     ASSERT_TRUE(surface > 0.02f);
     ASSERT_NEAR(pointing_away, 0.0f, 1e-6f);
 
-    // A sky is no lamp's: under one, each lamp's share is of more light, and the sky's is with the surfaces'.
+    // Under a sky, each lamp's share is of more light; the sky's own is what it alone gives: 0.5 everywhere it is seen.
     shot.scene.sky.intensity = 0.5f;
     const std::vector<LightShare> under_sky = ctx.preview->light_shares(shot, 0);
-    ASSERT_EQ(under_sky.size(), (size_t)4);
-    float rest = -1.0f, all = 0.0f;
+    ASSERT_EQ(under_sky.size(), (size_t)5);
+    float sky = 0.0f, dimmed = 0.0f, all = 0.0f;
     for (const LightShare& s : under_sky) {
         all += s.share;
-        if (!s.light) rest = s.share;
-        if (s.light.id == "away") ASSERT_NEAR(s.share, 0.0f, 1e-6f);
+        if (s.source.kind == Source::Sky) sky = s.share;
+        if (s.source.kind == Source::Surface) dimmed = s.share;
+        if (s.source.light.id == "away") ASSERT_NEAR(s.share, 0.0f, 1e-6f);
     }
     ASSERT_NEAR(all, 1.0f, 1e-4f);
-    ASSERT_TRUE(rest > surface + 0.05f);
+    ASSERT_TRUE(sky > 0.05f);
+    ASSERT_NEAR(dimmed, surface * (1.0f - sky), 0.01f);
 }

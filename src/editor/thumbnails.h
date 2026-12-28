@@ -1,0 +1,33 @@
+#pragma once
+
+#include "renderer.h"
+
+#include <filesystem>
+#include <list>
+#include <string>
+
+// Only the visible tiles request images. A miss schedules at most one small render
+// after the window has been drawn. Nothing runs while the browser is closed.
+class Thumbnails {
+public:
+    struct Tile {
+        std::filesystem::path path;
+        std::filesystem::file_time_type modified;
+        unsigned texture = 0;
+        int width = 0, height = 0;
+        std::string error;
+        Tile() = default;
+        Tile(const Tile&) = delete;
+        Tile& operator=(const Tile&) = delete;
+        ~Tile();
+    };
+
+    const Tile* find(const std::filesystem::path& path);
+    bool render_one();
+    void cancel() { pending_.clear(); }
+
+private:
+    std::list<Tile> cache_; // most recently seen first
+    std::filesystem::path pending_;
+    Renderer renderer_;
+};

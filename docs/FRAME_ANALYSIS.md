@@ -162,6 +162,12 @@ rough: 5 % from the formula at one pixel in a hundred. In `separation` the groun
 
 ## In the GUI
 
+The foot of the side panel ("Picture") shows how the pixels spread over
+lightness and the chroma over hue, and says the share of pixels near black
+(L* under 5) and burnt to white (L* 99 and over), and the 60 degrees of hue that
+hold most of the colour. It measures tone and colour, 5 ms at most four times a
+second, and nothing when it is closed.
+
 The Statistics window (F2) shows tone, colour, edges and detail of the image in
 the viewport, at most four times a second. In a free view it is of that view,
 and the window says so. The numbers are of the preview as it stands: of fewer

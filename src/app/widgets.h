@@ -38,10 +38,21 @@ inline Vec2 vec(ImVec2 v) { return {v.x, v.y}; }
 
 // How a material looks, roughly, for a swatch.
 ImVec4 material_swatch(const Material& material);
+// A linear sRGB colour as ImGui, which draws what it is given, has to be given it.
+ImVec4 swatch(Vec3 linear);
+Vec3 unswatch(const float* shown);
 
 // Each returns whether the value changed.
 bool drag_vec2(const char* label, Vec2& value, float speed = 0.005f);
 bool drag_angle(const char* label, float& radians, float min_degrees = -360.0f, float max_degrees = 360.0f);
+// A slider from 0 for what has no upper end (an emission, a fill): it reaches `usual`, or the value it
+// finds if that is more, so that touching it never cuts an authored value down. A typed one may go beyond.
+bool slider_open(const char* label, float& value, float usual, const char* format = "%.3f");
+// A brightness, in stops from 1: each doubles it. Whatever it was, it can be brought down to where nothing is seen.
+bool slider_stops(const char* label, float& value);
+// A colour of the shot, linear sRGB, shown and picked as the display shows it.
+bool edit_color(const char* label, float* linear);
+bool drag_intensity(const char* label, float& value); // speed follows the value's size
 bool drag_count(const char* label, int64_t& value, int64_t min, int64_t max); // speed follows the value's size
 bool input_text(const char* label, std::string& text, ImGuiInputTextFlags flags = 0);
 template <class Enum>
@@ -53,5 +64,6 @@ bool combo_enum(const char* label, Enum& value, const char* const* names, int co
 }
 void section(const char* title);
 void hint(const char* text); // a (?) that shows `text` when hovered
+std::string file_caption(const std::string& name, float width);
 // 1234567 as "1.23 M"
 std::string short_count(int64_t n);

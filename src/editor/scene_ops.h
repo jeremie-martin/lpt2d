@@ -5,6 +5,7 @@
 // are hidden.
 
 #include "objects.h"
+#include "sources.h"
 
 #include <optional>
 #include <set>
@@ -13,6 +14,10 @@
 
 // The id of the library material called `name`, added as `otherwise` if the scene has none.
 std::string material_named(Scene& scene, std::string_view name, const Material& otherwise);
+
+// Give the selected shapes of `material`, members of selected groups included, a copy of it, so that
+// changing it leaves the others alone; returns the copy's id.
+std::string separate_material(Scene& scene, const Selection& selection, const std::string& material);
 
 // Add an object under a new id: at top level, or to the group `into`.
 ObjectRef add_shape(Scene& scene, Shape shape, const std::string& into = {});
@@ -54,7 +59,7 @@ void set_corner(Path& path, int index, float radius, bool smooth);
 // What the preview leaves out. Never saved: the document is rendered whole by the CLI and on export.
 struct Visibility {
     std::set<std::string> hidden;   // ids of shapes, lights and groups
-    std::optional<ObjectRef> solo;  // the only light left on
+    std::optional<Source> solo;     // the only source left on
 
     bool filters() const { return !hidden.empty() || solo.has_value(); }
     bool shows(const std::string& id) const { return !hidden.contains(id); }
@@ -62,5 +67,5 @@ struct Visibility {
     void prune(const Scene& scene);
 };
 
-// The scene without what is hidden. With a solo light, no other light and no surface emits.
+// The scene without what is hidden. With a solo source, no other gives light, nor shows the fill of a lamp.
 Scene visible_scene(const Scene& scene, const Visibility& visibility);

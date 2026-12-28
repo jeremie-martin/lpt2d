@@ -19,6 +19,7 @@
 #include "objects.h"
 #include "preview.h"
 #include "scene_ops.h"
+#include "thumbnails.h"
 #include "view.h"
 
 #include <functional>
@@ -93,19 +94,19 @@ struct ViewOptions {
     bool show_held = false; // show the held image instead of the current one
 };
 
-// A question that needs an answer before anything else: a path to type, or changes to give up.
+// A question that needs an answer before anything else: a path to type, or changes to save.
 struct Prompt {
-    enum Kind { None, Open, SaveAs, Export, SavePreset, Discard } kind = None;
-    std::string text;               // the path being typed, or the preset's name
+    enum Kind { None, Open, SaveAs, Version, Export, SavePreset, Unsaved } kind = None;
+    std::string text;               // the path, preset name or pending action
     std::string error;
-    std::function<void()> then;     // Discard: what to do once the changes are given up
+    std::function<void()> then;     // after saving or explicitly discarding changes
     bool opened = false;
     // The directory being browsed, as last listed.
-    std::string listed;
+    std::string listed, filter, replace;
     std::vector<std::string> directories, files;
 };
 
-enum class PanelTab { Scene, Shot, Look };
+enum class PanelTab { Scene, Lamps, Look, Shot };
 
 struct App {
     GLFWwindow* window = nullptr;
@@ -114,12 +115,15 @@ struct App {
     Document doc;
     int frame = 0; // the frame number the shot is rendered at; not part of the shot
     Preview preview;
+    Thumbnails thumbnails;
+    std::string held_label;
 
     Selection selection;
     std::string editing_group; // the group whose members are edited; empty at top level
     Visibility visibility;
     Clipboard clipboard;
     std::string material;      // the library material new shapes get and the Materials section edits
+    std::string selection_wears; // the active shape and its material, as the Materials section last saw them
 
     ViewTransform view;
     bool free_view = false;                // the viewport looks elsewhere than at the frame
@@ -138,12 +142,13 @@ struct App {
     };
     std::vector<Preset> presets;
     std::optional<Look> look_before;
-    // Each light's share of the light in the frame, as last measured, and the shot it was measured on (its look aside).
+    // Each source's share of the light in the frame, as last measured, and the shot it was measured on (its look aside).
     std::vector<LightShare> shares;
     Shot shares_of;
     bool add_menu = false;           // open the menu of things to add, at the pointer
     bool context_menu = false;       // open the menu of what can be done here
 
+    float picture_height = 0.0f;     // of the panel's foot, as last drawn
     PanelTab tab = PanelTab::Scene;
     bool switch_tab = false;         // the tab was changed from the keyboard
     Prompt prompt;
@@ -172,14 +177,16 @@ void say(App& app, std::string message, bool error = false);
 
 // ─── commands.cpp ───────────────────────────────────────────────────────
 
+std::string shot_name(const App& app);
+void hold_image(App& app);
 void new_shot(App& app);
 bool open_shot(App& app, const std::string& name_or_path, std::string* error = nullptr);
-void save_shot(App& app);                          // asks for a path if the document has none
-bool save_shot_as(App& app, const std::string& path, std::string* error = nullptr);
+// Save from a command or the unsaved question. A missing name leads to the browser.
+bool save_shot(App& app, SaveMode mode, std::string path = {});
 void export_frame(App& app, const std::string& path);
-std::string default_export_path(const App& app);
-// Run `action` now, or once the user agrees to lose unsaved changes.
-void unless_modified(App& app, std::function<void()> action);
+std::string expand_home(std::string path);
+// Run `action` now, or after saving or explicitly discarding unsaved changes.
+void unless_modified(App& app, std::string before, std::function<void()> action);
 // Ask for a path or a name, starting from `text`.
 void ask(App& app, Prompt::Kind kind, std::string text);
 
@@ -245,6 +252,10 @@ void frame_label_rect(const App& app, Vec2& min, Vec2& max);
 
 void draw_viewport(App& app, const Scene& outlined);
 
+// ─── browser.cpp ────────────────────────────────────────────────────────
+bool browse(App& app, float width);
+bool accept_file(App& app);
+
 // ─── panels.cpp ─────────────────────────────────────────────────────────
 
 void draw_tool_bar(App& app, float top, float bottom, float width);
@@ -258,3 +269,4 @@ void draw_prompt(App& app);
 void draw_properties(App& app);
 void draw_materials(App& app);
 void draw_sky(App& app);
+void draw_spectrum(LightSpectrum& spectrum); // its kind and its numbers
