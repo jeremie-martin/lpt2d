@@ -91,10 +91,18 @@ the creation of the session.
 
 ## Current Repo Truth
 
-- Authored shot JSON is strict `version: 17`. A material is one of five kinds
+- Authored shot JSON is strict `version: 18`. A material is one of five kinds
   (`MaterialKind`) with a colour in linear sRGB; `gpu_material()` in
   `renderer.cpp` is the only place a kind becomes numbers for the tracer.
 - Committed scene JSON uses named materials plus `material_id` bindings.
+- A closed shape of glass can have another material as its surface
+  (`surface_id`), and an edge of a path one of its own (the fourth entry of the
+  vertex it sets out from). `material_id` is the inside: medium and fill. The
+  surface is what a ray meets, and what shines. In the tracer a region's word
+  holds the first and a primitive's word the second. Round a corner between
+  two surfaces a ray takes one or the other by its place (`second_share`).
+  The tracer is compiled a second time for scenes that have such a surface
+  (`SURFACES`), so that the others do not pay for it.
 - The C++ authored model uses `MaterialBinding` (`Material` or material-id
   reference).
 - Python and CLI rendering both use the in-process C++ `RenderSession`. The

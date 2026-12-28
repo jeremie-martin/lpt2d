@@ -54,7 +54,8 @@ Shared example flags:
 `thick_arc_demo.py` shows a path with smooth corners (its curved sides,
 exact circular arcs), sharp ones and a rounded one. What each means, and how
 shapes are traced, is in [docs/OUTLINES.md](../docs/OUTLINES.md);
-a vertex is `(x, y)`, `(x, y, radius)` or `(x, y, "smooth")`.
+a vertex is `(x, y)`, `(x, y, radius)` or `(x, y, "smooth")`, and after the corner
+can name the surface of its edge: `(x, y, 0.08, "silver")`.
 
 ## Practical Heuristics
 

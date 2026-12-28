@@ -1,8 +1,9 @@
 # Fill Semantics
 
 The fill of a closed shape is a faint light of its own: even over its inside,
-in its material's colour. It is drawn as flat triangles into a texture and
-added to the traced light at display. It is not traced: it lights nothing else,
+in the colour of what it is made of (`material_id`, whatever its surface). It
+is drawn as flat triangles into a texture and added to the traced light at
+display. It is not traced: it lights nothing else,
 and `read_light()` does not hold it.
 
 ## A fill is light

@@ -65,6 +65,28 @@ All of this is geometry. What rays hit, the fill, the perimeter and the light
 of an emissive shape all follow the same outline; there are no shading normals
 that differ from the surface.
 
+## From One Surface To Another
+
+The edges of a block of glass can have different surfaces
+([AUTHORED.md](AUTHORED.md), "Surfaces"). An edge has its own from end to end.
+On the curve that cuts a corner between two of them, a ray that arrives takes
+the second surface with the probability
+
+    x^2 (3 - 2 x)
+
+and otherwise the first, `x` being the share of the curve's turn that is
+behind. On a circle that is the share of the arc; on a conic arc it follows
+from `u` and `w` alone (`second_share` in `trace.comp`). It is an exact mixture of the two surfaces, and:
+
+- it sets out and arrives level, so nothing starts or stops where the corner
+  does. A mirror that ended at a point of a curve would throw a fan of light
+  with a hard edge from there;
+- it is the same whichever way the path is written, and in a mirrored group;
+- stretched by a group, the curve has at each point what was there before.
+
+A sharp corner has no curve: the surfaces meet at the vertex. Two edges of one
+surface make a corner of it, at no cost.
+
 ## In A Group
 
 A group's transform is applied to what is traced, not to the fields of the
@@ -116,3 +138,7 @@ every point of it equally (power `emission` per unit length), in proportion to
 the cosine of the angle to the normal (Lambert), to the outside of a closed
 shape and to both sides of an open one. Its rays start on the surface and
 leave it like any ray that has just been there.
+
+Of a block of glass with another surface it is the surface that shines, by its
+`emission` and its colour. Round a corner between two surfaces each shines by
+the share there is of it.

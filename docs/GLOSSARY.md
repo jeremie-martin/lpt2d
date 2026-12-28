@@ -25,7 +25,7 @@ consistently across C++, Python, JSON, shaders, GUI, and documentation.
 | **Segment** | Line segment between two points. Fields: `a`, `b`. |
 | **Arc** | Circular arc. Fields: `center`, `radius`, `angle_start`, `sweep`. |
 | **Ellipse** | Axis-aligned then rotated ellipse. Fields: `center`, `semi_a`, `semi_b`, `rotation`. |
-| **Path** | An outline through `vertices`, open or `closed`: a polyline, a polygon, a lens, a curve. A vertex is `[x, y]` (sharp), `[x, y, radius]` (rounded) or `[x, y, "smooth"]`. |
+| **Path** | An outline through `vertices`, open or `closed`: a polyline, a polygon, a lens, a curve. A vertex is `[x, y]` (sharp), `[x, y, radius]` (rounded) or `[x, y, "smooth"]`, and can name the surface of its edge after that. |
 | **Shape** | Union type of all shape variants. |
 
 ## Path Geometry
@@ -69,7 +69,8 @@ consistently across C++, Python, JSON, shaders, GUI, and documentation.
 | **roughness** | Width (`alpha`) of the GGX distribution of the slopes of a surface's facets: 0 is smooth, 1 very rough. |
 | **color** | Linear sRGB, 0 to 1 per channel, realised as the smooth spectrum that looks that colour (Jakob & Hanika). Greys are exactly flat. |
 | **fill** | Light added evenly over the inside of a closed shape, in the material's colour and the unit of light; exposed like it. 0 is none. |
-| **material_id** | String reference to a named entry in `Scene.materials`. |
+| **material_id** | String reference to a named entry in `Scene.materials`: what a shape is made of. |
+| **surface_id** | The material of the surface of a closed shape of glass, where that is not the glass's own; for an edge of a path, named by the vertex it sets out from ([AUTHORED.md](AUTHORED.md)). |
 
 ### Material Constructors
 
