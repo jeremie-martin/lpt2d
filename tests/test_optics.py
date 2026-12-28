@@ -1331,3 +1331,23 @@ def test_a_long_outline_is_met_where_the_same_one_in_short_parts_is():
     # The pieces come in no fixed order.
     whole, parts = (s[np.lexsort(s.T)] for s in (whole, parts))
     np.testing.assert_array_equal(whole, parts)
+
+
+@pytest.mark.parametrize("turn", [2e-3, 9e-4, 2e-4])
+def test_a_nearly_flat_mirror_is_a_curve_and_not_facets(turn):
+    """A smooth path through points on a very large circle turns the light a little more all along it.
+    `turn` is the angle from one point to the next: traced as facets, the light would come back
+    in as many directions as there are facets, with stripes between them."""
+    count, step = 17, 0.1
+    radius = step / turn
+    angles = (np.arange(count) - (count - 1) / 2) * turn
+    points = [(float(radius * np.sin(a)), float(radius * (1 - np.cos(a)))) for a in angles]
+    sheet = {"id": "sheet", "type": "path", "closed": False, "material_id": "m",
+             "vertices": [points[0], *[(*p, "smooth") for p in points[1:-1]], points[-1]]}  # fmt: skip
+    shot = json_shot({"m": material("mirror")}, [sheet], [beam((0, 1), (0, -1), 0.6)])
+    pieces = trace(shot, 4000)
+    back = pieces[pieces[:, 3] > pieces[:, 1]]
+    assert len(back) > 3000
+    x, d = back[:, 0], back[:, 2:4] - back[:, 0:2]
+    # At x the sheet has turned by asin(x / radius), and the light by twice that.
+    assert np.abs(np.arctan2(-d[:, 0], d[:, 1]) - 2 * np.arcsin(x / radius)).max() < 0.1 * turn

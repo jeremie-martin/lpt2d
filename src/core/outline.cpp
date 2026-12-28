@@ -52,10 +52,13 @@ Outline path_outline(const Path& authored) {
         if (!(length[prev] > 0.0f) || !(length[i] > 0.0f))
             continue;
         const Vec2 dp = (v[prev].at - v[i].at) / length[prev], dn = (v[next_of(i)].at - v[i].at) / length[i];
-        const float angle = std::acos(std::clamp(dp.dot(dn), -1.0f, 1.0f)); // between the two edges
+        const float turn = std::atan2(std::abs(dp.x * dn.y - dp.y * dn.x), -dp.dot(dn)); // 0: straight on
+        const float angle = PI - turn;                                                   // between the two edges
         // Edges that go straight on, or fold back, leave no conic to trace. What is traced in
-        // its place is what the conic tends to: the chord, or the two edges.
-        bend[i] = !(PI - angle > 1e-3f) ? Bend::Straight : !(angle > 1e-3f) ? Bend::Folded : Bend::Curved;
+        // its place is what the conic tends to: the chord, or the two edges. A turn that is there
+        // is traced however slight: in a mirror, a facet in its place is a stripe in the light.
+        // Below 1e-5 it is the rounding of the vertices.
+        bend[i] = !(turn > 1e-5f) ? Bend::Straight : !(angle > 1e-3f) ? Bend::Folded : Bend::Curved;
         weight[i] = std::sin(0.5f * angle);
         if (v[i].smooth) {
             kind[i] = Corner::Smooth;

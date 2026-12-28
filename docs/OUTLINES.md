@@ -54,6 +54,8 @@ Each vertex says how the outline passes it:
   and the lens builders make their curved sides this way, so a ring sector or
   a lens is one closed path.
 - The two ends of an open path are not corners and are always sharp.
+- A turn is traced as a curve however slight (down to 1e-5 radians, the rounding
+  of the vertices): in a mirror, facets in its place would be stripes in the light.
 - A smooth vertex whose two edges are in one line stays smooth: the curve
   there is the straight piece it tends to, and the vertices next to it share
   their edges with it as before. Nothing jumps when the points of a curve
