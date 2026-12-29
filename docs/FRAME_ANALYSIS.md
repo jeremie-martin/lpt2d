@@ -10,7 +10,7 @@ nothing. `tests/_measures.py` has the same formulas in NumPy.
 ## Use
 
 ```python
-from anim import measure, measure_film
+from anim import measure, measure_film, sources
 
 result = session.render_shot(shot)
 m = session.measure("tone", "color", "detail")   # the frame last shown, not read back
@@ -25,6 +25,13 @@ ball = session.region(shot, shape="ball")        # or material="glass": bool (he
 m = session.measure("tone", "separation", region=ball)
 
 maps = measure(image, maps=("detail", "edges", "greys")).maps
+m = measure(image, maps=("hold",))
+print(m.hold.adrift, m.hold.crisp, m.maps["hold"].shape)
+
+s = sources(shot, pictures=True, maps=True)
+for name, lamp in s.lamps.items():
+    print(name, lamp.light, lamp.seen, lamp.gives, lamp.takes)
+print(s.sky.seen, s.materials.keys())
 
 film = measure_film("film.mp4")                  # or any iterable of pictures
 print(abs(film.flicker).max(), film.change.max())
@@ -118,6 +125,35 @@ the height is a gradient and no edge, and neither is its start or its end.
   a few pixels up to 5 % wider than it is.
 - A hard edge is about one pixel wide, so its width depends on the picture's size.
 
+### hold
+
+How much of the picture is lit and far from anything the eye can hold on to.
+
+Take a grid of 180 rows, its width in proportion, rounded to the nearest column
+(half up, at least one). Average linear sRGB over each cell by area, counting
+fractions of pixels. Take the Oklab of that mean. The grid must fit the GPU
+like the picture itself.
+
+The **step** at a cell is the largest Oklab difference across it, along the row,
+column and both diagonals. Compare the 3 by 3 means two cells away on either
+side. On a diagonal that is `sqrt(2)` each way, interpolated bilinearly. At
+the frame's border repeat the last value for both the mean and the step.
+
+- `crisp` is the share at an edge, a step of 0.12 or more.
+- `adrift` is the mean of **lit** times **far**. Lit rises linearly from 0 at
+  Oklab lightness 0.25 to 1 at 0.35, before the 3 by 3 mean. Far is the straight
+  distance to the nearest edge divided by 18 cells (a tenth of the height),
+  at most 1. Without an edge it is 1 everywhere.
+
+This sees colour as well as lightness. Unlike `edges` it says nothing about
+the width of an edge. A step near the threshold can come and go with a change
+of resolution or a little noise.
+
+Soft open light can be the point of a picture. Two of the best liked were far
+adrift. On 510 pictures, given one an artist called “foggy, blurry” and one
+they did not, the first was further adrift only 0.61 of the time (0.5 is chance).
+For “muddy” it was 0.70. It says nothing of liking.
+
 ### separation
 
 A region against its ground. At each pixel along the region's outline, the
@@ -132,6 +168,40 @@ The Oklab difference between two pictures, pixel by pixel: `rms`, `p95`, `p99`.
 `noise` is `rms / sqrt(2)`: the noise of each, if the two are one shot rendered
 with two seeds. It says nothing of what both have wrong, and a picture moved by
 one pixel differs along every edge.
+
+### Sources
+
+`sources(shot, width=640, rays=None, frame=0, pictures=False, maps=False)` renders
+the whole shot, then leaves out each source in turn. It uses one session, the
+canvas in proportion at that width, the same camera, look, exposure, frame and
+seed mode, and the shot's ray count unless `rays` is given. It leaves the shot
+as it was.
+
+- `lamps` holds lamps by id, including group members and lamps turned down to
+  zero. An unnamed lamp gets the id it would get on saving the shot.
+- `materials` holds glowing materials by name. A body, coating or path edge
+  counts, each material once however many shapes use it. Its emission and
+  painted core go out together as in the editor. The shape stays in place.
+- `sky` is the light from all sides, even when turned off.
+
+Each has four shares.
+
+| Field | Definition |
+|---|---|
+| `light` | Share of the light **before** the look. Render each source alone, sum the luminance of its `read_light()` over the frame, divide by the total of those sums. NaN if there is no light. |
+| `seen` | Share of pixels in the finished picture that change by at least 0.03 in Oklab without it |
+| `gives` | Share of the grid of `hold` where the step falls by at least 0.02 without it |
+| `takes` | Share where the step rises by at least 0.02 without it |
+
+`pictures=True` keeps `whole` on the result and `without` on each source, both
+`RenderResult`s. `maps=True` keeps boolean masks in each source's `maps`, keyed
+by `"seen"`, `"gives"` and `"takes"`, on the same grids as the numbers.
+
+Only the light shares add to one. An even fill can take contrast away while
+lighting much of the picture. Painted fills and the glow inside a body show in
+the picture but are absent from `read_light()`. With one source gone, the
+others share out its rays, so noise can show up as change even with the same
+seed. Compare more rays if a small change matters.
 
 ### A film
 
@@ -149,8 +219,13 @@ together with motion.
 material's name, as the shot frames it. Every measure takes one. In `detail`,
 what is outside is left out of each blur and not taken as black, so the outline
 is no detail of the region, and each place counts by the share of the region in
-the finer blur there. Of a region of scattered single pixels the finest band is
-rough: 5 % from the formula at one pixel in a hundred. In `separation` the ground is what is outside.
+the finer blur there. A share of a trillionth or less in either blur counts as
+empty. For scattered single pixels the finest band is rough, 5 % from the
+formula at one pixel in a hundred. In `separation` the ground is what is outside.
+
+In `hold` a region selects where to read the picture. Each cell counts by the
+fraction of it covered. An edge outside the region still counts towards the
+distance, and the region's boundary makes no edge of its own.
 
 ## Maps
 
@@ -158,6 +233,9 @@ rough: 5 % from the formula at one pixel in a hundred. In `separation` the groun
 |---|---|
 | `"detail"` | One per band, from the widest: the L* that the band holds, on a grid that is coarser for wide bands; NaN outside the region |
 | `"edges"` | The width of the edge at each pixel, 0 where there is none; NaN outside the region |
+| `"hold"` | Lit times far on the grid of 180 rows, NaN where the region covers nothing |
+| `"steps"` | Oklab step on that same grid, before the edge threshold, NaN outside the region |
+| `"against"` | Oklab difference per pixel from the picture given by `against`, NaN outside the region |
 | `"greys"` | Bool: mid-tones without colour, L* 25 to 75 and chroma under 0.04 |
 
 ## In the GUI

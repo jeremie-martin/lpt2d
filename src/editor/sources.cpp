@@ -3,7 +3,6 @@
 #include "spectrum.h"
 
 #include <algorithm>
-#include <set>
 #include <variant>
 
 namespace {
@@ -31,31 +30,7 @@ std::vector<Source> sources(const Scene& scene) {
     for (const Group& g : scene.groups)
         for (const Light& l : g.lights) add_light(l, g.id);
 
-    // A closed body shines through its inside even when coated. A coating or edge
-    // must survive on the outline: a default can be overridden everywhere.
-    std::set<std::string> glowing;
-    const auto add_shape = [&](const Shape& shape) {
-        if (!uses_emissive_material(shape, scene.materials)) return;
-        const auto& id = shape_material_id(shape);
-        const Material& body = resolve_material_id(id, scene.materials);
-        if (body.emission > 0.0f && shape_is_closed(shape)) glowing.insert(id);
-        const auto add_surface = [&](const std::string& edge) {
-            const auto& surface = effective_surface_id(shape, body, edge);
-            if (resolve_material_id(surface, scene.materials).emission > 0.0f) glowing.insert(surface);
-        };
-        if (std::holds_alternative<Circle>(shape) || std::holds_alternative<Ellipse>(shape)) {
-            add_surface({});
-        } else {
-            for (const OutlinePiece& piece : trace_outline(shape).pieces) {
-                add_surface(piece.surface_from);
-                if (piece.surface_to != piece.surface_from) add_surface(piece.surface_to);
-            }
-        }
-    };
-    for (const Shape& shape : scene.shapes) add_shape(shape);
-    for (const Group& g : scene.groups)
-        for (const Shape& shape : g.shapes) add_shape(shape);
-    for (const auto& id : glowing) all.push_back({Source::Surface, {}, id});
+    for (const auto& id : glowing_materials(scene)) all.push_back({Source::Surface, {}, id});
     if (scene.sky.intensity > 0.0f) all.push_back({Source::Sky, {}, {}});
     return all;
 }

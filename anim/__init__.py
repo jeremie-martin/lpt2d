@@ -27,7 +27,7 @@ from .builders import (
 )
 from .colors import resolve_color
 from .easing import EASING_DERIVATIVES, EASINGS, resolve_easing_derivative, smoothstep
-from .measures import FilmMeasures, measure, measure_film
+from .measures import FilmMeasures, SourceMeasures, Sources, measure, measure_film, sources
 from .renderer import (
     FFmpegOutput,
     render,
@@ -105,6 +105,8 @@ __all__ = [
     "Segment",
     "SegmentLight",
     "Shot",
+    "SourceMeasures",
+    "Sources",
     "Timeline",
     "TraceDefaults",
     "Track",
@@ -147,6 +149,7 @@ __all__ = [
     "save_image",
     "slit",
     "smoothstep",
+    "sources",
     "thick_arc",
     "thick_segment",
     "tube",

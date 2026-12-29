@@ -12,6 +12,8 @@ import numpy as np
 
 import _lpt2d
 
+from .types import Light, Material, Shot, Sky
+
 _session: _lpt2d.MeasureSession | None = None
 
 
@@ -25,11 +27,11 @@ def measure(
     """Measure a picture: a ``RenderResult``, or an array (height, width, 3) of sRGB as displayed,
     8-bit codes or floats of 0 to 1.
 
-    ``what`` names measures: ``"tone"``, ``"color"``, ``"detail"``, ``"edges"``, ``"separation"``.
-    ``maps`` names maps: ``"detail"``, ``"edges"``, ``"greys"``. ``region`` is an array of bool, the
-    pixels to measure (``RenderSession.region`` makes one from a shape or a material). ``against``
-    is a second picture of the same size, to measure the difference from. What is not asked for is
-    not computed, and is no attribute of the result.
+    ``what`` names measures: ``"tone"``, ``"color"``, ``"detail"``, ``"edges"``, ``"hold"``, ``"separation"``.
+    ``maps`` names maps: ``"detail"``, ``"edges"``, ``"hold"``, ``"steps"``, ``"against"``, ``"greys"``.
+    ``region`` is an array of bool, the pixels to measure (``RenderSession.region`` makes one from a
+    shape or a material). ``against`` is a second picture of the same size, to measure the difference
+    from. What is not asked for is not computed, and is no attribute of the result.
 
     A session measures the frame it has just rendered without reading it back:
     ``session.measure("tone")``, with the same arguments. What has no answer in the picture or the
@@ -96,3 +98,136 @@ def _decoded(path: str | os.PathLike) -> Iterator[np.ndarray]:
                 yield np.frombuffer(data, np.uint8).reshape(height, width, 3)
     if ffmpeg.returncode:
         raise RuntimeError(f"measure_film: ffmpeg cannot read {os.fspath(path)}")
+
+
+@dataclass(frozen=True)
+class SourceMeasures:
+    """One source's share of the light and what changes in the picture without it."""
+
+    light: float
+    seen: float
+    gives: float
+    takes: float
+    without: _lpt2d.RenderResult | None
+    maps: dict[str, np.ndarray]
+
+
+@dataclass(frozen=True)
+class Sources:
+    """Lamps by id (including those in groups), glowing materials by name, and the sky."""
+
+    lamps: dict[str, SourceMeasures]
+    materials: dict[str, SourceMeasures]
+    sky: SourceMeasures
+    whole: _lpt2d.RenderResult | None
+
+
+class _Source:
+    """Turn a source off and back on, leaving the lamp in place for auto framing."""
+
+    def __init__(self, source: Light | Sky | Material):
+        self.source = source
+        self.light = 0.0
+        if isinstance(source, Material):
+            self.power, self.fill = source.emission, source.fill
+        else:
+            self.power = source.intensity
+
+    def switch(self, on: bool):
+        if isinstance(self.source, Material):
+            # As in the editor the painted core goes out with the glow.
+            self.source.emission = self.power if on else 0.0
+            self.source.fill = self.fill if on else 0.0
+        else:
+            self.source.intensity = self.power if on else 0.0
+
+
+def sources(
+    shot: Shot | _lpt2d.Shot,
+    *,
+    width: int = 640,
+    rays: int | None = None,
+    frame: int = 0,
+    pictures: bool = False,
+    maps: bool = False,
+) -> Sources:
+    """Render the whole shot, then leave each source out in turn, keeping its look and trace
+    settings. ``rays`` overrides the shot's count for every render. The shot is left as it was.
+
+    ``light`` is the share of the light before the look, measured with that source alone.
+    ``seen`` is the share of pixels changed by at least 0.03 in Oklab. ``gives`` and ``takes`` are the
+    shares of the grid of ``hold`` where the step is at least 0.02 stronger or weaker with it.
+    ``maps=True`` keeps the three masks, ``pictures=True`` the whole picture and each one without.
+    """
+    if isinstance(shot, Shot):
+        shot = shot.to_cpp()
+    if min(width, shot.canvas.width, shot.canvas.height) < 1:
+        raise ValueError("sources: width and canvas dimensions must be positive")
+    height = max(1, round(width * shot.canvas.height / shot.canvas.width))
+    scene = shot.scene.clone()
+    _lpt2d.normalize_scene(scene)
+    small = _lpt2d.Shot(
+        scene=scene,
+        camera=shot.camera,
+        canvas=_lpt2d.Canvas(width, height),
+        look=shot.look,
+        trace=shot.trace,
+    )
+    if rays is not None:
+        small.trace.rays = rays
+
+    lamps = {lamp.id: _Source(lamp) for group in (scene, *scene.groups) for lamp in group.lights}
+    materials = {name: _Source(scene.materials[name]) for name in _lpt2d.glowing_materials(scene)}
+    sky = _Source(scene.sky)
+    all_sources = [*lamps.values(), *materials.values(), sky]
+
+    session = _lpt2d.RenderSession(width, height)
+    try:
+        whole = session.render_shot(small, frame)
+        steps = session.measure(maps=("steps",)).maps["steps"]
+
+        # Luminance of linear sRGB. Divide by the sum of the separate renders: their
+        # rays are distributed differently when all the lamps shine at once.
+        for source in all_sources:
+            source.switch(False)
+        for source in all_sources:
+            if source.power:
+                source.switch(True)
+                session.render_shot(small, frame)
+                rgb = session.read_light().sum(axis=(0, 1), dtype=np.float64)
+                source.light = float(rgb @ [0.2126, 0.7152, 0.0722])
+                source.switch(False)
+        total = sum(source.light for source in all_sources)
+        for source in all_sources:
+            source.switch(True)
+
+        def contribution(source: _Source) -> SourceMeasures:
+            if source.power:
+                source.switch(False)
+                without = session.render_shot(small, frame)
+                comparison = session.measure(maps=("steps", "against"), against=whole).maps
+                source.switch(True)
+                seen = comparison["against"] >= 0.03
+                change = steps - comparison["steps"]
+            else:
+                without = whole
+                seen = np.zeros((height, width), bool)
+                change = np.zeros_like(steps)
+            gives, takes = change >= 0.02, change <= -0.02
+            return SourceMeasures(
+                source.light / total if total else float("nan"),
+                float(seen.mean()),
+                float(gives.mean()),
+                float(takes.mean()),
+                without if pictures else None,
+                dict(seen=seen, gives=gives, takes=takes) if maps else {},
+            )
+
+        return Sources(
+            {name: contribution(lamp) for name, lamp in lamps.items()},
+            {name: contribution(material) for name, material in materials.items()},
+            contribution(sky),
+            whole if pictures else None,
+        )
+    finally:
+        session.close()

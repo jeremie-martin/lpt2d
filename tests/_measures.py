@@ -38,7 +38,11 @@ def grey_of(level: np.ndarray | float) -> np.ndarray:
 
 def oklab(image: np.ndarray) -> np.ndarray:
     """Ottosson's Oklab: black is (0, 0, 0) and white (1, 0, 0)."""
-    lms = to_linear(image) @ np.transpose(
+    return linear_oklab(to_linear(image))
+
+
+def linear_oklab(rgb: np.ndarray) -> np.ndarray:
+    lms = rgb @ np.transpose(
         [
             [0.4122214708, 0.5363325363, 0.0514459929],
             [0.2119034982, 0.6806995451, 0.1073969566],
@@ -284,6 +288,79 @@ def edges(image: np.ndarray, region: np.ndarray | None = None) -> dict:
         rank = np.searchsorted(passed, p / 100.0 * passed[-1]) if len(widths) else 0
         out[f"p{p}"] = widths[order][rank] / height if len(widths) else math.nan
     return out
+
+
+HOLD_ROWS = 180
+FAR = HOLD_ROWS // 10  # a tenth of the height
+
+
+def area(values: np.ndarray) -> np.ndarray:
+    """Mean over each cell, including each fraction of a pixel it covers."""
+    height, width = values.shape[:2]
+    columns = max(1, math.floor(width * HOLD_ROWS / height + 0.5))
+
+    def rows(a, n):
+        count = len(a)
+        out = []
+        for i in range(n):
+            start, end = i * count, (i + 1) * count
+            j = np.arange(start // n, -(-end // n))
+            weight = np.minimum(end, (j + 1) * n) - np.maximum(start, j * n)
+            out.append(np.average(a[j], axis=0, weights=weight))
+        return np.array(out)
+
+    return rows(rows(values, HOLD_ROWS).swapaxes(0, 1), columns).swapaxes(0, 1)
+
+
+def hold_grid(image: np.ndarray) -> np.ndarray:
+    return linear_oklab(area(to_linear(image)))
+
+
+def steps(lab: np.ndarray) -> np.ndarray:
+    """Largest Oklab difference across four rows' distance. Repeat the last value at a border."""
+
+    def shift(a, y, x):
+        h, w = a.shape[:2]
+        return a[np.clip(np.arange(h) + y, 0, h - 1)[:, None], np.clip(np.arange(w) + x, 0, w - 1)]
+
+    mean = np.mean([shift(lab, y, x) for y in (-1, 0, 1) for x in (-1, 0, 1)], axis=0)
+
+    def sample(y, x):
+        # Bilinear between the four nearest samples.
+        i, j = math.floor(y), math.floor(x)
+        return sum(
+            (1 - abs(y - row)) * (1 - abs(x - col)) * shift(mean, row, col)
+            for row in (i, i + 1)
+            for col in (j, j + 1)
+        )
+
+    d = math.sqrt(2)
+    return np.maximum.reduce(
+        [
+            np.linalg.norm(sample(y, x) - sample(-y, -x), axis=-1)
+            for y, x in ((2, 0), (0, 2), (d, d), (d, -d))
+        ]
+    )
+
+
+def hold(image: np.ndarray, region: np.ndarray | None = None) -> tuple[dict, np.ndarray]:
+    lab = hold_grid(image)
+    crisp = steps(lab) >= 0.12
+    lit = np.clip((lab[..., 0] - 0.25) / (0.35 - 0.25), 0, 1)
+    # Squared distance, minimised over the columns and rows in turn.
+    squared = np.where(crisp, 0, FAR**2)
+    for axis in (1, 0):
+        padded = np.pad(squared, FAR, constant_values=FAR**2)
+        squared = np.minimum.reduce(
+            [np.roll(padded, i, axis)[FAR:-FAR, FAR:-FAR] + i**2 for i in range(-FAR, FAR + 1)]
+        )
+    adrift = lit * np.sqrt(squared) / FAR
+    weight = np.ones_like(lit) if region is None else area(region)
+
+    def share(values):
+        return np.average(values, weights=weight) if weight.any() else math.nan
+
+    return {"adrift": share(adrift), "crisp": share(crisp)}, np.where(weight > 0, adrift, np.nan)
 
 
 def separation(image: np.ndarray, region: np.ndarray) -> dict:

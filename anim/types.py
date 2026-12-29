@@ -154,7 +154,9 @@ def emissive(
     if color is not None:
         spectrum = LightSpectrum.colored(resolve_color(color))
     base = base if base is not None else absorber()
-    return _lpt2d.mat_emissive(emission, base, spectrum if spectrum is not None else LightSpectrum())
+    return _lpt2d.mat_emissive(
+        emission, base, spectrum if spectrum is not None else LightSpectrum()
+    )
 
 
 # ─── Type aliases ────────────────────────────────────────────────

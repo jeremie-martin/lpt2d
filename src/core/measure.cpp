@@ -26,6 +26,8 @@ constexpr int kSeparations = kDifference + kDifferenceLevels;
 constexpr int kWidths = kSeparations + kDifferenceLevels;
 constexpr int kCells = kWidths + 2 * kWidthBins;
 
+constexpr int kHoldRows = 180;           // across the height, at every resolution
+constexpr int kFar = kHoldRows / 10;     // a tenth of the height from the nearest edge
 constexpr int kCellRows = 32;            // of a frame, for the share that has an edge
 constexpr double kWidestEdge = 0.03;     // of the height
 constexpr double kOutlineRadius = 0.01;  // of the height: how far each side of an outline is looked at
@@ -129,6 +131,10 @@ void check(const char* what) {
     if (const GLenum error = glGetError(); error != GL_NO_ERROR)
         throw std::runtime_error(std::string("measure: the GPU ") + what +
                                  (error == GL_OUT_OF_MEMORY ? ": out of memory" : " (OpenGL error " + std::to_string(error) + ")"));
+}
+
+int hold_columns(int width, int height) {
+    return std::max(1, (int)std::lround((double)width * kHoldRows / height));
 }
 
 int groups(int pixels) { return (pixels + kTile - 1) / kTile; }
@@ -255,22 +261,25 @@ struct Buffer {
 
 bool MeasureRequest::add(const std::string& name) {
     bool* const wanted = name == "tone" ? &tone : name == "color" ? &color : name == "detail" ? &detail
-                       : name == "edges" ? &edges : name == "separation" ? &separation : nullptr;
+                       : name == "edges" ? &edges : name == "hold" ? &hold : name == "separation" ? &separation : nullptr;
     if (wanted) *wanted = true;
     return wanted != nullptr;
 }
 
 bool MeasureRequest::add_map(const std::string& name) {
-    bool* const wanted = name == "detail" ? &detail_maps : name == "edges" ? &edge_map : name == "greys" ? &grey_map : nullptr;
+    bool* const wanted = name == "detail" ? &detail_maps : name == "edges" ? &edge_map : name == "hold" ? &hold_map
+                       : name == "steps" ? &step_map : name == "against" ? &difference_map : name == "greys" ? &grey_map : nullptr;
     if (wanted) *wanted = true;
     return wanted != nullptr;
 }
 
 struct Measurer::Gpu {
     Program pixels, lab, blur, band, shrink, edges, separation;
+    Program area, mean, steps, nearest, distance;
     Buffer counts, tiles, tables;
     Texture picture, other, region; // uploaded
-    Texture lab_image, grey_map, edge_map;
+    Texture lab_image, grey_map, edge_map, difference_map;
+    Texture cells, means, crisp, across, step_map, hold_map;
     struct Level { // a band's grid: the image it starts from, blurred one way, and both
         Texture from, across, coarse, map;
     };
@@ -288,8 +297,9 @@ struct Measurer::Gpu {
 
     ~Gpu();
     void hold(Texture& texture, const Picture& picture);
-    void start(int width, int height) const;
+    void start(int width, int height, const MeasureRequest& request) const;
     Measures measure(const Source& source, const MeasureRequest& request);
+    void run_hold(const Source& source, const MeasureRequest& request, Measures& out);
     void read_source(const Program& program, const Source& source, bool whole) const;
     // The bands of an image of that height, from the widest: `Detail::size`.
     static std::vector<double> bands(int height);
@@ -298,23 +308,28 @@ struct Measurer::Gpu {
 };
 
 Measurer::Gpu::~Gpu() {
-    for (Program* p : {&pixels, &lab, &blur, &band, &shrink, &edges, &separation})
+    for (Program* p : {&pixels, &lab, &blur, &band, &shrink, &edges, &separation, &area, &mean, &steps, &nearest, &distance})
         if (p->id) glDeleteProgram(p->id);
     for (Buffer* b : {&counts, &tiles, &tables})
         if (b->id) glDeleteBuffers(1, &b->id);
-    for (Texture* t : {&picture, &other, &region, &lab_image, &grey_map, &edge_map}) t->drop();
+    for (Texture* t : {&picture, &other, &region, &lab_image, &grey_map, &edge_map, &difference_map,
+                       &cells, &means, &crisp, &across, &step_map, &hold_map}) t->drop();
     for (Level& level : levels)
         for (Texture* t : {&level.from, &level.across, &level.coarse, &level.map}) t->drop();
 }
 
 // Before anything else: refuse what the GPU cannot hold.
-void Measurer::Gpu::start(int width, int height) const {
+void Measurer::Gpu::start(int width, int height, const MeasureRequest& request) const {
     while (glGetError() != GL_NO_ERROR) {} // whatever came before is not ours
     GLint side = 0;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &side);
-    if (width > side || height > side)
-        throw std::invalid_argument("measure: a picture of " + std::to_string(width) + " x " + std::to_string(height) +
-                                    " is too large: this GPU takes " + std::to_string(side) + " pixels a side");
+    const auto check_size = [side](int w, int h) {
+        if (w > side || h > side)
+            throw std::invalid_argument("measure: a picture of " + std::to_string(w) + " x " + std::to_string(h) +
+                                        " is too large: this GPU takes " + std::to_string(side) + " pixels a side");
+    };
+    check_size(width, height);
+    if (request.hold || request.hold_map || request.step_map) check_size(hold_columns(width, height), kHoldRows);
 }
 
 void Measurer::Gpu::hold(Texture& texture, const Picture& p) {
@@ -422,11 +437,73 @@ std::vector<size_t> Measurer::Gpu::run_bands(int width, int height, const std::v
     return starts;
 }
 
+void Measurer::Gpu::run_hold(const Source& source, const MeasureRequest& request, Measures& out) {
+    const int w = hold_columns(source.width, source.height), h = kHoldRows;
+    const auto pass = [&](Program& program, const char* name, const Texture& input) {
+        program.use(name);
+        program.set("uSize", w, h);
+        program.read("uImage", 0, input.id);
+    };
+
+    cells.hold(w, h, GL_RGBA32F);
+    area.use("AREA");
+    read_source(area, source, !request.region);
+    area.set("uGrid", w, h);
+    write_to(0, cells);
+    over(w, h);
+
+    means.hold(w, h, GL_RGBA32F);
+    pass(mean, "MEAN", cells);
+    write_to(0, means);
+    over(w, h);
+
+    const bool wanted = request.hold || request.hold_map;
+    pass(steps, "STEPS", means);
+    steps.set("uMap", request.step_map);
+    steps.set("uHold", wanted);
+    if (request.step_map) {
+        step_map.hold(w, h, GL_R32F);
+        write_to(1, step_map);
+    }
+    if (wanted) {
+        crisp.hold(w, h, GL_R8);
+        write_to(0, crisp);
+    }
+    over(w, h);
+    if (request.step_map) out.step_map = step_map.read();
+    if (!wanted) return;
+
+    across.hold(w, h, GL_R32F);
+    pass(nearest, "NEAREST", crisp);
+    nearest.set("uFar", kFar);
+    write_to(0, across);
+    over(w, h);
+
+    const size_t count = (size_t)groups(w) * (size_t)groups(h);
+    tiles.hold(count * 4 * sizeof(float));
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, tiles.id);
+    pass(distance, "HOLD", across);
+    distance.read("uArea", 1, cells.id);
+    distance.set("uFar", kFar);
+    distance.set("uMap", request.hold_map);
+    if (request.hold_map) {
+        hold_map.hold(w, h, GL_R32F);
+        write_to(0, hold_map);
+    }
+    over(w, h);
+    const Sum sum = tiles.sum(0, count);
+    out.hold = Hold{sum[0] / sum[2], sum[1] / sum[2]};
+    if (request.hold_map) out.hold_map = hold_map.read();
+}
+
 Measures Measurer::Gpu::measure(const Source& source, const MeasureRequest& request) {
     const int width = source.width, height = source.height;
     const bool detail = request.detail || request.detail_maps, edge = request.edges || request.edge_map;
     const bool in_pixels = request.tone || request.color || request.against || request.grey_map;
-    if (!in_pixels && !detail && !edge && !request.separation)
+    const bool steps_wanted = request.hold || request.hold_map || request.step_map;
+    if (request.difference_map && !request.against)
+        throw std::invalid_argument("measure: the against map needs a second picture");
+    if (!in_pixels && !detail && !edge && !steps_wanted && !request.separation)
         throw std::invalid_argument("measure: nothing is asked for");
     if (request.separation && !request.region)
         throw std::invalid_argument("measure: separation is of a region, and none is given");
@@ -472,6 +549,11 @@ Measures Measurer::Gpu::measure(const Source& source, const MeasureRequest& requ
         pixels.set("uColor", request.color);
         pixels.set("uGreys", request.grey_map);
         pixels.set("uAgainst", request.against.has_value());
+        pixels.set("uDifferenceMap", request.difference_map);
+        if (request.difference_map) {
+            difference_map.hold(width, height, GL_R32F);
+            write_to(1, difference_map);
+        }
         pixels.read("uOther", 2, request.against ? other.id : 0);
         if (request.grey_map) {
             grey_map.hold(width, height, GL_R8);
@@ -479,9 +561,11 @@ Measures Measurer::Gpu::measure(const Source& source, const MeasureRequest& requ
         }
         over(width, height);
         if (request.color) opponent = tiles.sum(0, tile_count);
+        if (request.difference_map) out.difference_map = difference_map.read();
         if (request.grey_map) out.grey_map = grey_map.read();
     }
 
+    if (steps_wanted) run_hold(source, request, out);
     if (detail || edge) {
         lab_format = whole ? GL_RGBA16 : GL_RGBA32F;
         lab_image.hold(width, height, lab_format);
@@ -633,7 +717,7 @@ Measurer::~Measurer() = default;
 
 Measures Measurer::measure(GLuint texture, int width, int height, const MeasureRequest& request) {
     if (!gpu_) gpu_ = std::make_unique<Gpu>();
-    gpu_->start(width, height);
+    gpu_->start(width, height, request);
     return gpu_->measure({texture, true, true, width, height}, request);
 }
 
@@ -641,7 +725,7 @@ Measures Measurer::measure(const Picture& picture, const MeasureRequest& request
     if (picture.width < 1 || picture.height < 1 || !picture.bytes == !picture.floats)
         throw std::invalid_argument("measure: there is no picture");
     if (!gpu_) gpu_ = std::make_unique<Gpu>();
-    gpu_->start(picture.width, picture.height);
+    gpu_->start(picture.width, picture.height, request);
     gpu_->hold(gpu_->picture, picture);
     return gpu_->measure({gpu_->picture.id, picture.bytes != nullptr, false, picture.width, picture.height}, request);
 }

@@ -892,6 +892,8 @@ void bind_model(nb::module_& m) {
     "For each piece of `trace_outline`, the surfaces its edges give it at its start and at its end: '' "
     "is the shape's own, and two that differ are a corner along which the one gives way to the other.");
 
+    m.def("glowing_materials", [](const PyScene& scene) { return glowing_materials(scene_of(scene)); }, "scene"_a);
+
     m.def("normalize_scene", [](PyScene& given) {
         // Ids are all it gives: each goes to the object that had none.
         Scene scene = scene_of(given);

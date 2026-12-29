@@ -93,6 +93,7 @@ def time_measures(shot, repeat: int) -> dict:
         "detail": lambda: session.measure("detail"),
         "tone+color+detail": lambda: session.measure("tone", "color", "detail"),
         "edges": lambda: session.measure("edges"),
+        "hold": lambda: session.measure("hold"),
         "separation": lambda: session.measure("separation", region=region),
         "against": lambda: session.measure(against=frame),
     }

@@ -301,9 +301,15 @@ def test_saving_names_what_has_no_id_and_writes_nothing_the_loader_would_refuse(
             "only a closed shape of glass has a surface",
         ),
         (lambda scene: setattr(scene.lights[0], "intensity", -1.0), "intensity must be >= 0"),
-        (lambda scene: setattr(scene.lights[0], "position", (np.nan, 0)), "position must be finite"),
+        (
+            lambda scene: setattr(scene.lights[0], "position", (np.nan, 0)),
+            "position must be finite",
+        ),
         (lambda scene: setattr(scene.lights[1], "b", (0, np.inf)), "a and b must be finite"),
-        (lambda scene: setattr(scene.lights[2], "direction", (np.inf, 0)), "direction must be finite"),
+        (
+            lambda scene: setattr(scene.lights[2], "direction", (np.inf, 0)),
+            "direction must be finite",
+        ),
         (lambda scene: setattr(scene.sky, "intensity", -0.1), "sky: intensity must be >= 0"),
         (
             lambda scene: setattr(scene.sky, "spectrum", LightSpectrum.blackbody(100.0)),
@@ -664,8 +670,12 @@ def test_version_17_diagnostic_leads_to_a_loadable_look(tmp_path):
 
 
 def test_material_names_round_trip_without_truncation(tmp_path):
-    shot = Shot(scene=Scene(materials={"a": Material(kind="mirror"), "a\0b": Material(kind="glass")},
-                            shapes=[Circle(id="disc", material_id="a\0b")]))
+    shot = Shot(
+        scene=Scene(
+            materials={"a": Material(kind="mirror"), "a\0b": Material(kind="glass")},
+            shapes=[Circle(id="disc", material_id="a\0b")],
+        )
+    )
     path = tmp_path / "names.json"
     shot.save(path)
     loaded = Shot.load(path).scene

@@ -1,6 +1,7 @@
 #include "scene.h"
 
 #include "glass.h"
+#include "outline.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -180,6 +181,31 @@ bool uses_emissive_material(const Shape& shape, const MaterialMap& materials) {
     bool glows = false;
     for_each_material_id(shape, [&](const std::string& id) { glows = glows || resolve_material_id(id, materials).emission > 0.0f; });
     return glows;
+}
+
+std::vector<std::string> glowing_materials(const Scene& scene) {
+    // A closed body shines through its inside even when coated. A coating or edge
+    // must survive on the outline: a default can be overridden everywhere.
+    std::set<std::string> glowing;
+    for_each_shape(scene, [&](const Shape& shape) {
+        if (!uses_emissive_material(shape, scene.materials)) return;
+        const auto& id = shape_material_id(shape);
+        const Material& body = resolve_material_id(id, scene.materials);
+        if (body.emission > 0.0f && shape_is_closed(shape)) glowing.insert(id);
+        const auto add_surface = [&](const std::string& edge) {
+            const auto& surface = effective_surface_id(shape, body, edge);
+            if (resolve_material_id(surface, scene.materials).emission > 0.0f) glowing.insert(surface);
+        };
+        if (std::holds_alternative<Circle>(shape) || std::holds_alternative<Ellipse>(shape)) {
+            add_surface({});
+        } else {
+            for (const OutlinePiece& piece : trace_outline(shape).pieces) {
+                add_surface(piece.surface_from);
+                if (piece.surface_to != piece.surface_from) add_surface(piece.surface_to);
+            }
+        }
+    });
+    return {glowing.begin(), glowing.end()};
 }
 
 int material_usage_count(const Scene& scene, std::string_view material_id) {

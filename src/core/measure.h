@@ -45,6 +45,11 @@ struct Edges {
     double share = 0.0;                     // of the frame's cells, a 32nd of its height, that hold an edge
 };
 
+struct Hold {
+    double adrift = 0.0; // share lit and far from an edge
+    double crisp = 0.0;  // share at an edge
+};
+
 struct Separation {
     double p10 = 0.0, p50 = 0.0, p90 = 0.0; // Oklab difference between the two sides, along its outline
 };
@@ -65,10 +70,14 @@ struct Measures { // what was asked for
     std::optional<Colors> color;
     std::optional<Detail> detail;
     std::optional<Edges> edges;
+    std::optional<Hold> hold;
     std::optional<Separation> separation;
     std::optional<Difference> against;
     std::optional<std::vector<MeasureMap>> detail_maps; // the lightness each band holds, on a grid of its own
     std::optional<MeasureMap> edge_map;  // the width of the edge at a pixel, 0 where there is none
+    std::optional<MeasureMap> hold_map;  // lit times distance to the nearest edge, on the grid of 180 rows
+    std::optional<MeasureMap> step_map;  // Oklab difference across each place on that grid
+    std::optional<MeasureMap> difference_map; // Oklab distance to the other picture, pixel by pixel
     std::optional<MeasureMap> grey_map;  // 1 where the picture is neither dark, light nor coloured
 };
 
@@ -80,8 +89,9 @@ struct Picture {
 };
 
 struct MeasureRequest {
-    bool tone = false, color = false, detail = false, edges = false, separation = false;
-    bool detail_maps = false, edge_map = false, grey_map = false; // the first two come with their measure
+    bool tone = false, color = false, detail = false, edges = false, hold = false, separation = false;
+    bool detail_maps = false, edge_map = false, grey_map = false;
+    bool hold_map = false, step_map = false, difference_map = false;
     const uint8_t* region = nullptr; // a value a pixel, top row first: only where it is not 0
     std::optional<Picture> against = {}; // a picture of the same size
 

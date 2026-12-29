@@ -13,11 +13,26 @@ import pytest
 from _render import make_shot, pixels, scene_shot
 
 import _lpt2d
-from anim import Camera2D, Circle, Path, PointLight, Transform2D, diffuse, measure, measure_film
+from anim import (
+    Camera2D,
+    Circle,
+    Path,
+    PointLight,
+    ProjectorLight,
+    Segment,
+    Sky,
+    Transform2D,
+    absorber,
+    diffuse,
+    emissive,
+    measure,
+    measure_film,
+    sources,
+)
 from anim.types import Group
 
 TWO_SIZES = [(180, 320), (270, 480)]
-GROUPS = ("tone", "color", "detail", "edges")
+GROUPS = ("tone", "color", "detail", "edges", "hold")
 
 
 def grey(level) -> np.ndarray:
@@ -310,6 +325,77 @@ def test_edges_that_overlap_other_things(size):
     assert (both[0], both[2]) == pytest.approx((0.8, soft), rel=0.04)
 
 
+# ── Hold ────────────────────────────────────────────────────────────────
+
+
+def test_a_slope_is_adrift_where_it_is_lit():
+    # A grey of Oklab lightness L has linear intensity L^3.
+    level = np.linspace(0.2, 0.9, 281)
+    image = grey(np.broadcast_to(116 * level - 16, (180, len(level))))
+    m = measure(image, maps=("hold",))
+    lit = np.clip((level - 0.25) / 0.1, 0, 1)
+    assert m.hold.crisp == 0
+    assert m.hold.adrift == pytest.approx(lit.mean(), abs=1e-6)
+    np.testing.assert_allclose(m.maps["hold"], np.broadcast_to(lit, image.shape[:2]), atol=4e-6)
+    black = measure(np.zeros((31, 1, 3), np.uint8), maps=("hold",))
+    assert black.hold.adrift == black.hold.crisp == 0
+    assert not black.maps["hold"].any()
+
+
+@pytest.mark.parametrize("size", TWO_SIZES)
+def test_a_step_frees_a_band_all_the_way_to_the_border(size):
+    # Even a third of this step clears 0.12: the two means differ enough in six columns.
+    # The nearest of them is then 1, 2, ... 18 away. Each side loses 17/2 columns in all.
+    image = halves(size, 80, 220)
+    m = measure(image, maps=("hold",))
+    distance = np.maximum(0, abs(np.arange(320) - 159.5) - 2.5)
+    expected = np.minimum(distance / 18, 1.0)
+    np.testing.assert_allclose(m.maps["hold"], np.broadcast_to(expected, (180, 320)), atol=1e-6)
+    assert m.hold.crisp == pytest.approx(6 / 320)
+    assert m.hold.adrift == pytest.approx(1 - (6 + 17) / 320)
+
+
+def test_hold_at_two_resolutions():
+    # A slant cuts pixels differently at the two sizes. Within one column of the grid.
+    def slant(size):
+        x, y = grid(size)
+        return measure(grey(np.where(x + y < 1.3, 38, 88)), "hold").hold
+
+    a, b = map(slant, TWO_SIZES)
+    assert 0 < a.crisp < 0.1
+    assert a.crisp == pytest.approx(b.crisp, abs=1 / 320)
+    assert a.adrift == pytest.approx(b.adrift, abs=1 / 320)
+
+
+def test_a_region_counts_the_edges_it_can_see_outside():
+    # Two pixels in one cell, one in another. Neither cell is itself at the edge.
+    image = halves((360, 640), 80, 220)
+    region = np.zeros(image.shape[:2], bool)
+    region[0, 312:314] = region[-1, -1] = True
+    m = measure(image, region=region, maps=("hold",))
+    assert m.hold.crisp == 0
+    assert m.hold.adrift == pytest.approx((2 / 18 + 1) / 3)
+    assert np.isfinite(m.maps["hold"]).sum() == 2
+    assert m.maps["hold"][0, 156] == pytest.approx(1 / 18)
+
+
+def test_hold_on_noise_agrees_with_numpy():
+    rng = np.random.default_rng(1)
+    image = rng.integers(0, 256, (271, 203, 3), np.uint8)
+    region = rng.random(image.shape[:2]) < 0.1
+    m = measure(image, region=region, maps=("hold", "steps", "against"), against=image[::-1])
+    expected, adrift = ref.hold(image / 255, region)
+    assert 0.01 < expected["crisp"] < 0.5
+    assert_measures(m.hold, expected, {"abs": 1e-6})
+    maps = m.maps
+    np.testing.assert_allclose(maps["hold"], adrift, atol=4e-6)
+    steps = ref.steps(ref.hold_grid(image / 255))
+    np.testing.assert_allclose(maps["steps"], np.where(np.isnan(adrift), np.nan, steps), atol=2e-6)
+    lab = ref.oklab(image / 255)
+    diff = np.linalg.norm(lab - lab[::-1], axis=-1)
+    np.testing.assert_allclose(maps["against"], np.where(region, diff, np.nan), atol=2e-6)
+
+
 # ── Two pictures ────────────────────────────────────────────────────────
 
 
@@ -415,13 +501,15 @@ def test_what_has_no_answer_in_a_region_is_not_a_number():
         "separation",
         region=nothing,
         against=image[::-1],
-        maps=("detail", "edges", "greys"),
+        maps=("detail", "edges", "greys", "hold", "steps", "against"),
     )
     t, c, e, s, a = m.tone, m.color, m.edges, m.separation, m.against
     assert np.isnan([t.mean, t.deviation, t.p1, t.p50, t.p99, t.clipped, t.dark]).all()
     assert np.isnan([c.chroma, c.chroma_p95, c.colorfulness, *c.hues]).all()
     assert np.isnan([*m.detail.lightness, *m.detail.color, e.p10, e.p50, e.p90, e.share]).all()
     assert np.isnan([s.p10, s.p50, s.p90, a.rms, a.p95, a.p99, a.noise]).all()
+    assert np.isnan([m.hold.adrift, m.hold.crisp]).all()
+    assert all(np.isnan(m.maps[name]).all() for name in ("hold", "steps", "against"))
     assert sum(t.histogram) == 0 and not m.maps["greys"].any()
     assert np.isnan(m.maps["edges"]).all() and all(np.isnan(b).all() for b in m.maps["detail"])
 
@@ -540,8 +628,8 @@ def rendered():
             shot, shape=next(s.id for s in shot.scene.shapes if isinstance(s, Path))
         )
         other = image[::-1]
-        whole = session.measure(*GROUPS, against=other)
-        part = session.measure(*GROUPS, "separation", region=region)
+        whole = session.measure(*GROUPS, against=other, maps=("hold",))
+        part = session.measure(*GROUPS, "separation", region=region, maps=("hold",))
     finally:
         session.close()
     return image, other, region, whole, part
@@ -567,6 +655,9 @@ def test_measures_of_a_render_are_those_of_numpy(rendered, part):
     assert_measures(found.color, ref.color(image, inside), {"rel": 1e-3, "abs": 3e-4})
     assert found.color.chroma > 0.005
     assert_measures(found.detail, ref.detail(image, inside), {"rel": 0.02, "abs": 0.02})
+    hold, adrift = ref.hold(image, inside)
+    assert_measures(found.hold, hold)
+    np.testing.assert_allclose(found.maps["hold"], adrift, atol=4e-6)
     edges = ref.edges(image, inside)
     assert edges["share"] > 0.05
     assert_measures(found.edges, edges, {"rel": 0.03})
@@ -583,7 +674,15 @@ def test_a_session_measures_the_picture_it_shows(rendered):
     session = _lpt2d.RenderSession(240, 135)
 
     def of(m):
-        return (m.tone.histogram, m.color.hues, m.detail.lightness, m.edges.p50, m.edges.share)
+        return (
+            m.tone.histogram,
+            m.color.hues,
+            m.detail.lightness,
+            m.edges.p50,
+            m.edges.share,
+            m.hold.adrift,
+            m.hold.crisp,
+        )
 
     try:
         with pytest.raises(RuntimeError, match="no frame"):
@@ -618,7 +717,7 @@ def test_floats_are_measured_as_codes_are(rendered):
 def test_what_is_not_asked_for_is_not_there():
     m = measure(np.zeros((16, 16, 3), np.uint8), "tone")
     assert m.tone.dark == 1.0 and m.maps == {}
-    for name in ("color", "detail", "edges", "separation", "against"):
+    for name in ("color", "detail", "edges", "hold", "separation", "against"):
         with pytest.raises(AttributeError, match=f"'{name}' was not asked for"):
             getattr(m, name)
 
@@ -628,6 +727,7 @@ def test_what_is_not_asked_for_is_not_there():
     [
         ((), {}, "nothing is asked for"),
         (("beauty",), {}, "no measure is called 'beauty'"),
+        ((), {"maps": ("against",)}, "needs a second picture"),
         ((), {"maps": ("tone",)}, "no map is called 'tone'"),
         (("separation",), {}, "none is given"),
         (("tone",), {"region": np.ones((16, 8), bool)}, "array of bool"),
@@ -666,6 +766,93 @@ def test_any_thread_measures():
         there = list(pool.map(lambda _: measure(image, "tone").tone.histogram, range(40)))
     assert there == [here] * 40
     assert measure(image, "tone").tone.histogram == here
+
+
+# ── Sources ─────────────────────────────────────────────────────────────
+
+
+def test_one_lamp_gives_a_shadow_and_an_even_fill_takes_it_away():
+    # Equal parallel beams from opposite sides. A bar just outside the frame
+    # stops half the first beam. The other covers the whole frame evenly.
+    key = ProjectorLight(
+        id="key", position=[0, 1.5], direction=[0, -1], source_radius=1.1, spread=0
+    )
+    fill = ProjectorLight(position=[0, -1.5], direction=[0, 1], source_radius=1.1, spread=0)
+    bar = Segment(material_id="bar", a=[-0.5, 1.25], b=[0.5, 1.25])
+    off = PointLight(id="off", intensity=0)
+    shot = make_shot(
+        [bar],
+        [key, off],
+        {"bar": absorber()},
+        groups=[Group(lights=[fill])],
+        exposure=-1,
+        bounces=1,
+    )
+    before = shot.scene.clone()
+    report = sources(shot, width=180, rays=100_000, maps=True, pictures=True)
+    assert shot.scene == before and shot.trace.rays == 300_000
+    assert report.whole is not None and report.whole.total_rays == 100_000
+    a, b, dark = (report.lamps[name] for name in ("key", "projector_light_0", "off"))
+    assert a.light == pytest.approx(1 / 3, abs=0.001)
+    assert b.light == pytest.approx(2 / 3, abs=0.001)
+    assert a.seen == pytest.approx(0.5, abs=0.01)
+    assert b.seen == 1
+    assert a.takes == b.gives == 0
+    for lamp, role in ((a, "gives"), (b, "takes")):
+        # Two outlines, six columns each, give or take a pixel of antialiasing.
+        mask = lamp.maps[role]
+        assert mask.mean() == getattr(lamp, role)
+        assert 10 / 180 <= mask.mean() <= 14 / 180
+        assert mask[:, [45, 135]].all() and not mask[:, 60:120].any()
+    assert dark.light == dark.seen == dark.gives == dark.takes == 0
+    assert not any(mask.any() for mask in dark.maps.values())
+    assert dark.without is not None and dark.without.pixels == report.whole.pixels
+
+
+def test_sources_are_measured_after_the_look_but_light_is_before_it():
+    # The lamp and the material may have the same name. Both discs shine by the same material.
+    shot = make_shot(
+        [Circle(center=[x, 0], radius=0.18, material_id="sun") for x in (-0.5, 0.5)],
+        [PointLight(id="sun", position=[0, 0.4])],
+        {"sun": emissive(0.5), "unused": emissive(1)},
+        size=(160, 90),
+        rays=50_000,
+        exposure=-2,
+        glow=0.2,
+    )
+    shot.scene.sky = Sky(0.5)
+    shot.trace.seed_mode = "decorrelated"
+    result = sources(shot, frame=7, width=160, pictures=True, maps=True)
+    assert list(result.materials) == ["sun"]
+    lamp, glow, sky = result.lamps["sun"], result.materials["sun"], result.sky
+    assert min(lamp.light, glow.light, sky.light) > 0
+    assert lamp.light + glow.light + sky.light == pytest.approx(1)
+    assert result.whole is not None and glow.without is not None
+    session = _lpt2d.RenderSession(160, 90)
+    try:
+        assert session.render_shot(shot.to_cpp(), 7).pixels == result.whole.pixels
+        shot.scene.materials["sun"].emission = 0
+        assert session.render_shot(shot.to_cpp(), 7).pixels == glow.without.pixels
+    finally:
+        session.close()
+    full, without = [pixels(r) / 255 for r in (result.whole, glow.without)]
+    seen = np.linalg.norm(ref.oklab(full) - ref.oklab(without), axis=-1) >= 0.03
+    assert glow.seen == pytest.approx(seen.mean(), abs=1 / seen.size)
+    assert np.count_nonzero(glow.maps["seen"] != seen) <= 1
+    change = ref.steps(ref.hold_grid(full)) - ref.steps(ref.hold_grid(without))
+    for name, mask in (("gives", change >= 0.02), ("takes", change <= -0.02)):
+        assert getattr(glow, name) == pytest.approx(mask.mean(), abs=1 / mask.size)
+        assert np.count_nonzero(glow.maps[name] != mask) <= 1
+
+
+def test_sources_in_the_dark():
+    shot = make_shot(lights=[PointLight(id="off", intensity=0)], size=(160, 90))
+    report = sources(shot)
+    assert report.whole is None
+    for source in (report.lamps["off"], report.sky):
+        assert source.without is None and not source.maps
+        assert math.isnan(source.light)
+        assert source.seen == source.gives == source.takes == 0
 
 
 # ── Films ───────────────────────────────────────────────────────────────

@@ -56,10 +56,10 @@ struct HeldRequest {
     HeldRequest(const nb::args& what, nb::handle maps, nb::handle mask, nb::handle other, int width, int height) {
         for (nb::handle name : what)
             if (const std::string asked = nb::cast<std::string>(name); !request.add(asked))
-                throw std::invalid_argument("measure: no measure is called '" + asked + "': tone, color, detail, edges, separation");
+                throw std::invalid_argument("measure: no measure is called '" + asked + "': tone, color, detail, edges, hold, separation");
         for (nb::handle name : maps)
             if (const std::string asked = nb::cast<std::string>(name); !request.add_map(asked))
-                throw std::invalid_argument("measure: no map is called '" + asked + "': detail, edges, greys");
+                throw std::invalid_argument("measure: no map is called '" + asked + "': detail, edges, hold, steps, against, greys");
         if (!other.is_none()) request.against = against.emplace(other).picture;
         if (!mask.is_none()) {
             region = nb::module_::import_("numpy").attr("ascontiguousarray")(mask);
@@ -117,6 +117,9 @@ void bind_measures(nb::module_& m) {
         .def_ro("p50", &Edges::p50)
         .def_ro("p90", &Edges::p90)
         .def_ro("share", &Edges::share);
+    nb::class_<Hold>(m, "Hold")
+        .def_ro("adrift", &Hold::adrift)
+        .def_ro("crisp", &Hold::crisp);
     nb::class_<Separation>(m, "Separation")
         .def_ro("p10", &Separation::p10)
         .def_ro("p50", &Separation::p50)
@@ -131,6 +134,7 @@ void bind_measures(nb::module_& m) {
         .def_prop_ro("color", [](const Measures& all) { return asked(all.color, "color"); })
         .def_prop_ro("detail", [](const Measures& all) { return asked(all.detail, "detail"); })
         .def_prop_ro("edges", [](const Measures& all) { return asked(all.edges, "edges"); })
+        .def_prop_ro("hold", [](const Measures& all) { return asked(all.hold, "hold"); })
         .def_prop_ro("separation", [](const Measures& all) { return asked(all.separation, "separation"); })
         .def_prop_ro("against", [](const Measures& all) { return asked(all.against, "against"); })
         .def_prop_ro("maps", [](const Measures& all) {
@@ -141,6 +145,9 @@ void bind_measures(nb::module_& m) {
                 maps["detail"] = bands;
             }
             if (all.edge_map) maps["edges"] = array_of(*all.edge_map);
+            if (all.hold_map) maps["hold"] = array_of(*all.hold_map);
+            if (all.step_map) maps["steps"] = array_of(*all.step_map);
+            if (all.difference_map) maps["against"] = array_of(*all.difference_map);
             if (all.grey_map) maps["greys"] = array_of(*all.grey_map).attr("__gt__")(0.5);
             return maps;
         });

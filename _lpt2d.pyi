@@ -857,6 +857,7 @@ def validate_scene(scene: Scene) -> None: ...
 def scene_fault(scene: Scene) -> str:
     """What is wrong with what the scene means, or '' when nothing is: what a session refuses
     to render. Ids are not looked at; `validate_scene` adds them."""
+def glowing_materials(scene: Scene) -> list[str]: ...
 def normalize_scene(scene: Scene) -> None: ...
 def trace_outline(
     shape: Shape, placed: Transform2D = ...
@@ -938,6 +939,14 @@ class Edges:
     @property
     def share(self) -> float: ...
 
+class Hold:
+    """How much of the picture is lit and far from an edge, and how much is at one."""
+
+    @property
+    def adrift(self) -> float: ...
+    @property
+    def crisp(self) -> float: ...
+
 class Separation:
     """Oklab difference between the two sides of a region's outline, along it."""
 
@@ -974,12 +983,15 @@ class Measures:
     @property
     def edges(self) -> Edges: ...
     @property
+    def hold(self) -> Hold: ...
+    @property
     def separation(self) -> Separation: ...
     @property
     def against(self) -> Difference: ...
     @property
     def maps(self) -> dict[str, Any]:
-        """The maps asked for: "detail", a float32 array per band; "edges", float32; "greys", bool.
+        """The maps asked for: "detail", a float32 array per band, "greys", bool,
+        and "edges", "hold", "steps" and "against", float32.
         The floats are NaN outside the region."""
         ...
 

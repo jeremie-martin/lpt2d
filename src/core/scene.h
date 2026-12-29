@@ -552,6 +552,8 @@ const Material* find_material(const Scene& scene, std::string_view id);
 // Authored references, including defaults covered by edge overrides.
 bool shape_uses_material(const Shape& shape, std::string_view material_id);
 bool uses_emissive_material(const Shape& shape, const MaterialMap& materials);
+// The materials that shine on a body or its outline, each once.
+std::vector<std::string> glowing_materials(const Scene& scene);
 // How many shapes are bound to a material, as what they are made of or as a surface.
 int material_usage_count(const Scene& scene, std::string_view material_id);
 bool rename_material(Scene& scene, std::string_view old_id, std::string_view new_id, std::string* error = nullptr);

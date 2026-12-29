@@ -7,6 +7,11 @@
 //   BAND        its other direction, and what a band of `detail` loses to it
 //   SHRINK      a blurred image read on a grid half as fine
 //   EDGES       the clear edges along rows and columns
+//   AREA        linear light by area, then Oklab, on the grid of 180 rows
+//   MEAN        the mean of three rows and three columns there
+//   STEPS       the largest difference across each place
+//   NEAREST     how far to an edge in the same row
+//   HOLD        how far to any edge, and how much is lit there
 //   SEPARATION  a region against its ground, along its outline
 //
 // Pixels are named from the top left. Counts are whole numbers in one buffer; what is summed in
@@ -32,7 +37,7 @@ layout(std430, binding = 2) readonly buffer Tables {
 
 uniform ivec2 uSize; // of what the pass writes
 
-#if defined(PIXELS) || defined(LAB) || defined(SEPARATION)
+#if defined(PIXELS) || defined(LAB) || defined(SEPARATION) || defined(AREA)
 uniform sampler2D uPicture;
 uniform bool uBytes;       // 8 bits a channel, whose luminance is exact
 uniform bool uBottomFirst; // the renderer's display texture
@@ -61,7 +66,7 @@ vec3 oklab(vec3 rgb) {
 }
 #endif
 
-#if defined(PIXELS) || defined(BAND)
+#if defined(PIXELS) || defined(BAND) || defined(HOLD)
 // Wait for the whole tile, and see what each thread of it has written.
 void meet() {
     memoryBarrierShared();
@@ -85,7 +90,8 @@ uint tile() { return gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x; }
 #ifdef PIXELS
 uniform bool uTone, uColor, uAgainst, uGreys;
 uniform sampler2D uOther; // the picture it is compared with
-uniform bool uOtherBytes;
+uniform bool uDifferenceMap;
+layout(binding = 1, r32f) writeonly uniform image2D uDifference;
 layout(binding = 0, r8) writeonly uniform image2D uGreysMap;
 
 // Add each pixel's level to the histogram that starts at `first`; NO_LEVEL is not counted. Many
@@ -145,6 +151,7 @@ void main() {
     uint own = gl_LocalInvocationIndex;
     uint level = NO_LEVEL, strength = NO_LEVEL, difference = NO_LEVEL;
     vec4 opponent = vec4(0.0);
+    float away = uintBitsToFloat(0x7FC00000u); // NaN outside the region
     bool grey = false;
     if (all(lessThan(p, uSize)) && inside(p)) {
         vec3 c = picture(p), rgb = to_linear(c);
@@ -162,11 +169,12 @@ void main() {
             }
             if (uAgainst) {
                 vec3 other = clamp(texelFetch(uOther, p, 0).rgb, 0.0, 1.0);
-                float away = distance(lab, oklab(to_linear(other)));
+                away = distance(lab, oklab(to_linear(other)));
                 difference = min(uint(away * 1e4 + 0.5), 10000u);
             }
         }
     }
+    if (uDifferenceMap) imageStore(uDifference, p, vec4(away));
     if (uGreys) imageStore(uGreysMap, p, vec4(grey));
     if (uTone) count_tile(LIGHTNESS, level);
     if (uAgainst) count_tile(DIFFERENCE, difference);
@@ -251,7 +259,10 @@ void main() {
         vec4 coarse = blurred(p), fine = texelFetch(uFiner, p, 0);
         imageStore(uBlurred, p, coarse);
         vec3 lost = vec3(0.0);
-        if (fine.a > 0.0 && coarse.a > 0.0) {
+        // As in the reference, a share of a trillionth or less is empty. The negative
+        // tails of the blur can leave that little at the corners around a lone pixel.
+        const float empty = 1e-12;
+        if (fine.a > empty && coarse.a > empty) {
             lost = (mean_of(fine) - mean_of(coarse)) * vec3(100.0, 1.0, 1.0);
             value = vec4(lost.x * lost.x, dot(lost.yz, lost.yz), 1.0, 0.0) * fine.a;
         }
@@ -447,6 +458,114 @@ void main() {
         if (found > 0.0) atomicOr(counts[cell], 1u);
     }
     if (uMap) imageStore(uEdgeMap, p, vec4(found / uHeight));
+}
+#endif
+
+#ifdef AREA
+uniform ivec2 uGrid;
+layout(binding = 0, rgba32f) writeonly uniform image2D uArea;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, uGrid))) return;
+    // In units in which a pixel is uGrid wide and high and a cell uSize: even the last
+    // sliver of a pixel counts, and a border through a pixel edge cuts neither neighbour.
+    ivec2 lo = p * uSize, hi = lo + uSize;
+    vec4 sum = vec4(0.0);
+    for (int y = lo.y / uGrid.y; y * uGrid.y < hi.y; ++y)
+        for (int x = lo.x / uGrid.x; x * uGrid.x < hi.x; ++x) {
+            ivec2 q = ivec2(x, y), corner = q * uGrid;
+            ivec2 overlap = min(hi, corner + uGrid) - max(lo, corner);
+            sum += float(overlap.x * overlap.y) * vec4(to_linear(picture(q)), float(inside(q)));
+        }
+    sum /= float(uSize.x * uSize.y);
+    imageStore(uArea, p, vec4(oklab(sum.rgb), sum.a));
+}
+#endif
+
+#if defined(MEAN) || defined(STEPS)
+// The picture ends at its last sample: extend that value for both the mean and the step.
+uniform sampler2D uImage;
+vec3 sample_at(ivec2 p) { return texelFetch(uImage, clamp(p, ivec2(0), uSize - 1), 0).rgb; }
+#endif
+
+#ifdef MEAN
+layout(binding = 0, rgba32f) writeonly uniform image2D uMean;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, uSize))) return;
+    vec3 sum = vec3(0.0);
+    for (int y = -1; y <= 1; ++y)
+        for (int x = -1; x <= 1; ++x) sum += sample_at(p + ivec2(x, y));
+    imageStore(uMean, p, vec4(sum / 9.0, texelFetch(uImage, p, 0).a));
+}
+#endif
+
+#ifdef STEPS
+uniform bool uMap, uHold;
+layout(binding = 0, r8) writeonly uniform image2D uEdge;
+layout(binding = 1, r32f) writeonly uniform image2D uSteps;
+
+// Two rows' distance on a diagonal: sqrt(2) along each axis, between samples.
+vec3 diagonal(ivec2 p, ivec2 d) {
+    const float t = sqrt(2.0) - 1.0;
+    return mix(mix(sample_at(p + d), sample_at(p + d * ivec2(2, 1)), t),
+               mix(sample_at(p + d * ivec2(1, 2)), sample_at(p + 2 * d), t), t);
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, uSize))) return;
+    ivec2 x = ivec2(2, 0), y = ivec2(0, 2), a = ivec2(1, 1), b = ivec2(1, -1);
+    float straight = max(distance(sample_at(p + x), sample_at(p - x)), distance(sample_at(p + y), sample_at(p - y)));
+    float slant = max(distance(diagonal(p, a), diagonal(p, -a)), distance(diagonal(p, b), diagonal(p, -b)));
+    float rise = max(straight, slant);
+    if (uHold) imageStore(uEdge, p, vec4(rise >= 0.12)); // the least step that counts as an edge
+    if (uMap) imageStore(uSteps, p, vec4(texelFetch(uImage, p, 0).a > 0.0 ? rise : uintBitsToFloat(0x7FC00000u)));
+}
+#endif
+
+#if defined(NEAREST) || defined(HOLD)
+uniform int uFar; // a tenth of the height, in rows
+uniform sampler2D uImage;
+#endif
+
+#ifdef NEAREST
+layout(binding = 0, r32f) writeonly uniform image2D uAcross;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, uSize))) return;
+    int dx = uFar;
+    for (int x = max(-uFar, -p.x); x <= min(uFar, uSize.x - 1 - p.x); ++x)
+        if (texelFetch(uImage, p + ivec2(x, 0), 0).r > 0.0) dx = min(dx, abs(x));
+    imageStore(uAcross, p, vec4(float(dx * dx)));
+}
+#endif
+
+#ifdef HOLD
+uniform sampler2D uArea;
+uniform bool uMap;
+layout(binding = 0, r32f) writeonly uniform image2D uHoldMap;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    vec4 value = vec4(0.0);
+    if (all(lessThan(p, uSize))) {
+        // Of each row only its nearest edge can be the nearest of all.
+        float squared = float(uFar * uFar);
+        for (int y = max(-uFar, -p.y); y <= min(uFar, uSize.y - 1 - p.y); ++y)
+            squared = min(squared, float(y * y) + texelFetch(uImage, p + ivec2(0, y), 0).r);
+        vec4 cell = texelFetch(uArea, p, 0);
+        float lit = clamp((cell.r - 0.25) / (0.35 - 0.25), 0.0, 1.0);
+        float adrift = lit * sqrt(squared) / float(uFar);
+        value = vec4(adrift, float(squared == 0.0), 1.0, 0.0) * cell.a;
+        if (uMap) imageStore(uHoldMap, p, vec4(cell.a > 0.0 ? adrift : uintBitsToFloat(0x7FC00000u)));
+    }
+    tile_values[gl_LocalInvocationIndex] = value;
+    sum_tile();
+    if (gl_LocalInvocationIndex == 0u) tiles[tile()] = tile_values[0];
 }
 #endif
 
