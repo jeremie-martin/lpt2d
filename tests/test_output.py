@@ -5,7 +5,7 @@ import signal
 import subprocess
 
 import pytest
-from _render import CLI
+from _render import CLI, ROOT
 from PIL import Image
 
 import _lpt2d
@@ -94,3 +94,23 @@ def test_png_rejects_invalid_buffer_before_writing(tmp_path, size):
     with pytest.raises(RuntimeError, match="Invalid RGB"):
         _lpt2d.write_png(str(path), bytes(3), *size)
     assert path.read_bytes() == b"good copy"
+
+
+def test_animation_matches_independent_frames(tmp_path):
+    from anim import Canvas, Frame, Timeline, render, render_frame
+
+    shot = Shot.load(ROOT / "scenes" / "prism.json")
+    shot.canvas = Canvas(160, 90)
+    shot.trace.rays = 20_000
+    timeline = Timeline(1, 8)
+
+    def animate(ctx):
+        return Frame(shot.scene, look={"exposure": ctx.frame / 4})
+
+    render(animate, timeline, str(tmp_path), settings=shot, stride=2)
+    paths = sorted(tmp_path.glob("*.ppm"))
+    assert len(paths) == 4
+    for i, path in enumerate(paths):
+        expected = render_frame(animate, timeline, settings=shot, frame=i * 2)
+        with Image.open(path) as image:
+            assert image.tobytes() == expected.pixels

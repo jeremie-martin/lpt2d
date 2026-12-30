@@ -96,3 +96,47 @@ def test_invalid_trace_is_refused_before_submission_or_save(tmp_path):
             frame.save(tmp_path / "bad.json")
     finally:
         session.close()
+
+
+def test_animation_reuses_only_unchanged_deterministic_light():
+    frame = shot()
+    session = _lpt2d.RenderSession(frame.canvas.width, frame.canvas.height, profile="counts")
+    reference = _lpt2d.RenderSession(frame.canvas.width, frame.canvas.height)
+
+    def check(i, *, reuse=False):
+        before = session.profile()["segments"]
+        actual = session.render_animation_frame(frame, i)
+        after = session.profile()["segments"]
+        assert (after == before) == reuse
+        expected = reference.render_shot(frame, i)
+        assert actual.pixels == expected.pixels
+        assert np.array_equal(session.read_light(), reference.read_light())
+
+    try:
+        check(0)
+        frame.look.exposure += 1
+        check(1, reuse=True)
+        ball = frame.scene.shapes[0]
+        assert isinstance(ball, Circle)
+        ball.radius *= 0.8
+        check(2)
+        lamp = frame.scene.lights[0]
+        assert isinstance(lamp, PointLight)
+        lamp.intensity *= 0.5
+        check(3)
+        frame.camera.width = 3
+        check(4)
+        frame.trace.rays //= 2
+        check(5)
+        session.render_shot(shot())
+        check(6)
+        session.trace_paths(frame, 100)
+        check(7)
+        session.resize(32, 32)
+        check(7)
+        frame.trace.seed_mode = "decorrelated"
+        check(8)
+        check(9)
+    finally:
+        reference.close()
+        session.close()

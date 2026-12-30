@@ -251,7 +251,11 @@ def render(
     stride: int = 1,
     frame: int | None = None,
 ) -> None:
-    """Render an animation to video or image sequence."""
+    """Render an animation to video or image sequence.
+
+    Consecutive deterministic frames with identical scene, camera, canvas and
+    trace settings reuse the traced light. The look is applied on every frame.
+    """
     timeline, shot = _resolve_args(timeline, settings)
     width, height = shot.canvas.width, shot.canvas.height
 
@@ -263,7 +267,7 @@ def render(
     def _render_frame(i: int) -> float:
         """Render frame i, write it out, and return how many seconds it took."""
         cpp_shot = _resolve_frame_shot(shot, animate(timeline.context_at(i)), camera)
-        result = session.render_shot(cpp_shot, i)
+        result = session.render_animation_frame(cpp_shot, i)
         out.write_frame(result.pixels)
         return result.time_ms / 1000
 

@@ -8,8 +8,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace {
 
@@ -66,6 +68,12 @@ struct RenderSession::Impl {
     int width;
     int height;
     bool has_current_frame = false;
+    std::optional<Shot> previous;
+
+    void invalidate() {
+        has_current_frame = false;
+        previous.reset();
+    }
 };
 
 RenderSession::RenderSession(int width, int height, Profiling profiling) : impl_(std::make_unique<Impl>()) {
@@ -136,6 +144,20 @@ RenderResult RenderSession::render_shot(const Shot& shot, int frame) {
     return render_frame(shot.scene, bounds, tcfg, shot.look, total_rays);
 }
 
+RenderResult RenderSession::render_animation_frame(Shot shot, int frame) {
+    const bool deterministic = shot.trace.seed_mode == SeedMode::Deterministic;
+    if (deterministic && impl_ && impl_->previous) {
+        const Shot& prev = *impl_->previous;
+        if (prev.trace == shot.trace && prev.canvas == shot.canvas &&
+            prev.camera == shot.camera && prev.scene == shot.scene)
+            return postprocess(shot.look);
+    }
+
+    auto result = render_shot(shot, frame);
+    if (deterministic) impl_->previous = std::move(shot);
+    return result;
+}
+
 RenderResult RenderSession::render_frame(const Scene& scene, const Bounds& bounds,
                                           const TraceConfig& trace_cfg, const Look& look,
                                           int64_t total_rays) {
@@ -146,7 +168,7 @@ RenderResult RenderSession::render_frame(const Scene& scene, const Bounds& bound
 
     auto t0 = std::chrono::steady_clock::now();
     auto& r = impl_->renderer;
-    impl_->has_current_frame = false;
+    impl_->invalidate();
 
     r.upload_scene(scene, bounds);
     r.upload_fills(scene, bounds, trace_cfg.intensity);
@@ -237,7 +259,7 @@ std::vector<float> RenderSession::trace_paths(const Shot& shot, int rays, int fr
     refuse_faulty(cfg, rays);
     const Bounds bounds = shot_bounds(shot);
     auto& r = impl_->renderer;
-    impl_->has_current_frame = false;
+    impl_->invalidate();
     r.upload_scene(shot.scene, bounds, shot.canvas);
     r.clear();
     std::vector<float> segments;
@@ -277,7 +299,7 @@ void RenderSession::resize(int width, int height) {
 
     if (width == impl_->width && height == impl_->height)
         return;
-    impl_->has_current_frame = false;
+    impl_->invalidate();
     // If the GPU refuses the size, the renderer is left with one pixel, and so is the session.
     impl_->width = impl_->height = 1;
     impl_->renderer.resize(width, height);

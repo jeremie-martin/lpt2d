@@ -50,6 +50,9 @@ void bind_session(nb::module_& m) {
         .def("render_shot", [](RenderSession& s, const PyShot& shot, int frame) {
             return s.render_shot(shot_of(shot), frame);
         }, "shot"_a, "frame"_a = 0)
+        .def("render_animation_frame", [](RenderSession& s, const PyShot& shot, int frame) {
+            return s.render_animation_frame(shot_of(shot), frame);
+        }, "shot"_a, "frame"_a)
         .def("render_frame", [](RenderSession& s, const PyScene& scene, const Bounds& bounds, const TraceConfig& trace_cfg,
                                 const Look& look, int64_t total_rays) {
             return s.render_frame(scene_of(scene), bounds, trace_cfg, look, total_rays);

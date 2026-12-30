@@ -65,6 +65,9 @@ public:
     // Resolves camera bounds, traces rays, applies the look.
     RenderResult render_shot(const Shot& shot, int frame = 0);
 
+    // Keep an owned snapshot so in-place edits between animation frames are visible.
+    RenderResult render_animation_frame(Shot shot, int frame);
+
     // Render with pre-resolved parameters (for animation loops).
     RenderResult render_frame(const Scene& scene, const Bounds& bounds,
                               const TraceConfig& trace_cfg, const Look& look,

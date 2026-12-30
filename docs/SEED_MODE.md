@@ -15,3 +15,12 @@ It is saved in the shot, under `trace`, because it changes what the shot looks
 like over time: the GUI, the CLI and Python must agree on it. The frame number
 is not saved. It is render context: Python takes it from the timeline, the CLI
 from `--frame`, the GUI from the Shot tab's frame number.
+
+For consecutive deterministic frames, Python's `anim.render` keeps the
+last frame's light on the GPU and reapplies the look if the scene, camera,
+canvas and trace settings are unchanged. The callback still runs for every
+frame. Editing an object in place counts as a change. Decorrelated frames
+always trace again.
+
+Use `RenderSession.render_animation_frame(shot, frame)` for the same behavior
+in a custom loop. Use `render_shot` to time a full render on every call.
