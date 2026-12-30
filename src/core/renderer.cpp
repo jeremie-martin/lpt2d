@@ -88,8 +88,6 @@ bool Renderer::init() {
         return false;
     }
 
-    if (!create_trace_shader(false))
-        return false;
     if (!create_fill_shader())
         return false;
     if (!create_pp_shader() || !glow_.init())
@@ -151,7 +149,13 @@ void Renderer::shutdown() {
     auto del_prog = [](GLuint& p) {
         if (p) { glDeleteProgram(p); p = 0; }
     };
-    for (GLuint& program : trace_programs_) del_prog(program);
+    for (auto& variants : trace_programs_) {
+        for (auto& program : variants) {
+            if (program) del_prog(*program);
+            program.reset();
+        }
+    }
+    trace_program_ = 0;
     del_prog(fill_program_);
     del_prog(pp_program_);
 
@@ -287,17 +291,25 @@ void Renderer::delete_inside_buffers() {
     if (fill_ms_stencil_) { glDeleteRenderbuffers(1, &fill_ms_stencil_); fill_ms_stencil_ = 0; }
 }
 
-bool Renderer::create_trace_shader(bool surfaces) {
-    const std::string source = std::string("#version 430 core\n#define SURFACES ") + (surfaces ? "true" : "false") + "\n#line 1\n" + trace_comp;
-    GLuint& program = trace_programs_[surfaces];
-    program = build_gl_program({{GL_COMPUTE_SHADER, source}}, "trace.comp");
-    if (!program) return false;
+GLuint Renderer::trace_program(bool surfaces, Tracer variant) {
+    auto& cached = trace_programs_[surfaces][static_cast<size_t>(variant)];
+    if (cached) return *cached; // also remember a failed specialization
+
+    std::string source = "#version 430 core\n";
+    source += surfaces ? "#define SURFACES true\n" : "#define SURFACES false\n";
+    if (variant != Tracer::General) source += "#define SINGLE_SEGMENT_RUN\n";
+    if (variant == Tracer::SingleRun) source += "#define NO_CONICS\n";
+    source += "#line 1\n";
+    source += trace_comp;
+    const GLuint program = build_gl_program({{GL_COMPUTE_SHADER, source}}, "trace.comp");
+    cached = program;
+    if (!program) return 0;
 
     const auto sobol = sobol_directions();
     glUseProgram(program);
     glUniform1uiv(glGetUniformLocation(program, "uSobol"), 128, sobol.data());
     glUseProgram(0);
-    return true;
+    return program;
 }
 
 bool Renderer::create_fill_shader() {
@@ -380,10 +392,16 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds, std::optio
     num_regions_ = gpu.num_regions;
     records_per_piece_ = gpu.records_per_piece;
     total_light_intensity_ = gpu.total_light_intensity;
-    surfaces_ = gpu.surfaces;
 
-    if (surfaces_ && !trace_programs_[1] && !create_trace_shader(true))
-        throw std::runtime_error("Renderer: the tracer of scenes with surfaces and contacts does not compile");
+    // Key on the packed buffers. Moving shapes and changing counts within a
+    // run leave the program reusable. The general shader accepts any layout.
+    Tracer variant = Tracer::General;
+    if (num_ellipses_ == 0 && num_segment_runs_ == 1)
+        variant = num_runs_ == 1 ? Tracer::SingleRun : Tracer::SingleRunWithConics;
+    trace_program_ = trace_program(gpu.surfaces, variant);
+    if (!trace_program_ && variant != Tracer::General)
+        trace_program_ = trace_program(gpu.surfaces, Tracer::General);
+    if (!trace_program_) throw std::runtime_error("Renderer: the trace shader did not compile");
 
     // Upload SSBOs
     auto upload = []<class T>(GLuint& ssbo, const std::vector<T>& data) {
@@ -713,7 +731,7 @@ void Renderer::trace(const TraceConfig& cfg, int num_dispatches) {
         clip[3] = view.max.y + reach;
     }
 
-    const GLuint program = trace_programs_[surfaces_];
+    const GLuint program = trace_program_;
     glUseProgram(program);
     const auto uniform = [program](const char* name) { return glGetUniformLocation(program, name); };
     glUniform1ui(uniform("uNumCircles"), num_circles_);

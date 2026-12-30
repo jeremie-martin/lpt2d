@@ -137,10 +137,10 @@ private:
     GLuint display_texture_ = 0; // GL_RGB8
 
     // --- GPU tracing ---
-    // The tracer without and with surfaces that are not their body's own and bodies that touch
-    // (trace.comp, "Surfaces"); the second is compiled for the first scene that has one.
-    GLuint trace_programs_[2] = {};
-    bool surfaces_ = false; // whether the scene has one
+    // Three layouts, each with and without contacts and surface overrides.
+    enum class Tracer { General, SingleRun, SingleRunWithConics, Count };
+    std::optional<GLuint> trace_programs_[2][static_cast<size_t>(Tracer::Count)] = {};
+    GLuint trace_program_ = 0;
 
     // Scene SSBOs
     GLuint circle_ssbo_ = 0;
@@ -212,7 +212,7 @@ private:
     void delete_framebuffers();
     bool create_inside_buffers(GLenum format);
     void delete_inside_buffers();
-    bool create_trace_shader(bool surfaces);
+    GLuint trace_program(bool surfaces, Tracer variant);
     bool create_fill_shader();
     bool create_pp_shader();
     void draw_trace_output(GLuint output_ssbo, GLuint traced_count, size_t capacity, int64_t rays, float intensity);

@@ -186,10 +186,21 @@ layout(std430, binding = 4) buffer Traced { uint traced_segments; }; // how many
 uniform sampler1D uSpectrumLUT; // colour of each wavelength, 380..780 nm in 1 nm steps
 
 uniform uint uNumCircles;
+// The common packed layout has a single segment run and no ellipses.
+// Circles and any following conic runs still use the same intersection code.
+#ifdef SINGLE_SEGMENT_RUN
+const uint uNumSegmentRuns = 1u;
+const uint uNumEllipses = 0u;
+#else
 uniform uint uNumSegmentRuns;
-uniform uint uNumRuns;
-uniform uint uNumRegions;
 uniform uint uNumEllipses;
+#endif
+#ifdef NO_CONICS
+const uint uNumRuns = 1u;
+#else
+uniform uint uNumRuns;
+#endif
+uniform uint uNumRegions;
 uniform uint uNumLights;
 uniform uint uRayCount;   // rays in this dispatch
 uniform uint uRayBase;    // the first one's number in the frame
@@ -936,7 +947,7 @@ Hit search(vec2 ro, vec2 rd, int from, float from_u) {
 //   - else glass, the roughest.
 //
 // Few scenes have any of this, and even unused it slowed the tracer by a few
-// percent. So it is compiled twice (renderer.cpp): with SURFACES true for the
+// percent. renderer.cpp defines SURFACES as true for the
 // scenes that have a body whose surface is not its own or a contact, and false
 // for the rest.
 
