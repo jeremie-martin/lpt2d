@@ -149,10 +149,11 @@ This sees colour as well as lightness. Unlike `edges` it says nothing about
 the width of an edge. A step near the threshold can come and go with a change
 of resolution or a little noise.
 
-Soft open light can be the point of a picture. Two of the best liked were far
-adrift. On 510 pictures, given one an artist called “foggy, blurry” and one
-they did not, the first was further adrift only 0.61 of the time (0.5 is chance).
-For “muddy” it was 0.70. It says nothing of liking.
+`adrift` measures smoothness, not fog. Smooth and clear is a good thing to be:
+some of the best liked pictures are far adrift, one of them praised as smooth
+but not foggy. On 510 pictures, given one an artist called “foggy, blurry” and
+one they did not, the first was further adrift only 0.61 of the time (0.5 is
+chance).
 
 ### separation
 
