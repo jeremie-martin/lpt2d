@@ -6,7 +6,7 @@ import subprocess
 
 import numpy as np
 import pytest
-from _render import ROOT, headings, light, make_shot, paths, pixels, render, shown, unshown
+from _render import CLI, headings, light, make_shot, paths, pixels, render, shown, unshown
 from PIL import Image
 
 import _lpt2d
@@ -211,7 +211,7 @@ def test_json_python_and_cli_agree(tmp_path):
     assert isinstance(restored, NeonLight)
     assert restored.vertices[:] == lamp.vertices[:]
     out = tmp_path / "neon.png"
-    subprocess.run([ROOT / "build/lpt2d-cli", "--scene", path, "--output", out], check=True)
+    subprocess.run([CLI, "--scene", path, "--output", out], check=True)
     assert np.array_equal(np.asarray(Image.open(out).convert("RGB")), pixels(render(shot)))
     doc["groups"][0]["lights"][0]["material_id"] = "body"
     with pytest.raises(RuntimeError, match="material_id"):

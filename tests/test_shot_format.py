@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from _render import INVALID_LOOKS, pixels
+from _render import CLI, INVALID_LOOKS, pixels
 from PIL import Image
 
 import _lpt2d
@@ -36,7 +36,6 @@ from anim import (
 from anim import Path as PathShape
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-CLI = REPO_ROOT / "build" / "lpt2d-cli"
 SCENES = sorted((REPO_ROOT / "scenes").glob("*.json"))
 PICTURES = sorted((REPO_ROOT / "shots").glob("*.json"))
 

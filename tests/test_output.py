@@ -3,14 +3,12 @@
 import resource
 import signal
 import subprocess
-from pathlib import Path
 
 import pytest
+from _render import CLI
 from PIL import Image
 
 from anim import FFmpegOutput, Shot, save_image
-
-CLI = Path(__file__).resolve().parents[1] / "build" / "lpt2d-cli"
 
 
 @pytest.mark.parametrize("ext", ["json", "png", "ppm", "jpg"])

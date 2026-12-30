@@ -19,6 +19,12 @@ from anim import Camera2D, Canvas, Look, Scene, Shot, TraceDefaults
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# In a CMake tree the CLI beside the imported module has the same compiler
+# and floating-point settings. An installed module has no adjacent CLI.
+CLI = Path(_lpt2d.__file__).with_name("lpt2d-cli")
+if not CLI.is_file():
+    CLI = ROOT / "build" / "lpt2d-cli"
+
 # Invalid in a file and in a session. Only the session can be given infinities and NaNs.
 INVALID_LOOKS = [
     (dict(warmth=1.1), "warmth"),
