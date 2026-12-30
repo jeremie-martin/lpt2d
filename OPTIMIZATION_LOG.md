@@ -21,6 +21,65 @@ can be summarized in this file.
 - Keep experiment-by-experiment detail only when it remains useful for future
   optimization work.
 
+## Runtime tracer selection, animation and PNG export
+
+Measurements against `9a023f6` on an RTX 4090, Release builds. Each pair
+used the same compiler, resolution, ray budget and authored settings.
+Times below are median milliseconds for a full `render_shot` at 1920×1080
+in a persistent session, including readback. One warm-up, then three timed
+frames per build with alternating order. First-use shader compilation and
+PNG encoding are outside these times. Small differences can be GPU noise.
+
+| Scene | Compiler | Rays | Before | After |
+| --- | --- | ---: | ---: | ---: |
+| crown | GCC 16 | 40M | 5112 | 3984 |
+| two_blocks_ring | GCC 16 | 40M | 4862 | 3869 |
+| crystal_field | GCC 16 | 40M | 1582 | 1249 |
+| swell | GCC 16 | 10M | 4748 | 4322 |
+| lens_lock | GCC 16 | 10M | 2358 | 2231 |
+| three_spheres | GCC 16 | 10M | 381 | 351 |
+| two_blocks_arc | Clang 23 | 5M | 628 | 488 |
+| two_blocks_lamps | Clang 23 | 5M | 655 | 514 |
+| crown | Clang 23 | 5M | 625 | 508 |
+| lens_lock | Clang 23 | 5M | 1282 | 1223 |
+| crystal_field | Clang 23 | 5M | 205 | 177 |
+
+The tracer specializes one segment run without ellipses, with or without
+conics. Both layouts and the general shader support contacts and surface
+overrides. Each program is built on demand and cached. Selecting from the
+packed buffers keeps the set bounded even when the scene changes every
+frame. The driver may compile another program the first time a layout is
+encountered. A trial assuming one conic run from scene statistics changed
+pixels on kernel_rose and cloister and was discarded.
+
+Compared RGB bytes and raw `read_light()` bytes for every measured pair.
+All 12 built-ins and 16 saved shots also matched their own compiler's
+baseline at 960×540 and 500,000 rays. GCC and Clang can differ from one
+another. To profile a saved shot with the existing fastest-frame benchmark,
+run `python tools/bench.py shots/crown.json --rays 40000000 --repeat 3`.
+
+For a deterministic three_spheres exposure and warmth animation, 120 frames
+at 1280×720, 1M rays per frame, the median of three complete `anim.render`
+runs including FFmpeg fell from 4.52 s to 0.66 s. The movies matched byte
+for byte. Replaying a look saves the entire trace only while its inputs
+remain fixed. With the moving camera in `three_spheres_center_zoom` every
+frame retraced. At the same resolution and ray count, 120 frames over
+eight seconds took 3.26 s before and 2.98 s after. The MP4 bytes matched
+in all six runs.
+
+For a Python still including session setup, rendering and saving a PNG,
+`anim.render_still` went from 989 to 251 ms on prism and from 2054 to
+1018 ms on crown. These are medians of three calls with cached shaders,
+GCC, 1920×1080 and 10M rays. Shot loading and interpreter startup are
+outside the measurement.
+
+On 1080p three_spheres, crown and two_blocks_ring frames, seven warm writes
+per image gave median PNG times of 227–234 ms for stb and 25–28 ms with
+libdeflate level 1 (GCC). Python went from 716–821 ms using Pillow to
+24–25 ms through the native writer. Decoded RGB was identical. Files were
+about 32% smaller than stb's and 5–8% larger than Pillow's. With libdeflate
+disabled Python uses the same stb fallback as the CLI.
+
 ## Reference Baseline
 
 The benchmark scenes and scripts behind this table have been removed; it is

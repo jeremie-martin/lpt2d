@@ -1,6 +1,7 @@
 """Time the renderer on the built-in scenes, and say what the time goes to.
 
     python tools/bench.py                          # every scene as authored
+    python tools/bench.py shots/crown.json shots/swell.json --rays 40000000
     python tools/bench.py prism mirrors --size 3840x2160
     python tools/bench.py --save .scratch/before.json
     python tools/bench.py --against .scratch/before.json
@@ -37,7 +38,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def load(name: str, size: tuple[int, int] | None, rays: int | None):
-    doc = json.loads((ROOT / "scenes" / f"{name}.json").read_text())
+    path = Path(name) if name.endswith(".json") else ROOT / "scenes" / f"{name}.json"
+    doc = json.loads(path.read_text())
     if size:
         doc["canvas"] = {"width": size[0], "height": size[1]}
     if rays:
@@ -112,7 +114,9 @@ def time_measures(shot, repeat: int) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("scenes", nargs="*", help="built-in scenes by name (default: all)")
+    parser.add_argument(
+        "scenes", nargs="*", help="built-in names or shot JSON paths (default: all built-ins)"
+    )
     parser.add_argument("--size", help="WIDTHxHEIGHT instead of each scene's own")
     parser.add_argument("--rays", type=int, help="rays instead of each scene's own")
     parser.add_argument("--repeat", type=int, default=2, help="frames timed per scene, at least 1 (default 2)")
