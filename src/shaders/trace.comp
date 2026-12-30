@@ -190,9 +190,12 @@ uniform uint uNumCircles;
 // Circles and any following conic runs still use the same intersection code.
 #ifdef SINGLE_SEGMENT_RUN
 const uint uNumSegmentRuns = 1u;
-const uint uNumEllipses = 0u;
 #else
 uniform uint uNumSegmentRuns;
+#endif
+#ifdef NO_ELLIPSES
+const uint uNumEllipses = 0u;
+#else
 uniform uint uNumEllipses;
 #endif
 #ifdef NO_CONICS

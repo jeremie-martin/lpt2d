@@ -121,6 +121,12 @@ the creation of the session.
   two surfaces a ray takes one or the other by its place (`second_share`).
   The tracer is compiled a second time for scenes that have such a surface
   (`SURFACES`) or bodies that touch, so that the others do not pay for it.
+- The tracer is also compiled for the common packed layouts, each when first needed
+  (`Renderer::trace_program`): a layout only says how many runs there are. The light
+  and pixels must be the same bytes with each. Time both an Intel and an NVIDIA card
+  before changing them: what helps one can slow the other (`OPTIMIZATION_LOG.md`).
+- `render_animation_frame` keeps the light of the last frame while only the look
+  changes and the rays are deterministic; `render_shot` always traces.
 - Bodies that touch along a line have one interface there. `find_contacts`
   (`src/core/contacts.*`) cuts the outlines on upload and one piece is traced for
   all, whatever the order of the shapes; `docs/OUTLINES.md` has the rule for

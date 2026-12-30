@@ -52,6 +52,15 @@ frame. The driver may compile another program the first time a layout is
 encountered. A trial assuming one conic run from scene statistics changed
 pixels on kernel_rose and cloister and was discarded.
 
+On an Iris Xe (Mesa) the layout with conics is compiled with the ellipse loop
+left in. Without it Mesa allocates registers worse and slats_and_bowl,
+two_blocks_ring, cloister and rainbow took 10 to 17 % longer than with the
+general tracer. With it, at 1280×720 and 1M rays, median of five frames in
+milliseconds, before and after: crown 1199, 1009; crystal_field 516, 446;
+swell 1694, 1652; the four above within 2 %. All 28 scenes and shots give the
+same light and pixels as before. Compiling a layout for the first time takes
+1 to 1.5 s there, once: the driver keeps it.
+
 Compared RGB bytes and raw `read_light()` bytes for every measured pair.
 All 12 built-ins and 16 saved shots also matched their own compiler's
 baseline at 960×540 and 500,000 rays. GCC and Clang can differ from one

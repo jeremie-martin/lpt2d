@@ -19,6 +19,7 @@
 #include <map>
 #include <numeric>
 #include <string>
+#include <string_view>
 #include <stdexcept>
 #include <utility>
 #include <variant>
@@ -299,6 +300,11 @@ GLuint Renderer::trace_program(bool surfaces, Tracer variant) {
     source += surfaces ? "#define SURFACES true\n" : "#define SURFACES false\n";
     if (variant != Tracer::General) source += "#define SINGLE_SEGMENT_RUN\n";
     if (variant == Tracer::SingleRun) source += "#define NO_CONICS\n";
+    // Mesa's Intel compiler allocates registers worse for conics without the ellipse loop:
+    // frames took 10 to 17 % longer on an Iris Xe than with the general tracer.
+    const auto* vendor = reinterpret_cast<const char*>(glGetString(GL_VENDOR));
+    const bool intel = vendor && std::string_view(vendor).starts_with("Intel");
+    if (variant != Tracer::General && !(intel && variant == Tracer::SingleRunWithConics)) source += "#define NO_ELLIPSES\n";
     source += "#line 1\n";
     source += trace_comp;
     const GLuint program = build_gl_program({{GL_COMPUTE_SHADER, source}}, "trace.comp");
