@@ -88,6 +88,18 @@ target_link_libraries(lpt2d-core PUBLIC
 target_compile_definitions(lpt2d-core PUBLIC
     LPT2D_SCENES_DIR="${PROJECT_SOURCE_DIR}/scenes"
 )
+# stb supplies a portable compressor when libdeflate is unavailable.
+option(LPT2D_USE_LIBDEFLATE "Use system libdeflate for PNG export when available" ON)
+if(LPT2D_USE_LIBDEFLATE)
+    find_path(LIBDEFLATE_INCLUDE_DIR libdeflate.h)
+    find_library(LIBDEFLATE_LIBRARY deflate)
+    if(LIBDEFLATE_INCLUDE_DIR AND LIBDEFLATE_LIBRARY)
+        target_include_directories(lpt2d-core SYSTEM PRIVATE ${LIBDEFLATE_INCLUDE_DIR})
+        target_link_libraries(lpt2d-core PRIVATE ${LIBDEFLATE_LIBRARY})
+        target_compile_definitions(lpt2d-core PRIVATE LPT2D_HAS_LIBDEFLATE)
+    endif()
+endif()
+
 lpt2d_enable_build_options(lpt2d-core)
 lpt2d_enable_warnings(lpt2d-core)
 set_property(TARGET lpt2d-core PROPERTY POSITION_INDEPENDENT_CODE ON)

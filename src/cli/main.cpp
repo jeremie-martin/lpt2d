@@ -285,7 +285,7 @@ int main(int argc, char** argv) try {
         std::cerr << "Saved: " << hdr_path << "\n";
     }
 
-    if (export_png(output, result.pixels.data(), result.width, result.height, SaveMode::Replace, &error)) {
+    if (export_png(output, result.pixels, result.width, result.height, SaveMode::Replace, &error)) {
         std::cerr << "Saved: " << output << "\n";
     } else {
         std::cerr << "Failed to save: " << error << "\n";

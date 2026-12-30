@@ -167,7 +167,7 @@ void update_preview(App& app, const Scene& scene) {
         say(app, "Export cancelled: the destination changed on disk. Export again to confirm replacement.", true);
     else if (built_in_shot(path)) say(app, "Built-in shots are read-only. Choose another destination.", true);
     else if (pixels.empty()) say(app, "Export failed: no image", true);
-    else if (!export_png(path, pixels.data(), canvas.width, canvas.height, mode, &error)) say(app, "Export failed: " + error, true);
+    else if (!export_png(path, pixels, canvas.width, canvas.height, mode, &error)) say(app, "Export failed: " + error, true);
     else say(app, "Exported " + path);
 }
 

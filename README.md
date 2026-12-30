@@ -45,6 +45,11 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j$(nproc)
 ```
 
+The CLI, GUI and Python share the same PNG encoder. Install the libdeflate
+development package before configuring for faster lossless export. CMake
+uses the bundled stb compressor if libdeflate is absent or if you set
+`-DLPT2D_USE_LIBDEFLATE=OFF`.
+
 For the Python package and examples:
 
 ```bash

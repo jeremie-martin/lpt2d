@@ -7,6 +7,7 @@
 #include <nanobind/stl/vector.h>
 
 #include "color.h"
+#include "export.h"
 #include "geometry.h"
 #include "outline.h"
 #include "glass.h"
@@ -839,6 +840,13 @@ void bind_model(nb::module_& m) {
         .def(nb::init<const std::string&>(), "path"_a)
         .def_prop_ro("path", &StagedFile::path)
         .def("publish", &StagedFile::publish);
+
+    m.def("write_png", [](const std::string& path, nb::bytes data, int width, int height) {
+        std::string error;
+        const auto* rgb = reinterpret_cast<const uint8_t*>(data.c_str());
+        if (!export_png(path, {rgb, data.size()}, width, height, SaveMode::Replace, &error))
+            throw std::runtime_error(error);
+    }, "path"_a, "data"_a, "width"_a, "height"_a);
 
     m.def("write_bytes", [](const std::string& path, nb::bytes data) {
         std::string error;

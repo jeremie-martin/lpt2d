@@ -131,6 +131,9 @@ def save_image(path: str, rgb: bytes, width: int, height: int) -> None:
     """Write raw RGB8 pixels to an image file (PNG, PPM, or any PIL-supported format)."""
     if len(rgb) != 3 * width * height:
         raise ValueError("Expected one RGB triple per pixel")
+    if path.lower().endswith(".png"):
+        _lpt2d.write_png(path, rgb, width, height)
+        return
     if path.lower().endswith(".ppm"):
         data = f"P6\n{width} {height}\n255\n".encode() + rgb
     else:

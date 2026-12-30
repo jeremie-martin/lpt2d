@@ -8,6 +8,7 @@ import pytest
 from _render import CLI
 from PIL import Image
 
+import _lpt2d
 from anim import FFmpegOutput, Shot, save_image
 
 
@@ -74,3 +75,22 @@ def test_movie_is_published_only_after_success(tmp_path):
         out.write_frame(bytes(8 * 8 * 3))
     assert path.read_bytes()[4:8] == b"ftyp"
     assert list(tmp_path.iterdir()) == [path]
+
+
+def test_png_preserves_rgb_rows(tmp_path):
+    path = tmp_path / "odd.PNG"
+    pixels = bytes(range(255))
+    save_image(str(path), pixels, 17, 5)
+    with Image.open(path) as image:
+        assert image.format == "PNG" and image.mode == "RGB"
+        assert image.size == (17, 5)
+        assert image.tobytes() == pixels
+
+
+@pytest.mark.parametrize("size", [(1, 2), (-1, -1), (0, 0), (2**30, 2**30)])
+def test_png_rejects_invalid_buffer_before_writing(tmp_path, size):
+    path = tmp_path / "last.png"
+    path.write_bytes(b"good copy")
+    with pytest.raises(RuntimeError, match="Invalid RGB"):
+        _lpt2d.write_png(str(path), bytes(3), *size)
+    assert path.read_bytes() == b"good copy"
