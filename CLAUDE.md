@@ -3,6 +3,12 @@
 This file is for Claude Code and other contributors working directly inside the
 repository.
 
+## Making Pictures
+
+Before making or judging a picture, read `~/lpt2d-pictures/README.md` if it exists
+on this machine: past pictures with what the artist said of each, and how to work.
+It is private: copy nothing from it into the repository.
+
 ## Build
 
 ```bash
