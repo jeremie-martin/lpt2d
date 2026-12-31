@@ -43,7 +43,7 @@ def test_lookup_returns_the_object_in_the_scene():
     assert scene.find_shape("lens") is scene.shapes[0]
     assert scene.find_light("lamp") is scene.lights[0]
     assert scene.find_group("group") is scene.groups[0]
-    assert scene.require_shape("member").radius == 0.5  # members of groups are found too
+    assert scene.require_shape(entity_id="member").radius == 0.5  # members of groups are found too
     for kind in ("shape", "light", "group"):
         assert getattr(scene, f"find_{kind}")("missing") is None
         with pytest.raises(ValueError, match=f"{kind} not found: missing"):

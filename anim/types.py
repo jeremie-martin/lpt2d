@@ -212,10 +212,26 @@ def _require(result, kind: str, entity_id: str):
     return result
 
 
-Scene.require_shape = lambda self, eid: _require(scene_find_shape(self, eid), "shape", eid)  # type: ignore[attr-defined]
-Scene.require_light = lambda self, eid: _require(scene_find_light(self, eid), "light", eid)  # type: ignore[attr-defined]
-Scene.require_group = lambda self, eid: _require(scene_find_group(self, eid), "group", eid)  # type: ignore[attr-defined]
-Scene.require_material = lambda self, mid: _require(self.materials.get(mid), "material", mid)  # type: ignore[attr-defined]
+def _scene_require_shape(self, entity_id: str):
+    return _require(self.find_shape(entity_id), "shape", entity_id)
+
+
+def _scene_require_light(self, entity_id: str):
+    return _require(self.find_light(entity_id), "light", entity_id)
+
+
+def _scene_require_group(self, entity_id: str):
+    return _require(self.find_group(entity_id), "group", entity_id)
+
+
+def _scene_require_material(self, material_id: str):
+    return _require(self.materials.get(material_id), "material", material_id)
+
+
+Scene.require_shape = _scene_require_shape  # type: ignore[attr-defined]
+Scene.require_light = _scene_require_light  # type: ignore[attr-defined]
+Scene.require_group = _scene_require_group  # type: ignore[attr-defined]
+Scene.require_material = _scene_require_material  # type: ignore[attr-defined]
 
 
 # ─── Look.with_overrides / Transform2D.uniform ──────────────────
