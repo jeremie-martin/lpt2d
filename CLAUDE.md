@@ -132,8 +132,6 @@ the creation of the session.
   (`src/core/contacts.*`) cuts the outlines on upload and one piece is traced for
   all, whatever the order of the shapes; `docs/OUTLINES.md` has the rule for
   which surface a ray meets. The tracer compares no distances for it.
-- The C++ authored model uses `MaterialBinding` (`Material` or material-id
-  reference).
 - Python and CLI rendering both use the in-process C++ `RenderSession`. The
   GUI renders the same frame in its own context (`Preview`), and its PNG
   export goes through the same submissions (`FrameTrace`): same bytes.

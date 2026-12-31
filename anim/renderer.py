@@ -222,7 +222,7 @@ def _resolve_frame_shot(
             if abs(cam_aspect - canvas_aspect) / canvas_aspect > 0.01:
                 warnings.warn(
                     f"Camera aspect ratio ({cam_aspect:.3f}) does not match canvas "
-                    f"aspect ratio ({canvas_aspect:.3f}). This will produce black bars. "
+                    f"aspect ratio ({canvas_aspect:.3f}). The image will show more of the world than these bounds. "
                     f"Consider using Camera2D(width=...) to derive height from the canvas.",
                     stacklevel=2,
                 )
