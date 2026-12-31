@@ -22,6 +22,38 @@ can be summarized in this file.
 - Keep experiment-by-experiment detail only when it remains useful for future
   optimization work.
 
+## Outline endpoints and wavelength colours
+
+Paired `87d2ad3` with `572517b` on an RTX 4090, driver 620.73.04,
+GCC Release. Times sum per-shot median Python frame calls through RGB
+readback, with a warm-up and alternating build order per pass.
+
+| Shots | Size | Rays | Passes | Before | After | Time saved |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Round, all 23 | 960 × 540 | 500k | 6 | 415.7 ms | 324.8 ms | 21.9% |
+| Round, core 12 | 1920 × 1080 | 10M | 6 | 3954.9 ms | 3340.2 ms | 15.5% |
+| Other 96 | 960 × 540 | 500k | 4 | 954.2 ms | 813.6 ms | 14.7% |
+| Other 96 | 960 × 540 | 2M | 6 | 3165.4 ms | 2555.6 ms | 19.3% |
+
+Keep the position, side and direction of each end of an outline piece
+together. Test the first end, then the last. When dispersion leaves one
+wavelength, select its colour from the four columns explicitly. Changing
+just one of these two dynamically indexed lookups gave mixed results.
+Changing both let the same shader handle dispersive and ordinary glass
+efficiently. A separate program for constant indices proved unnecessary.
+
+At 10M rays the median core shot saved 12.2%. Pollen saved 27.8% and
+Paper 24.4%. Touching Glass was unchanged and Bowl took 2.2% longer.
+The other shots were the first 96 distinct files by SHA-256 from the
+local collection after excluding Round. The selection used no timings.
+At 2M rays 86 of those 96 improved, with a median saving of 12.7%.
+
+All HDR and RGB buffers matched. Two passes of all 23 at 500k rays
+also matched with Clang on NVIDIA at 960 × 540 and GCC on integrated
+Intel graphics at 640 × 360. On Intel the total changed by only 1%.
+All 2,851 audit renders matched. The independent optics check passed
+on 200 scenes at 4,000 rays each, covering 1,019,131 turns.
+
 ## Glass region masks in the tracer
 
 Compared with `0ca4292` on an RTX 4090, driver 620.73.04, GCC Release.
