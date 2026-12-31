@@ -16,6 +16,7 @@ import _lpt2d
 from anim import (
     Camera2D,
     Circle,
+    NeonLight,
     Path,
     PointLight,
     ProjectorLight,
@@ -843,6 +844,15 @@ def test_sources_are_measured_after_the_look_but_light_is_before_it():
     for name, mask in (("gives", change >= 0.02), ("takes", change <= -0.02)):
         assert getattr(glow, name) == pytest.approx(mask.mean(), abs=1 / mask.size)
         assert np.count_nonzero(glow.maps[name] != mask) <= 1
+
+
+def test_a_neon_that_sends_out_no_rays_is_seen_by_its_tube():
+    sign = NeonLight(id="sign", vertices=[(-0.5, 0), (0.5, 0)], intensity=0, glow=2.5)
+    result = sources(make_shot(lights=[sign], size=(160, 90)), width=160, pictures=True)
+    lamp = result.lamps["sign"]
+    assert result.whole is not None and lamp.without is not None
+    assert lamp.seen > 0.01 and not any(lamp.without.pixels)
+    assert math.isnan(lamp.light)  # which is of the rays
 
 
 def test_sources_in_the_dark():

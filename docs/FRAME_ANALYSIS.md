@@ -179,7 +179,8 @@ seed mode, and the shot's ray count unless `rays` is given. It leaves the shot
 as it was.
 
 - `lamps` holds lamps by id, including group members and lamps turned down to
-  zero. An unnamed lamp gets the id it would get on saving the shot.
+  zero. An unnamed lamp gets the id it would get on saving the shot. A neon goes
+  out with its painted tube, which shows even where its rays are turned down.
 - `materials` holds glowing materials by name. A body, coating or path edge
   counts, each material once however many shapes use it. Its emission and
   painted core go out together as in the editor. The shape stays in place.

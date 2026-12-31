@@ -128,18 +128,15 @@ class _Source:
     def __init__(self, source: Light | Sky | Material):
         self.source = source
         self.light = 0.0
-        if isinstance(source, Material):
-            self.power, self.fill = source.emission, source.fill
-        else:
-            self.power = source.intensity
+        self.power = source.emission if isinstance(source, Material) else source.intensity
+        # What it shows by: what sends out rays and what is painted, a glowing body's core or the
+        # tube of a neon, go out together as in the editor.
+        names = ("emission", "fill") if isinstance(source, Material) else ("intensity", "glow")
+        self.shown = {name: getattr(source, name) for name in names if hasattr(source, name)}
 
     def switch(self, on: bool):
-        if isinstance(self.source, Material):
-            # As in the editor the painted core goes out with the glow.
-            self.source.emission = self.power if on else 0.0
-            self.source.fill = self.fill if on else 0.0
-        else:
-            self.source.intensity = self.power if on else 0.0
+        for name, value in self.shown.items():
+            setattr(self.source, name, value if on else 0.0)
 
 
 def sources(
@@ -202,7 +199,7 @@ def sources(
             source.switch(True)
 
         def contribution(source: _Source) -> SourceMeasures:
-            if source.power:
+            if any(source.shown.values()):
                 source.switch(False)
                 without = session.render_shot(small, frame)
                 comparison = session.measure(maps=("steps", "against"), against=whole).maps
