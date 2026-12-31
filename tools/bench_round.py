@@ -72,7 +72,7 @@ def worker(binary, width, sampling):
     height = width * 9 // 16
     # Calling the default constructor also works with a saved reference build.
     options = {} if sampling == "standard" else {"sampling": sampling}
-    session = lib.RenderSession(width, height, **options)
+    session = None if sampling == "planned" else lib.RenderSession(width, height, **options)
     try:
         # Retain just the last pair of buffers for on-demand comparison.
         buffers = {}
@@ -85,6 +85,32 @@ def worker(binary, width, sampling):
             buffers.clear()
             row, rays = request["row"], request["rays"]
             shot = load_shot(lib, row, (width, height), rays)
+            if "plan" in request:
+                if session is not None:
+                    session.close()
+                # As for rendering, keep shader warm-up separate. The plan
+                # itself must be reproducible when made in a new GL context.
+                samples = []
+                allocation = None
+                for _ in range(4):
+                    start = time.perf_counter_ns()
+                    plan = lib.plan_sampling(shot, **request["plan"])
+                    samples.append((time.perf_counter_ns() - start) / 1e6)
+                    current = (plan.lamps, plan.shares, plan.pilot_rays)
+                    if allocation is not None and current != allocation:
+                        raise RuntimeError(f"Unstable sampling plan for {row['name']}")
+                    allocation = current
+                session = lib.RenderSession(width, height, sampling=plan)
+                reply = {
+                    "warmup_ms": samples[0],
+                    "pilot_samples_ms": samples[1:],
+                    "pilot_ms": statistics.median(samples[1:]),
+                    "pilot_rays": plan.pilot_rays,
+                    "lamps": plan.lamps,
+                    "shares": plan.shares,
+                }
+                print(json.dumps(reply), flush=True)
+                continue
             frame = row["frame"]
             if request["seed"] is not None:
                 shot.trace.seed_mode = "decorrelated"
@@ -107,6 +133,7 @@ def worker(binary, width, sampling):
                 raise RuntimeError(f"Invalid frame {row['name']}, rays={image.total_rays}")
             reply = {
                 "frame_ms": (rendered - start) / 1e6,
+                "traced_rays": getattr(image, "traced_rays", image.total_rays),
                 "read_light_ms": (read - rendered) / 1e6,
                 "rgb": digest(buffers["rgb"]),
                 "hdr": digest(buffers["hdr"]),
@@ -114,7 +141,8 @@ def worker(binary, width, sampling):
             print(json.dumps(reply), flush=True)
             del image, light
     finally:
-        session.close()
+        if session is not None:
+            session.close()
 
 
 def delta(before, after, key):
@@ -152,7 +180,11 @@ def renderers(binaries, width, *, methods=None):
 
 
 def render(worker, row, rays, *, seed=None, animation=False):
-    request(worker, {"row": row, "rays": rays, "seed": seed, "animation": animation})
+    return response(worker, row, rays, seed=seed, animation=animation)
+
+
+def response(worker, row, rays, **options):
+    request(worker, {"row": row, "rays": rays, **options})
     reply = worker.stdout.readline()
     if not reply:
         raise RuntimeError(f"Worker exited on {row['name']}")

@@ -22,11 +22,19 @@ REFERENCE_START = 1 << 30
 def cases(group, names=()):
     if group == "adjacent":
         adjacent = json.loads((suite.SUITE / "adjacent/manifest.json").read_bytes())
-        by_name = {r["name"]: dict(r, file=f"adjacent/{r['name']}.json") for r in adjacent}
-        for mid in suite.shots("motion"):
-            if mid["frame"] == 37:
-                name = mid["name"].removesuffix("-37")
-                yield name, [by_name[name + "-36"], mid, by_name[name + "-38"]]
+        clips = {}
+        for r in adjacent:
+            clips.setdefault(r["name"].rsplit("-", 1)[0], []).append(
+                dict(r, file=f"adjacent/{r['name']}.json")
+            )
+        for r in suite.shots("motion"):
+            if r["frame"] == 37:
+                clips[r["name"].removesuffix("-37")].append(r)
+        for name, rows in clips.items():
+            rows.sort(key=lambda r: r["frame"])
+            if [r["frame"] for r in rows] != [36, 37, 38]:
+                raise ValueError(f"Incomplete or duplicate frames in {name}")
+            yield name, rows
     else:
         rows = suite.shots("all" if names else group)
         missing = set(names) - {row["name"] for row in rows}
@@ -103,12 +111,13 @@ def render(worker, rows, width, rays, seed, vary, *, warmup=False):
     images = (
         {} if warmup else {"hdr": np.empty(shape, np.float32), "rgb": np.empty(shape, np.uint8)}
     )
-    times, hashes = [], []
+    times, hashes, traced = [], [], []
     for i, row in enumerate(rows):
         result = suite.render(
             worker, row, rays, seed=seed + i if vary else seed, animation=len(rows) > 1
         )
         times.append(result["frame_ms"])
+        traced.append(result["traced_rays"])
         hashes.append([result["hdr"], result["rgb"]])
         for key, a in images.items():
             raw = suite.read_buffer(worker, key, width * height)
@@ -116,7 +125,7 @@ def render(worker, rows, width, rays, seed, vary, *, warmup=False):
     if len(rows) > 1 and not warmup:
         for key in ("hdr", "rgb"):
             images[key + "_change"] = changes(images[key])
-    return images, times, hashes
+    return images, times, hashes, traced
 
 
 def matches(trials):
@@ -130,7 +139,7 @@ def matches(trials):
         base = trial["runs"][0]
         within_time = [n for n, run in candidates if run["median_ms"] <= base["median_ms"]]
         within_error = [
-            (run["median_ms"], n)
+            (run["median_ms"], n, run["rays_per_frame"])
             for n, run in candidates
             if all(
                 run[key][metric] <= base[key][metric]
@@ -143,12 +152,15 @@ def matches(trials):
                 "baseline_rays": trial["rays"],
                 "most_rays_within_time": max(within_time, default=None),
                 "fastest_rays_within_error": min(within_error)[1] if within_error else None,
+                "fewest_traced_rays_per_frame_within_error": min(
+                    (fresh for _, _, fresh in within_error), default=None
+                ),
             }
         )
     return result
 
 
-def measure(rows, workers, args):
+def measure(rows, workers, args, *, plan_row=None):
     def sample(worker, rays, seed, **kwargs):
         return render(worker, rows, args.width, rays, seed, args.vary_seeds, **kwargs)
 
@@ -160,36 +172,53 @@ def measure(rows, workers, args):
         for i in range(2)
     ]
     a, b = [entry[0] for entry in refs]
+    plan = None
+    if args.sampling == "planned":
+        source = plan_row or rows[0]
+        plan = suite.response(workers[1], source, args.rays[-1], plan={"rays": args.pilot_rays})
+        plan["input"] = source["sha256"]
     trials = []
     for rays in args.rays:
-        warmed = [sample(p, rays, args.first_seed, warmup=True)[2] for p in workers]
+        # Replay the last seed. Warming with the first would give it free cached light.
+        last_seed = args.first_seed + (args.seeds - 1) * stride
+        warmed = [sample(p, rays, last_seed, warmup=True)[2] for p in workers]
         errors = [{k: Errors(a[k], b[k]) for k in a} for _ in workers]
         times = [[] for _ in workers]
+        counts = [[] for _ in workers]
         for j in range(args.seeds):
             seed = args.first_seed + j * stride
             order = range(len(workers))
             for i in reversed(order) if j % 2 else order:
-                images, ms, hashes = sample(workers[i], rays, seed)
-                if j == 0 and hashes != warmed[i]:
+                images, ms, hashes, traced = sample(workers[i], rays, seed)
+                if seed == last_seed and hashes != warmed[i]:
                     raise RuntimeError(f"Unstable replay of {rows[0]['name']} at {rays} rays")
                 times[i].append(ms)
+                counts[i].append(traced)
                 for key, values in images.items():
                     errors[i][key].add(values)
                 del images
         runs = []
-        for series, scores, first in zip(times, errors, warmed, strict=True):
+        for i, series in enumerate(times):
+            # Charge a whole calibration to *each* independent render of this still or clip.
+            setup_ms = plan["pilot_ms"] if i and plan else 0
+            setup_rays = plan["pilot_rays"] if i and plan else 0
             runs.append(
                 {
-                    "median_ms": statistics.median(statistics.mean(t) for t in series),
+                    "median_ms": statistics.median((sum(t) + setup_ms) / len(rows) for t in series),
+                    "rays_per_frame": statistics.mean(
+                        (sum(t) + setup_rays) / len(rows) for t in counts[i]
+                    ),
+                    "traced_rays": counts[i],
                     "frame_ms": series,
-                    "first_seed_hashes": first,
-                    **{k: v.report() for k, v in scores.items()},
+                    "last_seed_hashes": warmed[i],
+                    **{k: v.report() for k, v in errors[i].items()},
                 }
             )
         trials.append({"rays": rays, "runs": runs})
     return {
         "inputs": [{k: row[k] for k in ("name", "frame", "sha256")} for row in rows],
         "references": [r[2] for r in refs],
+        "plan": plan,
         "trials": trials,
         "matches": matches(trials) if len(workers) > 1 else [],
     }
@@ -218,7 +247,7 @@ def compare(args):
         ],
         "results": {},
     }
-    heading = f"{'case':20} {'rays':>10} {'build':>9} {'ms':>9} {'HDR RMS':>11} {'RGB RMS':>9} {'tile':>9}"
+    heading = f"{'case':20} {'budget':>10} {'build':>9} {'rays/frame':>10} {'ms':>9} {'HDR RMS':>11} {'RGB RMS':>9} {'tile':>9}"
     print(heading + (f" {'RGB Δ':>9}" if args.group == "adjacent" else ""))
     with suite.renderers(binaries, args.width, methods=methods) as workers:
         for name, rows in selected:
@@ -229,7 +258,7 @@ def compare(args):
                     label = "candidate" if i else "baseline"
                     rgb = run["rgb"]
                     line = (
-                        f"{name:20} {t['rays']:10} {label:>9} {run['median_ms']:9.3f} "
+                        f"{name:20} {t['rays']:10} {label:>9} {run['rays_per_frame']:10.0f} {run['median_ms']:9.3f} "
                         f"{run['hdr']['rmse']:11.4g} {rgb['rmse']:9.3f} {rgb['worst_tile_rmse']:9.3f}"
                     )
                     if "rgb_change" in run:
@@ -249,7 +278,7 @@ def parse_args(argv=None):
     parser.add_argument("candidate", type=Path, nargs="?", help="optional second build")
     parser.add_argument(
         "--sampling",
-        choices=("standard", "weighted"),
+        choices=("standard", "weighted", "planned"),
         default="standard",
         help="candidate method (use the baseline build if no candidate is given)",
     )
@@ -261,6 +290,12 @@ def parse_args(argv=None):
     )
     parser.add_argument("--rays", type=int, nargs="+", default=[131072, 524288, 2097152])
     parser.add_argument("--reference-rays", type=int, default=16777216, help="rays per reference")
+    parser.add_argument(
+        "--pilot-rays",
+        type=int,
+        default=32768,
+        help="rays per pilot per source for planned sampling",
+    )
     parser.add_argument("--seeds", type=int, default=6, help="even number of paired trials")
     parser.add_argument("--first-seed", type=int, default=0, help="first trial frame seed")
     parser.add_argument("--vary-seeds", action="store_true", help="change seed within each clip")
@@ -270,6 +305,8 @@ def parse_args(argv=None):
         parser.error("Use a positive width divisible by 16")
     if min(args.rays) < 1 or max(args.rays) >= args.reference_rays or args.reference_rays > 2**32:
         parser.error("Use 0 < rays < reference rays <= 2^32")
+    if not 0 < args.pilot_rays <= 2**32:
+        parser.error("Use 0 < pilot rays <= 2^32")
     if args.rays != sorted(set(args.rays)):
         parser.error("Use distinct ray budgets in increasing order")
     if args.seeds < 2 or args.seeds % 2:

@@ -16,6 +16,7 @@ def test_adjacent_frames_use_the_same_scenes_as_round():
         "venetian": {"lights"},
         "counterweight": {"shapes"},
         "open_cup": {"lights", "shapes"},
+        "tesserae": {"lights"},
     }
     clips = dict(quality.cases("adjacent"))
     assert clips.keys() == changes.keys()
@@ -102,6 +103,7 @@ def test_temporal_error_removes_real_motion_and_keeps_flicker():
         "--width 95",
         "--rays 100 100",
         "--rays 0",
+        "--pilot-rays 0",
         "--rays 1024 --reference-rays 1024",
         "--vary-seeds",
         f"--group adjacent --vary-seeds --first-seed {quality.REFERENCE_START - 17}",
@@ -132,20 +134,20 @@ def test_both_builds_see_the_same_trials_against_independent_references(tmp_path
         ]
     )
     with bench_round.renderers([binary, binary], 96) as workers:
-        a, _, hashes = quality.render(workers[0], [row], 96, 4096, 0, False)
-        b, _, same = quality.render(workers[1], [row], 96, 4096, 0, False)
-        c, _, other = quality.render(workers[0], [row], 96, 4096, 1, False)
+        a, _, hashes, _ = quality.render(workers[0], [row], 96, 4096, 0, False)
+        b, _, same, _ = quality.render(workers[1], [row], 96, 4096, 0, False)
+        c, _, other, _ = quality.render(workers[0], [row], 96, 4096, 1, False)
         assert hashes == same and hashes != other
         for key in ("hdr", "rgb"):
             np.testing.assert_array_equal(a[key], b[key])
             assert np.any(a[key] != c[key])
         report = quality.measure([row], workers, args)
         first, second = report["trials"][0]["runs"]
-        assert first["first_seed_hashes"] == second["first_seed_hashes"] == hashes
+        assert first["last_seed_hashes"] == second["last_seed_hashes"] == other
         ref_a, ref_b = report["references"]
         assert ref_a != ref_b
         for i, ref in enumerate((ref_a, ref_b)):
-            _, _, independent = quality.render(
+            _, _, independent, _ = quality.render(
                 workers[0], [row], 96, 16384, quality.REFERENCE_START + i, False
             )
             assert ref == independent
@@ -158,16 +160,18 @@ def test_both_builds_see_the_same_trials_against_independent_references(tmp_path
 def test_budget_matching_does_not_extrapolate_or_trade_away_a_local_error():
     def run(ms, rmse, tile):
         values = {"rmse": rmse, "worst_tile_rmse": tile, "coarse_rmse": rmse}
-        return {"median_ms": ms, "hdr": values, "rgb": values}
+        return {"median_ms": ms, "rays_per_frame": 120, "hdr": values, "rgb": values}
 
     trials = [
         {"rays": 100, "runs": [run(2, 4, 9), run(3, 5, 12)]},
         {"rays": 200, "runs": [run(6, 3, 6), run(5, 2, 7)]},
         {"rays": 400, "runs": [run(10, 1, 2), run(9, 2, 5)]},
     ]
+    trials[-1]["runs"][1]["rays_per_frame"] = 80
     first, middle, last = quality.matches(trials)
     assert first["most_rays_within_time"] is None
     assert first["fastest_rays_within_error"] == 200
+    assert first["fewest_traced_rays_per_frame_within_error"] == 80
     assert middle["most_rays_within_time"] == 200
     assert middle["fastest_rays_within_error"] == 400
     assert last["fastest_rays_within_error"] is None
@@ -176,3 +180,42 @@ def test_budget_matching_does_not_extrapolate_or_trade_away_a_local_error():
             r.update(hdr_change=r["hdr"], rgb_change=r["rgb"])
     trials[-1]["runs"][1]["rgb_change"] = {"rmse": 2, "worst_tile_rmse": 5, "coarse_rmse": 4}
     assert quality.matches(trials)[1]["fastest_rays_within_error"] is None
+
+
+@pytest.mark.parametrize("vary", [False, True])
+def test_planned_sampling_pays_for_calibration_and_cold_start_on_each_clip(tmp_path, vary):
+    rows = dict(quality.cases("adjacent"))["tesserae"]
+    binary = Path(_lpt2d.__file__)
+    args = quality.parse_args(
+        [
+            "build",
+            "--out",
+            str(tmp_path / "r.json"),
+            "--width",
+            "96",
+            "--seeds",
+            "2",
+            "--group",
+            "adjacent",
+            "--sampling",
+            "planned",
+            "--pilot-rays",
+            "1024",
+            "--rays",
+            "16384",
+            "--reference-rays",
+            "65536",
+            *(["--vary-seeds"] if vary else []),
+        ]
+    )
+    with bench_round.renderers([binary, binary], 96, methods=["standard", "planned"]) as workers:
+        report = quality.measure(rows, workers, args)
+    plan = report["plan"]
+    assert plan["input"] == rows[0]["sha256"]
+    assert plan["pilot_rays"] == 8192
+    before, after = report["trials"][0]["runs"]
+    assert before["rays_per_frame"] == 16_384
+    expected = [16_384] * 3 if vary else [16_384, 0, 0]
+    assert after["traced_rays"] == [expected] * 2
+    assert after["rays_per_frame"] == (sum(expected) + plan["pilot_rays"]) / 3
+    assert after["median_ms"] == pytest.approx((np.mean(after["frame_ms"]) + plan["pilot_ms"] / 3))

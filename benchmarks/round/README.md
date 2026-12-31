@@ -117,6 +117,7 @@ python tools/bench_quality.py build/before --shot bowl lotus --out build/noise.j
 python tools/bench_quality.py build/before build --out build/quality.json
 python tools/bench_quality.py build/before build --group adjacent --out build/clips.json
 python tools/bench_quality.py build --sampling weighted --out build/weighted.json
+python tools/bench_quality.py build --sampling planned --group adjacent --out build/planned.json
 ```
 
 With `--sampling weighted`, compare standard and weighted sampling in one
@@ -129,9 +130,22 @@ per frame. Each method renders six scrambles at each of three ray counts. Use
 `--rays 131072 262144 524288`, `--reference-rays`, `--seeds` and `--first-seed`
 to refine the comparison or confirm it on fresh scrambles. The runner reserves
 frame numbers starting at 2³⁰ for references. It alternates build order, checks
-the first trial against its warm-up, and times the full Python render through RGB
+the last trial against its warm-up, and times the full Python render through RGB
 download. The extra HDR readback and analysis are outside the timer. Repeated
 shots can keep geometry resident. Use the regular core run for throughput.
+
+With `--sampling planned`, the candidate measures a [sampling plan](../../docs/SEED_MODE.md#sampling-plans)
+on the first shot of each case. The runner checks that rebuilding the plan
+gives the same allocation. It records the initial warm-up and uses the median
+of three further calibrations for `pilot_ms`. Set `--pilot-rays` to change the
+budget of each probe. Each trial starts with a different seed from the preceding
+render, so the first frame pays for all of its paths.
+
+The **budget** is the number of rays represented by a frame. **Rays/frame**
+and **ms** charge each independent still or clip for one full calibration.
+The JSON retains the raw `traced_rays` and `frame_ms` per frame and trial.
+For long sequences, also time the whole export. Three frames can be too
+short to recover the calibration cost.
 
 Read each shot separately. Lower errors are better.
 
@@ -144,7 +158,8 @@ Read each shot separately. Lower errors are better.
   `coarse_rmse` averages each tile's signed error per channel before squaring.
   This catches noise that moves many nearby pixels together.
 - The [adjacent inputs](adjacent/manifest.json) add frames 36 and 38 around each
-  motion shot at frame 37. **RGB Δ** compares signed changes between neighbouring
+  motion shot at frame 37, plus the same three frames of Tesserae to isolate
+  changing lamp intensities. **RGB Δ** compares signed changes between neighbouring
   frames against the same changes in the reference. Each trial locks the scramble
   across a clip. Repeat with `--vary-seeds` to change it every frame. Both runs
   use the same reference clips. The report also includes HDR changes.
@@ -152,6 +167,8 @@ Read each shot separately. Lower errors are better.
 The JSON retains per-trial errors and timings. `matches` finds the largest tested
 candidate budget within the baseline median time and the fastest tested budget
 matching or improving **all** global and local errors, including changes on clips.
+A separate field, `fewest_traced_rays_per_frame_within_error`, gives the
+smallest actual ray cost meeting the same checks. The fastest choice can differ.
 A missing match is `null`. These are observations on a finite grid. Add budgets
 near a crossover and repeat close calls before drawing conclusions.
 

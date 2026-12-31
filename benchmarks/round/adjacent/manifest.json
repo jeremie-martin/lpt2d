@@ -34,5 +34,23 @@
     "frame": 38,
     "source": "makers/d/motion/Open_Cup/f038.json",
     "sha256": "e040fc6e4902c1708c40c984404d609947af85bbb4a13da6107f25de61d2d158"
+  },
+  {
+    "name": "tesserae-36",
+    "frame": 36,
+    "source": "makers/d/motion/Tesserae/f036.json",
+    "sha256": "0d171e1913ed667e19c51efb2da9003cc3868dc89408cf3132395d06ae712f6a"
+  },
+  {
+    "name": "tesserae-37",
+    "frame": 37,
+    "source": "makers/d/motion/Tesserae/f037.json",
+    "sha256": "7153bdf2a6944e965e89468e398b9bba3d6c90ffb21791f6266a5ade8feb4bca"
+  },
+  {
+    "name": "tesserae-38",
+    "frame": 38,
+    "source": "makers/d/motion/Tesserae/f038.json",
+    "sha256": "627b4aea19560b74524535046f68919216e1ea92faad9694ee7e6d3377478943"
   }
 ]
