@@ -13,8 +13,6 @@ from .types import AnimateFn, Shot, Timeline
 
 SettingsFn = Callable[[str], Shot]
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-
 
 def parse_example_args(
     argv: list[str] | None = None,
@@ -24,7 +22,7 @@ def parse_example_args(
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--hq", action="store_true", help="render the HQ variant")
     parser.add_argument("--frame", type=int, help="render a still frame instead of a video")
-    parser.add_argument("--output", type=Path, help="explicit output path")
+    parser.add_argument("--output", type=Path, help="where to write (default: here, by the example's name)")
     parser.add_argument("--save-json", type=Path, help="optional authored shot export path")
     return parser.parse_args(argv)
 
@@ -56,7 +54,7 @@ def run_example(
         return
 
     if args.frame is not None:
-        output = args.output or (REPO_ROOT / f"{name}_{mode}_{args.frame:04d}.png")
+        output = args.output or Path(f"{name}_{mode}_{args.frame:04d}.png")
         render_still(
             animate,
             timeline,
@@ -66,7 +64,7 @@ def run_example(
         )
         return
 
-    output = args.output or (REPO_ROOT / f"{name}_{mode}.mp4")
+    output = args.output or Path(f"{name}_{mode}.mp4")
     render(
         animate,
         timeline,

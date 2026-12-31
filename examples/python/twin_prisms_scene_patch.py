@@ -9,15 +9,17 @@ from __future__ import annotations
 
 import math
 from functools import cache
+from pathlib import Path
 
 from anim import Canvas, Frame, FrameContext, ProjectorLight, Scene, Shot
-from anim.examples_support import REPO_ROOT, run_example
+from anim.examples_support import run_example
 
 NAME = "twin_prisms_scene_patch"
 DURATION = 10.0
 EXPOSURE = -2.8
 
-SCENE_PATH = REPO_ROOT / "scenes" / "twin_prisms.json"
+SCENES = Path(__file__).resolve().parents[2] / "scenes"
+SCENE_PATH = SCENES / "twin_prisms.json"
 
 
 @cache

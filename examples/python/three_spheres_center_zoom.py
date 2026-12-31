@@ -9,16 +9,18 @@ The move stays locked to the original camera center:
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 from anim import Camera2D, Frame, FrameContext, Shot
-from anim.examples_support import REPO_ROOT, run_example
+from anim.examples_support import run_example
 
 NAME = "three_spheres_center_zoom"
 DURATION = 8.0
 ZOOM_IN_DURATION = 5.0
 ZOOM_OUT_DURATION = 3.0
 
-BASE_SHOT = Shot.load(REPO_ROOT / "scenes" / "three_spheres.json")
+SCENES = Path(__file__).resolve().parents[2] / "scenes"
+BASE_SHOT = Shot.load(SCENES / "three_spheres.json")
 
 if BASE_SHOT.camera is None or BASE_SHOT.camera.bounds is None:
     raise ValueError("three_spheres_center_zoom requires authored camera bounds")

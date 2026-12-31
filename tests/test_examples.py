@@ -27,8 +27,8 @@ def test_example_renders_a_frame(tmp_path, script):
     assert (tmp_path / "frame.png").read_bytes().startswith(b"\x89PNG")
 
 
-def test_example_saves_its_shot(tmp_path):
-    script = next(p for p in EXAMPLES if p.stem == "beam_chamber_starter")
+@pytest.mark.parametrize("script", EXAMPLES, ids=lambda p: p.stem)
+def test_example_saves_its_shot(tmp_path, script):
     run(script, "--save-json", tmp_path / "shot.json")
     shot = Shot.load(tmp_path / "shot.json")
     assert shot.scene.shapes
