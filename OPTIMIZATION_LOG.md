@@ -22,6 +22,39 @@ can be summarized in this file.
 - Keep experiment-by-experiment detail only when it remains useful for future
   optimization work.
 
+## Gather in workgroup memory
+
+Paired `572517b` with `6f5ef68`, GCC Release. NVIDIA runs used an RTX
+4090, driver 620.73.04. Each time sums median Python frame calls through
+RGB readback after a warm-up, alternating build order per pass.
+
+| GPU | Round | Size | Rays | Passes | Before | After | Time saved |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| NVIDIA | All 23 | 1920 × 1080 | 100k | 10 | 211.5 ms | 191.6 ms | 9.4% |
+| NVIDIA | All 23 | 3840 × 2160 | 100k | 6 | 582.3 ms | 475.3 ms | 18.4% |
+| NVIDIA | All 23 | 3840 × 2160 | 1M | 4 | 1499.5 ms | 1429.5 ms | 4.7% |
+| NVIDIA | Core 12 | 1920 × 1080 | 10M | 6 | 3310.3 ms | 3289.7 ms | 0.6% |
+| Intel RPL-S | All 23 | 960 × 540 | 10k | 6 | 716.5 ms | 597.2 ms | 16.6% |
+
+Gather cost depends on resolution. At high ray counts much of the frame
+is spent elsewhere. At 4K and 1M rays every shot improved and the nine
+motion frames together took 5.2% less time. At 1080p and 10M rays the
+change was within normal variation.
+
+Each orientation now needs one dispatch. Keep the global slot layout
+for cache locality during deposits. Combine the levels in shared memory
+for a [32 × 8 tile](docs/LINE_SPACE.md#how-it-works), including a margin
+for parents in neighbouring columns. Naming the four levels at their
+call sites made the shader faster on both GPUs. This eliminates three
+writes and subsequent reads of entire levels per orientation. The slot
+buffers still have to hold all the original deposits.
+
+All paired HDR and RGB buffers matched. The comparison also passed at
+500k rays with Clang on NVIDIA and GCC on Intel. The 2,851-shot audit
+matched, as did image and deposit counts across 44 frames at odd and
+small sizes. Diagonal beams across whole and partial tiles agreed with
+the independent integral on both GPUs, including at the tile boundaries.
+
 ## Outline endpoints and wavelength colours
 
 Paired `87d2ad3` with `572517b` on an RTX 4090, driver 620.73.04,
