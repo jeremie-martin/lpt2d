@@ -258,16 +258,18 @@ std::string framing_fault(const Camera2D& camera, const Canvas& canvas) {
     if (canvas.width < 1) return "canvas.width must be positive";
     if (canvas.height < 1) return "canvas.height must be positive";
     if (camera.bounds || camera.width) {
-        const Bounds view = camera.resolve(canvas.aspect(), {});
-        const Vec2 size = view.max - view.min;
-        if (!finite(size) || size.x <= 0 || size.y <= 0)
-            return "camera must have finite, positive width and height";
+        if (std::string fault = view_fault(camera.resolve(canvas.aspect(), {})); !fault.empty()) return "camera " + fault;
     }
     return {};
 }
 
+std::string view_fault(const Bounds& view) {
+    const Vec2 size = view.max - view.min;
+    return finite(view.min) && finite(size) && size.x > 0 && size.y > 0 ? "" : "must have finite, positive width and height";
+}
+
 std::string trace_fault(const TraceConfig& trace, int64_t rays) {
-    if (rays < 0) return "trace.rays must be >= 0";
+    if (rays < 0 || rays > kMostRays) return "trace.rays must be between 0 and 2^32 (4294967296)";
     if (trace.batch_size < 1) return "trace.batch must be positive";
     if (trace.depth < 1) return "trace.depth must be positive";
     return out_of("trace.intensity", trace.intensity, 0, kMost, ">= 0");

@@ -118,7 +118,7 @@ struct LightSpectrum {
 inline LightSpectrum light_spectrum_range(float wl_min = 380.0f, float wl_max = 780.0f) {
     LightSpectrum s;
     s.wavelength_min = wl_min;
-    s.wavelength_max = wl_max < wl_min ? wl_min : wl_max;
+    s.wavelength_max = wl_max;
     return s;
 }
 
@@ -723,7 +723,11 @@ struct TraceDefaults {
 };
 
 std::string framing_fault(const Camera2D& camera, const Canvas& canvas);
+// A frame has at most 2^32 rays: its Sobol points have no more numbers, and further rays would be the same ones.
+inline constexpr int64_t kMostRays = int64_t{1} << 32;
 std::string trace_fault(const TraceConfig& trace, int64_t rays);
+// What is wrong with the rectangle an image is to show, or nothing.
+std::string view_fault(const Bounds& view);
 
 struct Shot {
     Scene scene;

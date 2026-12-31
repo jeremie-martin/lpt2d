@@ -442,7 +442,7 @@ void shot_tab(App& app) {
          "The frame can also be dragged by its corners and by its label.");
 
     section("Trace");
-    drag_count("Rays", shot.trace.rays, 1, 1'000'000'000'000);
+    drag_count("Rays", shot.trace.rays, 1, kMostRays);
     hint("Rays traced for the frame. The preview traces them a step at a time and stops when it has them all.");
     ImGui::DragInt("Depth", &shot.trace.depth, 0.2f, 1, 10'000, "%d", ImGuiSliderFlags_AlwaysClamp);
     hint("How many surfaces a ray may meet.");

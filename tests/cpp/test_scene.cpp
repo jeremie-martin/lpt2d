@@ -111,10 +111,16 @@ TEST(a_material_is_known_by_its_new_name_wherever_it_was_used) {
     ASSERT_TRUE(validate_scene(scene));
 }
 
-TEST(a_range_spectrum_cannot_end_before_it_starts) {
-    const LightSpectrum spectrum = light_spectrum_range(700.0f, 550.0f);
-    ASSERT_NEAR(spectrum.wavelength_min, 700.0f, 0.0f);
-    ASSERT_NEAR(spectrum.wavelength_max, 700.0f, 0.0f);
+TEST(a_range_spectrum_that_ends_before_it_starts_is_refused) {
+    PointLight lamp{.id = "backwards", .position = {}, .spectrum = light_spectrum_range(700.0f, 550.0f)};
+    ASSERT_FALSE(light_fault(lamp).empty());
+    lamp.spectrum = light_spectrum_range(550.0f, 700.0f);
+    ASSERT_TRUE(light_fault(lamp).empty());
+}
+
+TEST(a_frame_has_no_more_rays_than_there_are_different_ones) {
+    ASSERT_TRUE(trace_fault({}, kMostRays).empty());
+    ASSERT_FALSE(trace_fault({}, kMostRays + 1).empty());
 }
 
 TEST(ids_are_given_to_what_has_none_and_to_nothing_else) {
