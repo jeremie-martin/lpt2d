@@ -680,6 +680,38 @@ def elliptical_lens(
     )
 
 
+def _barrier(
+    center: tuple[float, float],
+    width: float,
+    gap: float,
+    openings: Sequence[float],
+    names: Sequence[str],
+    material_id: str,
+    thickness: float,
+    id_prefix: str | None,
+) -> list[Shape]:
+    """The bars of a barrier with an opening of *gap* about each of the places *openings*, in order
+    and from the centre. A bar no wider than the rounding of the barrier is none."""
+    if width <= 0 or gap <= 0:
+        raise ValueError("width and gap must be positive")
+    cx, cy = center
+    edges = [-width / 2, *(at + side * gap / 2 for at in openings for side in (-1, 1)), width / 2]
+    trifle = 1e-9 * width
+    if any(b < a - trifle for a, b in zip(edges, edges[1:], strict=False)):
+        raise ValueError("the openings must lie in the barrier and apart from each other")
+    shapes: list[Shape] = []
+    bars = [(a, b) for a, b in zip(edges[::2], edges[1::2], strict=True) if b - a > trifle]
+    for (a, b), name in zip(bars, names, strict=False):
+        ends = (cx + a, cy), (cx + b, cy)
+        if thickness > 0:
+            shape: Shape = thick_segment(*ends, thickness, material_id)
+        else:
+            shape = Segment(a=ends[0], b=ends[1], material_id=material_id)
+        shape.id = _shape_id(id_prefix, name)
+        shapes.append(shape)
+    return shapes
+
+
 def slit(
     center: tuple[float, float],
     width: float,
@@ -694,28 +726,9 @@ def slit(
     *width* is the total barrier extent, *gap* is the opening width.
     If *thickness* > 0, uses :func:`thick_segment` (rectangles); otherwise bare Segments.
     """
-    cx, cy = center
-    hw, hg = width / 2, gap / 2
-    if thickness > 0:
-        left = thick_segment((cx - hw, cy), (cx - hg, cy), thickness, material_id)
-        right = thick_segment((cx + hg, cy), (cx + hw, cy), thickness, material_id)
-        left.id = _shape_id(id_prefix, "left")
-        right.id = _shape_id(id_prefix, "right")
-        return [left, right]
-    return [
-        Segment(
-            id=_shape_id(id_prefix, "left"),
-            a=[cx - hw, cy],
-            b=[cx - hg, cy],
-            material_id=material_id,
-        ),
-        Segment(
-            id=_shape_id(id_prefix, "right"),
-            a=[cx + hg, cy],
-            b=[cx + hw, cy],
-            material_id=material_id,
-        ),
-    ]
+    return _barrier(
+        center, width, gap, [0.0], ["left", "right"], material_id, thickness, id_prefix
+    )
 
 
 def double_slit(
@@ -732,20 +745,9 @@ def double_slit(
 
     Two gaps of *gap* width, separated by *separation* (center-to-center).
     """
-    cx, cy = center
-    hw, hg, hs = width / 2, gap / 2, separation / 2
-    edges = [cx - hw, cx - hs - hg, cx - hs + hg, cx + hs - hg, cx + hs + hg, cx + hw]
-    shapes: list[Shape] = []
-    for i in range(0, len(edges), 2):
-        a_x, b_x = edges[i], edges[i + 1]
-        if b_x - a_x > 1e-6:
-            if thickness > 0:
-                shape = thick_segment((a_x, cy), (b_x, cy), thickness, material_id)
-            else:
-                shape = Segment(a=[a_x, cy], b=[b_x, cy], material_id=material_id)
-            shape.id = _shape_id(id_prefix, f"barrier_{len(shapes)}")
-            shapes.append(shape)
-    return shapes
+    return grating(
+        center, 2, separation, gap, width, material_id, thickness, id_prefix=id_prefix
+    )
 
 
 def grating(
@@ -760,26 +762,9 @@ def grating(
     id_prefix: str | None = None,
 ) -> list[Shape]:
     """Diffraction grating: *n* evenly-spaced slits."""
-    cx, cy = center
-    slit_centers = [cx + (i - (n - 1) / 2) * spacing for i in range(n)]
-    hg = gap / 2
-    hw = width / 2
-    edges: list[float] = [cx - hw]
-    for sc in slit_centers:
-        edges.append(sc - hg)
-        edges.append(sc + hg)
-    edges.append(cx + hw)
-    shapes: list[Shape] = []
-    for i in range(0, len(edges), 2):
-        a_x, b_x = edges[i], edges[i + 1]
-        if b_x - a_x > 1e-6:
-            if thickness > 0:
-                shape = thick_segment((a_x, cy), (b_x, cy), thickness, material_id)
-            else:
-                shape = Segment(a=[a_x, cy], b=[b_x, cy], material_id=material_id)
-            shape.id = _shape_id(id_prefix, f"barrier_{len(shapes)}")
-            shapes.append(shape)
-    return shapes
+    openings = [(i - (n - 1) / 2) * spacing for i in range(n)]
+    names = [f"barrier_{i}" for i in range(n + 1)]
+    return _barrier(center, width, gap, openings, names, material_id, thickness, id_prefix)
 
 
 def waveguide(

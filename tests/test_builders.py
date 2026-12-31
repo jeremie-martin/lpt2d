@@ -8,6 +8,7 @@ import pytest
 
 import _lpt2d
 from anim import (
+    Segment,
     ball_lens,
     biconvex_lens,
     curve,
@@ -293,6 +294,21 @@ def test_barriers_cover_their_width_but_for_their_openings(barrier, openings, th
     assert [x for gap in gaps for x in gap] == pytest.approx(
         [x for gap in openings for x in gap], abs=1e-6
     )
+
+
+def test_a_barrier_is_the_same_at_any_size():
+    small = double_slit((0.0, 0.0), 1e-6, 1e-7, 3e-7, "m")
+    large = double_slit((0.0, 0.0), 1.0, 0.1, 0.3, "m")
+    assert [part.id for part in small] == [part.id for part in large] and len(small) == 3
+    for a, b in zip(small, large, strict=True):
+        assert isinstance(a, Segment) and isinstance(b, Segment)
+        assert (1e6 * a.a[0], 1e6 * a.b[0]) == pytest.approx((b.a[0], b.b[0]))
+    # Openings at both ends leave no bar there.
+    assert len(grating((0.0, 0.0), 3, 0.5, 0.1, 1.1, "m")) == 2
+    with pytest.raises(ValueError, match="apart from each other"):
+        double_slit((0.0, 0.0), 1.0, 0.3, 0.2, "m")
+    with pytest.raises(ValueError, match="apart from each other"):
+        slit((0.0, 0.0), 1.0, 1.5, "m")
 
 
 def test_a_rounded_waveguide_keeps_its_width_through_a_bend():
