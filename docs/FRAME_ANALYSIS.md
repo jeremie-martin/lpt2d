@@ -102,6 +102,14 @@ pixels. A band is the difference of two gaussian blurs, the second twice as
 wide, scaled so that a sine wave shows its own RMS contrast in the band of its
 size. The blur a pixel itself makes is taken into account as one of variance 1/12.
 
+Inside a region, each blur divides the weighted colour by the blurred mask.
+The finest filters have small negative weights. Where these nearly cancel
+the positive ones, that division amplifies rounding error. A sample counts
+only if both mask values exceed one float epsilon times the peak weight of
+a single pixel in the finer Gaussian, with a floor of 1e-12. Scaling this
+limit with the band keeps a lone pixel measurable even in a very wide blur.
+This affects analysis only. The look and the light buffer are unchanged.
+
 Beyond its border the picture is mirrored. A wave as long as the picture is high
 therefore shows its RMS contrast only if a crest or a trough is at the border: with
 its middle there the mirror makes another wave of it, and the widest band has 0.59 of

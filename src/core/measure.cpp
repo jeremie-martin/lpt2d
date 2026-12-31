@@ -439,6 +439,11 @@ std::vector<size_t> Measurer::Gpu::run_bands(int width, int height, const std::v
         spread(band, std::numbers::sqrt3 * sigma * h / height, false, level.across);
         band.read("uFiner", 1, from->id);
         glUniform1ui(band.at("uFirstTile"), (GLuint)starts[i]);
+        // Below float precision relative to one pixel's peak contribution,
+        // roundoff in the mask dominates the normalized color. A wide band
+        // spreads even a single pixel over ~2 pi sigma² source pixels.
+        const double peak = 1.0 / (2.0 * std::numbers::pi * sigma * sigma);
+        band.set("uMinShare", std::max(1e-12, peak * std::numeric_limits<float>::epsilon()));
         band.set("uMap", maps);
         band.set("uWhole", whole);
         band.read("uRegion", 2, whole ? 0 : region.id);

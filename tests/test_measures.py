@@ -519,6 +519,18 @@ def test_detail_of_a_few_pixels_that_are_alike_is_none():
     assert max(measure(noise, "detail", region=one).detail.lightness) < 0.02
 
 
+@pytest.mark.parametrize("size", [64, 128, 512])
+def test_one_color_has_no_detail_across_band_sizes(size):
+    # The finest band has nearly cancelling filter tails. A single pixel
+    # still has to contribute to the widest band, where its share is tiny.
+    image = np.full((size, size, 3), [93, 150, 210], np.uint8)
+    region = np.zeros((size, size), bool)
+    region[size // 2, size // 2] = True
+    detail = measure(image, "detail", region=region).detail
+    assert np.all(np.asarray(detail.lightness) < 0.002)
+    assert np.all(np.asarray(detail.color) < 0.00002)
+
+
 def test_detail_of_scattered_pixels_is_that_of_numpy():
     rng = np.random.default_rng(8)
     image = rng.integers(0, 256, (180, 200, 3), np.uint8)

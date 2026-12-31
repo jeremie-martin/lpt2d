@@ -240,6 +240,7 @@ uniform sampler2D uFiner; // before the blur
 uniform sampler2D uRegion;
 uniform bool uWhole;      // no region: all of it
 uniform uint uFirstTile;
+uniform float uMinShare;
 uniform bool uMap;
 layout(binding = 1, r32f) writeonly uniform image2D uBandMap;
 
@@ -263,10 +264,9 @@ void main() {
         vec4 coarse = blurred(p), fine = texelFetch(uFiner, p, 0);
         imageStore(uBlurred, p, coarse);
         vec3 lost = vec3(0.0);
-        // As in the reference, a share of a trillionth or less is empty. The negative
-        // tails of the blur can leave that little at the corners around a lone pixel.
-        const float empty = 1e-12;
-        if (fine.a > empty && coarse.a > empty) {
+        // The narrowest filters have negative lobes. Cancellation in their
+        // tails can leave a tiny positive share with no reliable color.
+        if (fine.a > uMinShare && coarse.a > uMinShare) {
             lost = (mean_of(fine) - mean_of(coarse)) * vec3(100.0, 1.0, 1.0);
             value = vec4(lost.x * lost.x, dot(lost.yz, lost.yz), 1.0, 0.0) * fine.a;
         }
