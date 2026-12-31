@@ -1,0 +1,38 @@
+[
+  {
+    "name": "venetian-36",
+    "frame": 36,
+    "source": "makers/d/motion/venetian/f036.json",
+    "sha256": "68cb92a11b89094446081766f967f3f3bfc0dd60a3aaa2b292a305e6fe7d0e04"
+  },
+  {
+    "name": "venetian-38",
+    "frame": 38,
+    "source": "makers/d/motion/venetian/f038.json",
+    "sha256": "7f2430970eb00faad224da6ffd71596016c352f3c9cecadbe23e828ed830e727"
+  },
+  {
+    "name": "counterweight-36",
+    "frame": 36,
+    "source": "makers/d/motion/Counterweight/f036.json",
+    "sha256": "28b87e58845f04846152c4bd50c8d69783322d75892ab154ee2c0c1716300f3d"
+  },
+  {
+    "name": "counterweight-38",
+    "frame": 38,
+    "source": "makers/d/motion/Counterweight/f038.json",
+    "sha256": "e6c554b7dd4e035c7ccee6eb7d5aa6a66ad8264c205af3e55b363c91837f77b9"
+  },
+  {
+    "name": "open_cup-36",
+    "frame": 36,
+    "source": "makers/d/motion/Open_Cup/f036.json",
+    "sha256": "356cc81cad06cbbae877d47cb78dab172e83f894b253662e7e48e90529bb1175"
+  },
+  {
+    "name": "open_cup-38",
+    "frame": 38,
+    "source": "makers/d/motion/Open_Cup/f038.json",
+    "sha256": "e040fc6e4902c1708c40c984404d609947af85bbb4a13da6107f25de61d2d158"
+  }
+]

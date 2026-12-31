@@ -1,0 +1,165 @@
+"""The sampling benchmark must notice errors that can hide in a frame average."""
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import _lpt2d
+from tools import bench_quality as quality
+from tools import bench_round
+
+
+def test_adjacent_frames_use_the_same_scenes_as_round():
+    changes = {
+        "venetian": {"lights"},
+        "counterweight": {"shapes"},
+        "open_cup": {"lights", "shapes"},
+    }
+    clips = dict(quality.cases("adjacent"))
+    assert clips.keys() == changes.keys()
+    for name, rows in clips.items():
+        assert [row["frame"] for row in rows] == [36, 37, 38]
+        assert [row["name"] for row in rows] == [f"{name}-{i}" for i in (36, 37, 38)]
+        a, b, c = [json.loads(bench_round.shot_bytes(row)) for row in rows]
+        for neighbour in a, c:
+            assert neighbour.keys() == b.keys()
+            assert {k for k in b if neighbour[k] != b[k]} == changes[name]
+
+
+def test_constant_shift_has_bias_without_noise_even_across_black():
+    reference = np.zeros((1, 21, 33, 3), dtype=np.float32)
+    scores = quality.Errors(reference, reference)
+    for _ in range(4):
+        scores.add(reference + [-1.0, 0.0, 1.0])
+    result = scores.report()
+    assert result["channel_drift"] == [-1, 0, 1]
+    assert result["noise_rms"] == 0
+    assert result["bias_squared"] == pytest.approx(2 / 3)
+    assert result["rmse"] ** 2 == pytest.approx(2 / 3)
+
+
+def test_reference_and_trial_noise_are_separate_from_persistent_error():
+    blank = np.zeros((1, 1, 1, 3), dtype=np.uint8)
+    scores = quality.Errors(blank + 8, blank + 12)
+    for level in (7, 9, 11, 13):
+        scores.add(blank + level)
+    result = scores.report()
+    assert result["sample_mse"] == [9, 1, 1, 9]
+    assert result["reference_noise_rms"] == 2
+    assert result["noise_rms"] ** 2 == pytest.approx(20 / 3)
+    assert result["channel_drift"] == [0, 0, 0]
+    assert result["bias_squared"] == pytest.approx(-4 - 5 / 3)
+
+
+def test_a_missed_feature_at_the_edge_does_not_disappear_in_the_average():
+    light = np.zeros((1, 65, 97, 3))
+    light[0, -17:, -17:] = 2
+    scores = quality.Errors(light, light)
+    scores.add(np.zeros_like(light))
+    scores.add(np.zeros_like(light))
+    result = scores.report()
+    assert result["rmse"] == pytest.approx(2 * 17 / np.sqrt(65 * 97))
+    assert result["worst_tile_rmse"] == 2
+
+
+def test_temporal_error_removes_real_motion_and_keeps_flicker():
+    ref = np.array([245, 5, 245], dtype=np.uint8)[:, None, None, None]
+    ref = np.broadcast_to(ref, (3, 1, 1, 3))
+    steady = ref + 3
+    flickering = steady.copy()
+    flickering[1] -= 6
+    for series, change in [(steady, 0), (flickering, 6)]:
+        scores = quality.Errors(ref, ref)
+        delta = quality.changes(ref)
+        temporal = quality.Errors(delta, delta)
+        for _ in range(2):
+            scores.add(series)
+            temporal.add(quality.changes(series))
+        assert scores.report()["rmse"] == 3
+        assert temporal.report()["rmse"] == change
+    assert delta[:, 0, 0, 0].tolist() == [-240, 240]
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        "--seeds 3",
+        "--width 95",
+        "--rays 100 100",
+        "--rays 0",
+        "--rays 1024 --reference-rays 1024",
+        "--vary-seeds",
+        f"--group adjacent --vary-seeds --first-seed {quality.REFERENCE_START - 17}",
+    ],
+)
+def test_invalid_comparisons_are_rejected_before_rendering(tmp_path, flags):
+    with pytest.raises(SystemExit) as error:
+        quality.parse_args(["build", "--out", str(tmp_path / "r.json"), *flags.split()])
+    assert error.value.code == 2
+
+
+def test_both_builds_see_the_same_trials_against_independent_references(tmp_path):
+    row = next(r for r in bench_round.shots() if r["name"] == "bowl")
+    binary = Path(_lpt2d.__file__)
+    args = quality.parse_args(
+        [
+            "build",
+            "--out",
+            str(tmp_path / "r.json"),
+            "--width",
+            "96",
+            "--rays",
+            "4096",
+            "--reference-rays",
+            "16384",
+            "--seeds",
+            "2",
+        ]
+    )
+    with bench_round.renderers([binary, binary], 96) as workers:
+        a, _, hashes = quality.render(workers[0], [row], 96, 4096, 0, False)
+        b, _, same = quality.render(workers[1], [row], 96, 4096, 0, False)
+        c, _, other = quality.render(workers[0], [row], 96, 4096, 1, False)
+        assert hashes == same and hashes != other
+        for key in ("hdr", "rgb"):
+            np.testing.assert_array_equal(a[key], b[key])
+            assert np.any(a[key] != c[key])
+        report = quality.measure([row], workers, args)
+        first, second = report["trials"][0]["runs"]
+        assert first["first_seed_hashes"] == second["first_seed_hashes"] == hashes
+        ref_a, ref_b = report["references"]
+        assert ref_a != ref_b
+        for i, ref in enumerate((ref_a, ref_b)):
+            _, _, independent = quality.render(
+                workers[0], [row], 96, 16384, quality.REFERENCE_START + i, False
+            )
+            assert ref == independent
+        for key in ("hdr", "rgb"):
+            assert first[key] == second[key]
+            assert first[key]["noise_rms"] > 0
+            assert len(first[key]["sample_mse"]) == 2
+
+
+def test_budget_matching_does_not_extrapolate_or_trade_away_a_local_error():
+    def run(ms, rmse, tile):
+        values = {"rmse": rmse, "worst_tile_rmse": tile}
+        return {"median_ms": ms, "hdr": values, "rgb": values}
+
+    trials = [
+        {"rays": 100, "runs": [run(2, 4, 9), run(3, 5, 12)]},
+        {"rays": 200, "runs": [run(6, 3, 6), run(5, 2, 7)]},
+        {"rays": 400, "runs": [run(10, 1, 2), run(9, 2, 5)]},
+    ]
+    first, middle, last = quality.matches(trials)
+    assert first["most_rays_within_time"] is None
+    assert first["fastest_rays_within_error"] == 200
+    assert middle["most_rays_within_time"] == 200
+    assert middle["fastest_rays_within_error"] == 400
+    assert last["fastest_rays_within_error"] is None
+    for t in trials:
+        for r in t["runs"]:
+            r.update(hdr_change=r["hdr"], rgb_change=r["rgb"])
+    trials[-1]["runs"][1]["rgb_change"] = {"rmse": 5, "worst_tile_rmse": 10}
+    assert quality.matches(trials)[1]["fastest_rays_within_error"] is None

@@ -40,6 +40,7 @@ __pycache__/
 !/benchmarks/round/README.md
 !/benchmarks/round/manifest.json
 !/benchmarks/round/shots/
+!/benchmarks/round/adjacent/
 /baselines/
 /brightness_experiment_shots.py
 /circle_brightness_matching.py

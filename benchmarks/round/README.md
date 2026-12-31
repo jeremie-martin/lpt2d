@@ -1,9 +1,9 @@
 # Round
 
-Use Round to compare renderer changes on authored shots. The same 23 inputs serve
-three purposes. The Python tests check that revisiting a scene reproduces its light
-and pixels. The paired runner checks two builds and times full frames. The profiler
-breaks the cost down by GPU stage.
+Use Round to compare renderer changes on authored shots. The Python tests check
+that revisiting a scene reproduces its light and pixels. The paired runner checks
+two builds and times full frames. The profiler breaks the cost down by GPU stage.
+The quality runner estimates sampling error.
 
 | Group | Inputs | What to look for |
 | --- | ---: | --- |
@@ -105,6 +105,55 @@ measures the GPU stages in a separate synchronized session. Their sum can
 differ from full-frame time. Use `--counts` for segments and deposits,
 `--measures` for image analysis, or `--against` with a previous profiler
 report. The built-in scenes remain available via `python tools/bench.py`.
+
+## Sampling quality
+
+When a sampler changes which rays are drawn, measure its convergence separately
+from the byte checks. Start with one build to measure the current noise. Give the
+runner a second build to compare two methods on the same inputs and seeds.
+
+```sh
+python tools/bench_quality.py build/before --shot bowl lotus --out build/noise.json
+python tools/bench_quality.py build/before build --out build/quality.json
+python tools/bench_quality.py build/before build --group adjacent --out build/clips.json
+```
+
+By default, the first build renders **two independent 16,777,216-ray references**
+per frame. Each method renders six scrambles at each of three ray counts. Use
+`--rays 131072 262144 524288`, `--reference-rays`, `--seeds` and `--first-seed`
+to refine the comparison or confirm it on fresh scrambles. The runner reserves
+frame numbers starting at 2³⁰ for references. It alternates build order, checks
+the first trial against its warm-up, and times the full Python render through RGB
+download. The extra HDR readback and analysis are outside the timer. Repeated
+shots can keep geometry resident. Use the regular core run for throughput.
+
+Read each shot separately. Lower errors are better.
+
+- **HDR** is linear light before the look. **RGB** is the actual display output
+  in 0–255 units. Each target averages the two reference images in that domain.
+  The RGB target includes the look and quantization of each reference.
+- **RMSE** pools squared error across channels, pixels, frames and trials before
+  taking the square root. **Tile** reports the worst local RMSE across roughly
+  16 × 16 pixel tiles and frames, averaging each tile over trials first.
+- The [adjacent inputs](adjacent/manifest.json) add frames 36 and 38 around each
+  motion shot at frame 37. **RGB Δ** compares signed changes between neighbouring
+  frames against the same changes in the reference. Each trial locks the scramble
+  across a clip. Repeat with `--vary-seeds` to change it every frame. Both runs
+  use the same reference clips. The report also includes HDR changes.
+
+The JSON retains per-trial errors and timings. `matches` finds the largest tested
+candidate budget within the baseline median time and the fastest tested budget
+matching or improving **all** global and local errors, including changes on clips.
+A missing match is `null`. These are observations on a finite grid. Add budgets
+near a crossover and repeat close calls before drawing conclusions.
+
+Check `noise_rms` across trials, `channel_drift` and the reference uncertainty
+`reference_noise_rms` (half the RMS difference of the references). Raise the
+reference budget when that uncertainty matters. `bias_squared` subtracts estimated
+trial-mean and reference noise from the mean residual's squared magnitude. It can
+be negative. A persistent shift merits investigation, including the nonlinear
+look in RGB. A shared error in both renderers can escape this comparison. Keep
+the independent optics and integral tests.
 
 ## Maintaining the collection
 

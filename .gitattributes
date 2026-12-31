@@ -1,2 +1,3 @@
 benchmarks/round/*.json text eol=lf
 benchmarks/round/shots/*.json text eol=lf
+benchmarks/round/adjacent/*.json text eol=lf

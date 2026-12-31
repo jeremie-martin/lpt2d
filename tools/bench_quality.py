@@ -1,0 +1,277 @@
+"""Measure fixed-budget convergence and compare sampling methods on Round.
+
+The baseline always produces both reference images. See benchmarks/round/README.md.
+"""
+
+import argparse
+import json
+import math
+import statistics
+from pathlib import Path
+
+import numpy as np
+
+if __package__:
+    from . import bench_round as suite
+else:
+    import bench_round as suite
+
+REFERENCE_START = 1 << 30
+
+
+def cases(group, names=()):
+    if group == "adjacent":
+        adjacent = json.loads((suite.SUITE / "adjacent/manifest.json").read_bytes())
+        by_name = {r["name"]: dict(r, file=f"adjacent/{r['name']}.json") for r in adjacent}
+        for mid in suite.shots("motion"):
+            if mid["frame"] == 37:
+                name = mid["name"].removesuffix("-37")
+                yield name, [by_name[name + "-36"], mid, by_name[name + "-38"]]
+    else:
+        rows = suite.shots("all" if names else group)
+        missing = set(names) - {row["name"] for row in rows}
+        if missing:
+            raise ValueError(f"Unknown shots {sorted(missing)}")
+        for row in rows:
+            if not names or row["name"] in names:
+                yield row["name"], [row]
+
+
+def tiles(squared):
+    """Mean squared error per tile, including the edges without tiny leftover strips."""
+    _, h, w, _ = squared.shape
+    y = np.linspace(0, h, max(1, h // 16) + 1, dtype=int)
+    x = np.linspace(0, w, max(1, w // 16) + 1, dtype=int)
+    sums = np.add.reduceat(squared.sum(axis=-1), y[:-1], axis=1)
+    sums = np.add.reduceat(sums, x[:-1], axis=2)
+    return sums / (3 * np.outer(np.diff(y), np.diff(x)))
+
+
+class Errors:
+    """Summarize repeated trials against two independent high-budget renders.
+
+    Each array has shape (frames, height, width, channels). Use double precision
+    before subtracting, including for differences between consecutive RGB frames.
+    """
+
+    def __init__(self, a, b):
+        self.target = np.add(a, b, dtype=np.float64) * 0.5
+        self.floor = np.square(np.subtract(a, b, dtype=np.float64)).mean() / 4
+        self.total = np.zeros_like(self.target)
+        self.patches = 0.0
+        self.mse = []
+
+    def add(self, trial):
+        error = trial - self.target
+        self.total += error
+        square = np.square(error, out=error)
+        self.mse.append(float(square.mean()))
+        self.patches = self.patches + tiles(square)
+
+    def report(self):
+        n = len(self.mse)
+        mean_error = self.total / n
+        mse = statistics.mean(self.mse)
+        mean_square = np.square(mean_error).mean()
+        # The common reference cancels in the between-trial sample variance.
+        variance = max(0.0, (mse - mean_square) * n / (n - 1))
+        return {
+            "rmse": math.sqrt(mse),
+            "worst_tile_rmse": math.sqrt(np.max(self.patches) / n),
+            "noise_rms": math.sqrt(variance),
+            "reference_rms": math.sqrt(np.square(self.target).mean()),
+            "reference_noise_rms": math.sqrt(self.floor),
+            "channel_drift": mean_error.mean(axis=(0, 1, 2)).tolist(),
+            # A signed estimate. Negative values are possible even for a perfect match.
+            "bias_squared": float(mean_square - variance / n - self.floor),
+            "sample_mse": self.mse,
+        }
+
+
+def changes(frames):
+    """Signed frame differences. Compare these with the corresponding reference differences."""
+    return np.subtract(frames[1:], frames[:-1], dtype=np.float64)
+
+
+def render(worker, rows, width, rays, seed, vary, *, warmup=False):
+    height = width * 9 // 16
+    shape = (len(rows), height, width, 3)
+    images = (
+        {} if warmup else {"hdr": np.empty(shape, np.float32), "rgb": np.empty(shape, np.uint8)}
+    )
+    times, hashes = [], []
+    for i, row in enumerate(rows):
+        result = suite.render(
+            worker, row, rays, seed=seed + i if vary else seed, animation=len(rows) > 1
+        )
+        times.append(result["frame_ms"])
+        hashes.append([result["hdr"], result["rgb"]])
+        for key, a in images.items():
+            raw = suite.read_buffer(worker, key, width * height)
+            a[i] = np.frombuffer(raw, a.dtype).reshape(a.shape[1:])
+    if len(rows) > 1 and not warmup:
+        for key in ("hdr", "rgb"):
+            images[key + "_change"] = changes(images[key])
+    return images, times, hashes
+
+
+def matches(trials):
+    """Match measured budgets only. Never extrapolate when curves do not overlap."""
+    candidates = [(t["rays"], t["runs"][1]) for t in trials]
+    metrics = ["hdr", "rgb"]
+    if "rgb_change" in candidates[0][1]:
+        metrics.extend(("hdr_change", "rgb_change"))
+    result = []
+    for trial in trials:
+        base = trial["runs"][0]
+        within_time = [n for n, run in candidates if run["median_ms"] <= base["median_ms"]]
+        within_error = [
+            (run["median_ms"], n)
+            for n, run in candidates
+            if all(
+                run[key][metric] <= base[key][metric]
+                for key in metrics
+                for metric in ("rmse", "worst_tile_rmse")
+            )
+        ]
+        result.append(
+            {
+                "baseline_rays": trial["rays"],
+                "most_rays_within_time": max(within_time, default=None),
+                "fastest_rays_within_error": min(within_error)[1] if within_error else None,
+            }
+        )
+    return result
+
+
+def measure(rows, workers, args):
+    def sample(worker, rays, seed, **kwargs):
+        return render(worker, rows, args.width, rays, seed, args.vary_seeds, **kwargs)
+
+    # Reference streams never overlap the trials, even with a different seed per frame.
+    stride = len(rows) if args.vary_seeds else 1
+    # Keep the reference clips identical when comparing locked and varying seeds.
+    refs = [
+        render(workers[0], rows, args.width, args.reference_rays, REFERENCE_START + i, False)
+        for i in range(2)
+    ]
+    a, b = [entry[0] for entry in refs]
+    trials = []
+    for rays in args.rays:
+        warmed = [sample(p, rays, args.first_seed, warmup=True)[2] for p in workers]
+        errors = [{k: Errors(a[k], b[k]) for k in a} for _ in workers]
+        times = [[] for _ in workers]
+        for j in range(args.seeds):
+            seed = args.first_seed + j * stride
+            order = range(len(workers))
+            for i in reversed(order) if j % 2 else order:
+                images, ms, hashes = sample(workers[i], rays, seed)
+                if j == 0 and hashes != warmed[i]:
+                    raise RuntimeError(f"Unstable replay of {rows[0]['name']} at {rays} rays")
+                times[i].append(ms)
+                for key, values in images.items():
+                    errors[i][key].add(values)
+                del images
+        runs = []
+        for series, scores, first in zip(times, errors, warmed, strict=True):
+            runs.append(
+                {
+                    "median_ms": statistics.median(statistics.mean(t) for t in series),
+                    "frame_ms": series,
+                    "first_seed_hashes": first,
+                    **{k: v.report() for k, v in scores.items()},
+                }
+            )
+        trials.append({"rays": rays, "runs": runs})
+    return {
+        "inputs": [{k: row[k] for k in ("name", "frame", "sha256")} for row in rows],
+        "references": [r[2] for r in refs],
+        "trials": trials,
+        "matches": matches(trials) if len(workers) > 1 else [],
+    }
+
+
+def compare(args):
+    paths = [args.baseline] + ([args.candidate] if args.candidate else [])
+    binaries = [suite.extension(p) for p in paths]
+    selected = list(cases(args.group, args.shot))
+    report = {
+        "width": args.width,
+        "height": args.width * 9 // 16,
+        "rays": args.rays,
+        "reference_rays": args.reference_rays,
+        "reference_first_seed": REFERENCE_START,
+        "first_seed": args.first_seed,
+        "seeds": args.seeds,
+        "vary_seeds": args.vary_seeds,
+        "builds": [{"path": str(b), "sha256": suite.digest(b.read_bytes())} for b in binaries],
+        "results": {},
+    }
+    heading = f"{'case':20} {'rays':>10} {'build':>9} {'ms':>9} {'HDR RMS':>11} {'RGB RMS':>9} {'tile':>9}"
+    print(heading + (f" {'RGB Δ':>9}" if args.group == "adjacent" else ""))
+    with suite.renderers(binaries, args.width) as workers:
+        for name, rows in selected:
+            result = measure(rows, workers, args)
+            report["results"][name] = result
+            for t in result["trials"]:
+                for i, run in enumerate(t["runs"]):
+                    label = "candidate" if i else "baseline"
+                    rgb = run["rgb"]
+                    line = (
+                        f"{name:20} {t['rays']:10} {label:>9} {run['median_ms']:9.3f} "
+                        f"{run['hdr']['rmse']:11.4g} {rgb['rmse']:9.3f} {rgb['worst_tile_rmse']:9.3f}"
+                    )
+                    if "rgb_change" in run:
+                        line += f" {run['rgb_change']['rmse']:9.3f}"
+                    print(line, flush=True)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    with args.out.open("x") as stream:
+        json.dump(report, stream, indent=2, allow_nan=False)
+        stream.write("\n")
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.ArgumentDefaultsHelpFormatter
+    )
+    parser.add_argument("baseline", type=Path, help="directory with the fixed reference build")
+    parser.add_argument("candidate", type=Path, nargs="?", help="optional second build")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--group", choices=("all", *suite.GROUPS, "adjacent"), default="core")
+    group.add_argument("--shot", nargs="+", default=(), help="one or more Round shots")
+    parser.add_argument(
+        "--width", type=int, default=960, help="16:9 canvas width, a multiple of 16"
+    )
+    parser.add_argument("--rays", type=int, nargs="+", default=[131072, 524288, 2097152])
+    parser.add_argument("--reference-rays", type=int, default=16777216, help="rays per reference")
+    parser.add_argument("--seeds", type=int, default=6, help="even number of paired trials")
+    parser.add_argument("--first-seed", type=int, default=0, help="first trial frame seed")
+    parser.add_argument("--vary-seeds", action="store_true", help="change seed within each clip")
+    parser.add_argument("--out", type=Path, required=True, help="new JSON report path")
+    args = parser.parse_args(argv)
+    if args.width % 16 or args.width < 1:
+        parser.error("Use a positive width divisible by 16")
+    if min(args.rays) < 1 or max(args.rays) >= args.reference_rays or args.reference_rays > 2**32:
+        parser.error("Use 0 < rays < reference rays <= 2^32")
+    if args.rays != sorted(set(args.rays)):
+        parser.error("Use distinct ray budgets in increasing order")
+    if args.seeds < 2 or args.seeds % 2:
+        parser.error("Use an even number of trials, at least two")
+    if args.vary_seeds and args.group != "adjacent":
+        parser.error("--vary-seeds needs --group adjacent")
+    if (
+        args.first_seed < 0
+        or args.first_seed + args.seeds * (3 if args.vary_seeds else 1) > REFERENCE_START
+    ):
+        parser.error("Trial seeds must be nonnegative and below the reference range")
+    if args.out.exists():
+        parser.error(f"Report already exists at {args.out}")
+    return args
+
+
+if __name__ == "__main__":
+    args = parse_args()
+    try:
+        compare(args)
+    except (ValueError, OSError, RuntimeError) as error:
+        raise SystemExit(str(error)) from error

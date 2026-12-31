@@ -12,7 +12,7 @@ import statistics
 import subprocess
 import sys
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 SUITE = Path(__file__).resolve().parents[1] / "benchmarks" / "round"
@@ -36,7 +36,8 @@ def shots(group="all"):
 
 
 def shot_bytes(row):
-    data = (SUITE / "shots" / (row["name"] + ".json")).read_bytes()
+    path = row.get("file", f"shots/{row['name']}.json")
+    data = (SUITE / path).read_bytes()
     if digest(data) != row["sha256"]:
         raise ValueError(f"Changed input {row['name']}")
     return data
@@ -59,7 +60,7 @@ def extension(build):
     return found[0].resolve()
 
 
-def worker(binary, width, rays):
+def worker(binary, width):
     import numpy as np
 
     # Load this binary explicitly even with an editable installation.
@@ -80,10 +81,15 @@ def worker(binary, width, rays):
                 sys.stdout.buffer.flush()
                 continue
             buffers.clear()
-            row = request
+            row, rays = request["row"], request["rays"]
             shot = load_shot(lib, row, (width, height), rays)
+            frame = row["frame"]
+            if request["seed"] is not None:
+                shot.trace.seed_mode = "decorrelated"
+                frame = request["seed"]
+            render = session.render_animation_frame if request["animation"] else session.render_shot
             start = time.perf_counter_ns()
-            image = session.render_shot(shot, row["frame"])
+            image = render(shot, frame)
             rendered = time.perf_counter_ns()
             light = session.read_light()
             read = time.perf_counter_ns()
@@ -122,6 +128,31 @@ def delta(before, after, key):
         "mean_abs": float(error.mean()),
         "max_abs": float(error.max()),
     }
+
+
+@contextmanager
+def renderers(binaries, width):
+    """One persistent, isolated GL session per binary, driven serially by the caller."""
+    with ExitStack() as stack:
+        workers = []
+        for build in binaries:
+            command = [sys.executable, __file__, "_worker", str(build), str(width)]
+            proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            stack.enter_context(proc)
+            workers.append(proc)
+        yield workers
+        for p in workers:
+            p.stdin.close()
+            if p.wait():
+                raise RuntimeError("Renderer failed on shutdown")
+
+
+def render(worker, row, rays, *, seed=None, animation=False):
+    request(worker, {"row": row, "rays": rays, "seed": seed, "animation": animation})
+    reply = worker.stdout.readline()
+    if not reply:
+        raise RuntimeError(f"Worker exited on {row['name']}")
+    return json.loads(reply)
 
 
 def request(worker, value):
@@ -174,30 +205,12 @@ def compare(args):
     }
     print(f"Round {args.group}   {args.width} × {report['height']}   {args.rays:,} rays")
     print(f"{'shot':20} {'before':>9} {'after':>9}     {'change':>7}")
-    with ExitStack() as stack:
-        workers = []
-        for build in binaries:
-            command = [
-                sys.executable,
-                __file__,
-                "_worker",
-                str(build),
-                str(args.width),
-                str(args.rays),
-            ]
-            proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-            stack.enter_context(proc)
-            workers.append(proc)
+    with renderers(binaries, args.width) as workers:
 
         def pair(row, reverse=False):
             name = row["name"]
-            values = []
-            for p in workers[::-1] if reverse else workers:
-                request(p, row)
-                reply = p.stdout.readline()
-                if not reply:
-                    raise RuntimeError(f"Worker exited on {name}")
-                values.append(json.loads(reply))
+            order = workers[::-1] if reverse else workers
+            values = [render(p, row, args.rays) for p in order]
             if reverse:
                 values.reverse()
             result = report["results"].setdefault(
@@ -237,10 +250,6 @@ def compare(args):
         for row in rows:
             if row["group"] == "motion" and row["frame"] == 0:
                 pair(row)
-        for p in workers:
-            p.stdin.close()
-            if p.wait():
-                raise RuntimeError("Renderer failed on shutdown")
 
     failures = differences(report["results"])
     report["failures"] = failures
@@ -255,7 +264,7 @@ def compare(args):
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["_worker"]:
-        worker(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))
+        worker(sys.argv[2], int(sys.argv[3]))
     else:
         parser = argparse.ArgumentParser(
             description=__doc__, formatter_class=argparse.ArgumentDefaultsHelpFormatter
