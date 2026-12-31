@@ -22,6 +22,42 @@ can be summarized in this file.
 - Keep experiment-by-experiment detail only when it remains useful for future
   optimization work.
 
+## Parallel lossless PNG export
+
+The CLI, editor and Python now use standard zlib. Each worker filters
+whole rows, compresses them as raw DEFLATE blocks and calculates an
+IDAT checksum. A sync flush between strips and a combined Adler-32 give
+the decoder a single zlib stream. Row predictors can read the original
+RGB row above a strip. Fixed boundaries keep scheduling out of the
+encoded result. The old optional libdeflate build switch and the bundled
+stb fallback have been removed.
+
+Paired writes of the same RGB buffers on an i9-14900K, zlib 1.4 versus
+libdeflate level 1 at `38b8ba3`. Times include staging and publication.
+Sums of per-image medians in ms, six alternating repeats for both Round
+sets and eight for the three 4K images (Bowl, Lotus, Pollen).
+
+| Inputs | GCC before | GCC after | Clang before | Clang after | File bytes |
+|---|---:|---:|---:|---:|---:|
+| Round, 960×540, 4096 rays | 202 | 39 | 199 | 44 | +0.3% |
+| Round, 1080p, 3M rays | 485 | 86 | 453 | 102 | −13.8% |
+| Three at 4K, 300k rays | 338 | 33 | 320 | 40 | −7.4% |
+
+In a seven-image 1080p sample with 300k rays, limiting the encoder to
+one worker cost 2% compared with the old writer. Two workers saved 41%,
+four saved 62% and eight saved 76%. For a whole Python `render_still`
+including context setup, six paired GCC runs gave 89 → 53 ms for Paper
+at 1080p and 100k rays, 353 → 329 ms for Lotus at 1080p and 10M rays,
+and 167 → 117 ms for Bowl at 4K and 1M rays.
+
+PNG file bytes change. Run-length coding works well on the small
+residuals of rendered images. Synthetic repeating patterns can get
+larger, e.g. 417 → 1028 kB on a diagonal grey sine wave. Searching for
+longer matches reduced that cost and more than doubled write time on
+the 1080p Round set. The decoded RGB bytes matched throughout. An
+additional 402 images per compiler including noise, narrow strips and
+the maximum row width passed pixel, chunk CRC and zlib stream checks.
+
 ## Let Python writers hold a read-only view of the frame
 
 The FFmpeg writer and PNG exporter can take a buffer directly. A view

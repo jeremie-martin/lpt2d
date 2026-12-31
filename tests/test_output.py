@@ -1,5 +1,6 @@
 """Publication of shots, stills, frames and movies."""
 
+import random
 import resource
 import signal
 import subprocess
@@ -96,6 +97,25 @@ def test_png_preserves_rgb_rows(tmp_path):
         assert image.format == "PNG" and image.mode == "RGB"
         assert image.size == (17, 5)
         assert image.tobytes() == pixels
+
+
+@pytest.mark.parametrize(("width", "height"), [(1, 65539), (1921, 57), (22223, 3)])
+def test_png_preserves_rows_across_compression_strips(tmp_path, width, height):
+    # Include incompressible data and rows predicted from their neighbours,
+    # even when one RGB row is wider than a whole strip.
+    rng = random.Random(1601)
+    row = rng.randbytes(3 * width)
+    rgb = b"".join(row if y % 3 else rng.randbytes(len(row)) for y in range(height))
+    path = tmp_path / "strips.png"
+    save_image(str(path), rgb, width, height)
+    with Image.open(path) as image:
+        image.verify()
+    with Image.open(path) as image:
+        assert image.size == (width, height)
+        assert image.tobytes() == rgb
+    encoded = path.read_bytes()
+    save_image(str(path), rgb, width, height)
+    assert path.read_bytes() == encoded
 
 
 def test_still_writes_the_frame_buffer_to_png(tmp_path):

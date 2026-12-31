@@ -41,6 +41,8 @@ embed_shaders(
 # ── Dependencies ──────────────────────────────────────────────────
 find_package(OpenGL REQUIRED)
 find_package(GLEW REQUIRED)
+find_package(Threads REQUIRED)
+find_package(ZLIB REQUIRED)
 find_library(EGL_LIBRARY EGL REQUIRED)
 
 # ── Core library ──────────────────────────────────────────────────
@@ -78,9 +80,6 @@ target_include_directories(lpt2d-core PUBLIC
 target_include_directories(lpt2d-core SYSTEM PUBLIC
     ${PROJECT_SOURCE_DIR}/external/nlohmann/single_include
 )
-target_include_directories(lpt2d-core SYSTEM PRIVATE
-    ${PROJECT_SOURCE_DIR}/external/stb
-)
 target_link_libraries(lpt2d-core PUBLIC
     OpenGL::GL
     GLEW::GLEW
@@ -89,17 +88,7 @@ target_link_libraries(lpt2d-core PUBLIC
 target_compile_definitions(lpt2d-core PUBLIC
     LPT2D_SCENES_DIR="${PROJECT_SOURCE_DIR}/scenes"
 )
-# stb supplies a portable compressor when libdeflate is unavailable.
-option(LPT2D_USE_LIBDEFLATE "Use system libdeflate for PNG export when available" ON)
-if(LPT2D_USE_LIBDEFLATE)
-    find_path(LIBDEFLATE_INCLUDE_DIR libdeflate.h)
-    find_library(LIBDEFLATE_LIBRARY deflate)
-    if(LIBDEFLATE_INCLUDE_DIR AND LIBDEFLATE_LIBRARY)
-        target_include_directories(lpt2d-core SYSTEM PRIVATE ${LIBDEFLATE_INCLUDE_DIR})
-        target_link_libraries(lpt2d-core PRIVATE ${LIBDEFLATE_LIBRARY})
-        target_compile_definitions(lpt2d-core PRIVATE LPT2D_HAS_LIBDEFLATE)
-    endif()
-endif()
+target_link_libraries(lpt2d-core PRIVATE Threads::Threads ZLIB::ZLIB)
 
 lpt2d_enable_build_options(lpt2d-core)
 lpt2d_enable_warnings(lpt2d-core)
