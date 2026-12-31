@@ -91,7 +91,7 @@ GLuint from_binary(const std::string& key) {
     glProgramBinary(program, binary.format, binary.code.data(), (GLsizei)binary.code.size());
     if (linked(program)) return program;
     glDeleteProgram(program);
-    while (glGetError() != GL_NO_ERROR) {}
+    clear_gl_errors();
     return 0;
 }
 
@@ -148,4 +148,14 @@ GLuint build_gl_program(std::initializer_list<ShaderStage> stages, const char* l
     }
     glDeleteProgram(program);
     return 0;
+}
+
+void clear_gl_errors() {
+    while (glGetError() != GL_NO_ERROR) {}
+}
+
+void check_gl(const char* what) {
+    if (const GLenum error = glGetError(); error != GL_NO_ERROR)
+        throw std::runtime_error(std::string(what) +
+                                 (error == GL_OUT_OF_MEMORY ? ": out of memory" : " (OpenGL error " + std::to_string(error) + ")"));
 }

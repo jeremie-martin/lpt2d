@@ -126,13 +126,6 @@ Taps gaussian(double sigma) {
     return taps;
 }
 
-// An allocation or an upload that failed is not to be taken for a picture.
-void check(const char* what) {
-    if (const GLenum error = glGetError(); error != GL_NO_ERROR)
-        throw std::runtime_error(std::string("measure: the GPU ") + what +
-                                 (error == GL_OUT_OF_MEMORY ? ": out of memory" : " (OpenGL error " + std::to_string(error) + ")"));
-}
-
 int hold_columns(int width, int height) {
     return std::max(1, (int)std::lround((double)width * kHoldRows / height));
 }
@@ -154,7 +147,7 @@ struct Texture {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_MIRRORED_REPEAT);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_MIRRORED_REPEAT);
-        check("cannot hold an image");
+        check_gl("measure: the GPU cannot hold an image");
         width = w;
         height = h;
         format = f;
@@ -173,7 +166,7 @@ struct Texture {
         bind_aside();
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, layout, type, data);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-        check("did not take an image");
+        check_gl("measure: the GPU did not take an image");
     }
     MeasureMap read() const {
         MeasureMap map{width, height, std::vector<float>((size_t)width * (size_t)height)};
@@ -233,7 +226,7 @@ struct Buffer {
         if (!id) glGenBuffers(1, &id);
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, id);
         glBufferData(GL_SHADER_STORAGE_BUFFER, (GLsizeiptr)bytes, nullptr, GL_DYNAMIC_READ);
-        check("cannot hold a buffer");
+        check_gl("measure: the GPU cannot hold a buffer");
         size = bytes;
     }
     void clear(size_t first, size_t count) const { // whole numbers
@@ -320,7 +313,7 @@ Measurer::Gpu::~Gpu() {
 
 // Before anything else: refuse what the GPU cannot hold.
 void Measurer::Gpu::start(int width, int height, const MeasureRequest& request) const {
-    while (glGetError() != GL_NO_ERROR) {} // whatever came before is not ours
+    clear_gl_errors(); // whatever came before is not ours
     GLint side = 0;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &side);
     const auto check_size = [side](int w, int h) {
@@ -512,7 +505,7 @@ Measures Measurer::Gpu::measure(const Source& source, const MeasureRequest& requ
     const size_t pixel_count = (size_t)width * (size_t)height;
     const bool whole = !request.region;
 
-    if (!tables.id) {
+    if (tables.size == 0) {
         const Tables t = ::tables();
         tables.hold(sizeof t);
         glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof t, &t);
@@ -708,7 +701,7 @@ Measures Measurer::Gpu::measure(const Source& source, const MeasureRequest& requ
     }
     glUseProgram(0);
     glActiveTexture(GL_TEXTURE0);
-    check("failed to measure it");
+    check_gl("measure: the GPU failed to measure it");
     return out;
 }
 

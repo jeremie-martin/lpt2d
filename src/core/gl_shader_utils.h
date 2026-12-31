@@ -1,6 +1,6 @@
 #pragma once
 
-// GL programs. Used by every part of the renderer that has some.
+// GL programs and errors. Used by every part of the renderer.
 
 #include <GL/glew.h>
 
@@ -17,3 +17,8 @@ struct ShaderStage {
 // renderer and in ~/.cache/lpt2d for the next run: the tracer takes seconds to compile and a few
 // milliseconds to load.
 GLuint build_gl_program(std::initializer_list<ShaderStage> stages, const char* label);
+
+// Forget errors nobody asked about, so that check_gl sees only what comes after.
+void clear_gl_errors();
+// Throw if the GPU refused anything since: "<what>: out of memory". What failed must not be taken for done.
+void check_gl(const char* what);

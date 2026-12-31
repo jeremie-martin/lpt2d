@@ -66,14 +66,16 @@ std::array<float, Glow::kCount> Glow::weights(const Look& look) {
 void Glow::Image::hold(int w, int h) {
     if (texture && width == w && height == h) return;
     if (!texture) glGenTextures(1, &texture);
-    width = w;
-    height = h;
+    width = height = 0;
     glBindTexture(GL_TEXTURE_2D, texture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, w, h, 0, GL_RGBA, GL_FLOAT, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_MIRRORED_REPEAT);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_MIRRORED_REPEAT);
+    check_gl("Renderer: the GPU cannot hold a glow");
+    width = w;
+    height = h;
 }
 
 void Glow::begin(int width, int height) {
