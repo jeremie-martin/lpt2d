@@ -203,7 +203,7 @@ void screenshot(const std::string& path) {
     glReadPixels(0, 0, w, h, GL_RGB, GL_UNSIGNED_BYTE, up.data());
     for (int y = 0; y < h; ++y) std::copy_n(up.begin() + (size_t)(h - 1 - y) * w * 3, (size_t)w * 3, down.begin() + (size_t)y * w * 3);
     std::string error;
-    if (!export_png(path, down.data(), w, h, SaveMode::Replace, &error)) d.answer["error"] = error;
+    if (!export_png(path, down, w, h, SaveMode::Replace, &error)) d.answer["error"] = error;
 }
 
 // Carry out `line`; what takes frames leaves how many in the driver.
@@ -290,7 +290,7 @@ void obey(const std::string& line) {
         } else if (verb == "shot") screenshot(tail());
         else if (verb == "picture") {
             const auto pixels = app.preview.pixels();
-            export_png(tail(), pixels.data(), app.preview.width(), app.preview.height());
+            export_png(tail(), pixels, app.preview.width(), app.preview.height());
         } else if (verb == "write") { // the document as it is in memory
             std::string error;
             if (!save_shot_json(app.doc.shot, tail(), &error)) d.answer["error"] = error;

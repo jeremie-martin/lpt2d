@@ -22,7 +22,9 @@ def parse_example_args(
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--hq", action="store_true", help="render the HQ variant")
     parser.add_argument("--frame", type=int, help="render a still frame instead of a video")
-    parser.add_argument("--output", type=Path, help="where to write (default: here, by the example's name)")
+    parser.add_argument(
+        "--output", type=Path, help="where to write (default: here, by the example's name)"
+    )
     parser.add_argument("--save-json", type=Path, help="optional authored shot export path")
     return parser.parse_args(argv)
 

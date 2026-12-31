@@ -199,7 +199,9 @@ def test_the_inside_of_a_path_is_where_a_ray_is_inside_it(corners) -> None:
     in the picture's fill and regions as for the light."""
     glass_star = Path("m", id="shape", vertices=corners, closed=True)
     lamp = SegmentLight(id="lamp", a=[-0.99, -0.99], b=[-0.99, 0.99])
-    shot = make_shot([glass_star], [lamp], {"m": glass(1.0, absorption=2.0)}, size=(200, 200), rays=1000)
+    shot = make_shot(
+        [glass_star], [lamp], {"m": glass(1.0, absorption=2.0)}, size=(200, 200), rays=1000
+    )
     session = _lpt2d.RenderSession(200, 200)
     try:
         inside = np.array(session.region(shot.to_cpp(), shape="shape")).reshape(200, 200)[::-1] > 0
@@ -208,7 +210,9 @@ def test_the_inside_of_a_path_is_where_a_ray_is_inside_it(corners) -> None:
         session.close()
     # Light fades along a piece of a ray exactly where that is inside.
     middle = (paths[:, 0:2] + paths[:, 2:4]) / 2
-    seen = (np.abs(middle) < 0.98).all(axis=1) & (np.linalg.norm(paths[:, 2:4] - paths[:, 0:2], axis=1) > 0.05)
+    seen = (np.abs(middle) < 0.98).all(axis=1) & (
+        np.linalg.norm(paths[:, 2:4] - paths[:, 0:2], axis=1) > 0.05
+    )
     column, row = ((middle[seen] + 1.0) * 100).astype(int).T
     fades = paths[seen, 7] < 0.999 * paths[seen, 4]
     assert 0.2 < fades.mean() < 0.8

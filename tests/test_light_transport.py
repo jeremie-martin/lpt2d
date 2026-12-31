@@ -144,7 +144,10 @@ def test_the_strength_of_a_light_is_only_a_factor():
 
 def test_a_frame_that_overflowed_is_traced_again_and_leaves_the_next_alone():
     """A beam between two mirrors runs along one line hundreds of times: more than a slot holds at first."""
-    mirrors = [{"type": "segment", "a": [x, -0.3], "b": [x, 0.3], "material_id": "mirror"} for x in (-1.15, 1.1)]
+    mirrors = [
+        {"type": "segment", "a": [x, -0.3], "b": [x, 0.3], "material_id": "mirror"}
+        for x in (-1.15, 1.1)
+    ]
     laser = beam(radius=0.0)
     rays, depth = 2_000_000, 200
 

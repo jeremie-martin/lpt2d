@@ -726,9 +726,7 @@ def slit(
     *width* is the total barrier extent, *gap* is the opening width.
     If *thickness* > 0, uses :func:`thick_segment` (rectangles); otherwise bare Segments.
     """
-    return _barrier(
-        center, width, gap, [0.0], ["left", "right"], material_id, thickness, id_prefix
-    )
+    return _barrier(center, width, gap, [0.0], ["left", "right"], material_id, thickness, id_prefix)
 
 
 def double_slit(
@@ -745,9 +743,7 @@ def double_slit(
 
     Two gaps of *gap* width, separated by *separation* (center-to-center).
     """
-    return grating(
-        center, 2, separation, gap, width, material_id, thickness, id_prefix=id_prefix
-    )
+    return grating(center, 2, separation, gap, width, material_id, thickness, id_prefix=id_prefix)
 
 
 def grating(
