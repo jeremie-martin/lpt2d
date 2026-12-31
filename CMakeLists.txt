@@ -59,7 +59,6 @@ add_library(lpt2d-core STATIC
     src/core/color.cpp
     src/core/export.cpp
     src/core/staged_file.cpp
-    src/core/serialize.cpp
     src/core/serialize_json.cpp
     src/core/headless.cpp
     src/core/session.cpp

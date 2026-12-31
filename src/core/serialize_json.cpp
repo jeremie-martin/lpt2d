@@ -20,6 +20,7 @@
 #include <map>
 #include <optional>
 #include <stdexcept>
+#include <set>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -753,8 +754,17 @@ Json write_scene(const Scene& scene) {
                 {"lights", std::move(lights)}, {"sky", std::move(sky)}, {"groups", std::move(groups)}};
 }
 
+// A name given twice in an object has two values, of which a parser keeps one: it is refused.
 Json parse_root(std::string_view json_content) {
-    Json root = Json::parse(json_content, nullptr, false);
+    std::vector<std::set<std::string>> open;
+    const auto once = [&](int, Json::parse_event_t event, Json& parsed) {
+        if (event == Json::parse_event_t::object_start) open.emplace_back();
+        else if (event == Json::parse_event_t::object_end) open.pop_back();
+        else if (event == Json::parse_event_t::key && !open.back().insert(parsed.get<std::string>()).second)
+            fail("Invalid JSON: \"" + parsed.get<std::string>() + "\" is given twice in one object");
+        return true;
+    };
+    Json root = Json::parse(json_content, once, false);
     if (root.is_discarded() || !root.is_object()) fail("Invalid JSON");
     return root;
 }
@@ -763,17 +773,10 @@ void check_version(const Json& root) {
     const Json* version = find_key(root, "version");
     if (!version || (!version->is_number_integer() && !version->is_number_unsigned()))
         fail("Unsupported shot version");
-    if (*version == Json(17))
-        fail("Unsupported shot version 17 (expected 18). To bring it to 18, set \"version\" to 18 and look at the materials. "
-             "An \"absorber\" has a \"color\" now, that of its fill: give it [1, 1, 1]. The light of one whose \"emission\" is "
-             "above 0 no longer has its \"color\" but a spectrum of its own, white if none is given: to keep it as it was, give it "
-             "\"emission_spectrum\": {\"type\": \"color\", \"color\": [r, g, b]} with the numbers of its \"color\". "
-             "In the shot's look and in standalone presets, add \"style\": \"film\" and the seven "
-             "neutral finishing fields from docs/AUTHORED.md#look: "
-             "warmth, tint, shadows, highlights, curve, shadow_tone and highlight_tone.");
     // Compared as it is written, before it is made an int, which a large number would wrap to.
     if (*version != Json(SHOT_JSON_VERSION))
-        fail("Unsupported shot version (expected " + std::to_string(SHOT_JSON_VERSION) + ")");
+        fail("Unsupported shot version " + version->dump() + " (expected " + std::to_string(SHOT_JSON_VERSION) +
+             "): docs/AUTHORED.md says what has changed");
 }
 
 Shot read_authored_shot(const Json& root) {
@@ -810,18 +813,6 @@ Json write_shot(const Shot& shot) {
     return json;
 }
 
-template <typename Fn>
-std::optional<Shot> parse_shot(std::string_view json_content, std::string* error, Fn&& fn) {
-    if (error) error->clear();
-    try {
-        return fn(parse_root(json_content));
-    } catch (const std::exception& ex) {
-        if (error) *error = ex.what();
-        else std::cerr << ex.what() << "\n";
-        return std::nullopt;
-    }
-}
-
 } // namespace
 
 std::string shot_to_json(const Shot& shot) { return text_of(write_shot(shot)); }
@@ -845,7 +836,14 @@ bool save_shot_json(const Shot& shot, const std::string& path, std::string* erro
 }
 
 std::optional<Shot> try_load_shot_json_string(std::string_view json_content, std::string* error) {
-    return parse_shot(json_content, error, [](const Json& root) { return read_authored_shot(root); });
+    if (error) error->clear();
+    try {
+        return read_authored_shot(parse_root(json_content));
+    } catch (const std::exception& ex) {
+        if (error) *error = ex.what();
+        else std::cerr << ex.what() << "\n";
+        return std::nullopt;
+    }
 }
 
 std::string look_to_json(const Look& look) { return text_of(write_look(look)); }

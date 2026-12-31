@@ -345,7 +345,7 @@ def test_a_scene_that_means_nothing_is_refused_not_rendered(damage, message):
         (lambda d: d.update(version=16), "Unsupported shot version"),
         (
             lambda d: d.update(version=17),
-            r'version 17 .*"absorber" has a "color" now.* spectrum of its own, white if none is given',
+            r"version 17 \(expected 18\): docs/AUTHORED.md",
         ),
         (lambda d: d.update(version=2**32 + 18), "Unsupported shot version"),
         (lambda d: d["canvas"].update(width=2**32 + 1), "canvas.width"),
@@ -616,7 +616,9 @@ def test_cli_refuses_bad_input_and_writes_nothing(tmp_path):
     bad, output = tmp_path / "bad.json", tmp_path / "out.png"
     good = json.dumps(saved(full_shot(), tmp_path / "a.json"))
     for text, message in [
-        (good.replace('"version": 18', '"version": 17'), 'give it "emission_spectrum"'),
+        (good.replace('"version": 18', '"version": 17'), "Unsupported shot version 17"),
+        ('{"version": 17, ' + good.lstrip()[1:], '"version" is given twice'),
+        (good.replace('"look": {', '"look": {"exposure": 1, ', 1), '"exposure" is given twice'),
         (good + " trailing", "Invalid JSON"),
     ]:
         bad.write_text(text)
@@ -642,7 +644,7 @@ def test_cli_refuses_bad_input_and_writes_nothing(tmp_path):
     assert not output.exists()
 
 
-def test_version_17_diagnostic_leads_to_a_loadable_look(tmp_path):
+def test_a_shot_of_version_17_loads_once_the_guide_is_followed(tmp_path):
     path = tmp_path / "prism.json"
     prism = json.loads((REPO_ROOT / "scenes/prism.json").read_text())
     old = json.loads(json.dumps(prism))
@@ -651,18 +653,15 @@ def test_version_17_diagnostic_leads_to_a_loadable_look(tmp_path):
     for field in fields:
         del old["look"][field]
     path.write_text(json.dumps(old))
-    with pytest.raises(RuntimeError, match="version 17") as refused:
+    with pytest.raises(RuntimeError, match="version 17"):
         Shot.load(path)
-    message = str(refused.value)
-    assert "standalone presets" in message and "docs/AUTHORED.md#look" in message
     guide = (REPO_ROOT / "docs/AUTHORED.md").read_text()
     migration = guide.split("### From version 17 to 18")[1].split("## ")[0]
-    assert "(#look)" in migration and "standalone" in migration
     sample = guide.split("## Look\n")[1].split("```json")[1].split("```")[0]
     neutral = json.loads("{" + sample + "}")["look"]
     old["version"] = 18
     for field in fields:
-        assert field in message
+        assert f"`{field}`" in migration or f'"{field}"' in migration
         old["look"][field] = neutral[field]
     path.write_text(json.dumps(old))
     assert saved(Shot.load(path), tmp_path / "again.json") == prism
