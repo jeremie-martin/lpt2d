@@ -22,6 +22,77 @@ can be summarized in this file.
 - Keep experiment-by-experiment detail only when it remains useful for future
   optimization work.
 
+## Indexing the lines a ray can travel along
+
+Compared with `c0b7da8` on an RTX 4090, driver 620.73.04, GCC 16.2.1 Release.
+Round core at 1920 × 1080 and 10M rays. Each shot had one warm-up and six
+timed frames per build, alternating order. Median wall time for the Python
+render call includes building and uploading the index and reading back RGB.
+
+| Shot | Before (ms) | Indexed build (ms) | Change |
+| --- | ---: | ---: | ---: |
+| bowl | 121.5 | 125.9 | +3.6% |
+| cloudbank | 265.3 | 186.7 | -29.6% |
+| lotus | 1490.7 | 717.4 | -51.9% |
+| fibres | 1214.1 | 421.2 | -65.3% |
+| pillars | 603.4 | 464.6 | -23.0% |
+| touching-glass | 274.5 | 273.6 | -0.3% |
+| pollen | 1281.2 | 814.1 | -36.5% |
+| sodium | 893.2 | 660.0 | -26.1% |
+| cochlea | 411.7 | 305.4 | -25.8% |
+| paper | 1687.7 | 1099.0 | -34.9% |
+| crossing | 527.5 | 418.6 | -20.7% |
+| aureole | 2435.7 | 1286.8 | -47.2% |
+
+The median per-shot reduction was 27.9%. The sum of the medians went from
+11.21 to 6.77 seconds. Bowl and Touching Glass both stayed on the direct
+path. Repeating those controls with 16 more pairs and reversed starting
+order gave 119.3 to 116.7 ms and 277.0 to 276.9 ms respectively. The
+small slowdown on Bowl did not repeat.
+
+At 1M rays and four measured pairs, the stress shots at 1080p went from
+451 to 206 ms (Spiral) and 696 to 277 ms (Contact). On the nine 720p motion
+snapshots the reductions ranged from 30% to 62%. These are full renders
+of changing scenes, excluding scene generation and video encoding.
+
+At 100k rays and 960 × 540, all ten indexed core shots also improved
+over eight pairs, by 7% to 56%. A separate 1M-ray 1080p profile now puts
+more time in deposition than tracing on six of the twelve core shots,
+including Pollen (43 vs 37 ms). Tracing still dominates Paper and Aureole.
+
+### Choosing the index
+
+The tracer must retain all forward crossings and the original order of ties.
+The [line index](docs/OUTLINES.md#finding-candidate-pieces) selects a list of
+pieces once per bounce. It reuses the existing intersection code and the
+buffer binding previously used by outline runs.
+
+- Reducing the outline threshold and run length to four pieces helped
+  Fibres and Lotus but cost time on Paper and Spiral. A stackless binary
+  hierarchy of axis-aligned boxes with median splits and 4, 8 or 16 pieces
+  per leaf helped the long curves in Swell. Traversal was often slower on
+  smaller shots. One eight-piece trial changed Sodium after reordering.
+- Tested grids of lines, with a bit per candidate or compact ordered lists.
+  At 200k rays in exploratory GPU timings the 32 × 64 grid per orientation
+  took about 127 ms tracing Spiral with bit masks and 66 ms with lists.
+  Lists avoid stepping over words with few or no candidates. Projecting
+  control triangles directly also avoids the empty corners of bounding boxes.
+- Finer grids help long curves but cost CPU time and upload bandwidth.
+  Use 32 slopes and 128 intercepts per orientation, doubling each dimension
+  from 512 primitives. Building the table alone averaged about 0.3 ms
+  for Aureole (515 KiB) and 4.4 ms for Spiral (5.0 MiB) across 20 builds.
+  Tiny ray budgets may not repay that cost. The 8 MiB cap is on the uploaded
+  table. Temporary CPU storage is separate.
+
+All paired runs above matched byte for byte in light and RGB. So did all
+23 Round inputs and 28 built-in scenes and saved shots at 960 × 540 and
+500k rays, comparing each compiler with itself (GCC 16 and Clang 23).
+The Intel UHD 770 also matched on all 23 at 640 × 360 and 40k rays.
+The Intel check overlapped part of the NVIDIA timing run. A wider GCC
+screen at 320 × 180 and 16,384 rays matched on 2,851 local shot files,
+including animation frames. These are regression checks, alongside the
+independent optics tests.
+
 ## Round baseline and the cost of short outlines
 
 Use [Round](benchmarks/round/README.md) for paired checks and timings. The small

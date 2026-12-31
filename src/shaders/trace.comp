@@ -166,8 +166,17 @@ layout(std430, binding = 5) readonly buffer ShareBuf { uint light_share_ends[]; 
 layout(std430, binding = 6) readonly buffer ConicBuf { GPUConic conics[]; };
 layout(std430, binding = 7) readonly buffer RegionBuf { GPURegion regions[]; };
 layout(std430, binding = 8) readonly buffer EllipseBuf { GPUEllipse ellipses[]; };
+#ifdef RAY_INDEX
+layout(std430, binding = 10) readonly buffer IndexBuf {
+    uint slopes, bins;
+    vec2 centre;
+    float binScale, nearLimit;
+    uint indexWords[];
+};
+#else
 // The runs of segments, then those of conics.
 layout(std430, binding = 10) readonly buffer RunBuf { GPURun runs[]; };
+#endif
 layout(std430, binding = 9) readonly buffer MaterialBuf { GPUMaterial materials[]; };
 // A line of a light's spectrum: its wavelength, its width as the standard deviation of a bell,
 // and where its share of the light ends among its spectrum's lines, the last at 1.
@@ -673,6 +682,37 @@ bool may_cross(vec2 ro, vec2 rd, GPURun run) {
 Hit hit_scene(vec2 ro, vec2 rd, int from, float from_u) {
     leave(ro, rd, from, from_u);
     Hit best = Hit(1e30, vec2(0.0), vec2(0.0), 0u, NO_PRIM, 0.0);
+#ifdef RAY_INDEX
+    vec2 p = ro - centre;
+    uint cell = 2u * slopes * bins;
+    // At great distances cancellation in the intercept can exceed the
+    // padding of the index. Use its exhaustive list for those origins.
+    if (max(abs(p.x), abs(p.y)) <= nearLimit) {
+        bool steep = abs(rd.x) < abs(rd.y);
+        float m = steep ? rd.x / rd.y : rd.y / rd.x;
+        float b = steep ? p.x - m * p.y : p.y - m * p.x;
+        uint row = min(uint((m + 1.0) * (0.5 * float(slopes))), slopes - 1u);
+        uint column = uint(clamp(b * binScale + 0.5 * float(bins), 0.0, float(bins - 1u)));
+        cell = (row + (steep ? slopes : 0u)) * bins + column;
+    }
+    uint base = cell * 4u; // four starts, the next cell starts where this one ends
+    for (uint j = indexWords[base + 0u]; j < indexWords[base + 1u]; ++j) {
+        uint i = indexWords[j];
+        hit_circle(ro, rd, circles[i], CIRCLE + int(i), from == CIRCLE + int(i), best);
+    }
+    for (uint j = indexWords[base + 1u]; j < indexWords[base + 2u]; ++j) {
+        uint i = indexWords[j];
+        if (from != SEGMENT + int(i)) hit_segment(ro, rd, segments[i], SEGMENT + int(i), best);
+    }
+    for (uint j = indexWords[base + 2u]; j < indexWords[base + 3u]; ++j) {
+        uint i = indexWords[j];
+        hit_conic(ro, rd, conics[i], CONIC + int(i), from == CONIC + int(i), best);
+    }
+    for (uint j = indexWords[base + 3u]; j < indexWords[base + 4u]; ++j) {
+        uint i = indexWords[j];
+        hit_ellipse(ro, rd, ellipses[i], ELLIPSE + int(i), from == ELLIPSE + int(i), best);
+    }
+#else
     for (uint i = 0u; i < uNumCircles; i++)
         hit_circle(ro, rd, circles[i], CIRCLE + int(i), from == CIRCLE + int(i), best);
     for (uint r = 0u; r < uNumSegmentRuns; r++) {
@@ -692,6 +732,7 @@ Hit hit_scene(vec2 ro, vec2 rd, int from, float from_u) {
     }
     for (uint i = 0u; i < uNumEllipses; i++)
         hit_ellipse(ro, rd, ellipses[i], ELLIPSE + int(i), from == ELLIPSE + int(i), best);
+#endif
     return best;
 }
 

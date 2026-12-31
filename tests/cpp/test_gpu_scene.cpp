@@ -6,6 +6,7 @@
 #include "scene.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <string>
@@ -116,4 +117,69 @@ TEST(a_light_has_its_share_of_the_rays_however_weak_and_in_any_order) {
             before = end;
         }
     }
+}
+
+// At the boundary of two slope bins either bin may be chosen by rounding.
+// Every line through a vertex or tangent to a disk must find that primitive.
+TEST(ray_index_covers_both_ends_of_every_slope_interval) {
+    GPUScene gpu = packed({});
+    for (int i = 0; i < 10; ++i) {
+        const float x = 5.0f + i, y = 2.0f - i;
+        gpu.circles.push_back({{x, y}, 0.3f, 0});
+        gpu.segments.push_back({{x, y}, {x + 1, y + 1}, 0, 0});
+        gpu.conics.push_back({{x, y}, {x + 2, y + 1}, {x, y + 1}, 0.7f, 0});
+        gpu.ellipses.push_back({{x, y}, 4, 25, 1, 0, 0, 0});
+    }
+    const auto data = gpu.ray_index();
+    REQUIRE_TRUE(data.size() > 6);
+    const int slopes = data[0], bins = data[1];
+    const float cx = std::bit_cast<float>(data[2]), cy = std::bit_cast<float>(data[3]);
+    const float scale = std::bit_cast<float>(data[4]);
+    const auto words = std::span(data).subspan(6);
+    const int cells = 2 * slopes * bins;
+    REQUIRE_TRUE(words.size() > size_t(4 * (cells + 1)));
+    const auto list = [&](int cell, int kind) {
+        const int j = cell * 4 + kind;
+        REQUIRE_TRUE(words[j] <= words[j + 1] && words[j + 1] <= words.size());
+        return words.subspan(words[j], words[j + 1] - words[j]);
+    };
+    for (int kind = 0; kind < 4; ++kind) {
+        for (int cell = 0; cell <= cells; ++cell) {
+            const auto indices = list(cell, kind);
+            REQUIRE_TRUE(std::adjacent_find(indices.begin(), indices.end(), std::greater_equal<>()) == indices.end());
+            REQUIRE_TRUE(indices.empty() || indices.back() < 10);
+        }
+        // The extra cell is the exhaustive search used for distant origins.
+        ASSERT_EQ(list(cells, kind).size(), 10u);
+    }
+    for (int row = 0; row < 2 * slopes; ++row) {
+        for (int side : {0, 1}) {
+            const float m = 2.0f * ((row % slopes) + side) / slopes - 1;
+            for (uint32_t i = 0; i < gpu.circles.size(); ++i) {
+                const auto check = [&](int kind, const float* p, float radius = 0) {
+                    const float x = p[0] - cx, y = p[1] - cy;
+                    const float b = row < slopes ? y - m * x : x - m * y;
+                    const float tangent = b + radius * std::hypot(1.0f, m);
+                    const int col = std::clamp(int(tangent * scale + 0.5f * bins), 0, bins - 1);
+                    const auto candidates = list(row * bins + col, kind);
+                    REQUIRE_TRUE(std::binary_search(candidates.begin(), candidates.end(), i));
+                };
+                for (float sign : {-1.0f, 1.0f}) {
+                    check(0, gpu.circles[i].center, sign * 0.3f);
+                    check(3, gpu.ellipses[i].center, sign * 0.5f);
+                }
+                check(1, gpu.segments[i].a);
+                check(1, gpu.segments[i].b);
+                check(2, gpu.conics[i].p0);
+                check(2, gpu.conics[i].p1);
+                check(2, gpu.conics[i].p2);
+            }
+        }
+    }
+}
+
+TEST(ray_index_falls_back_when_the_lists_would_exceed_the_budget) {
+    GPUScene gpu = packed({});
+    gpu.circles.resize(1024, GPUCircle{{0, 0}, 1, 0});
+    ASSERT_TRUE(gpu.ray_index().empty());
 }

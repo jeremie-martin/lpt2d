@@ -142,8 +142,8 @@ private:
     GLuint display_texture_ = 0; // GL_RGB8
 
     // --- GPU tracing ---
-    // Three layouts, each with and without contacts and surface overrides.
-    enum class Tracer { General, SingleRun, SingleRunWithConics, Count };
+    // Tracer layouts, each with and without contacts and surface overrides.
+    enum class Tracer { General, SingleRun, SingleRunWithConics, Indexed, Count };
     std::optional<GLuint> trace_programs_[2][static_cast<size_t>(Tracer::Count)] = {};
     GLuint trace_program_ = 0;
 
@@ -155,7 +155,7 @@ private:
     GLuint light_shares_ssbo_ = 0;
     GLuint spectral_lines_ssbo_ = 0;
     GLuint ellipse_ssbo_ = 0;
-    GLuint run_ssbo_ = 0; // circles around runs of outline pieces
+    GLuint run_ssbo_ = 0; // ray index or bounding circles for runs of outline pieces
     GLuint material_ssbo_ = 0;
     GLuint region_ssbo_ = 0;
     int num_circles_ = 0;

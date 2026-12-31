@@ -221,12 +221,47 @@ Ends of pieces of *different* shapes that land within rounding of each other
 uploaded, and are then treated as a joint like any other. Where they share more
 than a point, see "Where Bodies Touch".
 
-A ray is tried against every piece of a short outline. One of 32 pieces or more
-is cut into runs of eight, each with a circle around it, and the pieces of a
-run are tried only by a ray that crosses its circle (`GPURun` in
-`trace.comp`). This changes no path; a frame with long curves in it takes a
-fifth to a third less time on an Iris Xe, and down to a quarter of the time on
-an RTX 4090.
+### Finding candidate pieces
+
+The tracer has to find the nearest hit and count crossings of each glass
+boundary all the way to infinity. Stopping at the first opaque surface would
+leave it unsure which glass the ray is in. The order of tests matters too.
+Two pieces can tie at a joint.
+
+For larger scenes, `GPUScene::ray_index` groups **lines** by slope and
+intercept. This is separate from the line space used to draw light. The
+index is built from world geometry on upload and stays valid across changes
+of view. Its cells contain indices into the original four primitive arrays.
+A lookup replaces the search for candidates. The same intersection, tie
+and crossing rules apply to those candidates.
+
+Take coordinates relative to the centre of the scene geometry. On a
+shallow line write `y = mx + b`. On a steep line exchange x and y so the
+slope is always in [−1, 1]. Both directions along a line use the same
+cell. The intersection tests decide which hits are ahead.
+
+For a fixed slope, the projection `y − mx` has its extrema at the vertices
+of a segment or triangle. The control triangle encloses a conic because its
+weights are positive. Across a slope bin of half-width `d`, a vertex's
+projection changes by at most `d |x|` from the bin centre. A disk of radius
+`r` adds `r sqrt(1 + m²)` on either side of its centre, using the largest
+absolute slope in the bin. An ellipse fits in the disk of its longer
+semi-axis. Each primitive goes into every intercept bin its padded interval
+touches. Extra candidates cost time but cannot create a hit on their own.
+
+The CPU counts entries and fills compact lists in original order, one row of
+slopes at a time. Each orientation has 32 × 128 cells, or 64 × 256 from
+512 primitives. Each cell has four offsets into the lists in circle, segment,
+conic, ellipse order. The next offset ends the previous list. A final cell
+lists everything for origins so distant that cancellation in the intercept
+could exceed the padding.
+
+The uploaded index is capped at 8 MiB. The renderer uses the direct search
+below 32 or above 8,192 primitives, for unsuitable coordinate ranges, when
+the index would exceed its budget, or if the indexed shader fails to compile.
+That search tests short outlines directly. At 32 pieces of a kind it splits
+the outline into runs of eight and tests their bounding circles first.
+Both layouts share one buffer binding.
 
 `tests/test_optics.py` holds the checks: a lamp inside closed mirrors of every
 kind loses no ray in six million bounces; smooth regular polygons and rounded

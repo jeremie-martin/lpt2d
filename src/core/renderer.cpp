@@ -299,13 +299,15 @@ GLuint Renderer::trace_program(bool surfaces, Tracer variant) {
     std::string source = "#version 430 core\n";
     source += segment_define();
     source += surfaces ? "#define SURFACES true\n" : "#define SURFACES false\n";
-    if (variant != Tracer::General) source += "#define SINGLE_SEGMENT_RUN\n";
+    if (variant == Tracer::Indexed) source += "#define RAY_INDEX\n";
+    const bool single = variant == Tracer::SingleRun || variant == Tracer::SingleRunWithConics;
+    if (single) source += "#define SINGLE_SEGMENT_RUN\n";
     if (variant == Tracer::SingleRun) source += "#define NO_CONICS\n";
     // Mesa's Intel compiler allocates registers worse for conics without the ellipse loop:
     // frames took 10 to 17 % longer on an Iris Xe than with the general tracer.
     const auto* vendor = reinterpret_cast<const char*>(glGetString(GL_VENDOR));
     const bool intel = vendor && std::string_view(vendor).starts_with("Intel");
-    if (variant != Tracer::General && !(intel && variant == Tracer::SingleRunWithConics)) source += "#define NO_ELLIPSES\n";
+    if (single && !(intel && variant == Tracer::SingleRunWithConics)) source += "#define NO_ELLIPSES\n";
     source += "#line 1\n";
     source += trace_comp;
     const GLuint program = build_gl_program({{GL_COMPUTE_SHADER, source}}, "trace.comp");
@@ -405,12 +407,16 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds, std::optio
 
     // Key on the packed buffers. Moving shapes and changing counts within a
     // run leave the program reusable. The general shader accepts any layout.
+    auto index = gpu.ray_index();
     Tracer variant = Tracer::General;
     if (num_ellipses_ == 0 && num_segment_runs_ == 1)
         variant = num_runs_ == 1 ? Tracer::SingleRun : Tracer::SingleRunWithConics;
+    if (!index.empty()) variant = Tracer::Indexed;
     trace_program_ = trace_program(gpu.surfaces, variant);
-    if (!trace_program_ && variant != Tracer::General)
+    if (!trace_program_ && variant != Tracer::General) {
+        index.clear();
         trace_program_ = trace_program(gpu.surfaces, Tracer::General);
+    }
     if (!trace_program_) throw std::runtime_error("Renderer: the trace shader did not compile");
 
     // Upload SSBOs
@@ -425,7 +431,10 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds, std::optio
     upload(circle_ssbo_, gpu.circles);
     upload(segment_ssbo_, gpu.segments);
     upload(conic_ssbo_, gpu.conics);
-    upload(run_ssbo_, gpu.runs);
+    if (index.empty())
+        upload(run_ssbo_, gpu.runs);
+    else
+        upload(run_ssbo_, index);
     upload(ellipse_ssbo_, gpu.ellipses);
     upload(light_ssbo_, gpu.lights);
     upload(light_shares_ssbo_, gpu.share_ends);

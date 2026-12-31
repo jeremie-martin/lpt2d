@@ -110,6 +110,8 @@ struct GPUSpectralLine {
 // Buffer contents and counts for trace.comp. The canvas determines how far the sky extends.
 struct GPUScene {
     GPUScene(const Scene& scene, const Bounds& bounds, Canvas canvas);
+    // IndexBuf for trace.comp, empty when the original traversal is preferable.
+    std::vector<uint32_t> ray_index() const;
 
     std::vector<GPUCircle> circles;
     std::vector<GPUSegment> segments;

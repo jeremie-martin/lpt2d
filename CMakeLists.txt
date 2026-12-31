@@ -52,6 +52,7 @@ add_library(lpt2d-core STATIC
     src/core/contacts.cpp
     src/core/scenes.cpp
     src/core/gpu_scene.cpp
+    src/core/ray_index.cpp
     src/core/renderer.cpp
     src/core/spectrum.cpp
     src/core/glass.cpp

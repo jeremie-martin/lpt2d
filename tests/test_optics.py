@@ -1506,6 +1506,31 @@ KINDS = [
 ]
 
 
+@pytest.mark.parametrize("kind", ["circle", "ellipse", "arcs", "polygon"])
+@pytest.mark.parametrize("source", [(-1.0, 0.0), (0.0, 1.0), (-1.0, -1.0), (64.0, 64.0)])
+def test_spatial_index_preserves_paths_across_axes_and_at_distance(kind, source):
+    """The same beams with and without the index, including its distant-origin fallback."""
+    # The extra circles lie outside the beam. Their only effect should be to
+    # move this scene from direct traversal to the index.
+    extra = [circle((-1.5 + 0.025 * i, 1.5), 0.01) for i in range(32)]
+    lamp = beam(source, -np.array(source) / math.hypot(*source), radius=0.2)
+
+    def pieces(padding):
+        s = paths(
+            {"glass": glass(1.0, absorption=0.4)},
+            shapes_of(kind) + padding,
+            [lamp],
+            rays=256,
+            depth=3,
+        )
+        # The GPU appends the pieces in no particular order.
+        return s[np.lexsort(s.T)]
+
+    direct = pieces([])
+    assert len(direct) == 3 * 256
+    np.testing.assert_array_equal(pieces(extra), direct)
+
+
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("source", [(-1.4, 0.05), (-0.9, 0.6), (0.3, -1.7)])
 def test_a_ray_that_enters_glass_crosses_it(kind, source):
