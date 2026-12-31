@@ -29,7 +29,7 @@ changing the distribution of paths. Report error in linear light and after
 the look. Check peak local errors, signed patch averages and changes between
 frames before calling a smaller budget a match.
 
-### Drawing an absorbing path once
+### Drawing an absorbing path once at `0ea1fc8`
 
 The [absorption integral](docs/LINE_SPACE.md#absorption) needs the optical
 depth even when the transmitted light rounds to zero. Inferring it from
@@ -88,6 +88,32 @@ HDR error. Among those, the geometric mean change was −34.1% for that
 metric and +1.1% for time. RGB error barely changed. Both comparisons
 used the RTX 4090 and paired independent standard references, 100,663,296
 and 16,777,216 rays per reference respectively.
+
+### Spending fewer cuts on faint pieces
+
+The [weighted packet](docs/LINE_SPACE.md#absorption) now has a separate
+Sobol coordinate for the offset of its cuts. It costs four bytes, bringing
+the packet to 64 bytes. Varying the count with the absolute brightness of
+the fade saves work on dim segments. Reducing the count alone made a
+collimated beam noisier. With the new offset, the mean RMS error over the
+144 slab tests fell from 0.000095 to 0.000062 on the RTX 4090, and from
+0.000094 to 0.000060 on Intel RPL-S. Each test compares the mean of four
+262,144-ray renders with the analytic transmission through every column.
+
+Against `c77028e` with GCC Release on the RTX 4090, the 12 stills and
+seven moving scenes at 1080p and 10M rays took 5.6% less time. Geometric
+mean changes in whole-image HDR and RGB RMS error were both below 0.1%.
+The comparison used eight scrambles and two independent 100,663,296-ray
+standard references per frame. On the additional 80 stills, at 2,097,152
+rays and six scrambles, a four-cut target for unit white saved 11% but
+raised one worst-tile HDR error by 31%. With six cuts, the same screening
+run saved 8.5% and the largest increase in that metric was 4.2%.
+
+The expected fall along the ray is unchanged. The cuts also determine
+where spatial reconstruction starts a new block. In three difficult
+patches near a focus, comparing the mean of 16 fresh 2,097,152-ray frames
+with a double-precision tent integral of the paths gave 1.0–1.7% higher
+local RMS error. Check narrow caustics separately when changing the cuts.
 
 ### Predicting a fixed noise target
 

@@ -479,10 +479,24 @@ def test_coloured_glass_filters_white_light_exactly(sampling):
 )
 def test_absorbing_slab_by_column(sampling, colour, absorption, left, right):
     """Integrate each of four spectral lines over every pixel, including across interfaces."""
+    measured, expected = slab_profile(
+        sampling, colour, absorption, left, right, (455.0, 505.0, 560.0, 630.0), 262_144
+    )
+    np.testing.assert_allclose(measured, expected, atol=0.002)
+
+
+def test_weighted_absorption_at_low_ray_count():
+    """A single wavelength isolates the noise of the cuts along each absorbing piece."""
+    measured, expected = slab_profile(
+        "weighted", [0.02, 0.01, 1.0], 0.2, -0.5, 0.5, (560.0,), 8192, frames=range(8)
+    )
+    assert np.sqrt(np.mean((measured - expected) ** 2)) < 0.001
+
+
+def slab_profile(sampling, colour, absorption, left, right, wavelengths, rays, frames=(0,)):
     width, height = 321, 80
     dx = (right - left) / width
     half = height * dx / 2
-    wavelengths = (455.0, 505.0, 560.0, 630.0)
     laser = beam(radius=0.01)
     laser["spectrum"] = {"type": "lines", "lines": [[nm, 0.0, 1.0] for nm in wavelengths]}
     glass = material("glass", ior=1.0, absorption=absorption, color=colour)
@@ -494,21 +508,23 @@ def test_absorbing_slab_by_column(sampling, colour, absorption, left, right):
         [laser],
         bounds=(left, -half, right, half),
         size=(width, height),
-        rays=262_144,
+        rays=rays,
         depth=4,
         intensity=1.0,
     )
+    if len(frames) > 1:
+        sh.trace.seed_mode = "decorrelated"
     # A column collects the whole beam. Convert length per unit area to
     # the average transmitted power between its two edges.
-    measured = light(sh, sampling=sampling).sum(axis=0) * dx
+    measured = light(sh, sampling=sampling, frames=frames).sum(axis=-3) * dx
     edges = np.linspace(left, right, width + 1)
     into = np.clip(edges + 0.8, 0.0, 1.6)
     before = np.diff(np.minimum(edges, -0.8))
     after = np.diff(np.maximum(edges, 0.8))
-    expected = np.zeros_like(measured)
+    expected = np.zeros((width, 3))
     for nm in wavelengths:
         rate = absorption * (1.0 - math.log(max(_lpt2d.color_response(colour, nm), 1e-6)))
         inside = np.exp(-rate * into[:-1]) * -np.expm1(-rate * np.diff(into)) / rate
         energy = before + inside + after * math.exp(-rate * 1.6)
         expected += energy[:, None] * _lpt2d.wavelength_to_rgb(nm)
-    np.testing.assert_allclose(measured, expected / (len(wavelengths) * dx), atol=0.002)
+    return measured, expected / (len(wavelengths) * dx)

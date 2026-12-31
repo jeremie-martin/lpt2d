@@ -70,8 +70,9 @@ the piece is `exp(-depth * t)`, with `t` between zero and one.
 
 Wavelengths travelling together can fade at different rates. Standard
 sampling draws them separately. In scenes with selective absorption,
-weighted sampling draws one 15-float packet per piece. It keeps both
-endpoint colours and chooses an optical depth for each XYZ channel.
+weighted sampling draws one 16-float packet per piece. It keeps both
+endpoint colours, an optical depth for each XYZ channel and a sample
+offset for drawing the fade.
 For one channel let wavelength `i` contribute `A_i` at the start and
 `B_i = A_i exp(-d_i)` at the end. Write `A` and `B` for their sums.
 Draw `d_i` in proportion to `A_i - B_i` and use
@@ -95,12 +96,24 @@ add `min(A, B/v) (f-v)` to the base colour `B` for positive `v`.
 This has mean zero and keeps the base nonnegative. At a common rate it
 recovers the usual equal shares.
 
-The peak density `M` bounds variation. Balancing a squared integration
-error proportional to `|M|²/n²` against work proportional to `n` suggests
-`n = ceil(8 max(1, |M|²/|A|²)^(1/3))` using the three-channel vectors.
-This is a work estimate. The mean is independent of the subdivision count.
-The floor on the spectral response bounds the ratio of depths by
-`1 - log(1e-6) < 15`, hence `M <= 15 A` per channel.
+The peak density `M` bounds variation. Balance a squared integration
+error proportional to `|M|²/n²` against work proportional to `n`. The
+minimum is proportional to the cube root of the squared norm. Because
+rays share a unit of emitted power we can spend less on faint pieces.
+We use six strata at unit white, with a work limit on very bright pieces.
+
+```
+variation = min(dot(M, M) / 3, 225)
+n = max(1, ceil(6 variation^(1/3)))
+```
+
+The spectral response floor bounds the ratio of depths by
+`1 - log(1e-6) < 15`, so `M <= 15 A` per channel. The work limit
+corresponds to that extreme for unit white. It caps the number of
+strata at 37. The light itself is never clamped by this limit.
+The mean is independent of the subdivision count. An independent
+scrambled Sobol coordinate offsets the grid, so even many rays taking
+the same path sample the fade evenly.
 
 `trace_paths()` retains the separate 12-float records with both endpoint
 colours. For transmission below the float range use the analytic slab

@@ -37,7 +37,7 @@ static uint32_t trace_seed(const TraceConfig& cfg) {
     return value;
 }
 
-// Direction numbers of Sobol dimensions 2 to 10 (Joe & Kuo). The first
+// Direction numbers of Sobol dimensions 2 to 11 (Joe & Kuo). The first
 // dimension is bit reversal. Interleave each set for one lookup per set bit.
 struct SobolDimension {
     int degree;
@@ -318,13 +318,15 @@ GLuint Renderer::trace_program(bool surfaces, bool single_word, Tracer variant) 
         {4, 1, {1, 1, 3, 3}}, {4, 4, {1, 3, 5, 13}},
         {5, 2, {1, 1, 5, 5, 17}}, {5, 4, {1, 1, 5, 5, 5}},
     });
-    static constexpr auto absorption = sobol_directions({{5, 7, {1, 1, 7, 11, 19}}});
+    static constexpr auto absorption = sobol_directions({
+        {5, 7, {1, 1, 7, 11, 19}}, {5, 11, {1, 1, 5, 1, 1}},
+    });
     glUseProgram(program);
     glUniform4uiv(glGetUniformLocation(program, "uSobol"), 32, primary.data());
     if (sampling_ == Sampling::Weighted)
         glUniform4uiv(glGetUniformLocation(program, "uScatter"), 32, scatter.data());
     if (segment_format_ == SegmentFormat::Packet)
-        glUniform1uiv(glGetUniformLocation(program, "uAbsorption"), 32, absorption.data());
+        glUniform2uiv(glGetUniformLocation(program, "uAbsorption"), 32, absorption.data());
     glUseProgram(0);
     return program;
 }

@@ -383,7 +383,6 @@ void main() {
     #define HEIGHT(T) (p0.y + (T) * dy)
     #define DRAW(TA, TB, W) draw(min(HEIGHT(TA), HEIGHT(TB)), max(HEIGHT(TA), HEIGHT(TB)), W)
 
-    const int FADE_STEPS = 8;
 #ifdef SPECTRAL_PACKET
     vec3 c1 = max(vec3(s.v[7], s.v[8], s.v[9]), 0.0);
     vec3 tau = vec3(s.v[10], s.v[11], s.v[12]);
@@ -404,13 +403,13 @@ void main() {
     vec3 density = mix(tau / (1.0 - exp(-tau)), 1.0 + 0.5 * tau, lessThan(tau, vec3(0.001)));
     vec3 peak = loss * (density / beta);
 
-    // Split further when a channel falls much faster. Balance squared
-    // variation (proportional to peak^2 / n^2) against work linear in n,
-    // with FADE_STEPS for a common rate. See docs/LINE_SPACE.md.
-    // The response floor in trace.comp bounds any pair of rates by
-    // 1 - log(1e-6) < 15. Enforce the resulting bound even under rounding.
-    float variation = dot(peak, peak) / max(dot(c0, c0), 1e-30);
-    int n = int(ceil(float(FADE_STEPS) * pow(clamp(variation, 1.0, 225.0), 1.0 / 3.0)));
+    // Balance squared error proportional to |peak|² / n² against work
+    // linear in n. All rays carry the same unit of emitted power, so
+    // faint pieces can use fewer cuts than bright ones. Six strata at
+    // unit white, at most 37 for an exceptionally bright packet.
+    float variation = dot(peak, peak) / 3.0;
+    int n = max(1, int(ceil(6.0 * pow(clamp(variation, 0.0, 225.0), 1.0 / 3.0))));
+    jitter = s.v[13];
     float step = 1.0 / float(n);
     float end = exp(-beta);
     int first = max(0, int(ceil(end * float(n) - jitter)));
@@ -429,6 +428,7 @@ void main() {
         light += (peak * step) * exp(log_u * (a - 1.0));
     }
 #else
+    const int FADE_STEPS = 8;
     // Inside an absorbing medium the colour falls from c0 to c1 as
     // exp(rate * t), t from 0 at p0 to 1 at p1, by the same factor in every
     // channel (trace.comp records wavelengths that fade differently one by

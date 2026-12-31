@@ -191,9 +191,9 @@ layout(std430, binding = 14) readonly buffer LineBuf { vec4 spectral_lines[]; };
 
 // Each record holds p0.xy, p1.xy and c0.xyz, then either one optical
 // depth (a single exponential), c1.xyz (path inspection), or c1.xyz and
-// three optical depths (a packet). The final two floats are how far behind
-// p0 the ray meets its neighbours (negative: ahead; ALONE: nowhere), and
-// its number in [0, 1).
+// three optical depths and a sample offset (a packet). The last two
+// floats give the signed distance back from p0 to where the ray meets
+// its neighbours (ALONE if it never does) and its number in [0, 1).
 struct LineSeg {
     float v[SEGMENT_FLOATS];
 };
@@ -237,8 +237,8 @@ uniform uvec4 uSobol[32]; // direction numbers of Sobol dimensions 2 to 5
 uniform uvec4 uScatter[32]; // dimensions 6 to 9
 #endif
 #ifdef SPECTRAL_PACKET
-uniform uint uAbsorption[32]; // dimension 10
-uint absorption_coordinate;
+uniform uvec2 uAbsorption[32]; // dimensions 10 and 11
+uvec2 absorption_coordinates;
 #endif
 
 const float PI = 3.14159265358979;
@@ -310,7 +310,7 @@ vec4 scramble(uvec4 x, uint seed) {
 vec3 sobol(uint index, uint seed, out uint first, out float fifth) {
     uvec4 x = uvec4(0u);
 #ifdef SPECTRAL_PACKET
-    absorption_coordinate = 0u;
+    absorption_coordinates = uvec2(0u);
 #endif
 #ifdef WEIGHTED_SAMPLING
     uvec4 extra = uvec4(0u);
@@ -319,7 +319,7 @@ vec3 sobol(uint index, uint seed, out uint first, out float fifth) {
         int b = findLSB(i);
         x ^= uSobol[b];
 #ifdef SPECTRAL_PACKET
-        absorption_coordinate ^= uAbsorption[b];
+        absorption_coordinates ^= uAbsorption[b];
 #endif
 #ifdef WEIGHTED_SAMPLING
         extra ^= uScatter[b];
@@ -907,7 +907,7 @@ float refracted_curvature(float curvature, float bend, float cos_i, float cos_t,
 float ray_number;
 float behind; // how far behind the start of the piece the ray meets its neighbours, or ALONE
 
-void record(vec2 a, vec2 b, float back, vec3 ca, vec3 cb, vec3 tau) {
+void record(vec2 a, vec2 b, float back, vec3 ca, vec3 cb, vec4 fade) {
     if (max(ca.x, max(ca.y, ca.z)) <= 0.0)
         return;
     uint idx = atomicAdd(traced_segments, 1u);
@@ -915,11 +915,11 @@ void record(vec2 a, vec2 b, float back, vec3 ca, vec3 cb, vec3 tau) {
         return;
 #ifdef SPECTRAL_PACKET
     output_segs[idx].v = float[SEGMENT_FLOATS](a.x, a.y, b.x, b.y, ca.x, ca.y, ca.z, cb.x, cb.y, cb.z,
-                                               tau.x, tau.y, tau.z, back, ray_number);
+                                               fade.x, fade.y, fade.z, fade.w, back, ray_number);
 #elif defined(PATH_RECORDS)
     output_segs[idx].v = float[SEGMENT_FLOATS](a.x, a.y, b.x, b.y, ca.x, ca.y, ca.z, cb.x, cb.y, cb.z, back, ray_number);
 #else
-    output_segs[idx].v = float[SEGMENT_FLOATS](a.x, a.y, b.x, b.y, ca.x, ca.y, ca.z, tau.x, back, ray_number);
+    output_segs[idx].v = float[SEGMENT_FLOATS](a.x, a.y, b.x, b.y, ca.x, ca.y, ca.z, fade.x, back, ray_number);
 #endif
 }
 
@@ -952,12 +952,13 @@ void record_piece(vec2 p0, vec2 p1, mat4x3 colour, vec4 start, vec4 finish, floa
     if (t0 > 0.0) start *= exp(-tau * t0);
     tau *= t1 - t0;
 #ifdef SPECTRAL_PACKET
+    uint seed = hash_u32(uSeed) + 10u + depth;
     vec3 selected = vec3(tau.x);
     if (tau != vec4(tau.x)) {
         // Both endpoints are exact. To draw the fall between them, choose
         // one exponential per channel in proportion to the light it loses.
         // Use the same quantile for XYZ. Nothing here steers the path.
-        float u = to_unit(owen(absorption_coordinate, hash_u32(hash_u32(uSeed) + 10u + depth)));
+        float u = to_unit(owen(absorption_coordinates.x, hash_u32(seed)));
         vec4 loss = max(start - finish, vec4(0.0));
         vec3 c0 = colour[0] * loss.x;
         vec3 c1 = c0 + colour[1] * loss.y;
@@ -966,16 +967,19 @@ void record_piece(vec2 p0, vec2 p1, mat4x3 colour, vec4 start, vec4 finish, floa
         selected = mix(mix(vec3(tau.w), vec3(tau.z), lessThan(pick, c2)),
                        mix(vec3(tau.y), vec3(tau.x), lessThan(pick, c0)), lessThan(pick, c1));
     }
-    record(a, b, back, (colour * start) * scale, (colour * finish) * scale, selected);
+    // Keep the offset of the cuts independent of both the selected
+    // depths and the coordinate that chooses chords in line space.
+    float offset = to_unit(owen(absorption_coordinates.y, hash_u32(seed ^ 0x80000000u)));
+    record(a, b, back, (colour * start) * scale, (colour * finish) * scale, vec4(selected, offset));
 #else
     // Standard sampling and path inspection retain each distinct fade.
     if (sigma == vec4(sigma.x)) {
-        record(a, b, back, (colour * start) * scale, (colour * finish) * scale, vec3(tau.x));
+        record(a, b, back, (colour * start) * scale, (colour * finish) * scale, vec4(tau.x));
         return;
     }
     for (int i = 0; i < 4; i++)
         if (start[i] > 0.0)
-            record(a, b, back, colour[i] * (start[i] * scale), colour[i] * (finish[i] * scale), vec3(tau[i]));
+            record(a, b, back, colour[i] * (start[i] * scale), colour[i] * (finish[i] * scale), vec4(tau[i]));
 #endif
 }
 

@@ -55,9 +55,9 @@ struct RenderProfile {
 // (3) and at the end (3), how far behind its start the ray meets its neighbours, and the ray's number
 // (trace.comp, "Output").
 constexpr int kSegmentFloats = 12;
-// For drawing, an exponential needs a single optical depth in place
-// of the end colour. A packet needs the end colour and three depths.
-enum class SegmentFormat { Exponential = 10, Paths = kSegmentFloats, Packet = 15 };
+// An exponential replaces the end colour with a single optical depth.
+// A packet adds three depths and the offset of its stratified samples.
+enum class SegmentFormat { Exponential = 10, Paths = kSegmentFloats, Packet = 16 };
 constexpr size_t segment_bytes(SegmentFormat format) {
     return static_cast<size_t>(format) * sizeof(float);
 }
