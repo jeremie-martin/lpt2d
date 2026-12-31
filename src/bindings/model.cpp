@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -894,6 +895,24 @@ void bind_model(nb::module_& m) {
         // Ids are all it gives: each goes to the object that had none.
         Scene scene = scene_of(given);
         ensure_scene_entity_ids(scene);
+        // All that can be refused is, before anything is given its name.
+        std::string error;
+        if (!validate_scene(scene, &error))
+            throw std::runtime_error(error);
+        std::set<PyObject*> seen;
+        const auto once = [&](nb::handle object) {
+            if (!seen.insert(object.ptr()).second)
+                throw std::runtime_error("the same shape, light or group is in the scene twice: two need two ids");
+        };
+        const auto each_once = [&](const nb::list& objects) { for (nb::handle object : objects) once(object); };
+        each_once(given.shapes);
+        each_once(given.lights);
+        each_once(given.groups);
+        for (nb::handle held : given.groups) {
+            const PyGroup& group = nb::cast<const PyGroup&>(held);
+            each_once(group.shapes);
+            each_once(group.lights);
+        }
         const auto name = [](nb::handle object, const std::string& id) {
             if (nb::cast<std::string>(object.attr("id")) != id) object.attr("id") = id;
         };
@@ -909,8 +928,5 @@ void bind_model(nb::module_& m) {
             name(held, scene.groups[i].id);
             name_all(group.shapes, scene.groups[i].shapes, group.lights, scene.groups[i].lights);
         }
-        std::string error;
-        if (!validate_scene(scene, &error))
-            throw std::runtime_error(error);
     }, "scene"_a);
 }

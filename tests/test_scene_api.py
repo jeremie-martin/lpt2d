@@ -309,6 +309,17 @@ def test_spectrum_can_be_edited_in_place(light):
     assert light.spectrum.wavelength_min == 400.0
 
 
+def test_normalize_scene_refuses_one_object_in_two_places():
+    lamp, ball = PointLight(), Circle(material_id="m")
+    for scene in (
+        Scene(lights=[lamp, lamp]),
+        Scene(materials={"m": Material()}, shapes=[ball], groups=[Group(shapes=[ball])]),
+    ):
+        with pytest.raises(RuntimeError, match="twice"):
+            _lpt2d.normalize_scene(scene)
+    assert lamp.id == "" and ball.id == ""
+
+
 def test_normalize_scene_names_what_has_no_id():
     scene = Scene(
         materials={"glass": Material()},
