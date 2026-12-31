@@ -90,8 +90,6 @@ public:
     // Nothing is left to trace: the frame has its rays, or the scene has no light.
     bool complete() const { return ready_ && !stale_ && !final_ && !changing_ && (rays() >= target_rays_ || renderer_.num_lights() == 0); }
     double trace_seconds() const { return trace_seconds_; } // spent tracing and accumulating this frame
-    double step_ms() const { return step_ms_; }
-    double refresh_ms() const { return refresh_ms_; }
 
     // Measures of the image as shown: tone and color, and with `whole` detail and edges too, which take longer.
     // Measured when asked for, at most a few times a second; empty before the first image. Between
@@ -166,7 +164,7 @@ private:
     bool changing_ = false;   // the shot changed again soon after it had changed
     double changed_at_ = -1e9;
     double rays_per_ms_ = 2000.0;
-    double step_ms_ = 0.0, refresh_ms_ = 0.0;
+    double refresh_ms_ = 0.0;
     double trace_seconds_ = 0.0;
     double refreshed_at_ = 0.0;
     Look shown_look_{};

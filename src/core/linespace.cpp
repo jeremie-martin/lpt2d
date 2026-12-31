@@ -15,6 +15,7 @@ namespace {
 // Border kept around the image so that light just outside still reaches the
 // pixels at its edge.
 constexpr int kMargin = 2;
+constexpr int kLongest = 16; // rows of the longest ray of the hierarchy, a power of two
 // Largest colour of a ray, which sets out with 1 on average over the spectrum: the wavelength
 // table's peak with headroom.
 constexpr double kColourBound = 8.0;
@@ -74,12 +75,9 @@ std::string segment_define() { return "#define SEGMENT_FLOATS " + std::to_string
 
 LineSpace::~LineSpace() { shutdown(); }
 
-bool LineSpace::init(int width, int height, Profiling profiling, int lmax) {
+bool LineSpace::init(int width, int height, Profiling profiling) {
     release(); // before anything is allocated
-    if (width < 1 || height < 1 || lmax < 2 || lmax > 128 || (lmax & (lmax - 1)) != 0) {
-        std::cerr << "LineSpace: lmax must be a power of two from 2 to 128\n";
-        return false;
-    }
+    if (width < 1 || height < 1) return false;
     // The accumulation texture includes the border. Check before adding it or rounding the grid.
     GLint side = 0;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &side);
@@ -87,12 +85,11 @@ bool LineSpace::init(int width, int height, Profiling profiling, int lmax) {
     // What it takes is worked out, and refused if the GPU has no buffer that large, before anything is made.
     width_ = width;
     height_ = height;
-    lmax_ = lmax;
     trace_ms_ = deposit_ms_ = resolve_ms_ = 0.0;
     segments_counted_ = puts_counted_ = 0;
     seed_ = 1;
     const int gw = width + 2 * kMargin, gh = height + 2 * kMargin;
-    const auto whole = [lmax](int n) { return (n + lmax - 1) / lmax * lmax; };
+    const auto whole = [](int n) { return (n + kLongest - 1) / kLongest * kLongest; };
     rows_[0] = whole(gh);
     cols_[0] = gw;
     rows_[1] = whole(gw);
@@ -102,7 +99,7 @@ bool LineSpace::init(int width, int height, Profiling profiling, int lmax) {
     GLint64 limit = 0;
     glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &limit);
     for (int o = 0; o < 2; o++) {
-        words_[o] = lines_below(rows_[o], 2 * lmax) * cols_[o] * 3;
+        words_[o] = lines_below(rows_[o], 2 * kLongest) * cols_[o] * 3;
         if (words_[o] * word_bytes > limit || words_[o] > 0xFFFFFFFFLL) {
             std::cerr << "LineSpace: " << words_[o] * word_bytes << " bytes of slots exceed the GPU's buffer limit\n";
             shutdown();
@@ -244,12 +241,12 @@ void LineSpace::deposit(GLuint segments, GLuint traced_count, size_t capacity, c
     glUniform2f(loc(deposit_, "uViewScale"), view.scale, view.scale);
     glUniform2f(loc(deposit_, "uViewOffset"), view.offset_x, view.offset_y);
     glUniform1f(loc(deposit_, "uMargin"), static_cast<float>(kMargin));
-    glUniform1i(loc(deposit_, "uLmax"), lmax_);
+    glUniform1i(loc(deposit_, "uLmax"), kLongest);
     glUniform2i(loc(deposit_, "uRows"), rows_[0], rows_[1]);
     glUniform2i(loc(deposit_, "uCols"), cols_[0], cols_[1]);
     GLuint level_base[16] = {};
     for (int o = 0; o < 2; o++)
-        for (int k = 0; (1 << k) <= lmax_; k++)
+        for (int k = 0; (1 << k) <= kLongest; k++)
             level_base[8 * o + k] = static_cast<GLuint>(lines_below(rows_[o], 1 << k) * cols_[o]);
     glUniform1uiv(loc(deposit_, "uLevelBase"), 16, level_base);
     glUniform1f(loc(deposit_, "uScale"), scale_);
@@ -266,8 +263,8 @@ void LineSpace::deposit(GLuint segments, GLuint traced_count, size_t capacity, c
         // Bands of one size, a multiple of the longest block.
         const long long cells = static_cast<long long>(rows_[o]) * cols_[o];
         const int count = static_cast<int>((cells + band_cells_ - 1) / band_cells_);
-        band_rows[o] = (rows_[o] / count + lmax_ - 1) / lmax_ * lmax_;
-        band_rows[o] = std::max(band_rows[o], lmax_);
+        band_rows[o] = (rows_[o] / count + kLongest - 1) / kLongest * kLongest;
+        band_rows[o] = std::max(band_rows[o], kLongest);
         bands = std::max(bands, (rows_[o] + band_rows[o] - 1) / band_rows[o]);
     }
     glUniform2i(loc(deposit_, "uBandRows"), band_rows[0], band_rows[1]);
@@ -312,11 +309,11 @@ void LineSpace::resolve(GLuint target_fbo) {
         // From the top down, each level adds what the level above hands it.
         glUseProgram(level_);
         glUniform1i(loc(level_, "uCols"), cols);
-        for (int c = lmax_ / 2; c >= 1; c /= 2) {
+        for (int c = kLongest / 2; c >= 1; c /= 2) {
             glUniform1i(loc(level_, "uLevel"), c);
             glUniform1ui(loc(level_, "uBase"), level_base(c));
             glUniform1ui(loc(level_, "uParentBase"), level_base(2 * c));
-            glUniform1i(loc(level_, "uTop"), c == lmax_ / 2);
+            glUniform1i(loc(level_, "uTop"), c == kLongest / 2);
             glDispatchCompute(groups(static_cast<long long>(cols) * (2 * c + 1), 64), rows / c, 1);
             glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
         }

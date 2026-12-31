@@ -64,9 +64,8 @@ public:
     LineSpace(const LineSpace&) = delete;
     LineSpace& operator=(const LineSpace&) = delete;
 
-    // `lmax` is the longest hierarchy ray in rows, a power of two from 2 to 128.
     // Again for another size: only what depends on it is made anew, the programs stay.
-    bool init(int width, int height, Profiling profiling = Profiling::Off, int lmax = 16);
+    bool init(int width, int height, Profiling profiling = Profiling::Off);
     void shutdown();
 
     // True when the hierarchy has to be resolved before depositing `rays` more rays.
@@ -92,7 +91,7 @@ private:
     void release(); // everything but the programs
     void clear_slots();
 
-    int width_ = 0, height_ = 0, lmax_ = 0;
+    int width_ = 0, height_ = 0;
     int rows_[2] = {0, 0}, cols_[2] = {0, 0};
     long long words_[2] = {0, 0}; // 32-bit words in each orientation's slot buffer
     long long bytes_ = 0;

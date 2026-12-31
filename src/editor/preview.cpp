@@ -144,10 +144,10 @@ void Preview::trace_step(bool first) {
     const double t0 = now_seconds();
     renderer_.trace_and_draw(trace_, step);
     renderer_.finish();
-    step_ms_ = (now_seconds() - t0) * 1e3;
-    trace_seconds_ += step_ms_ * 1e-3;
+    const double step_ms = (now_seconds() - t0) * 1e3;
+    trace_seconds_ += step_ms * 1e-3;
     // Follow the measured speed, half way at a time: it changes with the scene and the view.
-    rays_per_ms_ = 0.5 * rays_per_ms_ + 0.5 * (double)step / std::max(step_ms_, 0.05);
+    rays_per_ms_ = 0.5 * rays_per_ms_ + 0.5 * (double)step / std::max(step_ms, 0.05);
 }
 
 float Preview::frame_height() const {
