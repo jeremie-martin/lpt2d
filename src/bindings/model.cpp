@@ -1,5 +1,6 @@
 #include "bindings.h"
 
+#include <nanobind/ndarray.h>
 #include <nanobind/stl/array.h>
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/string.h>
@@ -830,12 +831,12 @@ void bind_model(nb::module_& m) {
         .def_prop_ro("path", &StagedFile::path)
         .def("publish", &StagedFile::publish);
 
-    m.def("write_png", [](const std::string& path, nb::bytes data, int width, int height) {
+    using RGBBytes = nb::ndarray<const uint8_t, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
+    m.def("write_png", [](const std::string& path, RGBBytes data, int width, int height) {
         std::string error;
-        const auto* rgb = reinterpret_cast<const uint8_t*>(data.c_str());
-        if (!export_png(path, {rgb, data.size()}, width, height, SaveMode::Replace, &error))
+        if (!export_png(path, {data.data(), data.size()}, width, height, SaveMode::Replace, &error))
             throw std::runtime_error(error);
-    }, "path"_a, "data"_a, "width"_a, "height"_a);
+    }, "path"_a, "data"_a.noconvert(), "width"_a, "height"_a);
 
     m.def("write_bytes", [](const std::string& path, nb::bytes data) {
         std::string error;

@@ -103,7 +103,7 @@ name, three numbers, or nothing for white.
 | Term | Definition |
 |------|-----------|
 | **RenderSession** | Headless GPU render context. Methods: `render_shot()`, `trace_shot()` (the same without its picture), `postprocess()` (new look, same light), `read_light()` (the light before the look), `trace_paths()` (ray paths, undrawn), `measure()` (the frame last shown), `region()` (the pixels inside a shape), `resize()`, `close()`. |
-| **RenderResult** | Output: `pixels` (RGB8), `width`, `height`, `total_rays`, `time_ms`. |
+| **RenderResult** | A frame with `width`, `height`, `total_rays` and `time_ms`. In Python, `result.pixels` copies the top-down RGB8 bytes. `memoryview(result)` reads them without a copy and keeps the frame alive. |
 | **rays** | Total ray count for a render. |
 | **batch** / **batch_size** | Rays per GPU compute dispatch. |
 | **depth** | Maximum ray bounce depth. |

@@ -15,9 +15,26 @@
 
 using namespace nb::literals;
 
+namespace {
+
+// A frame owns its pixels independently of the session. A reader (including
+// a video writer on another thread) keeps the frame alive via the buffer.
+int result_buffer(PyObject* self, Py_buffer* view, int flags) {
+    if (!nb::inst_ready(self)) {
+        PyErr_SetString(PyExc_BufferError, "RenderResult has no pixels");
+        return -1;
+    }
+    auto& pixels = nb::inst_ptr<RenderResult>(self)->pixels;
+    return PyBuffer_FillInfo(view, self, pixels.data(), static_cast<Py_ssize_t>(pixels.size()), 1, flags);
+}
+
+PyType_Slot result_slots[] = {{Py_bf_getbuffer, (void*)result_buffer}, {0, nullptr}};
+
+} // namespace
+
 void bind_session(nb::module_& m) {
     // ── RenderResult ─────────────────────────────────────────────
-    nb::class_<RenderResult>(m, "RenderResult")
+    nb::class_<RenderResult>(m, "RenderResult", nb::type_slots(result_slots))
         .def_prop_ro("pixels", [](const RenderResult& r) {
             return nb::bytes(reinterpret_cast<const char*>(r.pixels.data()), r.pixels.size());
         })

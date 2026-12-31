@@ -25,6 +25,26 @@ def light(session) -> np.ndarray:
     return np.array(session.read_light())
 
 
+def test_rgb_buffer_keeps_one_immutable_frame_after_the_session_closes():
+    frame = shot()
+    session = _lpt2d.RenderSession(frame.canvas.width, frame.canvas.height)
+    try:
+        result = session.render_shot(frame)
+        expected = result.pixels
+        pixels = memoryview(result)
+        assert pixels.readonly and pixels.format == "B" and pixels.ndim == 1
+        assert pixels.obj is result
+        del result
+        frame.look.exposure += 2
+        assert session.postprocess(frame.look).pixels != expected
+        session.resize(17, 9)
+    finally:
+        session.close()
+    assert pixels == expected
+    with pytest.raises(TypeError):
+        pixels[0] = 0
+
+
 def test_sessions_do_not_disturb_each_other():
     """Each session has its own GL context; opening, using or closing one leaves the others as they were."""
     first = _lpt2d.RenderSession(160, 160)

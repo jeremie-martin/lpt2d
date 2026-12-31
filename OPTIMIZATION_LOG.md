@@ -22,6 +22,30 @@ can be summarized in this file.
 - Keep experiment-by-experiment detail only when it remains useful for future
   optimization work.
 
+## Let Python writers hold a read-only view of the frame
+
+The FFmpeg writer and PNG exporter can take a buffer directly. A view
+owns a reference to the frame, so the session can draw the next frame,
+resize or close while the writer reads it. `result.pixels` remains a
+Python `bytes` copy.
+
+Six alternating whole-movie runs with GCC, RTX 4090, libx264 at CRF 18
+and 30 fps. Times are median ms including session setup, encoding and
+closing the file. The starting point is `11f76e3`. Input RGB hashes
+and FFmpeg's decoded frame checksums matched.
+
+| Clip | Frames | Before | GPU flip | Flip and buffer view |
+|---|---:|---:|---:|---:|
+| Paper, 720p, 20k rays, exposure | 30 | 275 | 256 | 244 |
+| Lotus, 720p, 100k, decorrelated | 24 | 478 | 468 | 468 |
+| Paper, 1080p, 50k, lamp power | 20 | 717 | 715 | 712 |
+
+Exposure increased by 0.04 per frame. The lamp run also multiplied the
+first light's intensity by 1.005 each frame. The encoder can dominate
+total time. In two longer 45-frame lamp runs, 43 and 44 of 44 pipe
+writes started before the next render. The single pending writer was
+already overlapping much of its work with the renderer.
+
 ## Flip the finished RGB8 image before reading it
 
 The display texture keeps its usual orientation for the GUI and measures.

@@ -72,7 +72,7 @@ class FFmpegOutput:
             stderr=subprocess.PIPE,
         )
 
-    def write_frame(self, rgb_data: bytes):
+    def write_frame(self, rgb_data: bytes | memoryview):
         proc = self._proc
         if proc is None:
             raise RuntimeError("FFmpeg process is not running")
@@ -113,7 +113,7 @@ class PpmOutput:
         self._height = height
         self._frame = 0
 
-    def write_frame(self, rgb_data: bytes):
+    def write_frame(self, rgb_data: bytes | memoryview):
         path = str(self._dir / f"frame_{self._frame:06d}.ppm")
         save_image(path, rgb_data, self._width, self._height)
         self._frame += 1
@@ -128,8 +128,10 @@ class PpmOutput:
         self.close()
 
 
-def save_image(path: str, rgb: bytes, width: int, height: int) -> None:
+def save_image(path: str, rgb: bytes | memoryview, width: int, height: int) -> None:
     """Write raw RGB8 pixels to an image file (PNG, PPM, or any PIL-supported format)."""
+    if isinstance(rgb, memoryview):
+        rgb = rgb.cast("B")
     if len(rgb) != 3 * width * height:
         raise ValueError("Expected one RGB triple per pixel")
     if path.lower().endswith(".png"):
@@ -142,7 +144,7 @@ def save_image(path: str, rgb: bytes, width: int, height: int) -> None:
 
         buffer = BytesIO()
         buffer.name = path
-        Image.frombytes("RGB", (width, height), rgb).save(buffer)
+        Image.frombytes("RGB", (width, height), bytes(rgb)).save(buffer)
         data = buffer.getvalue()
     _lpt2d.write_bytes(path, data)
 
@@ -285,12 +287,13 @@ def render(
         nonlocal pending
         cpp_shot = _resolve_frame_shot(shot, animate(timeline.context_at(i)), camera)
         result = session.render_animation_frame(cpp_shot, i)
+        pixels = memoryview(result)
         if frame is None and isinstance(out, FFmpegOutput):
             if pending is not None:
                 pending.result()  # propagate errors and bound the queue to one frame
-            pending = writer.submit(out.write_frame, result.pixels)
+            pending = writer.submit(out.write_frame, pixels)
         else:
-            out.write_frame(result.pixels)
+            out.write_frame(pixels)
         return result.time_ms / 1000
 
     with out, closing(RenderSession(width, height)) as session, ThreadPoolExecutor(1) as writer:
@@ -361,6 +364,7 @@ def render_frame(
     -------
     RenderResult
         Object with ``.pixels`` (bytes, RGB8), ``.time_ms`` (float) and ``.total_rays`` (int).
+        Use ``memoryview(result)`` for a read-only view without copying the pixels.
     """
     timeline, shot = _resolve_args(timeline, settings)
     session = RenderSession(shot.canvas.width, shot.canvas.height)
@@ -384,7 +388,7 @@ def render_still(
     timeline, shot = _resolve_args(timeline, settings)
     rr = render_frame(animate, timeline, frame=frame, settings=shot, camera=camera)
     w, h = shot.canvas.width, shot.canvas.height
-    save_image(output, rr.pixels, w, h)
+    save_image(output, memoryview(rr), w, h)
     sys.stderr.write(
         f"wrote {Path(output).name} ({w}x{h}, frame {frame}, {_fmt_time(rr.time_ms / 1000)})\n"
     )

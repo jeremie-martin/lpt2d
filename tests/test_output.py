@@ -98,6 +98,24 @@ def test_png_preserves_rgb_rows(tmp_path):
         assert image.tobytes() == pixels
 
 
+def test_still_writes_the_frame_buffer_to_png(tmp_path):
+    from anim import Canvas, render_frame, render_still
+
+    shot = Shot.load(ROOT / "scenes" / "prism.json")
+    shot.canvas = Canvas(91, 51)
+    shot.trace.rays = 4096
+
+    def animate(ctx):
+        return shot.scene
+
+    path = tmp_path / "frame.png"
+    render_still(animate, 1.0, str(path), settings=shot)
+    expected = render_frame(animate, 1.0, settings=shot)
+    with Image.open(path) as image:
+        assert image.size == (91, 51)
+        assert image.tobytes() == expected.pixels
+
+
 @pytest.mark.parametrize("size", [(1, 2), (-1, -1), (0, 0), (2**30, 2**30)])
 def test_png_rejects_invalid_buffer_before_writing(tmp_path, size):
     path = tmp_path / "last.png"
