@@ -286,8 +286,11 @@ def thick_arc(
     end_cap_radius = min(end_cap_radius, widest)
 
     stop = angle_start + sweep
+    # All the way round it ends where it starts, on the very same points: the two ends then cancel,
+    # as an edge gone along twice does, and there is no seam.
+    end = angle_start if sweep == math.tau else stop
     outline = [
-        *_cap(center, r_inner, r_outer, stop, 1.0, end_cap_radius),
+        *_cap(center, r_inner, r_outer, end, 1.0, end_cap_radius),
         *_arc_side(center, r_outer, stop, angle_start, end_cap_radius, start_cap_radius, -1.0),
         *reversed(_cap(center, r_inner, r_outer, angle_start, -1.0, start_cap_radius)),
         *_arc_side(center, r_inner, angle_start, stop, start_cap_radius, end_cap_radius, 1.0),

@@ -285,12 +285,13 @@ def test_a_block_cut_into_bricks_is_the_block(seed):
     assert (np.abs(np.hypot(s[:, 2], s[:, 3]) - 1.5) < 1e-5).sum() == 5_000
 
 
+@pytest.mark.parametrize("start", [0.0, 0.3, -2.0])
 @pytest.mark.parametrize("centre", [(0.0, 0.0), (800.0, 800.0)])
-def test_a_ring_is_glass_all_round_and_without_a_seam(centre):
+def test_a_ring_is_glass_all_round_and_without_a_seam(centre, start):
     """An arc of glass that goes all the way round ends on itself, and there is no surface
     there: light goes round for as long as it is followed, wherever the ring is."""
     n, thickness = 1.5, 0.1
-    ring = thick_arc(centre, 0.5, thickness, 0.3, math.tau, "glass")
+    ring = thick_arc(centre, 0.5, thickness, start, math.tau, "glass")
     lamp = _lpt2d.ProjectorLight(id="lamp", position=[centre[0], centre[1] + 0.5], direction=[1.0, 0.0],
                                  source_radius=0.0, spread=0.0)  # fmt: skip
     shot = make_shot([ring], [lamp], {"glass": _lpt2d.Material(kind="glass", ior=n)}, bounces=60)
