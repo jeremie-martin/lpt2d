@@ -273,7 +273,7 @@ int main(int argc, char** argv) try {
         std::cerr << "\n";
     }
 
-    std::cerr << shot.trace.rays << "/" << shot.trace.rays << " rays\n";
+    std::cerr << result.total_rays << " rays\n";
 
     std::string error;
     if (!hdr_path.empty()) {

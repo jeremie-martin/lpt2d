@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import statistics
 import sys
 import time
 from pathlib import Path
@@ -42,7 +43,7 @@ def load(name: str, size: tuple[int, int] | None, rays: int | None):
     doc = json.loads(path.read_text())
     if size:
         doc["canvas"] = {"width": size[0], "height": size[1]}
-    if rays:
+    if rays is not None:
         doc["trace"]["rays"] = rays
     return _lpt2d.load_shot_json_string(json.dumps(doc))
 
@@ -50,10 +51,10 @@ def load(name: str, size: tuple[int, int] | None, rays: int | None):
 def measure(shot, repeat: int, counts: bool) -> dict:
     """The fastest of `repeat` frames of a shot, and what its time went to."""
     width, height = shot.canvas.width, shot.canvas.height
-    out = {"width": width, "height": height, "rays": shot.trace.rays}
+    out = {"width": width, "height": height}
 
     session = _lpt2d.RenderSession(width, height)
-    session.render_shot(shot)  # the first frame of a session also sets it up
+    out["rays"] = session.render_shot(shot).total_rays  # and the first frame of a session sets it up
     out["frame_ms"] = min(session.render_shot(shot).time_ms for _ in range(repeat))
     session.close()
 
@@ -107,7 +108,7 @@ def time_measures(shot, repeat: int) -> dict:
             start = time.perf_counter()
             call()
             times.append(1e3 * (time.perf_counter() - start))
-        out[name] = (min(times), sorted(times)[repeat // 2])
+        out[name] = (min(times), statistics.median(times))
     session.close()
     return out
 
@@ -154,8 +155,9 @@ def main() -> int:
             f" {result['gather_ms']:8.0f} {result['rays'] / result['frame_ms'] / 1e3:8.2f}"
         )
         if args.counts:
-            deposits = max(result["deposits"], 1)
-            line += f" {result['segments'] / 1e6:7.1f} {deposits / 1e6:8.1f} {result['deposit_ms'] * 1e6 / deposits:7.2f}"
+            deposits = result["deposits"]
+            each = f"{result['deposit_ms'] * 1e6 / deposits:7.2f}" if deposits else f"{'-':>7}"
+            line += f" {result['segments'] / 1e6:7.1f} {deposits / 1e6:8.1f} {each}"
         was = before.get(name)
         if was and all(was[key] == result[key] for key in ("width", "height", "rays")):
             line += f" {was['frame_ms']:8.0f} {result['frame_ms'] / was['frame_ms']:6.2f}"
