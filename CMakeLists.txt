@@ -249,22 +249,27 @@ endif()
 option(LPT2D_BUILD_TESTS "Build native C++ tests" ON)
 if(LPT2D_BUILD_TESTS)
     enable_testing()
-    add_executable(lpt2d-core-tests
-        tests/cpp/test_main.cpp
+    # Apart, so that what needs no graphics runs where there is none.
+    function(lpt2d_add_tests name library label)
+        add_executable(${name} tests/cpp/test_main.cpp ${ARGN})
+        target_include_directories(${name} PRIVATE ${PROJECT_SOURCE_DIR}/tests/cpp)
+        target_link_libraries(${name} PRIVATE ${library})
+        lpt2d_enable_build_options(${name})
+        lpt2d_enable_warnings(${name})
+        add_test(NAME ${name} COMMAND ${name})
+        set_tests_properties(${name} PROPERTIES LABELS ${label})
+    endfunction()
+    lpt2d_add_tests(lpt2d-core-tests lpt2d-editor cpu
         tests/cpp/test_geometry.cpp
+        tests/cpp/test_gpu_scene.cpp
         tests/cpp/test_scene.cpp
         tests/cpp/test_color.cpp
         tests/cpp/test_editor.cpp
+    )
+    lpt2d_add_tests(lpt2d-gl-tests lpt2d-app gpu
         tests/cpp/test_preview.cpp
         tests/cpp/test_app.cpp
     )
-    target_include_directories(lpt2d-core-tests PRIVATE
-        ${PROJECT_SOURCE_DIR}/tests/cpp
-    )
-    target_link_libraries(lpt2d-core-tests PRIVATE lpt2d-app)
-    lpt2d_enable_build_options(lpt2d-core-tests)
-    lpt2d_enable_warnings(lpt2d-core-tests)
-    add_test(NAME core-tests COMMAND lpt2d-core-tests)
 endif()
 
 lpt2d_add_static_analysis_targets()

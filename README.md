@@ -208,7 +208,8 @@ trash. Built-in shots and symbolic links are protected.
 
 ```bash
 python -m pytest tests -q
-./build/lpt2d-core-tests      # C++: core, and the GUI's logic without a window
+./build/lpt2d-core-tests      # C++: core, and the GUI's logic without graphics
+./build/lpt2d-gl-tests        # C++: the preview and the GUI, on the GPU
 ```
 
 Optional C++ analysis targets:

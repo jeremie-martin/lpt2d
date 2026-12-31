@@ -30,7 +30,8 @@ Python examples and tests import `_lpt2d` from the editable install, not from
 
 ```bash
 python -m pytest tests -q
-./build/lpt2d-core-tests
+./build/lpt2d-core-tests   # no graphics needed
+./build/lpt2d-gl-tests     # the preview and the window, on the GPU
 cmake --build build --target static-analysis-cppcheck
 cmake --build build --target static-analysis-iwyu
 ```
