@@ -159,7 +159,7 @@ struct GPURegion {
 layout(std430, binding = 0) readonly buffer CircleBuf { GPUCircle circles[]; };
 layout(std430, binding = 1) readonly buffer SegmentBuf { GPUSeg segments[]; };
 layout(std430, binding = 2) readonly buffer LightBuf { GPULight lights[]; };
-layout(std430, binding = 5) readonly buffer WeightBuf { float light_cum_weights[]; };
+layout(std430, binding = 5) readonly buffer ShareBuf { uint light_share_ends[]; };
 layout(std430, binding = 6) readonly buffer ConicBuf { GPUConic conics[]; };
 layout(std430, binding = 7) readonly buffer RegionBuf { GPURegion regions[]; };
 layout(std430, binding = 8) readonly buffer EllipseBuf { GPUEllipse ellipses[]; };
@@ -209,7 +209,7 @@ uniform uint uRayCount;   // rays in this dispatch
 uniform uint uRayBase;    // the first one's number in the frame
 uniform uint uSeed;       // frame seed
 uniform uint uMaxDepth;
-uniform float uIntensity;
+uniform float uPower;     // of all the lights: what every ray sets out with
 uniform uint uMaxSegments;
 uniform vec4 uClip;       // world rectangle outside which nothing is recorded: min.xy, max.xy
 uniform uint uSobol[128]; // direction numbers of Sobol dimensions 1 to 4
@@ -1037,17 +1037,6 @@ float shining(GPULight lt, float u, float side) {
 
 // ── Main ────────────────────────────────────────────────────────────────
 
-// Where the share of the first coordinate that chooses light i ends, out of 2^32. Every light
-// here shines (the renderer leaves out those that are off), so the last one's share ends where
-// the coordinate does.
-uint light_share_end(uint i) {
-    float all = light_cum_weights[uNumLights - 1u];
-    if (i + 1u >= uNumLights || light_cum_weights[i] >= all)
-        return 0xffffffffu;
-    // The ratio is under 1; held there, as a division need not be exact and 2^32 is no uint.
-    return uint(min(light_cum_weights[i] / all, 0.99999994) * 4294967296.0);
-}
-
 // The number of the ray that invocation `gid` traces. A batch traces the rays numbered
 // uRayBase to uRayBase + uRayCount - 1, each once, and in which order is free. Neighbouring
 // invocations are given rays that set out next to each other, so that what they write lies
@@ -1088,13 +1077,13 @@ void main() {
     uint lo = 0u, hi = uNumLights - 1u;
     while (lo < hi) {
         uint mid = (lo + hi) / 2u;
-        if (light_share_end(mid) <= u_light)
+        if (light_share_ends[mid] <= u_light)
             lo = mid + 1u;
         else
             hi = mid;
     }
-    uint below = lo > 0u ? light_share_end(lo - 1u) : 0u;
-    float u_heading = min(float(u_light - below) / float(max(light_share_end(lo) - below, 1u)), 0.99999994);
+    uint below = lo > 0u ? light_share_ends[lo - 1u] : 0u;
+    float u_heading = min(float(u_light - below) / float(max(light_share_ends[lo] - below, 1u)), 0.99999994);
     GPULight lt = lights[lo];
 
     vec2 ro, rd;
@@ -1231,7 +1220,7 @@ void main() {
     // How much each slot matters to the image; averages 1 over the visible range.
     vec4 visibility = vec3(1.0 / 3.0) * colour;
     float share = 0.25; // 1 / number of slots still travelling
-    float power = uIntensity * light_cum_weights[uNumLights - 1u];
+    float power = uPower;
 
     float emitted = dot(carried, visibility) * share;
     // A point is where its rays meet; those of a beam meet nowhere, but are

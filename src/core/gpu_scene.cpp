@@ -364,9 +364,10 @@ GPUScene::GPUScene(const Scene& scene, const Bounds& bounds, Canvas canvas) {
     };
     // Every light has its share of the rays. One that is off has none and is left out: the tracer
     // chooses among lights that shine.
+    std::vector<double> up_to; // the power of each light and of those before it
     const auto add_light = [&](const GPULight& gl, float intensity) {
-        total_light_intensity += intensity;
-        cum_weights.push_back(total_light_intensity);
+        total_power += intensity;
+        up_to.push_back(total_power);
         lights.push_back(gl);
     };
 
@@ -455,6 +456,9 @@ GPUScene::GPUScene(const Scene& scene, const Bounds& bounds, Canvas canvas) {
         gl.pos_b[0] = (float)e.layer;
         add_light(gl, e.intensity);
     }
+
+    for (const double power : up_to)
+        share_ends.push_back(static_cast<uint32_t>(std::min(power / total_power * 0x1p32, 0x1p32 - 1.0)));
 
     // The runs of pieces a ray is tried against before the pieces themselves. A conic arc lies
     // within the triangle of its three points, its weight being positive.

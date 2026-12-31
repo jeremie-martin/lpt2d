@@ -172,7 +172,7 @@ void Renderer::shutdown() {
     del_buf(material_ssbo_);
     del_buf(region_ssbo_);
     del_buf(light_ssbo_);
-    del_buf(light_weights_ssbo_);
+    del_buf(light_shares_ssbo_);
     del_buf(spectral_lines_ssbo_);
     del_buf(output_ssbo_);
     del_buf(traced_count_buffer_);
@@ -397,7 +397,7 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds, std::optio
     num_segment_runs_ = gpu.num_segment_runs;
     num_regions_ = gpu.num_regions;
     records_per_piece_ = gpu.records_per_piece;
-    total_light_intensity_ = gpu.total_light_intensity;
+    total_power_ = gpu.total_power;
 
     // Key on the packed buffers. Moving shapes and changing counts within a
     // run leave the program reusable. The general shader accepts any layout.
@@ -424,7 +424,7 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds, std::optio
     upload(run_ssbo_, gpu.runs);
     upload(ellipse_ssbo_, gpu.ellipses);
     upload(light_ssbo_, gpu.lights);
-    upload(light_weights_ssbo_, gpu.cum_weights);
+    upload(light_shares_ssbo_, gpu.share_ends);
     upload(spectral_lines_ssbo_, gpu.spectral_lines);
     upload(material_ssbo_, gpu.materials);
     upload(region_ssbo_, gpu.regions);
@@ -675,7 +675,7 @@ void Renderer::read_segments(std::vector<float>& out) {
     if (count > 0)
         glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, (GLsizeiptr)(count * kLineSegBytes), out.data());
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
-    const float power = last_trace_intensity_ * total_light_intensity_;
+    const float power = (float)(last_trace_intensity_ * total_power_);
     const float scale = power > 0.0f ? 1.0f / power : 0.0f;
     for (size_t i = 0; i < count; ++i) {
         float* v = &out[i * kLineSegFloats];
@@ -749,7 +749,7 @@ void Renderer::trace(const TraceConfig& cfg, int num_dispatches) {
     glUniform1ui(uniform("uRayBase"), (GLuint)(total_rays_ & 0xFFFFFFFFll));
     glUniform1ui(uniform("uSeed"), trace_seed(cfg));
     glUniform1ui(uniform("uMaxDepth"), cfg.depth);
-    glUniform1f(uniform("uIntensity"), cfg.intensity);
+    glUniform1f(uniform("uPower"), (float)(cfg.intensity * total_power_));
     glUniform1ui(uniform("uMaxSegments"), (GLuint)max_segs);
     glUniform4fv(uniform("uClip"), 1, clip);
 
@@ -762,7 +762,7 @@ void Renderer::trace(const TraceConfig& cfg, int num_dispatches) {
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, light_ssbo_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, output_ssbo_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, traced_count_buffer_);
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, light_weights_ssbo_);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, light_shares_ssbo_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, conic_ssbo_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 8, ellipse_ssbo_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 9, material_ssbo_);

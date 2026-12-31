@@ -117,7 +117,8 @@ struct GPUScene {
     std::vector<GPURun> runs;
     std::vector<GPUEllipse> ellipses;
     std::vector<GPULight> lights;
-    std::vector<float> cum_weights;
+    // Where the share of each light ends among the 2^32 numbers one is chosen by (trace.comp), the last at the top.
+    std::vector<uint32_t> share_ends;
     std::vector<GPUSpectralLine> spectral_lines;
     std::vector<GPUMaterial> materials;
     std::vector<GPURegion> regions;
@@ -125,6 +126,6 @@ struct GPUScene {
     int num_segment_runs; // the rest of the runs are conics
     int num_regions;      // the rest of the region buffer holds contact layers
     int records_per_piece = 1;
-    float total_light_intensity = 0.0f;
+    double total_power = 0.0; // of the lights
     bool surfaces;
 };

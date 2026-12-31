@@ -125,7 +125,7 @@ private:
     int width_ = 0, height_ = 0;
     bool clip_to_view_ = false;
     int records_per_piece_ = 1;
-    float total_light_intensity_ = 0.0f;
+    double total_power_ = 0.0; // of the uploaded lights
     size_t last_trace_capacity_ = 0;
 
     // Float accumulation FBO
@@ -147,7 +147,7 @@ private:
     GLuint segment_ssbo_ = 0;
     GLuint conic_ssbo_ = 0;
     GLuint light_ssbo_ = 0;
-    GLuint light_weights_ssbo_ = 0;
+    GLuint light_shares_ssbo_ = 0;
     GLuint spectral_lines_ssbo_ = 0;
     GLuint ellipse_ssbo_ = 0;
     GLuint run_ssbo_ = 0; // circles around runs of outline pieces

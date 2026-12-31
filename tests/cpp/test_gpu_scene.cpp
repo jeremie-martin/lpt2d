@@ -92,3 +92,28 @@ TEST(what_a_material_does_not_use_does_not_choose_the_coating_of_a_contact) {
     ASSERT_TRUE(shown(0.0f, 6500.0f) == shown(1.0f, 6500.0f));
     ASSERT_TRUE(shown(0.0f, 6500.0f) == shown(0.0f, 3000.0f));
 }
+
+TEST(a_light_has_its_share_of_the_rays_however_weak_and_in_any_order) {
+    constexpr int kPieces = 1024;
+    constexpr float kPower = 0.00002f;
+    NeonLight neon;
+    neon.intensity = kPower;
+    for (int i = 0; i <= kPieces; ++i) neon.vertices.push_back({{(float)i / kPieces, (float)(i % 2) / kPieces}});
+    PointLight lamp;
+    const double total = 1.0 + kPower * std::sqrt(2.0);
+    for (const bool neon_first : {false, true}) {
+        Scene scene;
+        if (neon_first) scene.lights = {neon, lamp};
+        else scene.lights = {lamp, neon};
+        const GPUScene gpu = packed(scene);
+        REQUIRE_TRUE(gpu.lights.size() == kPieces + 1 && gpu.share_ends.size() == gpu.lights.size());
+        ASSERT_NEAR((float)(gpu.total_power / total - 1.0), 0.0f, 1e-6f);
+        double before = 0.0;
+        for (size_t i = 0; i < gpu.lights.size(); ++i) {
+            const double end = i + 1 == gpu.lights.size() ? 0x1p32 : (double)gpu.share_ends[i];
+            const double share = (end - before) / 0x1p32, own = gpu.lights[i].type == 0 ? 1.0 : kPower * std::sqrt(2.0) / kPieces;
+            ASSERT_NEAR((float)((share - own / total) * 0x1p32), 0.0f, 1.0f); // to the last of the 2^32 coordinates
+            before = end;
+        }
+    }
+}
