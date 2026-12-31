@@ -178,7 +178,10 @@ TEST(a_shape_is_traced_where_its_group_puts_it) {
 // A path that goes out to a hole and back along the same cut: what is left is two loops, and the
 // points along them enclose the body and not the hole, for the fill, the areas and the picking.
 TEST(a_cut_gone_along_twice_is_no_part_of_an_outline) {
-    const Path frame{"frame", {{{0, 0}}, {{4, 0}}, {{4, 4}}, {{0, 4}}, {{0, 0}}, {{1, 1}}, {{1, 3}}, {{3, 3}}, {{3, 1}}, {{1, 1}}}, "m", true};
+    for (const bool same_way : {false, true}) { // round the hole as round the outside, or the other way
+    Path frame{"frame", {{{0, 0}}, {{4, 0}}, {{4, 4}}, {{0, 4}}, {{0, 0}}, {{1, 1}}, {{1, 3}}, {{3, 3}}, {{3, 1}}, {{1, 1}}}, "m", true};
+    if (same_way) std::swap(frame.vertices[6].at, frame.vertices[8].at);
+    frame.vertices[6].surface_id = "far"; // of the edge that sets out from there, wherever it then runs
     const Outline outline = trace_outline(frame);
     ASSERT_TRUE(outline.closed);
     REQUIRE_TRUE(outline.pieces.size() == 8);
@@ -188,6 +191,13 @@ TEST(a_cut_gone_along_twice_is_no_part_of_an_outline) {
     ASSERT_NEAR((float)outline.area(), 16.0f - 4.0f, 1e-5f);
     ASSERT_TRUE(contours_contain(points, {0.5f, 0.4f}) && contours_contain(points, {3.5f, 2.0f}));
     ASSERT_TRUE(!contours_contain(points, {2.0f, 2.1f}));
+    // The inside is on the left of every piece, and the edge with a surface of its own is where it was drawn.
+    for (const OutlinePiece& p : outline.pieces) {
+        const Vec2 middle = p.at(0.5f);
+        ASSERT_TRUE(contours_contain(points, middle + (p.p2 - p.p0).perp() * 0.01f));
+        ASSERT_EQ(p.surface_from == "far", same_way ? middle.x == 3.0f : middle.y == 3.0f);
+    }
+    }
 }
 
 // Two holes reached from the same corner, and one inside the other's detour: each its own contour,

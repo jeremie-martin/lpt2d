@@ -9,7 +9,7 @@ import pytest
 from _render import make_shot, pixels, render, shown, unshown
 
 import _lpt2d
-from anim import Camera2D, Circle, Look, Path, curve, diffuse, glass, mirror
+from anim import Camera2D, Circle, Look, Path, SegmentLight, curve, diffuse, glass, mirror
 
 LOOK = Look(exposure=0.0)  # a fill is then the light it shows as
 DITHER = 1.6  # how far a pixel may be from its level: up to 1 by the dither, a half by rounding
@@ -181,3 +181,35 @@ def test_a_plate_with_two_holes_is_filled_beside_them_only() -> None:
     for x in (1, 4):  # pictures are top row first
         expected[200 - 40 : 200 - 20, 20 * x : 20 * x + 20] = False
     assert (inside == expected).all()
+
+
+@pytest.mark.parametrize(
+    "corners",
+    [
+        # Round the hole the same way as round the outside.
+        [(-0.9, -0.9), (0.9, -0.9), (0.9, 0.9), (-0.9, 0.9), (-0.9, -0.9),
+         (-0.4, -0.4), (0.5, -0.4), (0.5, 0.5), (-0.4, 0.5), (-0.4, -0.4)],
+        # A star of five points: the middle is gone round twice.
+        [(0.9 * np.sin(0.8 * np.pi * i), 0.9 * np.cos(0.8 * np.pi * i)) for i in range(5)],
+    ],
+    ids=["hole", "star"],
+)  # fmt: skip
+def test_the_inside_of_a_path_is_where_a_ray_is_inside_it(corners) -> None:
+    """Glass is what a straight line enters and leaves: what a path goes round twice is outside it,
+    in the picture's fill and regions as for the light."""
+    glass_star = Path("m", id="shape", vertices=corners, closed=True)
+    lamp = SegmentLight(id="lamp", a=[-0.99, -0.99], b=[-0.99, 0.99])
+    shot = make_shot([glass_star], [lamp], {"m": glass(1.0, absorption=2.0)}, size=(200, 200), rays=1000)
+    session = _lpt2d.RenderSession(200, 200)
+    try:
+        inside = np.array(session.region(shot.to_cpp(), shape="shape")).reshape(200, 200)[::-1] > 0
+        paths = np.array(session.trace_paths(shot.to_cpp(), 20_000)).reshape(-1, 12)
+    finally:
+        session.close()
+    # Light fades along a piece of a ray exactly where that is inside.
+    middle = (paths[:, 0:2] + paths[:, 2:4]) / 2
+    seen = (np.abs(middle) < 0.98).all(axis=1) & (np.linalg.norm(paths[:, 2:4] - paths[:, 0:2], axis=1) > 0.05)
+    column, row = ((middle[seen] + 1.0) * 100).astype(int).T
+    fades = paths[seen, 7] < 0.999 * paths[seen, 4]
+    assert 0.2 < fades.mean() < 0.8
+    assert (inside[row, column] == fades).mean() > 0.98  # but for pixels on an edge

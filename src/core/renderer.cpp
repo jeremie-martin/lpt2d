@@ -455,8 +455,8 @@ void Renderer::Insides::upload(const Scene& scene, const std::function<std::opti
     // about the centre of a circle or an ellipse, which covers it once, and for the
     // others from the first point of the outline that is traced to each of its
     // sides in turn. Such a fan of an outline that is not convex covers some places
-    // more than once and some outside it; `draw` counts, sample by sample, the
-    // turns the outline makes about each, and draws where there is one. No
+    // more than once and some outside it; `draw_insides` tells them apart, sample by
+    // sample, by whether an odd number of triangles cover it. No
     // outline is cut into triangles that fit. A curve is drawn as straight pieces
     // far shorter than a pixel of any image a shape fits in.
     constexpr int kAround = 512;
@@ -546,10 +546,10 @@ void Renderer::draw_insides(const Insides& insides, const Bounds& bounds, int wi
     glBindVertexArray(insides.vao);
     glDrawArrays(GL_TRIANGLES, 0, insides.once);
 
-    // An outline: its fan first adds to the stencil where a triangle turns one way and takes
-    // from it where it turns the other, and leaves there the turns the outline makes about each
-    // sample, a whole number and so exact. The fan drawn again then colours the samples where
-    // that is not 0, and puts each back to 0 as it does: once, however many triangles cover it.
+    // An outline: its fan first turns the stencil over with every triangle that covers a sample, and
+    // leaves it set where the outline goes round an odd number of times: what a ray counts as inside
+    // (trace.comp, "Media"). The fan drawn again then colours the samples where it is set, and puts
+    // each back to 0 as it does: once, however many triangles cover it.
     if (!insides.outlines.empty()) {
         glEnable(GL_STENCIL_TEST);
         glClearStencil(0);
@@ -557,8 +557,7 @@ void Renderer::draw_insides(const Insides& insides, const Bounds& bounds, int wi
         for (const auto& [first, count] : insides.outlines) {
             glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
             glStencilFunc(GL_ALWAYS, 0, 0xFF);
-            glStencilOpSeparate(GL_FRONT, GL_KEEP, GL_KEEP, GL_INCR_WRAP);
-            glStencilOpSeparate(GL_BACK, GL_KEEP, GL_KEEP, GL_DECR_WRAP);
+            glStencilOp(GL_KEEP, GL_KEEP, GL_INVERT);
             glDrawArrays(GL_TRIANGLES, first, count);
             glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
             glStencilFunc(GL_NOTEQUAL, 0, 0xFF);

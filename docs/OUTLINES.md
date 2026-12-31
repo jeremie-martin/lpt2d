@@ -62,7 +62,7 @@ Each vertex says how the outline passes it:
   come into line.
 
 - A closed path can go round the outside, along a cut to a hole, round the
-  hole the other way and back along the cut. Two edges with exactly the same
+  hole, either way, and back along the cut. Two edges with exactly the same
   endpoints in opposite order form a cut. `PathContours` leaves both out
   **before rounding**, so the two arms of a corner always belong to the same
   contour. The copy of the point that starts a contour edge gives its corner

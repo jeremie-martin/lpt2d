@@ -54,7 +54,7 @@ struct Outline {
     std::vector<OutlinePiece> pieces;
     // A closed outline runs counter-clockwise: its inside is on the left of every piece. It is one
     // contour, or several, one after another, where its path goes out to a hole and back along the
-    // same cut: the cut is left out, and a hole's contour runs clockwise.
+    // same cut: the cut is left out, and a hole's contour runs clockwise, whichever way the path does.
     bool closed = false;
 
     float length() const;

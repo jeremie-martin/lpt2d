@@ -40,8 +40,7 @@ Light transform_light(const Light& l, const Transform2D& t);
 
 // ─── Interior ────────────────────────────────────────────────────
 
-// Whether `p` lies inside what closed contours enclose together (even-odd rule), and how much
-// that is, a hole's contour running the other way than the one around it.
+// Whether `p` lies inside what closed contours enclose together (even-odd rule).
 bool contours_contain(const std::vector<std::vector<Vec2>>& contours, Vec2 p);
 
 // ─── Perimeter ───────────────────────────────────────────────────

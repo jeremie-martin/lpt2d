@@ -115,11 +115,27 @@ Outline path_outline(const Path& path) {
     if (path.vertices.size() < 2) return out;
     out.closed = path.closed && path.vertices.size() >= 3;
     const PathContours boundary(path);
-    for (const auto& contour : boundary.contours) {
+    Contours corners; // of each contour, before they are rounded
+    for (const auto& contour : boundary.contours)
+        for (auto& points = corners.emplace_back(); int i : contour) points.push_back(path.vertices[i].at);
+    // Whether a contour has the inside of the path within it and not around it: one that lies in none of
+    // the others, or in an even number. Contours can share a corner, so the middles of its edges say it.
+    const auto holds_inside = [&](size_t c) {
+        if (corners.size() == 1) return true;
+        Contours others = corners;
+        others.erase(others.begin() + (ptrdiff_t)c);
+        const std::vector<Vec2>& own = corners[c];
+        size_t within = 0;
+        for (size_t i = 0; i < own.size(); ++i) within += contours_contain(others, (own[i] + own[(i + 1) % own.size()]) * 0.5f);
+        return 2 * within < own.size();
+    };
+    for (size_t c = 0; c < boundary.contours.size(); ++c) {
+        const std::vector<int>& contour = boundary.contours[c];
         std::vector<PathVertex> v;
         v.reserve(contour.size());
         for (int i : contour) v.push_back(path.vertices[i]);
-        if (reverse) {
+        const double turns = signed_area2(corners[c], [](Vec2 p) { return p; });
+        if (out.closed && (holds_inside(c) ? turns <= 0.0 : turns > 0.0)) {
             std::reverse(v.begin(), v.end());
             // An edge now sets out from what was its other end.
             const size_t n = v.size();

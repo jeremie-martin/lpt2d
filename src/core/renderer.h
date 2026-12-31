@@ -181,7 +181,7 @@ private:
     } fill_target_, bodies_target_;
     GLuint fill_ms_fbo_ = 0;      // Multisample render target (4x MSAA)
     GLuint fill_ms_rbo_ = 0;      // multisample renderbuffer
-    GLuint fill_ms_stencil_ = 0;  // and its stencil: the turns an outline makes about each sample
+    GLuint fill_ms_stencil_ = 0;  // and its stencil: whether an outline goes round each sample
     GLint fill_loc_bounds_min_ = -1;
     GLint fill_loc_view_scale_ = -1;
     GLint fill_loc_view_offset_ = -1;
