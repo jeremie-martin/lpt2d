@@ -1,0 +1,223 @@
+"""Compare two native builds on Round, checking exact HDR and RGB bytes.
+
+Run from the repository root with Python and NumPy. See benchmarks/round/README.md.
+"""
+
+import argparse
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import statistics
+import subprocess
+import sys
+import time
+from contextlib import ExitStack
+from pathlib import Path
+
+SUITE = Path(__file__).resolve().parents[1] / "benchmarks" / "round"
+GROUPS = ("core", "stress", "motion")
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def shots(group="all"):
+    rows = json.loads((SUITE / "manifest.json").read_bytes())
+    names = [row["name"] for row in rows]
+    if len(set(names)) != len(rows) or set(names) != {
+        p.stem for p in (SUITE / "shots").glob("*.json")
+    }:
+        raise ValueError("Round needs exactly one manifest entry per shot")
+    if {row["group"] for row in rows} != set(GROUPS):
+        raise ValueError("Unexpected or missing Round group")
+    return [row for row in rows if group in ("all", row["group"])]
+
+
+def shot_bytes(row):
+    data = (SUITE / "shots" / (row["name"] + ".json")).read_bytes()
+    if digest(data) != row["sha256"]:
+        raise ValueError(f"Changed input {row['name']}")
+    return data
+
+
+def load_shot(lib, row, size, rays):
+    shot = lib.load_shot_json_string(shot_bytes(row).decode())
+    if size:
+        shot.canvas = lib.Canvas(*size)
+    if rays is not None:
+        shot.trace.rays = rays
+    return shot
+
+
+def extension(build):
+    matches = [build / ("_lpt2d" + suffix) for suffix in importlib.machinery.EXTENSION_SUFFIXES]
+    found = [path for path in matches if path.is_file()]
+    if len(found) != 1:
+        raise ValueError(f"Expected one _lpt2d extension for this Python in {build}")
+    return found[0].resolve()
+
+
+def worker(binary, width, rays):
+    import numpy as np
+
+    # Load this binary explicitly even with an editable installation.
+    spec = importlib.util.spec_from_file_location("_lpt2d", binary)
+    lib = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lib)
+    height = width * 9 // 16
+    session = lib.RenderSession(width, height)
+    try:
+        for line in sys.stdin:
+            row = json.loads(line)
+            shot = load_shot(lib, row, (width, height), rays)
+            start = time.perf_counter_ns()
+            image = session.render_shot(shot, row["frame"])
+            elapsed = (time.perf_counter_ns() - start) / 1e6
+            light = session.read_light()
+            if (
+                image.total_rays != rays
+                or len(image.pixels) != width * height * 3
+                or light.shape != (height, width, 3)
+                or light.dtype != np.float32
+                or not np.isfinite(light).all()
+                or not light.any()
+            ):
+                raise RuntimeError(f"Invalid frame {row['name']}, rays={image.total_rays}")
+            print(json.dumps([elapsed, digest(image.pixels), digest(light.tobytes())]), flush=True)
+            del image, light
+    finally:
+        session.close()
+
+
+def differences(results):
+    """Keep A/B discrepancies separate from changes within a build."""
+    failures = []
+    for name, result in results.items():
+        for key in ("rgb", "hdr"):
+            pairs = result[key]
+            if any(a != b for a, b in pairs):
+                failures.append(f"{name}/{key} differs between builds")
+            for i, label in enumerate(("baseline", "candidate")):
+                if any(pair[i] != pairs[0][i] for pair in pairs):
+                    failures.append(f"{name}/{key} changed within {label}")
+    return failures
+
+
+def compare(args):
+    rows = shots(args.group)
+    binaries = [extension(path) for path in (args.before, args.after)]
+    if binaries[0].samefile(binaries[1]):
+        raise ValueError("Both builds resolve to the same extension")
+    report = {
+        "width": args.width,
+        "height": args.width * 9 // 16,
+        "rays": args.rays,
+        "group": args.group,
+        "repeat": args.repeat,
+        "manifest": digest((SUITE / "manifest.json").read_bytes()),
+        "builds": [{"path": str(path), "sha256": digest(path.read_bytes())} for path in binaries],
+        "results": {},
+    }
+    print(f"Round {args.group}   {args.width} × {report['height']}   {args.rays:,} rays")
+    print(f"{'shot':20} {'before':>9} {'after':>9}     {'change':>7}")
+    with ExitStack() as stack:
+        workers = []
+        for build in binaries:
+            command = [
+                sys.executable,
+                __file__,
+                "_worker",
+                str(build),
+                str(args.width),
+                str(args.rays),
+            ]
+            proc = subprocess.Popen(
+                command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+            )
+            stack.enter_context(proc)
+            workers.append(proc)
+
+        def pair(row, reverse=False):
+            name = row["name"]
+            values = []
+            for p in workers[::-1] if reverse else workers:
+                print(json.dumps(row), file=p.stdin, flush=True)
+                reply = p.stdout.readline()
+                if not reply:
+                    raise RuntimeError(f"Worker exited on {name}")
+                values.append(json.loads(reply))
+            if reverse:
+                values.reverse()
+            result = report["results"].setdefault(name, {"samples": [], "rgb": [], "hdr": []})
+            for key, index in (("rgb", 1), ("hdr", 2)):
+                result[key].append([v[index] for v in values])
+            return [x[0] for x in values]
+
+        for row in rows:
+            name = row["name"]
+            pair(row)
+            result = report["results"][name]
+            for i in range(args.repeat):
+                result["samples"].append(pair(row, i % 2 == 0))
+            a, b = map(statistics.median, zip(*result["samples"], strict=True))
+            result["median_ms"] = [a, b]
+            print(f"{name:20} {a:9.2f} {b:9.2f} ms  {100 * (b / a - 1):+6.1f}%", flush=True)
+
+        # Revisit each motion state after other states occupied the same session.
+        for row in rows:
+            if row["group"] == "motion":
+                pair(row)
+        for row in rows:
+            if row["group"] == "motion" and row["frame"] == 0:
+                pair(row)
+        for p in workers:
+            p.stdin.close()
+            if p.wait():
+                raise RuntimeError("Renderer failed on shutdown")
+
+    failures = differences(report["results"])
+    report["failures"] = failures
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    with args.out.open("x") as stream:
+        json.dump(report, stream, indent=2)
+        stream.write("\n")
+    if failures:
+        raise SystemExit("\n".join(failures))
+    print(f"{len(rows)} shots matched in RGB and HDR, including warm-ups and revisits.")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["_worker"]:
+        worker(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))
+    else:
+        parser = argparse.ArgumentParser(
+            description=__doc__, formatter_class=argparse.ArgumentDefaultsHelpFormatter
+        )
+        parser.add_argument(
+            "before", type=Path, help="directory containing the baseline _lpt2d extension"
+        )
+        parser.add_argument(
+            "after", type=Path, help="directory containing the candidate _lpt2d extension"
+        )
+        parser.add_argument(
+            "--group", choices=("all", *GROUPS), default="all", help="shot selection"
+        )
+        parser.add_argument(
+            "--width", type=int, default=960, help="16:9 canvas width, a multiple of 16"
+        )
+        parser.add_argument("--rays", type=int, default=500_000, help="rays per frame")
+        parser.add_argument(
+            "--repeat", type=int, default=2, help="timed renders per build after warm-up"
+        )
+        parser.add_argument("--out", type=Path, required=True, help="new JSON report path")
+        args = parser.parse_args()
+        if args.width % 16 or min(args.width, args.rays, args.repeat) < 1:
+            parser.error("Use positive settings and a width divisible by 16")
+        if args.out.exists():
+            parser.error(f"Report already exists at {args.out}")
+        try:
+            compare(args)
+        except (ValueError, OSError, RuntimeError) as error:
+            parser.error(str(error))

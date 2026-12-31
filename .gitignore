@@ -34,7 +34,12 @@ __pycache__/
 /.claude/
 
 # Local experiment outputs
-/benchmarks/
+/benchmarks/*
+!/benchmarks/round/
+/benchmarks/round/*
+!/benchmarks/round/README.md
+!/benchmarks/round/manifest.json
+!/benchmarks/round/shots/
 /baselines/
 /brightness_experiment_shots.py
 /circle_brightness_matching.py

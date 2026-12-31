@@ -1,0 +1,552 @@
+{
+  "version": 18,
+  "camera": {
+    "center": [
+      0,
+      0
+    ],
+    "width": 3.5555555555555554
+  },
+  "canvas": {
+    "width": 1920,
+    "height": 1080
+  },
+  "look": {
+    "style": "film",
+    "exposure": -0.89,
+    "depth": 0.045,
+    "color": 1.15,
+    "white": 2.2,
+    "white_softness": 3,
+    "glow": 0.105,
+    "glow_spread": 0.32,
+    "background": [
+      0,
+      0,
+      0
+    ],
+    "opacity": 1,
+    "warmth": 0,
+    "tint": 0,
+    "shadows": 0,
+    "highlights": -0.3,
+    "curve": [
+      0.24,
+      0.495,
+      0.78
+    ],
+    "shadow_tone": [
+      -0.075,
+      -0.23
+    ],
+    "highlight_tone": [
+      0.09,
+      0.063
+    ]
+  },
+  "trace": {
+    "rays": 30000000,
+    "batch": 200000,
+    "depth": 22,
+    "intensity": 1,
+    "seed_mode": "deterministic"
+  },
+  "sky": {
+    "intensity": 0.17,
+    "spectrum": {
+      "type": "color",
+      "color": [
+        0.22,
+        0.38,
+        1
+      ]
+    }
+  },
+  "materials": {
+    "plaster": {
+      "type": "diffuse",
+      "color": [
+        0.52,
+        0.55,
+        0.82
+      ],
+      "fill": 0,
+      "emission": 0,
+      "reflectance": 0.594
+    },
+    "blue-stone-skin": {
+      "type": "splitter",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "fill": 0,
+      "emission": 0,
+      "reflectance": 0.68,
+      "roughness": 0.038
+    },
+    "blue-stone": {
+      "type": "glass",
+      "color": [
+        0.24,
+        0.29,
+        0.61
+      ],
+      "fill": 0.073,
+      "emission": 0,
+      "absorption": 1.17,
+      "ior": 1.12,
+      "roughness": 0.28,
+      "dispersion": 0
+    },
+    "threshold": {
+      "type": "splitter",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "fill": 0,
+      "emission": 0,
+      "reflectance": 0.46,
+      "roughness": 0.047
+    }
+  },
+  "shapes": [
+    {
+      "id": "plaster-0",
+      "material_id": "plaster",
+      "type": "path",
+      "vertices": [
+        [
+          -3.1,
+          -2.68
+        ],
+        [
+          3.1,
+          -2.68
+        ],
+        [
+          3.1,
+          2.68
+        ],
+        [
+          -3.1,
+          2.68
+        ]
+      ],
+      "closed": true
+    },
+    {
+      "id": "blue-stone-1",
+      "material_id": "blue-stone",
+      "type": "path",
+      "vertices": [
+        [
+          0.26449999999999996,
+          -0.65
+        ],
+        [
+          0.3255,
+          -0.65
+        ],
+        [
+          0.3255,
+          0.13,
+          0.009
+        ],
+        [
+          0.26449999999999996,
+          0.13,
+          0.009
+        ]
+      ],
+      "closed": true,
+      "surface_id": "blue-stone-skin"
+    },
+    {
+      "id": "blue-stone-2",
+      "material_id": "blue-stone",
+      "type": "path",
+      "vertices": [
+        [
+          0.015649999999999997,
+          -0.65
+        ],
+        [
+          0.09434999999999999,
+          -0.65
+        ],
+        [
+          0.09434999999999999,
+          0.26,
+          0.009
+        ],
+        [
+          0.015649999999999997,
+          0.26,
+          0.009
+        ]
+      ],
+      "closed": true,
+      "surface_id": "blue-stone-skin"
+    },
+    {
+      "id": "blue-stone-3",
+      "material_id": "blue-stone",
+      "type": "path",
+      "vertices": [
+        [
+          -0.28090000000000004,
+          -0.65
+        ],
+        [
+          -0.17710000000000004,
+          -0.65
+        ],
+        [
+          -0.17710000000000004,
+          0.444,
+          0.009
+        ],
+        [
+          -0.28090000000000004,
+          0.444,
+          0.009
+        ]
+      ],
+      "closed": true,
+      "surface_id": "blue-stone-skin"
+    },
+    {
+      "id": "blue-stone-4",
+      "material_id": "blue-stone",
+      "type": "path",
+      "vertices": [
+        [
+          -0.62515,
+          -0.65
+        ],
+        [
+          -0.48884999999999995,
+          -0.65
+        ],
+        [
+          -0.48884999999999995,
+          0.6819999999999999,
+          0.009
+        ],
+        [
+          -0.62515,
+          0.6819999999999999,
+          0.009
+        ]
+      ],
+      "closed": true,
+      "surface_id": "blue-stone-skin"
+    },
+    {
+      "id": "blue-stone-5",
+      "material_id": "blue-stone",
+      "type": "path",
+      "vertices": [
+        [
+          -1.0171000000000001,
+          -0.65
+        ],
+        [
+          -0.8409000000000001,
+          -0.65
+        ],
+        [
+          -0.8409000000000001,
+          0.974,
+          0.009
+        ],
+        [
+          -1.0171000000000001,
+          0.974,
+          0.009
+        ]
+      ],
+      "closed": true,
+      "surface_id": "blue-stone-skin"
+    },
+    {
+      "id": "blue-stone-6",
+      "material_id": "blue-stone",
+      "type": "path",
+      "vertices": [
+        [
+          -1.45675,
+          -0.65
+        ],
+        [
+          -1.23325,
+          -0.65
+        ],
+        [
+          -1.23325,
+          1.32,
+          0.009
+        ],
+        [
+          -1.45675,
+          1.32,
+          0.009
+        ]
+      ],
+      "closed": true,
+      "surface_id": "blue-stone-skin"
+    },
+    {
+      "id": "blue-stone-7",
+      "material_id": "blue-stone",
+      "type": "path",
+      "vertices": [
+        [
+          -1.9441,
+          -0.65
+        ],
+        [
+          -1.6659,
+          -0.65
+        ],
+        [
+          -1.6659,
+          1.72,
+          0.009
+        ],
+        [
+          -1.9441,
+          1.72,
+          0.009
+        ]
+      ],
+      "closed": true,
+      "surface_id": "blue-stone-skin"
+    },
+    {
+      "id": "blue-stone-8",
+      "material_id": "blue-stone",
+      "type": "path",
+      "vertices": [
+        [
+          0.5165,
+          -0.65
+        ],
+        [
+          0.5774999999999999,
+          -0.65
+        ],
+        [
+          0.5774999999999999,
+          0.18,
+          0.009
+        ],
+        [
+          0.5165,
+          0.18,
+          0.009
+        ]
+      ],
+      "closed": true,
+      "surface_id": "blue-stone-skin"
+    },
+    {
+      "id": "blue-stone-9",
+      "material_id": "blue-stone",
+      "type": "path",
+      "vertices": [
+        [
+          0.7476499999999999,
+          -0.65
+        ],
+        [
+          0.8263499999999999,
+          -0.65
+        ],
+        [
+          0.8263499999999999,
+          0.31,
+          0.009
+        ],
+        [
+          0.7476499999999999,
+          0.31,
+          0.009
+        ]
+      ],
+      "closed": true,
+      "surface_id": "blue-stone-skin"
+    },
+    {
+      "id": "blue-stone-10",
+      "material_id": "blue-stone",
+      "type": "path",
+      "vertices": [
+        [
+          1.0191,
+          -0.65
+        ],
+        [
+          1.1229,
+          -0.65
+        ],
+        [
+          1.1229,
+          0.494,
+          0.009
+        ],
+        [
+          1.0191,
+          0.494,
+          0.009
+        ]
+      ],
+      "closed": true,
+      "surface_id": "blue-stone-skin"
+    },
+    {
+      "id": "blue-stone-11",
+      "material_id": "blue-stone",
+      "type": "path",
+      "vertices": [
+        [
+          1.33085,
+          -0.65
+        ],
+        [
+          1.46715,
+          -0.65
+        ],
+        [
+          1.46715,
+          0.732,
+          0.009
+        ],
+        [
+          1.33085,
+          0.732,
+          0.009
+        ]
+      ],
+      "closed": true,
+      "surface_id": "blue-stone-skin"
+    },
+    {
+      "id": "blue-stone-12",
+      "material_id": "blue-stone",
+      "type": "path",
+      "vertices": [
+        [
+          1.6829,
+          -0.65
+        ],
+        [
+          1.8591000000000002,
+          -0.65
+        ],
+        [
+          1.8591000000000002,
+          1.024,
+          0.009
+        ],
+        [
+          1.6829,
+          1.024,
+          0.009
+        ]
+      ],
+      "closed": true,
+      "surface_id": "blue-stone-skin"
+    },
+    {
+      "id": "blue-stone-13",
+      "material_id": "blue-stone",
+      "type": "path",
+      "vertices": [
+        [
+          2.0752499999999996,
+          -0.65
+        ],
+        [
+          2.29875,
+          -0.65
+        ],
+        [
+          2.29875,
+          1.37,
+          0.009
+        ],
+        [
+          2.0752499999999996,
+          1.37,
+          0.009
+        ]
+      ],
+      "closed": true,
+      "surface_id": "blue-stone-skin"
+    },
+    {
+      "id": "threshold-14",
+      "material_id": "threshold",
+      "type": "segment",
+      "a": [
+        -2.85,
+        -0.65
+      ],
+      "b": [
+        2.85,
+        -0.65
+      ]
+    }
+  ],
+  "lights": [
+    {
+      "id": "sun",
+      "intensity": 1.31,
+      "spectrum": {
+        "type": "color",
+        "color": [
+          1,
+          0.154,
+          0.042
+        ]
+      },
+      "type": "point",
+      "position": [
+        0.421,
+        -0.048
+      ]
+    },
+    {
+      "id": "dusk",
+      "intensity": 1.87,
+      "spectrum": {
+        "type": "color",
+        "color": [
+          1,
+          0.577,
+          0.274
+        ]
+      },
+      "type": "projector",
+      "position": [
+        -2.07,
+        1.81
+      ],
+      "direction": [
+        1,
+        -0.796
+      ],
+      "source_radius": 0.957,
+      "source": "line",
+      "spread": 0.159,
+      "softness": 0.68
+    }
+  ],
+  "groups": [],
+  "name": "Pillars"
+}

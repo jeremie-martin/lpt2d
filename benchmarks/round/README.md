@@ -1,0 +1,100 @@
+# Round
+
+Use Round to compare renderer changes on authored shots. The same 23 inputs serve
+three purposes. The Python tests check that revisiting a scene reproduces its light
+and pixels. The paired runner checks two builds and times full frames. The profiler
+breaks the cost down by GPU stage.
+
+| Group | Inputs | What to look for |
+| --- | ---: | --- |
+| core | 12 | Common and expensive shots, from Bowl's single mirror to Aureole's eight groups. Film, AgX, ACES 2 and neutral looks. |
+| stress | 2 | Spiral has a single 4,800-vertex path. Contact has 960 circles. Keep their timings separate from core. |
+| motion | 9 | Frames 0, 37 and 75 of Venetian (lamps change), Counterweight (shapes change) and Open Cup (both change). |
+
+[The manifest](manifest.json) records the source, purpose, frame number and SHA-256
+of every shot. The snapshots are self-contained. Motion measures rendering and
+state changes, excluding scene generation, interpolation and encoding.
+
+## Regular checks
+
+Run from the repository root with the project's Python environment and a GPU.
+The small check runs as part of the ordinary test suite, using the installed
+extension. Reinstall after a native change.
+
+```sh
+python -m pytest -q tests/test_round.py
+```
+
+For a renderer change, compare a known baseline with the candidate. Keep one
+build directory for each. Use the same compiler, build flags, Python ABI, GPU
+and driver. Build the `_lpt2d` CMake target in both directories. For example,
+to preserve the baseline before editing in a single working tree, copy the
+Release extension once to a fresh directory, then rebuild the candidate.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target _lpt2d -j
+mkdir build/before
+cp build/_lpt2d*.so build/before/
+# After making the change
+cmake --build build --target _lpt2d -j
+python tools/bench_round.py build/before build --out build/check.json
+```
+
+The runner loads each binary directly in its own process. It checks all shots at
+960 × 540 and 500,000 rays by default. Each process keeps one render session.
+Every warm-up, timed frame and motion revisit must match byte for byte in the
+8-bit RGB image and the float32 light before the look. The runner replays all
+nine motion frames and then the three opening frames.
+
+A mismatch returns a failing exit status. Inspect `failures` in the JSON report
+to distinguish an A/B difference from instability within one build. For an
+intentional image change, investigate the first differing buffer and justify
+the change with an independent check such as [the optics tests](../../tests/test_optics.py)
+or [randomized ray tracing](../../tools/stress.py). Exact agreement alone cannot
+establish physical accuracy. Maintain a separate comparison for each compiler.
+GCC and Clang can produce different bytes even at the same revision.
+
+## Performance
+
+Use the full core run for a performance claim. Keep the GPU otherwise idle.
+Choose a fresh output filename for each run. Record the revisions, toolchain,
+GPU and driver alongside the reports.
+
+```sh
+python tools/bench_round.py build/before build --group core \
+  --width 1920 --rays 10000000 --repeat 6 --out build/core.json
+python tools/bench.py --round core --size 1920x1080 --rays 1000000 \
+  --repeat 3 --save build/stages.json
+```
+
+The paired run overrides only canvas size and ray budget. It warms each shot
+once and alternates which build runs first. An even repeat count balances
+order. Wall time covers the Python render call through pixel readback. Input
+parsing, the separate light readback and hashing are outside the timer.
+Compare per-shot medians and repeat noisy cases. A positive change means more
+time. Timing changes never trigger a fidelity failure.
+
+Reports identify the manifest and binaries by digest. Each pair lists baseline
+then candidate, regardless of execution order. `samples` and `median_ms` are in
+milliseconds. The RGB and HDR hash histories include the initial warm-up and any
+revisits. Build-specific reports belong under `build/`.
+
+The profiler uses the installed extension. It keeps the fastest frame and
+measures the GPU stages in a separate synchronized session. Their sum can
+differ from full-frame time. Use `--counts` for segments and deposits,
+`--measures` for image analysis, or `--against` with a previous profiler
+report. The built-in scenes remain available via `python tools/bench.py`.
+
+## Maintaining the collection
+
+The initial selection came from 1,966 successful preview renders of version-18
+shots. It covers distinct workloads, including infrequent ones. It does not
+estimate their frequency in an arbitrary production.
+
+Keep the set small. For a replacement, describe the missing workload and what
+coverage would be lost. Commit the shot, manifest, and any affected coverage
+tests together. Preserve authored settings and deterministic seeds. Check the
+file digest with `sha256sum`. Run both builds on the same new inputs before
+comparing timings. Retain the original reports separately when inputs change.
+Record durable findings in the [optimization log](../../OPTIMIZATION_LOG.md).

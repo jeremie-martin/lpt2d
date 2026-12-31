@@ -219,6 +219,17 @@ cmake --build build --target static-analysis-cppcheck
 cmake --build build --target static-analysis-iwyu
 ```
 
+## Renderer benchmarks
+
+[Round](benchmarks/round/README.md) is the regular performance and fidelity
+suite. The Python tests replay its 23 shots at small size. For renderer changes,
+compare two Release builds on the same GPU, then profile the expensive stages.
+
+```bash
+python tools/bench_round.py build/before build --out build/check.json
+python tools/bench.py --round core --size 1920x1080 --rays 1000000
+```
+
 ## Repository Layout
 
 - `src/` - C++ core, CLI, GUI, shaders, and Python bindings
@@ -227,6 +238,7 @@ cmake --build build --target static-analysis-iwyu
 - `scenes/` - built-in authored shots
 - `shots/` - finished pictures to open, vary and save new versions of
 - `looks/` - look presets: looks on their own, as JSON
+- `benchmarks/round/` - frozen shots, motion snapshots and benchmark protocol
 - `tests/` - optics, light transport, look, file format and authoring tests
 - `docs/` - compact project documentation
 - `renders/` - curated outputs and render notes

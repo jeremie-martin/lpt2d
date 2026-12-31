@@ -1,0 +1,186 @@
+[
+  {
+    "name": "bowl",
+    "group": "core",
+    "frame": 75,
+    "source": "makers/d/motion/two_lamps_whole_bowl/f075.json",
+    "sha256": "a10f7201b79544c928c56c67ae301fd4465764697fb6e52985bf3e640242295a",
+    "purpose": "One circle, two projectors, four bounces maximum. Low tracing cost control."
+  },
+  {
+    "name": "cloudbank",
+    "group": "core",
+    "frame": 0,
+    "source": "work/s3/shots/cloudbank.json",
+    "sha256": "f14e5d8df8a838699f533cca5bd6e2ca471e998097a33551f22edde8711a3d69",
+    "purpose": "Emissive geometry alone. No explicit lamps or sky light."
+  },
+  {
+    "name": "lotus",
+    "group": "core",
+    "frame": 0,
+    "source": "work/s3/shots/lotus.json",
+    "sha256": "cb84e7f66a99b1b492dbb7177026b45b754038f34fd3b4afcdf0e28cc74c967a",
+    "purpose": "Seven neon sources, 180 path vertices, absorption and splitters."
+  },
+  {
+    "name": "fibres",
+    "group": "core",
+    "frame": 0,
+    "source": "work/s3/shots/fibres.json",
+    "sha256": "34d2493079f00d78b76194864ad3b9b2c9a081793b1b14cb67cda7d5765b6db9",
+    "purpose": "Five projectors, narrow paths and depth 40."
+  },
+  {
+    "name": "pillars",
+    "group": "core",
+    "frame": 0,
+    "source": "makers/a/shots/pillars.json",
+    "sha256": "40c52f34d899205ab43a6e8a00e23ede0bdf83ca0e4414ffa2794b6e251e34fa",
+    "purpose": "Sky illumination, a point light and a projector with glow."
+  },
+  {
+    "name": "touching-glass",
+    "group": "core",
+    "frame": 0,
+    "source": "makers/c/shots/Touching_Glass_2.json",
+    "sha256": "190be3fdd0ab1a4ebf90d28dfc721c080a8c429a4cbf505339af1e4ad35cafa8",
+    "purpose": "Overlapping circles and two concentric shells with 0.009 spacing."
+  },
+  {
+    "name": "pollen",
+    "group": "core",
+    "frame": 0,
+    "source": "light/scenes/N30-Pollen.json",
+    "sha256": "f7e82f26d96d5d893e9f051321b43e29fa964f12de0bfc9c5fddd64781af051f",
+    "purpose": "386 glass ellipses and two segment lights. Many region words."
+  },
+  {
+    "name": "sodium",
+    "group": "core",
+    "frame": 0,
+    "source": "work/play_lights/shots/leaves_24_sodium.json",
+    "sha256": "55f4aa35d055c103252c9e154d6a9783f607a2258cf2a513dd07deec9d77c71f",
+    "purpose": "Line spectrum at 589 and 589.6 nm with unequal weights."
+  },
+  {
+    "name": "cochlea",
+    "group": "core",
+    "frame": 0,
+    "source": "makers/a/shots/cochlea.json",
+    "sha256": "5fb8c8e365373a747b33f26da4eec9e3f12e4d79256e6f1f45446f4bf75f351b",
+    "purpose": "Rotated and scaled group with glow."
+  },
+  {
+    "name": "paper",
+    "group": "core",
+    "frame": 0,
+    "source": "fog/scenes_all/1a61cd097725.json",
+    "sha256": "bcd0d3102ff045afb282bc831bb206b7578b64901ec20bbbcc3d75e5519c4bfe",
+    "purpose": "38 paths and an AgX look."
+  },
+  {
+    "name": "crossing",
+    "group": "core",
+    "frame": 0,
+    "source": "fog/scenes_all/0075261444a6.json",
+    "sha256": "126c6cde55fb68ed5dd78e0e478d2975194ed48dfcbe6c210016b25520fe68cf",
+    "purpose": "Dispersive glass, mixed lights and ACES 2."
+  },
+  {
+    "name": "aureole",
+    "group": "core",
+    "frame": 0,
+    "source": "fog/scenes_all/e66f893932eb.json",
+    "sha256": "db422fafa9cd2b2d1d74ffa674789ddd252be679e3618df0c6edf1aeae22e302",
+    "purpose": "Eight groups, emissive materials and the neutral look."
+  },
+  {
+    "name": "spiral",
+    "group": "stress",
+    "frame": 0,
+    "source": "makers/d/shots/gsA.json",
+    "sha256": "d45bf92a737f62551ce97db0064e0dd56031a7d1d241fb59cb51bb6bf1ed1e65",
+    "purpose": "Single 4,800-vertex dispersive path at depth 80."
+  },
+  {
+    "name": "contact",
+    "group": "stress",
+    "frame": 0,
+    "source": "work/r2_f/shots/01_contact_v5.json",
+    "sha256": "925f47c387d0aa7cd8683e14e55e0467562a18ad639909064ae97b51e8c8d0ad",
+    "purpose": "960 circles and depth 90. Dense intersection workload."
+  },
+  {
+    "name": "venetian-0",
+    "group": "motion",
+    "frame": 0,
+    "source": "makers/d/motion/venetian/f000.json",
+    "sha256": "4cc625f6e953f24909981b8da9ff65767244b8d6d2a059e130135d5b7758cfd3",
+    "purpose": "Changing lamps and fixed geometry."
+  },
+  {
+    "name": "venetian-37",
+    "group": "motion",
+    "frame": 37,
+    "source": "makers/d/motion/venetian/f037.json",
+    "sha256": "1b7515947c56fc17047e3cbfe5ea60a32d3524f58b6ce08cb6f9627edfb4561d",
+    "purpose": "Changing lamps and fixed geometry."
+  },
+  {
+    "name": "venetian-75",
+    "group": "motion",
+    "frame": 75,
+    "source": "makers/d/motion/venetian/f075.json",
+    "sha256": "7f0417f800d0fc0b1385ff0d254339030f36bf34f90166e58f6c1195547cdcc4",
+    "purpose": "Changing lamps and fixed geometry."
+  },
+  {
+    "name": "counterweight-0",
+    "group": "motion",
+    "frame": 0,
+    "source": "makers/d/motion/Counterweight/f000.json",
+    "sha256": "54221d833f209506b142d24ec208919923449bb5dee645fbff3de269e0005a14",
+    "purpose": "Changing geometry and fixed lamps."
+  },
+  {
+    "name": "counterweight-37",
+    "group": "motion",
+    "frame": 37,
+    "source": "makers/d/motion/Counterweight/f037.json",
+    "sha256": "0892528431309370236987a89684446ef32f35d40b04f93e20a4cfa548f007dd",
+    "purpose": "Changing geometry and fixed lamps."
+  },
+  {
+    "name": "counterweight-75",
+    "group": "motion",
+    "frame": 75,
+    "source": "makers/d/motion/Counterweight/f075.json",
+    "sha256": "d4865f518d252aedd2cfe2cdd2b55348fb434d01a669f00a541b316a50ddfae9",
+    "purpose": "Changing geometry and fixed lamps."
+  },
+  {
+    "name": "open_cup-0",
+    "group": "motion",
+    "frame": 0,
+    "source": "makers/d/motion/Open_Cup/f000.json",
+    "sha256": "d6767a8a672e3891834ba0f30ec8762d000290bc17dfd63a64ae7e9bd0efc2e1",
+    "purpose": "Changing geometry and lamps, including an arc."
+  },
+  {
+    "name": "open_cup-37",
+    "group": "motion",
+    "frame": 37,
+    "source": "makers/d/motion/Open_Cup/f037.json",
+    "sha256": "ff9be4c22f3ccb911b586a5dcf316eb6bd6850663289d3679107c165c08f93d1",
+    "purpose": "Changing geometry and lamps, including an arc."
+  },
+  {
+    "name": "open_cup-75",
+    "group": "motion",
+    "frame": 75,
+    "source": "makers/d/motion/Open_Cup/f075.json",
+    "sha256": "927d480962b50b18929198cf72c5f577e32518e4b3f2c49df20cd0d459b33612",
+    "purpose": "Changing geometry and lamps, including an arc."
+  }
+]

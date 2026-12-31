@@ -49,7 +49,16 @@ after a change to the tracer or to outlines; a scene that fails is saved under
 python tools/stress.py --scenes 200 --seed 1
 ```
 
-`tools/bench.py` times a frame of every built-in scene and says what the time
+Use [Round](benchmarks/round/README.md) for renderer changes. The ordinary Python
+suite checks replay. Compare baseline and candidate builds with the same compiler
+for exact RGB and HDR agreement. Use the larger core run for performance claims.
+
+```bash
+python tools/bench_round.py build/before build --out build/check.json
+python tools/bench.py --round core --size 1920x1080 --rays 1000000
+```
+
+By default `tools/bench.py` times a frame of every built-in scene and says what the time
 went to (tracing, depositing into line space, gathering); `--save` and
 `--against` compare two runs. Run it before and after a change meant to be
 faster, one after the other, with nothing else on the GPU.

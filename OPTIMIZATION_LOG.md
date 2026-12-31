@@ -21,6 +21,60 @@ can be summarized in this file.
 - Keep experiment-by-experiment detail only when it remains useful for future
   optimization work.
 
+## Round baseline and the cost of short outlines
+
+Use [Round](benchmarks/round/README.md) for paired checks and timings. The small
+test replays all shots in a different order. The paired comparison includes
+both RGB and HDR hashes on every render, including warm-ups and motion revisits.
+At 960 × 540 and 500k rays, all 23 inputs matched between `54a14ca` and
+`845a0b3`, separately with GCC 16.2.1 and Clang 23.1.5. Comparing those two
+compilers with each other changed both buffers on all 23 shots, including on
+the earlier revision. Keep the toolchain fixed.
+
+The one-mask tracer on an RTX 4090 (driver 620.73.04), GCC 16.2.1 Release,
+1920 × 1080 at 10M rays. Each shot had one warm-up and six timed renders
+in alternating order per build. Times are medians for the Python render
+call including pixel readback. All 12 shots matched exactly in both buffers,
+with a median per-shot reduction of 34.6%.
+
+| Core shot | 54a14ca (ms) | 845a0b3 (ms) | Time saved |
+| --- | ---: | ---: | ---: |
+| bowl | 132.5 | 123.7 | 6.6% |
+| cloudbank | 381.2 | 272.1 | 28.6% |
+| lotus | 2599.3 | 1591.0 | 38.8% |
+| fibres | 2248.3 | 1290.3 | 42.6% |
+| pillars | 978.5 | 633.9 | 35.2% |
+| touching-glass | 328.7 | 288.3 | 12.3% |
+| pollen | 2162.3 | 1370.9 | 36.6% |
+| sodium | 1475.1 | 1002.6 | 32.0% |
+| cochlea | 700.2 | 461.9 | 34.0% |
+| paper | 3014.4 | 1843.4 | 38.8% |
+| crossing | 844.6 | 605.8 | 28.3% |
+| aureole | 4290.5 | 2586.6 | 39.7% |
+
+A separate profile of `845a0b3` on the same GPU at 1080p and 1M rays
+(`tools/bench.py --round core --size 1920x1080 --rays 1000000 --repeat 3`)
+put tracing ahead of depositing light on ten of the twelve shots. The fastest
+synchronized stage measurements below are rounded to milliseconds. The last
+two columns count straight segments and conics in the packed `GPUScene`,
+and how many of those pieces lack a tight spatial bound for skipping their run.
+
+| Shot | Trace (ms) | Deposit (ms) | Pieces | Without culling |
+| --- | ---: | ---: | ---: | ---: |
+| Aureole | 208 | 47 | 270 | 270 |
+| Paper | 142 | 33 | 308 | 308 |
+| Lotus | 130 | 30 | 205 | 205 |
+| Fibres | 121 | 13 | 124 | 124 |
+| Cloudbank | 15 | 10 | 233 | 13 |
+
+In `gpu_scene.cpp`, `cut_runs` gives spatial bounds to outlines with at
+least 32 pieces of a kind. Many small outlines can leave hundreds of pieces
+to check at every bounce. A useful next experiment is conservative culling
+for these short outlines. Keep traversal order and all crossings needed to
+identify the current medium. Other scene differences also affect the timings,
+so these measurements alone do not establish how much time culling could save.
+Bowl and Touching Glass remain useful controls for changes to deposition.
+
 ## One region mask per ray
 
 Each search rebuilds the set of glass regions containing the ray from

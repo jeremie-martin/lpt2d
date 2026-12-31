@@ -1,0 +1,519 @@
+{
+  "version": 18,
+  "name": "leaves_24_sodium",
+  "camera": {
+    "center": [0.0, 0.0],
+    "width": 3.5555556
+  },
+  "canvas": {
+    "width": 960,
+    "height": 540
+  },
+  "look": {
+    "style": "film",
+    "exposure": 0.0,
+    "depth": 0.03,
+    "color": 1.1,
+    "white": 2.2,
+    "white_softness": 3.0,
+    "glow": 0.0,
+    "glow_spread": 0.3,
+    "background": [0.0, 0.0, 0.0],
+    "opacity": 1.0,
+    "warmth": 0.0,
+    "tint": 0.0,
+    "shadows": 0.0,
+    "highlights": 0.0,
+    "curve": [0.25, 0.5, 0.75],
+    "shadow_tone": [0.0, 0.0],
+    "highlight_tone": [0.0, 0.0]
+  },
+  "trace": {
+    "rays": 14000000,
+    "batch": 200000,
+    "depth": 24,
+    "intensity": 1.0,
+    "seed_mode": "deterministic"
+  },
+  "materials": {
+    "pale": {
+      "type": "glass",
+      "ior": 1.19,
+      "dispersion": 0.0,
+      "absorption": 1.2,
+      "color": [0.95, 0.85, 0.7],
+      "roughness": 0.5,
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "pale_": {
+      "type": "splitter",
+      "reflectance": 0.7,
+      "color": [0.956, 0.868, 0.736],
+      "roughness": 0.4,
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "petrol": {
+      "type": "glass",
+      "ior": 1.19,
+      "dispersion": 0.0,
+      "absorption": 1.2,
+      "color": [0.05, 0.35, 0.42],
+      "roughness": 0.5,
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "petrol_": {
+      "type": "splitter",
+      "reflectance": 0.7,
+      "color": [0.164, 0.428, 0.4896],
+      "roughness": 0.4,
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "rust": {
+      "type": "glass",
+      "ior": 1.19,
+      "dispersion": 0.0,
+      "absorption": 1.2,
+      "color": [0.85, 0.22, 0.08],
+      "roughness": 0.5,
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "rust_": {
+      "type": "splitter",
+      "reflectance": 0.7,
+      "color": [0.868, 0.3136, 0.1904],
+      "roughness": 0.4,
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "w_bottom": {
+      "type": "diffuse",
+      "reflectance": 0.7,
+      "color": [0.8, 0.8, 0.8],
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "w_left": {
+      "type": "diffuse",
+      "reflectance": 0.7,
+      "color": [0.8, 0.8, 0.8],
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "w_right": {
+      "type": "diffuse",
+      "reflectance": 0.7,
+      "color": [0.8, 0.8, 0.8],
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "w_top": {
+      "type": "diffuse",
+      "reflectance": 0.7,
+      "color": [0.8, 0.8, 0.8],
+      "emission": 0.0,
+      "fill": 0.0
+    }
+  },
+  "shapes": [
+    {
+      "id": "leaf0",
+      "type": "path",
+      "vertices": [
+        [0.63496804, 0.46259117],
+        [0.42538762, 0.38611087, "smooth"],
+        [0.24992414, 0.52389973],
+        [0.44378018, 0.50162405, "smooth"]
+      ],
+      "closed": true,
+      "material_id": "petrol",
+      "surface_id": "petrol_"
+    },
+    {
+      "id": "leaf1",
+      "type": "path",
+      "vertices": [
+        [1.2468898, 0.8461405],
+        [1.0311065, 0.79953593, "smooth"],
+        [0.8785038, 0.9590567],
+        [1.0649813, 0.91005176, "smooth"]
+      ],
+      "closed": true,
+      "material_id": "rust",
+      "surface_id": "rust_"
+    },
+    {
+      "id": "leaf2",
+      "type": "path",
+      "vertices": [
+        [-1.8289056, 0.114128046],
+        [-1.5997959, -0.00082192436, "smooth"],
+        [-1.5622568, -0.25438762],
+        [-1.7103506, -0.080816574, "smooth"]
+      ],
+      "closed": true,
+      "material_id": "petrol",
+      "surface_id": "petrol_"
+    },
+    {
+      "id": "leaf3",
+      "type": "path",
+      "vertices": [
+        [1.6908345, 0.14009367],
+        [1.5036583, 0.2504489, "smooth"],
+        [1.5013338, 0.4677225],
+        [1.601947, 0.3072991, "smooth"]
+      ],
+      "closed": true,
+      "material_id": "pale",
+      "surface_id": "pale_"
+    },
+    {
+      "id": "leaf4",
+      "type": "path",
+      "vertices": [
+        [1.408035, -1.0317581],
+        [1.3209503, -0.77131975, "smooth"],
+        [1.4784485, -0.5463616],
+        [1.4665692, -0.7924438, "smooth"]
+      ],
+      "closed": true,
+      "material_id": "petrol",
+      "surface_id": "petrol_"
+    },
+    {
+      "id": "leaf5",
+      "type": "path",
+      "vertices": [
+        [-0.31094047, -0.5613171],
+        [-0.13548926, -0.40830395, "smooth"],
+        [0.08823762, -0.47266576],
+        [-0.10889385, -0.52805734, "smooth"]
+      ],
+      "closed": true,
+      "material_id": "rust",
+      "surface_id": "rust_"
+    },
+    {
+      "id": "leaf6",
+      "type": "path",
+      "vertices": [
+        [-1.8999043, -0.4916856],
+        [-1.7016591, -0.49059477, "smooth"],
+        [-1.6056737, -0.6640568],
+        [-1.7533705, -0.5788639, "smooth"]
+      ],
+      "closed": true,
+      "material_id": "petrol",
+      "surface_id": "petrol_"
+    },
+    {
+      "id": "leaf7",
+      "type": "path",
+      "vertices": [
+        [-0.6691451, 1.0453744],
+        [-0.6928687, 0.78508955, "smooth"],
+        [-0.91858184, 0.6533147],
+        [-0.8104866, 0.85992056, "smooth"]
+      ],
+      "closed": true,
+      "material_id": "pale",
+      "surface_id": "pale_"
+    },
+    {
+      "id": "leaf8",
+      "type": "path",
+      "vertices": [
+        [0.8869919, -0.85343134],
+        [0.86310154, -0.65346926, "smooth"],
+        [1.0262314, -0.53538346],
+        [0.9585159, -0.6952411, "smooth"]
+      ],
+      "closed": true,
+      "material_id": "petrol",
+      "surface_id": "petrol_"
+    },
+    {
+      "id": "leaf9",
+      "type": "path",
+      "vertices": [
+        [0.2452496, -0.9363204],
+        [0.33531898, -0.6726253, "smooth"],
+        [0.60040855, -0.5867467],
+        [0.4401911, -0.77917296, "smooth"]
+      ],
+      "closed": true,
+      "material_id": "rust",
+      "surface_id": "rust_"
+    },
+    {
+      "id": "leaf10",
+      "type": "path",
+      "vertices": [
+        [-1.7976811, 0.9556249],
+        [-1.6842333, 0.75991476, "smooth"],
+        [-1.7895399, 0.55970645],
+        [-1.8030088, 0.7574724, "smooth"]
+      ],
+      "closed": true,
+      "material_id": "petrol",
+      "surface_id": "petrol_"
+    },
+    {
+      "id": "leaf11",
+      "type": "path",
+      "vertices": [
+        [-1.1824776, -0.46982118],
+        [-0.9813041, -0.50061125, "smooth"],
+        [-0.9094365, -0.69101566],
+        [-1.0476624, -0.5825235, "smooth"]
+      ],
+      "closed": true,
+      "material_id": "pale",
+      "surface_id": "pale_"
+    },
+    {
+      "id": "leaf12",
+      "type": "path",
+      "vertices": [
+        [1.9238257, 0.6659387],
+        [1.6861817, 0.65887845, "smooth"],
+        [1.5496062, 0.853485],
+        [1.7424456, 0.7711443, "smooth"]
+      ],
+      "closed": true,
+      "material_id": "petrol",
+      "surface_id": "petrol_"
+    },
+    {
+      "id": "leaf13",
+      "type": "path",
+      "vertices": [
+        [-0.67385024, -0.68907607],
+        [-0.5041919, -0.5792573, "smooth"],
+        [-0.32558224, -0.67382324],
+        [-0.49961603, -0.68373775, "smooth"]
+      ],
+      "closed": true,
+      "material_id": "rust",
+      "surface_id": "rust_"
+    },
+    {
+      "id": "leaf14",
+      "type": "path",
+      "vertices": [
+        [-0.7335681, 0.38339913],
+        [-0.6134729, 0.22118637, "smooth"],
+        [-0.6966464, 0.037289657],
+        [-0.7173057, 0.21010986, "smooth"]
+      ],
+      "closed": true,
+      "material_id": "petrol",
+      "surface_id": "petrol_"
+    },
+    {
+      "id": "leaf15",
+      "type": "path",
+      "vertices": [
+        [1.1987768, -0.2061429],
+        [1.0488795, -0.06981849, "smooth"],
+        [1.0945534, 0.12758327],
+        [1.1489973, -0.038551454, "smooth"]
+      ],
+      "closed": true,
+      "material_id": "pale",
+      "surface_id": "pale_"
+    },
+    {
+      "id": "leaf16",
+      "type": "path",
+      "vertices": [
+        [-1.0708822, 0.723141],
+        [-0.9823764, 0.50986975, "smooth"],
+        [-1.1141618, 0.32026353],
+        [-1.1032397, 0.5228536, "smooth"]
+      ],
+      "closed": true,
+      "material_id": "petrol",
+      "surface_id": "petrol_"
+    },
+    {
+      "id": "leaf17",
+      "type": "path",
+      "vertices": [
+        [1.7585036, -0.2630029],
+        [1.6148493, -0.12112882, "smooth"],
+        [1.668751, 0.07344605],
+        [1.7157841, -0.09420307, "smooth"]
+      ],
+      "closed": true,
+      "material_id": "rust",
+      "surface_id": "rust_"
+    },
+    {
+      "id": "leaf18",
+      "type": "path",
+      "vertices": [
+        [0.17093933, 0.59372634],
+        [0.020370498, 0.36101538, "smooth"],
+        [-0.25619453, 0.34265417],
+        [-0.054951146, 0.48915553, "smooth"]
+      ],
+      "closed": true,
+      "material_id": "petrol",
+      "surface_id": "petrol_"
+    },
+    {
+      "id": "leaf19",
+      "type": "path",
+      "vertices": [
+        [1.1371131, 0.24651113],
+        [0.90878534, 0.31773418, "smooth"],
+        [0.8421532, 0.5474436],
+        [0.9990651, 0.40622213, "smooth"]
+      ],
+      "closed": true,
+      "material_id": "pale",
+      "surface_id": "pale_"
+    },
+    {
+      "id": "leaf20",
+      "type": "path",
+      "vertices": [
+        [0.57924706, -0.3734274],
+        [0.48260516, -0.15261528, "smooth"],
+        [0.6127578, 0.050258882],
+        [0.60971105, -0.16266851, "smooth"]
+      ],
+      "closed": true,
+      "material_id": "petrol",
+      "surface_id": "petrol_"
+    },
+    {
+      "id": "leaf21",
+      "type": "path",
+      "vertices": [
+        [-0.9071846, -0.02228881],
+        [-0.7076153, -0.12238821, "smooth"],
+        [-0.6874133, -0.34473854],
+        [-0.8043502, -0.1883196, "smooth"]
+      ],
+      "closed": true,
+      "material_id": "rust",
+      "surface_id": "rust_"
+    },
+    {
+      "id": "leaf22",
+      "type": "path",
+      "vertices": [
+        [0.5029953, 0.9609001],
+        [0.305102, 0.82177407, "smooth"],
+        [0.079457596, 0.90896595],
+        [0.28952175, 0.9488354, "smooth"]
+      ],
+      "closed": true,
+      "material_id": "petrol",
+      "surface_id": "petrol_"
+    },
+    {
+      "id": "leaf23",
+      "type": "path",
+      "vertices": [
+        [-1.6770252, 0.60600924],
+        [-1.4915287, 0.44364238, "smooth"],
+        [-1.521566, 0.19895954],
+        [-1.6136436, 0.39700463, "smooth"]
+      ],
+      "closed": true,
+      "material_id": "pale",
+      "surface_id": "pale_"
+    },
+    {
+      "id": "leaf24",
+      "type": "path",
+      "vertices": [
+        [-1.6296791, -0.89729637],
+        [-1.4195846, -0.8508914, "smooth"],
+        [-1.2719299, -1.007388],
+        [-1.4526122, -0.9582162, "smooth"]
+      ],
+      "closed": true,
+      "material_id": "petrol",
+      "surface_id": "petrol_"
+    },
+    {
+      "id": "leaf25",
+      "type": "path",
+      "vertices": [
+        [-0.18465702, 1.0927556],
+        [-0.28845814, 0.87446237, "smooth"],
+        [-0.5276335, 0.83950853],
+        [-0.36443228, 0.9773553, "smooth"]
+      ],
+      "closed": true,
+      "material_id": "rust",
+      "surface_id": "rust_"
+    },
+    {
+      "id": "e2",
+      "type": "segment",
+      "a": [-2.62, -1.95],
+      "b": [-2.62, 1.95],
+      "material_id": "w_left"
+    },
+    {
+      "id": "e3",
+      "type": "segment",
+      "a": [2.62, 1.95],
+      "b": [2.62, -1.95],
+      "material_id": "w_right"
+    },
+    {
+      "id": "e4",
+      "type": "segment",
+      "a": [-2.62, 1.95],
+      "b": [2.62, 1.95],
+      "material_id": "w_top"
+    },
+    {
+      "id": "e5",
+      "type": "segment",
+      "a": [2.62, -1.95],
+      "b": [-2.62, -1.95],
+      "material_id": "w_bottom"
+    }
+  ],
+  "lights": [
+    {
+      "id": "e1",
+      "type": "projector",
+      "position": [-2.15, 1.4],
+      "direction": [0.8429222, -0.53803545],
+      "source_radius": 0.45,
+      "spread": 0.02,
+      "source": "line",
+      "softness": 0.15,
+      "intensity": 1.0,
+      "spectrum": {
+        "type": "lines",
+        "lines": [
+          [589.0, 0.0, 2.0],
+          [589.6, 0.0, 1.0]
+        ]
+      }
+    }
+  ],
+  "sky": {
+    "intensity": 0.0,
+    "spectrum": {
+      "type": "range",
+      "wavelength_min": 380.0,
+      "wavelength_max": 780.0
+    }
+  },
+  "groups": []
+}
