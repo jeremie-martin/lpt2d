@@ -22,6 +22,33 @@ can be summarized in this file.
 - Keep experiment-by-experiment detail only when it remains useful for future
   optimization work.
 
+## Store one vertex per point on a fill contour
+
+Use native triangle fans for both the shape interiors and the masks used
+in measurements. Pass a constant colour for the whole fan. For a circle
+or ellipse this takes 514 pairs of floats (4,112 bytes), down from 1,536
+positions and colours (30,720 bytes). All contours of one outline still
+invert the stencil together before it is read. The order of shapes and
+the number and positions of the triangles stay the same.
+
+Against `dcfb434`, rotate the top-level shapes as one group by 0.0007
+radians per frame and translate by 0.001 in x. Four alternating passes
+of two warm-ups and 20 timed frames on an RTX 4090, 640×360, 4096 rays.
+Sums of median `render_animation_frame` times in ms. All RGB and HDR
+sequences matched.
+
+| Moving geometry | GCC | Clang |
+|---|---:|---:|
+| 17 distinct Round scenes | 27.38 → 26.49 | 29.22 → 28.09 |
+| Five-scene fill stress test, fill 0.2 | 24.65 → 9.34 | 28.33 → 9.86 |
+
+The CPU samples the unit circle once at run time. In a separate test,
+letting GCC constant-fold trigonometry changed ten directions. Computing
+the affine placement on the GPU changed 15 of 180 high-resolution region
+masks with Clang on NVIDIA. The retained version matched every position
+captured for 8,000 round shapes against each compiler's starting build,
+and all 240 region masks per compiler and GPU (RTX 4090 and Intel RPL-S).
+
 ## Reuse the interiors of an unchanged scene
 
 Animation already compares materials, shapes and every group transform

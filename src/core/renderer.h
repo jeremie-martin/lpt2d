@@ -118,9 +118,13 @@ private:
     struct Insides {
         GLuint vao = 0, vbo = 0;
         bool wide = false; // needs the range of 32-bit floats before exposure
-        int once = 0;                              // the first vertices: fans that cover their shape once
-        std::vector<std::pair<int, int>> outlines; // then a fan to each outline: its first vertex and how many
-        bool empty() const { return once == 0 && outlines.empty(); }
+        struct Fan {
+            int first, count;
+            Vec3 color;
+        };
+        std::vector<Fan> rounds;
+        std::vector<std::vector<Fan>> outlines; // one fan per contour of each outline
+        bool empty() const { return rounds.empty() && outlines.empty(); }
         void upload(const Scene& scene, const std::function<std::optional<Vec3>(const Shape&)>& color_of);
         void drop();
     };
@@ -198,6 +202,7 @@ private:
     GLint fill_loc_view_scale_ = -1;
     GLint fill_loc_view_offset_ = -1;
     GLint fill_loc_resolution_ = -1;
+    GLint fill_loc_color_ = -1;
 
     // --- The display stage ---
     GLuint pp_program_ = 0;

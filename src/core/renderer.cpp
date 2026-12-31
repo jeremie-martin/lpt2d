@@ -333,6 +333,7 @@ bool Renderer::create_fill_shader() {
     fill_loc_view_scale_ = glGetUniformLocation(fill_program_, "uViewScale");
     fill_loc_view_offset_ = glGetUniformLocation(fill_program_, "uViewOffset");
     fill_loc_resolution_ = glGetUniformLocation(fill_program_, "uResolution");
+    fill_loc_color_ = glGetUniformLocation(fill_program_, "uColor");
     return true;
 }
 
@@ -486,11 +487,14 @@ void Renderer::set_view(const Bounds& bounds) {
 // ─── The insides of shapes ──────────────────────────────────────────
 
 void Renderer::Insides::upload(const Scene& scene, const std::function<std::optional<Vec3>(const Shape&)>& color_of) {
-    struct Vertex {
-        float pos[2];
-        float color[3];
+    struct Disk {
+        Vec2 center, u, v;
+        Vec3 color;
     };
-    std::vector<Vertex> vertices;
+    rounds.clear();
+    outlines.clear();
+    std::vector<Disk> disks;
+    std::vector<Vec2> vertices;
 
     // The inside of every closed shape, as a fan of triangles from one point of it:
     // about the centre of a circle or an ellipse, which covers it once, and for the
@@ -502,7 +506,7 @@ void Renderer::Insides::upload(const Scene& scene, const std::function<std::opti
     // far shorter than a pixel of any image a shape fits in.
     constexpr int kAround = 512;
     constexpr int kPerCurve = 64;
-    std::vector<std::vector<Vertex>> fans;
+
     // A pixel can hold all the bodies at once, or just one of four samples
     // of the faintest. Stay in the normal range of half floats in both cases.
     double most = 0.0;
@@ -514,15 +518,7 @@ void Renderer::Insides::upload(const Scene& scene, const std::function<std::opti
         for (float c : {color->r, color->g, color->b})
             if (c != 0.0f && std::abs(c) < 4.0f * 0x1p-14f) wide = true;
         if (most > 65504.0) wide = true;
-        const auto vertex = [&](Vec2 v) { return Vertex{{v.x, v.y}, {color->r, color->g, color->b}}; };
-        const auto fan = [&](Vec2 center, Vec2 u, Vec2 v) {
-            const auto at = [&](int i) {
-                const float angle = TWO_PI * (float)i / (float)kAround;
-                return center + u * cosf(angle) + v * sinf(angle);
-            };
-            for (int i = 0; i < kAround; ++i)
-                for (Vec2 corner : {center, at(i), at(i + 1)}) vertices.push_back(vertex(corner));
-        };
+        const auto fan = [&](Vec2 center, Vec2 u, Vec2 v) { disks.push_back({center, u, v, *color}); };
         std::visit(overloaded{
             [&](const Circle& c) { fan(c.center, {c.radius, 0.0f}, {0.0f, c.radius}); },
             [&](const Ellipse& e) {
@@ -530,11 +526,11 @@ void Renderer::Insides::upload(const Scene& scene, const std::function<std::opti
                 fan(e.center, along * e.semi_a, Vec2{-along.y, along.x} * e.semi_b);
             },
             [&](const Outline& outline) {
-                fans.emplace_back(); // of all its contours together: a hole's takes away the turn around it
-                for (const std::vector<Vec2>& boundary : outline.flatten(kPerCurve))
-                    for (size_t i = 1; i + 1 < boundary.size(); ++i)
-                        for (Vec2 v : {boundary[0], boundary[i], boundary[i + 1]})
-                            fans.back().push_back(vertex(v));
+                auto& contours = outlines.emplace_back();
+                for (const auto& boundary : outline.flatten(kPerCurve)) {
+                    contours.push_back({(int)vertices.size(), (int)boundary.size(), *color});
+                    vertices.insert(vertices.end(), boundary.begin(), boundary.end());
+                }
             },
         }, trace_shape(shape, transform));
     };
@@ -544,11 +540,25 @@ void Renderer::Insides::upload(const Scene& scene, const std::function<std::opti
         for (const Shape& shape : group.shapes)
             add(shape, group.transform);
 
-    once = (int)vertices.size();
-    outlines.clear();
-    for (const auto& fan : fans) {
-        outlines.push_back({(int)vertices.size(), (int)fan.size()});
-        vertices.insert(vertices.end(), fan.begin(), fan.end());
+    // Build the large, regular fans together, allocating their vertices once.
+    // Sample the directions at run time, including the angle at the far
+    // end of the last triangle. Constant folding can round them differently.
+    static const auto circle = [] {
+        std::vector<Vec2> directions(kAround + 1);
+        for (int i = 0; i <= kAround; ++i) {
+            const float angle = TWO_PI * (float)i / (float)kAround;
+            directions[i] = {cosf(angle), sinf(angle)};
+        }
+        return directions;
+    }();
+    rounds.reserve(disks.size());
+    size_t first = vertices.size();
+    vertices.resize(first + disks.size() * (kAround + 2));
+    for (const Disk& d : disks) {
+        rounds.push_back({(int)first, kAround + 2, d.color});
+        vertices[first++] = d.center;
+        for (Vec2 p : circle)
+            vertices[first++] = d.center + d.u * p.x + d.v * p.y;
     }
 
     if (empty()) return;
@@ -556,11 +566,9 @@ void Renderer::Insides::upload(const Scene& scene, const std::function<std::opti
     if (!vao) glGenVertexArrays(1, &vao);
     glBindVertexArray(vao);
     glBindBuffer(GL_ARRAY_BUFFER, vbo);
-    glBufferData(GL_ARRAY_BUFFER, vertices.size() * sizeof(Vertex), vertices.empty() ? nullptr : vertices.data(), GL_STATIC_DRAW);
+    glBufferData(GL_ARRAY_BUFFER, vertices.size() * sizeof(Vec2), vertices.data(), GL_STATIC_DRAW);
     glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), (void*)0);
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), (void*)(2 * sizeof(float)));
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(Vec2), nullptr);
     glBindVertexArray(0);
 }
 
@@ -586,25 +594,29 @@ void Renderer::draw_insides(const Insides& insides, const Bounds& bounds, int wi
     glUniform2f(fill_loc_resolution_, (float)width, (float)height);
 
     glBindVertexArray(insides.vao);
-    glDrawArrays(GL_TRIANGLES, 0, insides.once);
+    const auto draw = [&](const Insides::Fan& fan) {
+        glUniform3f(fill_loc_color_, fan.color.r, fan.color.g, fan.color.b);
+        glDrawArrays(GL_TRIANGLE_FAN, fan.first, fan.count);
+    };
+    for (const auto& disk : insides.rounds) draw(disk);
 
-    // An outline: its fan first turns the stencil over with every triangle that covers a sample, and
-    // leaves it set where the outline goes round an odd number of times: what a ray counts as inside
-    // (trace.comp, "Media"). The fan drawn again then colours the samples where it is set, and puts
-    // each back to 0 as it does: once, however many triangles cover it.
+    // Turn the stencil over for each triangle that covers a sample, across
+    // all contours of an outline together so holes subtract. Odd coverage
+    // is inside, as in trace.comp. Draw again, colouring each such sample
+    // once and putting it back to zero.
     if (!insides.outlines.empty()) {
         glEnable(GL_STENCIL_TEST);
         glClearStencil(0);
         glClear(GL_STENCIL_BUFFER_BIT);
-        for (const auto& [first, count] : insides.outlines) {
+        for (const auto& outline : insides.outlines) {
             glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
             glStencilFunc(GL_ALWAYS, 0, 0xFF);
             glStencilOp(GL_KEEP, GL_KEEP, GL_INVERT);
-            glDrawArrays(GL_TRIANGLES, first, count);
+            for (const auto& contour : outline) draw(contour);
             glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
             glStencilFunc(GL_NOTEQUAL, 0, 0xFF);
             glStencilOp(GL_KEEP, GL_KEEP, GL_ZERO);
-            glDrawArrays(GL_TRIANGLES, first, count);
+            for (const auto& contour : outline) draw(contour);
         }
         glDisable(GL_STENCIL_TEST);
     }
