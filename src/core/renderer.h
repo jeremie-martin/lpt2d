@@ -142,6 +142,7 @@ private:
     // Display FBO (8-bit for ImGui / export)
     GLuint display_fbo_ = 0;
     GLuint display_texture_ = 0; // GL_RGB8
+    GLuint readback_ = 0; // top row first, allocated on the first RGB read
 
     // --- GPU tracing ---
     // Tracer layouts, each with and without contacts and surface overrides.

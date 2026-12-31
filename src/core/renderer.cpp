@@ -278,6 +278,7 @@ bool Renderer::create_inside_buffers(GLenum format) {
 void Renderer::delete_framebuffers() {
     if (fbo_) { glDeleteFramebuffers(1, &fbo_); fbo_ = 0; }
     if (display_fbo_) { glDeleteFramebuffers(1, &display_fbo_); display_fbo_ = 0; }
+    if (readback_) { glDeleteRenderbuffers(1, &readback_); readback_ = 0; }
     delete_inside_buffers();
     if (float_texture_) { glDeleteTextures(1, &float_texture_); float_texture_ = 0; }
     if (display_texture_) { glDeleteTextures(1, &display_texture_); display_texture_ = 0; }
@@ -934,25 +935,38 @@ void Renderer::update_display(const Look& look, float frame_height) {
     glActiveTexture(GL_TEXTURE0);
 }
 
-// Flip RGB8 row order in place (OpenGL bottom-up → top-left-origin).
-static void flip_rgb8_rows(uint8_t* data, int width, int height) {
-    const std::size_t row_bytes = static_cast<std::size_t>(width) * 3u;
-    for (int y = 0; y < height / 2; ++y) {
-        uint8_t* top = data + static_cast<std::size_t>(y) * row_bytes;
-        uint8_t* bot = data + static_cast<std::size_t>(height - 1 - y) * row_bytes;
-        std::swap_ranges(top, top + row_bytes, bot);
-    }
-}
-
 void Renderer::read_pixels(std::vector<uint8_t>& out_rgb, const Look& look, float frame_height) {
     update_display(look, frame_height);
-    out_rgb.resize(width_ * height_ * 3);
+    // Flip the finished bytes. Changing the shader's sampling coordinates
+    // instead can move a pixel by one code value, especially with glow.
     glBindFramebuffer(GL_FRAMEBUFFER, display_fbo_);
+    if (!readback_) {
+        glGenRenderbuffers(1, &readback_);
+        glBindRenderbuffer(GL_RENDERBUFFER, readback_);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_RGB8, width_, height_);
+        glBindRenderbuffer(GL_RENDERBUFFER, 0);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_RENDERBUFFER, readback_);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            glDeleteRenderbuffers(1, &readback_);
+            readback_ = 0;
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            throw std::runtime_error("Renderer: the GPU cannot hold the RGB readback buffer");
+        }
+    }
+    glDrawBuffer(GL_COLOR_ATTACHMENT1);
+    glBlitFramebuffer(0, 0, width_, height_, 0, height_, width_, 0, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    glDrawBuffer(GL_COLOR_ATTACHMENT0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glFlush(); // let the GPU start while the CPU prepares the output
+
+    out_rgb.resize(static_cast<size_t>(width_) * height_ * 3);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, display_fbo_);
+    glReadBuffer(GL_COLOR_ATTACHMENT1);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadPixels(0, 0, width_, height_, GL_RGB, GL_UNSIGNED_BYTE, out_rgb.data());
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
-    flip_rgb8_rows(out_rgb.data(), width_, height_);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    check_gl("Renderer: could not read the display pixels");
 }
 
 void Renderer::read_light(std::vector<float>& out_rgb) {

@@ -22,6 +22,30 @@ can be summarized in this file.
 - Keep experiment-by-experiment detail only when it remains useful for future
   optimization work.
 
+## Flip the finished RGB8 image before reading it
+
+The display texture keeps its usual orientation for the GUI and measures.
+On the first RGB read, allocate a second RGB8 attachment and blit into
+it top row first. Submit the copy while the CPU prepares its vector.
+This keeps display sampling and dithering unchanged. Inverting the
+display shader coordinates was fast but changed some pixels with glow.
+Just submitting the draw earlier saved about 7% of 1080p replay time
+on the RTX 4090.
+
+Against `11f76e3`, a replay of the look on the same light, including
+RGB readback, took 19.3%, 22.9% and 36.6% less time at 960 × 540,
+1080p and 4K on the RTX 4090 with GCC. Clang saved 56.5% at 1080p
+where its CPU row swap had been slower. These are sums of per-shot
+medians on all 23 Round shots, eight alternating passes of three
+exposures. Intel RPL-S saved 18.0% and 10.5% on the 12 core shots at
+960 × 540 and 1080p (six passes).
+
+Whole frames at 100k rays saved 7.6% at 1080p and 7.0% at 4K on the
+RTX 4090 with GCC (eight and six passes). RGB and HDR matched. The
+temporary display attachment costs up to 33 MB at 4K on a device
+that stores RGB8 in four bytes. Tracing or measuring without an RGB
+read needs no extra buffer.
+
 ## Add the low digits of three channels together
 
 Most deposits now cost one atomic addition to a dense plane of words.
