@@ -7,7 +7,7 @@ This repo treats authored shot JSON as a strict `version: 18` format.
 - Python and C++ writers always emit authored JSON as `version: 18`, and
   loaders accept nothing else.
 - A loader refuses what it does not understand: an unknown key, a missing
-  one, a number outside its range (an index below 1, a share outside 0 to 1,
+  one, one given twice, a number outside its range (an index below 1, a share outside 0 to 1,
   a negative intensity). It does not correct a file silently.
 - Numbers are written with the fewest digits that read back as the same
   float.

@@ -46,7 +46,8 @@ Shared example flags:
 
 - `--hq` - render the HQ preset instead of preview
 - `--frame N` - render a still instead of a movie
-- `--output PATH` - override the default output path
+- `--output PATH` - where to write; by default the directory it is run from, under the
+  example's name
 - `--save-json PATH` - write the shot of that frame as JSON instead of rendering
 
 ## Corners
