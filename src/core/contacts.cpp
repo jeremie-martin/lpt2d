@@ -25,11 +25,20 @@ struct Point {
     Vec2 rounded() const { return {static_cast<float>(x), static_cast<float>(y)}; }
 };
 
+// How far off rounding can put a point of a shape: some units in the last place of its largest coordinate.
+double rounding_of(const Traced& shape) {
+    const Bounds box = traced_bounds(shape);
+    float size = 0.0f;
+    if (box.min.x <= box.max.x)
+        for (const float v : {box.min.x, box.min.y, box.max.x, box.max.y}) size = std::max(size, std::abs(v));
+    return 8.0 * std::numeric_limits<float>::epsilon() * size;
+}
+
 // Ends of pieces from different shapes that were meant to be one point, such as two mirrors that
 // meet in a corner, differ by rounding. They are made the same point, so that the tracer treats
 // the join like one within a shape. Two points of one shape are never made one: there they are two
-// because its author, or tube(), has them so. Returns how far apart that is.
-double join_ends(std::vector<Traced>& shapes) {
+// because its author, or tube(), has them so.
+void join_ends(std::vector<Traced>& shapes, const std::vector<double>& rounding) {
     // The points where pieces of a shape end, each with all the ends that are that very point.
     struct End {
         Vec2 at;
@@ -38,35 +47,33 @@ double join_ends(std::vector<Traced>& shapes) {
         bool joined = false;
     };
     std::vector<End> ends;
-    float size = 0.0f;
     for (size_t s = 0; s < shapes.size(); ++s) {
         Outline* outline = std::get_if<Outline>(&shapes[s]);
         if (!outline) continue;
         std::map<std::array<float, 2>, size_t> known;
         for (OutlinePiece& piece : outline->pieces)
             for (Vec2* p : {&piece.p0, &piece.p2}) {
-                size = std::max({size, std::abs(p->x), std::abs(p->y)});
                 const auto [it, added] = known.try_emplace({p->x, p->y}, ends.size());
                 if (added) ends.push_back({*p, s, {}});
                 ends[it->second].all.push_back(p);
             }
     }
-    const float rounding = 8.0f * std::numeric_limits<float>::epsilon() * size;
+    const double furthest = *std::max_element(rounding.begin(), rounding.end());
     std::stable_sort(ends.begin(), ends.end(), [](const End& a, const End& b) { return a.at.x < b.at.x; });
     std::vector<size_t> here; // the shapes that have an end at the point of the one being gone through
     for (size_t i = 0; i < ends.size(); ++i) {
         if (ends[i].joined) continue;
         here.assign(1, ends[i].shape);
-        for (size_t j = i + 1; j < ends.size() && ends[j].at.x - ends[i].at.x <= rounding; ++j) {
+        for (size_t j = i + 1; j < ends.size() && ends[j].at.x - ends[i].at.x <= furthest; ++j) {
             End& other = ends[j];
-            if (other.joined || !(std::abs(other.at.y - ends[i].at.y) <= rounding)) continue;
+            const double near = std::max(rounding[ends[i].shape], rounding[other.shape]);
+            if (other.joined || other.at.x - ends[i].at.x > near || std::abs(other.at.y - ends[i].at.y) > near) continue;
             if (std::find(here.begin(), here.end(), other.shape) != here.end()) continue;
             here.push_back(other.shape);
             other.joined = true;
             for (Vec2* p : other.all) *p = ends[i].at;
         }
     }
-    return rounding;
 }
 
 // ── Circles and ellipses ──
@@ -116,25 +123,29 @@ Point piece_at(const OutlinePiece& p, double u) {
 
 // Where along a piece the point of it nearest to p is, for a p on the piece or its continuation:
 // below 0 or above 1 beyond its ends.
+constexpr float kFlat = 0.99f; // the weight of an arc that turns by a sixth of a right angle
 double along_piece(const OutlinePiece& piece, Point p) {
     if (p.rounded() == piece.p0) return 0.0;
     if (p.rounded() == piece.p2) return 1.0;
     const Point a(piece.p0), c(piece.p2);
     const Point d = p - a, chord = c - a;
-    if (piece.straight()) return d.dot(chord) / chord.dot(chord);
-    // p as a mean of the three points, whose weights go as (1-u)^2, 2 w u (1-u) and u^2.
-    const Point b = Point(piece.p1) - a;
-    const double all = b.x * chord.y - b.y * chord.x;
-    const double b2 = (b.x * d.y - b.y * d.x) / all, b1 = (d.x * chord.y - d.y * chord.x) / all;
-    const double b0 = 1.0 - b1 - b2;
-    // On the arc all three are positive. Beyond an end the point is on the other side of a chord.
-    if (b1 < 0.0) return b0 > b2 ? -1.0 : 2.0;
-    const double from_start = std::sqrt(std::max(b2, 0.0)), from_end = std::sqrt(std::max(b0, 0.0));
-    double u = from_start / (from_start + from_end);
-    // On an arc that hardly bends those weights are quotients of roundings: a few steps to the
-    // foot of the perpendicular.
+    double u = d.dot(chord) / chord.dot(chord);
+    if (piece.straight()) return u;
+    if (piece.w < kFlat) {
+        // p as a mean of the three points, whose weights go as (1-u)^2, 2 w u (1-u) and u^2.
+        const Point b = Point(piece.p1) - a;
+        const double all = b.x * chord.y - b.y * chord.x;
+        const double b2 = (b.x * d.y - b.y * d.x) / all, b1 = (d.x * chord.y - d.y * chord.x) / all;
+        const double b0 = 1.0 - b1 - b2;
+        // On the arc all three are positive. Beyond an end the point is on the other side of a chord.
+        if (b1 < 0.0) return b0 > b2 ? -1.0 : 2.0;
+        const double from_start = std::sqrt(std::max(b2, 0.0)), from_end = std::sqrt(std::max(b0, 0.0));
+        u = from_start / (from_start + from_end);
+    }
+    // To the foot of the perpendicular, a few steps. Of an arc that hardly bends the weights would be
+    // quotients of roundings, and the share of the chord is close enough to set out from.
     constexpr double kStep = 1e-4;
-    for (int i = 0; i < 4 && u > kStep && u < 1.0 - kStep; ++i) {
+    for (int i = 0; i < 4; ++i) {
         const Point way = (piece_at(piece, u + kStep) - piece_at(piece, u - kStep)) * (0.5 / kStep);
         u += (p - piece_at(piece, u)).dot(way) / way.dot(way);
     }
@@ -211,16 +222,14 @@ bool shared_stretch(const OutlinePiece& a, const OutlinePiece& b, double roundin
 
 std::vector<Contact> find_contacts(std::vector<Traced>& shapes) {
     std::vector<Contact> contacts;
+    if (shapes.empty()) return contacts;
+    std::vector<double> rounding;
+    for (const Traced& shape : shapes) rounding.push_back(rounding_of(shape));
+    const double furthest = *std::max_element(rounding.begin(), rounding.end());
+    const auto between = [&](uint32_t a, uint32_t b) { return std::max(rounding[a], rounding[b]); };
 
     // Circles and ellipses, against one another and against the arcs of outlines. Those an arc
     // runs along become outlines; of the others, those that are the same are contacts.
-    double size = 0.0;
-    for (const Traced& shape : shapes) {
-        const Bounds box = traced_bounds(shape);
-        if (box.min.x <= box.max.x)
-            for (const float v : {box.min.x, box.min.y, box.max.x, box.max.y}) size = std::max(size, (double)std::abs(v));
-    }
-    double rounding = 8.0 * std::numeric_limits<float>::epsilon() * size;
     std::vector<uint32_t> rounds;
     for (uint32_t i = 0; i < shapes.size(); ++i) {
         if (std::holds_alternative<Outline>(shapes[i])) continue;
@@ -228,9 +237,9 @@ std::vector<Contact> find_contacts(std::vector<Traced>& shapes) {
         if (e.semi_a > 0.0f && e.semi_b > 0.0f) rounds.push_back(i);
     }
     if (!rounds.empty()) {
-        const auto lies_on = [&](const Ellipse& e, const auto& at) {
+        const auto lies_on = [](const Ellipse& e, double near, const auto& at) {
             for (const double u : {0.0, 0.25, 0.5, 0.75, 1.0})
-                if (!(from_round(e, at(u)) <= rounding)) return false;
+                if (!(from_round(e, at(u)) <= near)) return false;
             return true;
         };
         std::vector<uint32_t> cut;
@@ -239,7 +248,7 @@ std::vector<Contact> find_contacts(std::vector<Traced>& shapes) {
             const bool along = std::any_of(shapes.begin(), shapes.end(), [&](const Traced& other) {
                 const Outline* outline = std::get_if<Outline>(&other);
                 return outline && std::any_of(outline->pieces.begin(), outline->pieces.end(), [&](const OutlinePiece& piece) {
-                    return !piece.straight() && lies_on(e, [&](double u) { return piece_at(piece, u); });
+                    return !piece.straight() && lies_on(e, between(r, (uint32_t)(&other - shapes.data())), [&](double u) { return piece_at(piece, u); });
                 });
             });
             if (along) cut.push_back(r);
@@ -255,7 +264,7 @@ std::vector<Contact> find_contacts(std::vector<Traced>& shapes) {
             Contact contact{{rounds[i], 0, false}};
             for (size_t j = i + 1; j < rounds.size(); ++j) {
                 const Ellipse other = as_ellipse(shapes[rounds[j]]);
-                if (taken[j] || !lies_on(e, [&](double u) { return round_at(other, 1.0 + 4.0 * u); })) continue;
+                if (taken[j] || !lies_on(e, between(rounds[i], rounds[j]), [&](double u) { return round_at(other, 1.0 + 4.0 * u); })) continue;
                 taken[j] = true;
                 contact.push_back({rounds[j], 0, false});
             }
@@ -263,7 +272,7 @@ std::vector<Contact> find_contacts(std::vector<Traced>& shapes) {
         }
     }
 
-    rounding = join_ends(shapes);
+    join_ends(shapes, rounding);
 
     // The pieces from left to right, each against those that begin before it ends.
     std::vector<Placed> placed;
@@ -284,12 +293,13 @@ std::vector<Contact> find_contacts(std::vector<Traced>& shapes) {
     const auto piece_of = [&](const Placed& p) -> const OutlinePiece& { return std::get<Outline>(shapes[p.shape]).pieces[p.piece]; };
     std::map<std::pair<uint32_t, uint32_t>, std::vector<Cut>> cuts; // of the pieces that share a stretch, by shape and piece
     for (size_t i = 0; i < placed.size(); ++i)
-        for (size_t j = i + 1; j < placed.size() && placed[j].lo.x <= placed[i].hi.x + rounding; ++j) {
+        for (size_t j = i + 1; j < placed.size() && placed[j].lo.x <= placed[i].hi.x + furthest; ++j) {
             const Placed &a = placed[i], &b = placed[j];
             if (a.shape == b.shape) continue; // a slit in a shape is one however narrow; a cut is gone already (PathContours)
-            if (a.lo.y > b.hi.y + rounding || b.lo.y > a.hi.y + rounding) continue;
+            const double near = between(a.shape, b.shape);
+            if (b.lo.x > a.hi.x + near || a.lo.y > b.hi.y + near || b.lo.y > a.hi.y + near) continue;
             std::array<std::vector<Cut>, 2> found;
-            if (!shared_stretch(piece_of(a), piece_of(b), rounding, found)) continue;
+            if (!shared_stretch(piece_of(a), piece_of(b), near, found)) continue;
             for (const auto& [which, cut] : {std::pair{&a, &found[0]}, std::pair{&b, &found[1]}}) {
                 std::vector<Cut>& all = cuts[{which->shape, which->piece}];
                 all.insert(all.end(), cut->begin(), cut->end());
@@ -328,7 +338,7 @@ std::vector<Contact> find_contacts(std::vector<Traced>& shapes) {
                 auto same = std::find_if(there.begin(), there.end(), [&](const Contact& contact) {
                     const TouchingPiece& first = contact.front();
                     const OutlinePiece& other = first.shape == s ? pieces[first.piece] : std::get<Outline>(shapes[first.shape]).pieces[first.piece];
-                    return own.straight() || off_piece(other, piece_at(own, 0.5)) <= 2.0 * rounding;
+                    return own.straight() || off_piece(other, piece_at(own, 0.5)) <= 2.0 * between(first.shape, s);
                 });
                 if (same == there.end()) there.push_back({part});
                 else same->push_back(part);

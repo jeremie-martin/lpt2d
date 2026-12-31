@@ -1,1 +1,60 @@
 // What of a scene the tracer is given: its pieces, contacts, regions and lights. No GPU needed.
+
+#include "test_harness.h"
+#include "gpu_scene.h"
+#include "outline.h"
+#include "scene.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace {
+
+constexpr Bounds kView{{-1, -1}, {1, 1}};
+
+GPUScene packed(const Scene& scene) { return GPUScene(scene, kView, {200, 200}); }
+
+Circle circle(std::string id, float radius, std::string material) { return {std::move(id), {0, 0}, radius, std::move(material)}; }
+
+} // namespace
+
+TEST(what_is_far_away_does_not_join_what_is_near) {
+    Scene scene;
+    scene.materials = {{"glass", mat_glass(1.5f)}, {"mirror", mat_mirror(1.0f)}};
+    scene.shapes = {circle("outer", 1.0f, "glass"), circle("inner", 0.95f, "glass"),
+                    // Two ends 1e-3 apart: two points.
+                    Segment{"left", {-1, 0}, {0, 0}, "mirror"}, Segment{"right", {0.001f, 0}, {1, 0}, "mirror"}};
+    const GPUScene alone = packed(scene);
+    scene.shapes.push_back(Segment{"far", {100000, 0}, {100000, 1}, "mirror"});
+    const GPUScene both = packed(scene);
+    ASSERT_EQ(alone.circles.size(), 2u);
+    ASSERT_EQ(both.circles.size(), 2u);
+    ASSERT_EQ(both.regions.size(), (size_t)both.num_regions); // no contact layers
+    REQUIRE_TRUE(alone.segments.size() == 2 && both.segments.size() == 3);
+    for (int i = 0; i < 2; ++i) {
+        ASSERT_EQ(both.segments[i].a[0], alone.segments[i].a[0]);
+        ASSERT_EQ(both.segments[i].b[0], alone.segments[i].b[0]);
+    }
+}
+
+TEST(a_mirror_on_a_circle_touches_it_wherever_it_is_and_however_short) {
+    for (const float sweep : {1.5f, 0.1f, 0.001f})
+        for (const float start : {0.3f, 1.57f, 1.5703f, 1.5705f, 3.1412f, 4.7f, 6.2829f}) {
+            Scene scene;
+            scene.materials = {{"glass", mat_glass(1.5f)}, {"mirror", mat_mirror(1.0f)}};
+            scene.shapes = {circle("ball", 1.0f, "glass"), Arc{"cap", {0, 0}, 1.0f, start, sweep, "mirror"}};
+            const GPUScene gpu = packed(scene);
+            float shared = 0.0f, all = 0.0f;
+            for (const GPUConic& k : gpu.conics) {
+                const OutlinePiece piece{{k.p0[0], k.p0[1]}, {k.p1[0], k.p1[1]}, {k.p2[0], k.p2[1]}, k.w};
+                const float length = piece.length();
+                all += length;
+                if ((k.material >> 16) >= 1024u) shared += length; // a contact
+            }
+            ASSERT_NEAR(shared, sweep, 3e-5f * sweep + 5e-7f);
+            ASSERT_NEAR(all, TWO_PI, 1e-3f); // each part of the circle once
+        }
+}

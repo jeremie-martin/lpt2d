@@ -28,7 +28,7 @@ using Contact = std::vector<TouchingPiece>;
 // but for ends made one.
 //
 // Points are one point, and lines one line, when they are no further apart than the rounding of
-// floats of the scene's size leaves points that were meant to be: some 1e-6 of that size. This is
-// between shapes only. A shape has the points and the lines its path says, and a slit in it is one
+// floats of the two shapes' own coordinates leaves points that were meant to be: some 1e-6 of the
+// largest of them. What else is in the scene has no part in it. This is between shapes only. A shape has the points and the lines its path says, and a slit in it is one
 // however narrow.
 std::vector<Contact> find_contacts(std::vector<Traced>& shapes);
