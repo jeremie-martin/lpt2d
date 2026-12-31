@@ -26,6 +26,7 @@ set(SHADER_FILES
     ${SHADER_DIR}/aces2.glsl
     ${SHADER_DIR}/glow.frag
     ${SHADER_DIR}/measure.comp
+    ${SHADER_DIR}/linespace_slots.glsl
     ${SHADER_DIR}/linespace_deposit.comp
     ${SHADER_DIR}/linespace_gather.comp
     ${SHADER_DIR}/linespace_resolve.frag
@@ -267,6 +268,7 @@ if(LPT2D_BUILD_TESTS)
         tests/cpp/test_editor.cpp
     )
     lpt2d_add_tests(lpt2d-gl-tests lpt2d-app gpu
+        tests/cpp/test_linespace.cpp
         tests/cpp/test_preview.cpp
         tests/cpp/test_app.cpp
     )

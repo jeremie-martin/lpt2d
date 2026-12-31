@@ -22,6 +22,46 @@ can be summarized in this file.
 - Keep experiment-by-experiment detail only when it remains useful for future
   optimization work.
 
+## Add the low digits of three channels together
+
+Most deposits now cost one atomic addition to a dense plane of words.
+The rare carries go to separate counters. The [slot layout and
+arithmetic](docs/LINE_SPACE.md#adding-three-channels-in-one-word) keep the
+same three 32-bit totals, stochastic rounding, band seeds and retry rule.
+Flags let the gather skip untouched counters and the clear pass skip
+groups that never carried. The two slot buffers and intermediate image
+cost 3.9% more space, an extra 23 MB at 1080p and 91 MB at 4K.
+
+Paired against `add5030`, sums of per-shot median frame times in ms.
+GCC 16 on an RTX 4090 unless indicated. RGB and HDR matched on every
+pair, including warm-ups and revisits.
+
+| Shots | Size | Rays | Passes | Before | After | Change | Faster |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Round | 960 × 540 | 1M | 6 | 526.0 | 450.6 | −14.3% | 23/23 |
+| Round | 1080p | 100k | 10 | 181.4 | 157.9 | −13.0% | 23/23 |
+| Core | 1080p | 10M | 6 | 3153.0 | 2825.5 | −10.4% | 12/12 |
+| Round | 4K | 100k | 6 | 686.6 | 529.3 | −22.9% | 23/23 |
+| Round | 4K | 1M | 4 | 1417.8 | 1217.1 | −14.2% | 23/23 |
+| Other dense shots | 960 × 540 | 500k | 4 | 939.5 | 865.6 | −7.9% | 59/62 |
+| Round, Clang 23 | 1080p | 500k | 6 | 477.4 | 423.4 | −11.3% | 23/23 |
+| Core, Intel RPL-S | 960 × 540 | 15k | 8 | 366.9 | 356.0 | −3.0% | 10/12 |
+| Core, Intel RPL-S | 640 × 360 | 100k | 4 | 1104.0 | 1045.8 | −5.3% | 12/12 |
+
+The largest slowdowns were 7.3% among the other dense shots and 1.8%
+on the Intel previews. The flags matter especially on Intel. Reading
+every upper word there cost over 60% more gather time at 960 × 540
+even with the plane size passed as a scalar. A layout with a fourth
+full word used a third more slot memory. Fitting everything in 96 bits
+needed another check across slots to distinguish genuine overflows
+from carries between channels, for little time saved.
+
+A separate GPU test compared six million deposits to CPU 64-bit sums
+on both devices. A beam between mirrors at 440, 550 and 600 nm, with
+200 turns and up to 2.1M rays, gave identical segment and deposit
+counts across retries, RGB and HDR, including the next frame.
+The 44 odd-size frames and 2,851 local shots also matched.
+
 ## Store two primitive indices per word
 
 The ray index accepts up to 8,192 pieces. Its directory needs 32-bit

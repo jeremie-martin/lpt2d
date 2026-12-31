@@ -39,7 +39,8 @@ pixel. `exact_light` in `tests/_render.py` computes that image from
    Its start and end are the floor and ceiling of half that sum. This
    leaves only offsets 0 and 1 to store at level 1. Offset −1 still
    receives its full contribution from level 2 during the gather.
-   Gather cost depends on the image size only.
+   The number of slots visited depends on the image size. Busy slots
+   also need their carry counts read.
 3. **Add**. The single-row rays are lines one pixel wide. They are written to
    an image and added to the accumulation buffer (`linespace_resolve.frag`).
    Everything after that (normalisation, the look, the measures) works on
@@ -54,12 +55,50 @@ At each level, the workgroup reads the parents in the original order,
 waits until everyone has finished reading, then reuses that space for
 the children. The largest level in shared memory holds 816 RGB triples.
 
-Slots are 32-bit fixed point. The hierarchy is gathered once per frame, or every
-16 million rays if a frame has more. What a ray deposits is its colour, the same
-however strong the lights are: their power multiplies the image. If a slot
-overflowed all the same, where rays run along one line again and again, the frame
-is traced once more with a step four times as coarse; the next frame starts from
-the usual step, so what was rendered before it changes nothing.
+Each slot holds three 32-bit fixed-point sums. The hierarchy is gathered
+at least once every 16 million rays. A ray deposits its colour, with light
+power applied to the image afterwards. A ray can still cross the same slot
+many times. If a sum overflows, the renderer traces the frame again with a
+step four times as coarse. The next frame starts from the usual step.
+
+### Adding three channels in one word
+
+After stochastic rounding, `linespace_slots.glsl` adds the integer amounts
+`x + (y << 10) + (z << 21)` to one 32-bit word. Its three digits have
+10, 11 and 11 bits. The atomic add returns the previous word. If each
+new digit is at least as large as its input, the deposit is complete.
+Otherwise the first digit that carried must have ended up smaller than
+its input. Count the carries, including any upper bits of the inputs
+themselves, in three more fields.
+
+For exact channel totals `X`, `Y` and `Z`, the carry totals are
+
+```
+Hx = floor(X / 1024)
+Hy = floor((Y + Hx) / 2048)
+Hz = floor((Z + Hy) / 2048)
+```
+
+In the atomic order of the first word, each add contributes the difference
+between successive values of these totals. Those differences can be added
+in any order. Each total fits in 22 bits whenever the three channels fit
+in 32. The carry counts occupy two further words and two bits per slot.
+An addition crossing a word boundary propagates into the next word. An
+addition exceeding a 22-bit field signals overflow.
+
+Gather joins each digit to its carry count and subtracts `(0, Hx, Hy)`
+before converting to float. For Y and Z the joined value can legitimately
+have a 33rd bit. It must equal the borrow from that subtraction. A
+mismatch signals overflow. Multiple tiles can report the same overflow
+safely, and every slot is read, including the outer rows and columns.
+
+The two extra bits share a four-bit tag with a flag set on any carry.
+Gather skips both upper words when the flag is clear. The clear pass
+always zeros the first word and tag of every slot. It clears the upper
+words in groups of 32 if any tag in the group was set. Allocation and
+overflow force a full clear, since even the tags can wrap on overflow.
+`tests/cpp/test_linespace.cpp` checks the integer sums and clearing on
+the GPU, including the exact limit and one unit over in each channel.
 
 ## What A Deposit Is
 
@@ -175,8 +214,8 @@ twin_prisms at 40 000 rays.
 
 ## Cost
 
-- The two slot buffers and intermediate image occupy 584 MB at 1920×1080
-  and 2.33 GB at 3840×2160. The buffers have one orientation each. If
+- The two slot buffers and intermediate image occupy 606 MB at 1920×1080
+  and 2.42 GB at 3840×2160. The buffers have one orientation each. If
   allocation fails, the session raises an error and the GUI waits for
   a smaller canvas.
 - With eight bands or more the first band records each clipped segment's
@@ -185,12 +224,14 @@ twin_prisms at 40 000 rays.
   runs on survivors. Band numbers also seed random rounding and stay the
   same. The index grows with batch capacity, up to 53.4 MB for a 640 MB
   segment buffer, and is reused until the canvas is released.
-- Time is in the deposits: at 1080p, tracing, depositing and the gather take
+- In the original Iris Xe measurements with three full words updated
+  separately, at 1080p tracing, depositing and the gather took
   0.45 s, 1.1 s and 0.08 s on prism, and 1.4 s, 3.5 s and 0.09 s on mirrors,
   where 97 million pieces of ray make 2.5 billion deposits.
-- What a deposit costs is its cache miss: the slots span hundreds of MB and a ray's
-  blocks are far apart in them. Writing one channel instead of three saves
-  under a tenth. So the tracer goes through the rays of a batch in an order
+- A cache miss is expensive. The slots span hundreds of MB and a ray's
+  blocks are far apart in them. Keeping the first words in their own plane
+  makes most writes land in a third of that space. The tracer also goes
+  through the rays of a batch in an order
   that keeps neighbours together (`ray_of` in `trace.comp`): what they write
   then lies together too, and deposits take 1.4 to 2 times less than with the
   same rays in no order. A narrow beam gains nothing: all its rays are
@@ -264,9 +305,8 @@ Measured on the Iris Xe; see `OPTIMIZATION_LOG.md` for the numbers.
   low-discrepancy number tripled the noise next to a lamp.
 - The buffer is cleared in a compute pass. `glClearBufferData` runs on the CPU
   in Mesa and took 240 ms for 600 MB, three times the rest of the gather.
-  Neighbouring GPU threads clear consecutive words. Each thread advances by
-  the number of threads in the dispatch until it reaches the end of the buffer.
-  The two orientations can have different lengths and partial final rows.
+  Neighbouring GPU threads clear consecutive groups of four words in the
+  first plane. Each thread also owns a group of 32 slots in the other planes.
 - Finer hierarchies buy little: in a NumPy model, columns at half a pixel halve
   the single-line error for four times the memory, and running rays between
   row centres instead of row boundaries gains 0.6 dB.

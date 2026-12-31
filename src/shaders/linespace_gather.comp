@@ -6,32 +6,46 @@
 
 #ifdef PASS_CLEAR
 
-layout(std430, binding = 10) writeonly buffer Slots { uint slots[]; };
-// Zero every slot. The driver's own buffer clear runs on the CPU and took
-// most of the gather's time.
+// The driver's buffer clear runs on the CPU in Mesa. Clear 32 slots per
+// invocation, looking at their four tag words together. A group with no
+// carries has both upper planes still zero. After overflow even the tags
+// could have wrapped, so clear all three planes as on first allocation.
+layout(std430, binding = 10) buffer Slots { uvec4 slots[]; };
+layout(std430, binding = 11) readonly buffer Stats { uint wrapped; };
 layout(local_size_x = 64) in;
 
-uniform uint uWords;
+uniform bool uInitialize;
+uniform uint uSlotCount;
 
 void main() {
-    // Neighbouring invocations write neighbouring words on every pass.
-    uint width = gl_NumWorkGroups.x * gl_WorkGroupSize.x;
-    uint stride = width * gl_NumWorkGroups.y;
-    uint i = gl_GlobalInvocationID.y * width + gl_GlobalInvocationID.x;
-    while (i < uWords) {
-        slots[i] = 0u;
-        if (uWords - i <= stride) break; // avoid wrapping on a large buffer
-        i += stride;
+    uint i = gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * gl_WorkGroupSize.x) + gl_GlobalInvocationID.x;
+    uint groups = uSlotCount / 32u;
+    if (i >= groups)
+        return;
+
+    uint plane = uSlotCount / 4u;
+    uint at = 3u * plane + i;
+    bool all_planes = uInitialize || wrapped != 0u || any(notEqual(slots[at], uvec4(0u)));
+    slots[at] = uvec4(0u);
+    // Neighbouring invocations write neighbouring words in the first
+    // plane. In the others each clears its own group of 32 slots.
+    for (uint j = 0u; j < 8u; j++)
+        slots[i + j * groups] = uvec4(0u);
+    if (all_planes) {
+        for (uint j = 0u; j < 8u; j++) {
+            slots[plane + 8u * i + j] = uvec4(0u);
+            slots[2u * plane + 8u * i + j] = uvec4(0u);
+        }
     }
 }
 
 #else
 
 layout(local_size_x = TILE_WIDTH, local_size_y = TILE_HEIGHT) in;
-layout(std430, binding = 10) readonly buffer Slots { uint slots[]; };
 layout(binding = 0, rgba32f) uniform image2D ioImage;
 
 uniform int uOrient;
+uniform uint uSlotCount;
 uniform int uCols;
 uniform uint uLevelBase[LEVELS];
 
@@ -58,8 +72,7 @@ vec3 deposit(int c, int i, int x, int a) {
         return vec3(0.0);
     int cell = i * uCols + x;
     uint s = uLevelBase[findMSB(c)] + uint(c == 1 ? cell * 2 + a : cell * (2 * c + 1) + a + c);
-    s *= 3u;
-    return vec3(slots[s], slots[s + 1u], slots[s + 2u]);
+    return vec3(slot_total(s, uSlotCount));
 }
 
 void gather(int c, ivec2 origin) {

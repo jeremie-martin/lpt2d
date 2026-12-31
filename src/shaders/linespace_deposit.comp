@@ -41,15 +41,7 @@ struct LineSeg {
 };
 
 layout(std430, binding = 3) readonly buffer OutputBuf { LineSeg segs[]; };
-// One slot buffer per orientation, so that each stays under the GPU's limit.
-layout(std430, binding = 10) buffer Slots0 { uint slots0[]; };
-layout(std430, binding = 13) buffer Slots1 { uint slots1[]; };
-layout(std430, binding = 11) buffer Stats {
-    uint overflow_count;
-    uint segment_count; // counted only with COUNT defined
-    uint put_count;
-};
-
+uniform uvec2 uSlotCount;
 uniform vec2 uResolution;
 uniform vec2 uBoundsMin;
 uniform vec2 uViewScale;
@@ -86,18 +78,7 @@ void add_weight(int o, uint slot, vec3 w) {
 #endif
     // One random number rounds the three channels: each stays exact on average.
     uvec3 units = uvec3(floor(w * uScale + rand()));
-    // Select the buffer once and issue all three adds before using their
-    // results. The host only needs to know whether any channel wrapped.
-    uvec3 before = uvec3(0);
-    if (o == 0) {
-        for (uint c = 0u; c < 3u; ++c)
-            if (units[c] != 0u) before[c] = atomicAdd(slots0[slot + c], units[c]);
-    } else {
-        for (uint c = 0u; c < 3u; ++c)
-            if (units[c] != 0u) before[c] = atomicAdd(slots1[slot + c], units[c]);
-    }
-    if (any(lessThan(before + units, before)))
-        atomicAdd(overflow_count, 1u);
+    add_units(o, slot, uSlotCount[o], units);
 }
 
 // Add weight w to the ray of level 1 << k that starts in row r, column a,
@@ -106,7 +87,7 @@ void add(int o, int k, int r, int a, int b, vec3 w) {
     int L = 1 << k, cols = uCols[o];
     a = clamp(a, 0, cols - 1);
     int D = clamp(clamp(b, 0, cols - 1) - a, -L, L); // within L already, but for float error
-    uint slot = (uLevelBase[LEVELS * o + k] + uint(((r >> k) * cols + a) * (2 * L + 1) + D + L)) * 3u;
+    uint slot = uLevelBase[LEVELS * o + k] + uint(((r >> k) * cols + a) * (2 * L + 1) + D + L);
     add_weight(o, slot, w);
 }
 
@@ -131,7 +112,7 @@ void put_row(int o, int r, float xs, float xe, vec3 w) {
     // The ends are floor(sum/2) and ceil(sum/2). Store only offsets
     // 0 and 1, so their clamped sum is the slot within this row.
     int cols = uCols[o];
-    add_weight(o, uint(2 * r * cols + clamp(sum, 0, 2 * cols - 2)) * 3u, w);
+    add_weight(o, uint(2 * r * cols + clamp(sum, 0, 2 * cols - 2)), w);
 }
 
 // The segment being drawn, in the orientation it is stored in: x(y) = seg_x0 + seg_slope * (y - seg_y0).

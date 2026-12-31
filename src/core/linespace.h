@@ -4,8 +4,8 @@
 //
 // Drawing a segment pixel by pixel costs its length, for every ray. Here each
 // segment is deposited onto O(log length) rays of a hierarchy, and a gather
-// pass turns the deposits into pixels at a cost that depends on the image
-// size only.
+// pass turns the deposits into pixels. The number of slots visited depends
+// on the image size. Only slots that carried need their upper words read.
 //
 // The hierarchy and the gather are the downward pass of Holographic Radiance
 // Cascades (Freeman, Sannikov, Margel, arXiv:2505.02041) in the transposed
@@ -20,7 +20,7 @@
 // once gathered, where that is exact and what is done where it is not, is in
 // linespace_deposit.comp and docs/LINE_SPACE.md.
 //
-// Deposits are 32-bit fixed point with random rounding; the hierarchy is
+// Deposits are 32-bit fixed point per channel with random rounding. The hierarchy is
 // resolved every 16 million rays at the latest, and the fixed-point step is
 // sized so that a slot holds what as many rays bring that all run along one line.
 // Rays that go along it again and again, between two mirrors, can still wrap one.
@@ -89,7 +89,7 @@ public:
 private:
     bool build_programs(bool counting);
     void release(); // everything but the programs
-    void clear_slots();
+    void clear_slots(bool initialize = false);
 
     static constexpr int kLevels = 5; // lengths 1 to 16, see linespace_gather.comp
     static constexpr int kLongest = 1 << (kLevels - 1);
@@ -97,7 +97,7 @@ private:
 
     int width_ = 0, height_ = 0;
     int rows_[2] = {0, 0}, cols_[2] = {0, 0};
-    long long words_[2] = {0, 0}; // 32-bit words in each orientation's slot buffer
+    GLuint slot_count_[2] = {}; // per orientation, padded to groups of 32 for clearing
     long long bytes_ = 0;
     size_t range_capacity_ = 0;
     int64_t pending_rays_ = 0;
