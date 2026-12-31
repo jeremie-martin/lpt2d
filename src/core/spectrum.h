@@ -1,5 +1,6 @@
 #pragma once
 
+#include "color.h"
 #include "scene.h"
 
 // Colour of light by wavelength.
@@ -38,6 +39,7 @@ double blackbody_radiance(double nm, double kelvin);
 struct LightColour {
     float level;
     Vec3 whole;
+    SpectralCoeffs coeffs{}; // of the filter, for a colour
 };
 LightColour light_colour(const LightSpectrum& spectrum);
 Vec3 spectrum_rgb(const LightSpectrum& spectrum); // linear sRGB, possibly out of gamut

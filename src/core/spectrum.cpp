@@ -164,7 +164,7 @@ LightColour light_colour(const LightSpectrum& spectrum) {
     constexpr int kSteps = 400;
     const bool range = spectrum.type == LightSpectrumType::Range;
     const float first = range ? spectrum.wavelength_min : 380.0f, last = range ? spectrum.wavelength_max : 780.0f;
-    const SpectralCoeffs coeffs = rgb_to_spectral(spectrum.color);
+    const SpectralCoeffs coeffs = spectrum.type == LightSpectrumType::Color ? rgb_to_spectral(spectrum.color) : SpectralCoeffs{};
     double sum[3] = {0.0, 0.0, 0.0};
     double power = 0.0;
     for (int i = 0; i < kSteps; ++i) {
@@ -177,7 +177,7 @@ LightColour light_colour(const LightSpectrum& spectrum) {
         sum[0] += e * c.r; sum[1] += e * c.g; sum[2] += e * c.b;
     }
     const double level = spectrum.type == LightSpectrumType::Blackbody ? kSteps / power : 1.0;
-    return {(float)level, {(float)(sum[0] / kSteps * level), (float)(sum[1] / kSteps * level), (float)(sum[2] / kSteps * level)}};
+    return {(float)level, {(float)(sum[0] / kSteps * level), (float)(sum[1] / kSteps * level), (float)(sum[2] / kSteps * level)}, coeffs};
 }
 
 Vec3 spectrum_rgb(const LightSpectrum& spectrum) {

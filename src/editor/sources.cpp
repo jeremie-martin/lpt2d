@@ -93,7 +93,7 @@ Selection objects_of(const Scene& scene, const Source& source) {
 }
 
 Vec3 shown_color(const LightSpectrum& spectrum) {
-    const Vec3 rgb = to_srgb_gamut(body_glow(mat_emissive(1.0f, mat_absorber(), spectrum)));
+    const Vec3 rgb = to_srgb_gamut(spectrum_rgb(spectrum));
     const float most = largest(rgb);
     return most > 0.0f ? Vec3{rgb.r / most, rgb.g / most, rgb.b / most} : Vec3{0.0f, 0.0f, 0.0f};
 }

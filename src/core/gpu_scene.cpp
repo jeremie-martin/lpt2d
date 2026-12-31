@@ -339,14 +339,15 @@ GPUScene::GPUScene(const Scene& scene, const Bounds& bounds, Canvas canvas) {
         gl.wavelength_min = spectrum.type == LightSpectrumType::Range ? spectrum.wavelength_min : 380.0f;
         gl.wavelength_max = spectrum.type == LightSpectrumType::Range ? spectrum.wavelength_max : 780.0f;
         gl.spectrum_type = static_cast<uint32_t>(spectrum.type);
-        const SpectralCoeffs coeffs = rgb_to_spectral(spectrum.color);
-        const double kelvin = spectrum.temperature;
+        const LightColour colour = light_colour(spectrum);
+        gl.level = colour.level;
+        gl.whole[0] = colour.whole.r; gl.whole[1] = colour.whole.g; gl.whole[2] = colour.whole.b;
         if (spectrum.type == LightSpectrumType::Color) {
-            gl.spectral_c0 = coeffs.c0;
-            gl.spectral_c1 = coeffs.c1;
-            gl.spectral_c2 = coeffs.c2;
+            gl.spectral_c0 = colour.coeffs.c0;
+            gl.spectral_c1 = colour.coeffs.c1;
+            gl.spectral_c2 = colour.coeffs.c2;
         } else if (spectrum.type == LightSpectrumType::Blackbody) {
-            gl.spectral_c0 = (float)kelvin;
+            gl.spectral_c0 = spectrum.temperature;
         } else if (spectrum.type == LightSpectrumType::Lines) {
             gl.lines_first = (uint32_t)spectral_lines.size();
             gl.lines_count = (uint32_t)spectrum.lines.size();
@@ -357,10 +358,6 @@ GPUScene::GPUScene(const Scene& scene, const Bounds& bounds, Canvas canvas) {
                                           i + 1 == spectrum.lines.size() ? 1.0f : (float)share_end, 0.0f});
             }
         }
-
-        const LightColour colour = light_colour(spectrum);
-        gl.level = colour.level;
-        gl.whole[0] = colour.whole.r; gl.whole[1] = colour.whole.g; gl.whole[2] = colour.whole.b;
     };
     // Every light has its share of the rays. One that is off has none and is left out: the tracer
     // chooses among lights that shine.
