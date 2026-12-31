@@ -1,0 +1,102 @@
+{
+  "version": 18,
+  "name": "prism_spectrum",
+  "camera": {
+    "bounds": [-1.6, -0.9, 1.6, 0.9]
+  },
+  "canvas": {
+    "width": 1920,
+    "height": 1080
+  },
+  "look": {
+    "style": "film",
+    "exposure": -2.0,
+    "depth": 0.04,
+    "color": 1.2,
+    "white": 2.2,
+    "white_softness": 3.0,
+    "glow": 0.0,
+    "glow_spread": 0.3,
+    "background": [0.0, 0.0, 0.0],
+    "opacity": 1.0,
+    "warmth": 0.0,
+    "tint": 0.0,
+    "shadows": 0.0,
+    "highlights": 0.0,
+    "curve": [0.25, 0.5, 0.75],
+    "shadow_tone": [0.0, 0.0],
+    "highlight_tone": [0.0, 0.0]
+  },
+  "trace": {
+    "rays": 24000000,
+    "batch": 200000,
+    "depth": 12,
+    "intensity": 1.0,
+    "seed_mode": "deterministic"
+  },
+  "materials": {
+    "flint": {
+      "type": "glass",
+      "glass": "N-SF11",
+      "absorption": 0.0,
+      "color": [1.0, 1.0, 1.0],
+      "roughness": 0.0,
+      "emission": 0.0,
+      "fill": 0.0
+    },
+    "white": {
+      "type": "diffuse",
+      "reflectance": 0.9,
+      "color": [1.0, 1.0, 1.0],
+      "emission": 0.0,
+      "fill": 0.0
+    }
+  },
+  "shapes": [
+    {
+      "id": "prism",
+      "type": "path",
+      "vertices": [
+        [-0.8511531, 0.69760823, 0.03],
+        [-1.3553648, -0.0065014577, 0.03],
+        [-0.49348205, -0.0911068, 0.03]
+      ],
+      "closed": true,
+      "material_id": "flint"
+    },
+    {
+      "id": "floor",
+      "type": "segment",
+      "a": [-1.7, -0.84],
+      "b": [1.7, -0.84],
+      "material_id": "white"
+    }
+  ],
+  "lights": [
+    {
+      "id": "beam",
+      "type": "projector",
+      "position": [-1.955177, -0.21963903],
+      "direction": [0.83867055, 0.54463905],
+      "source_radius": 0.006,
+      "spread": 0.0,
+      "source": "line",
+      "softness": 0.0,
+      "intensity": 1.0,
+      "spectrum": {
+        "type": "range",
+        "wavelength_min": 380.0,
+        "wavelength_max": 780.0
+      }
+    }
+  ],
+  "sky": {
+    "intensity": 0.0,
+    "spectrum": {
+      "type": "range",
+      "wavelength_min": 380.0,
+      "wavelength_max": 780.0
+    }
+  },
+  "groups": []
+}

@@ -1,5 +1,29 @@
 [
   {
+    "name": "scroll_blue-0",
+    "frame": 0,
+    "source": "makers/d/motion/scroll_blue/f000.json",
+    "sha256": "b041d1fe1ebda7662be3962cb20a593b6fefde5aab23b0e754b390998d1e6af6"
+  },
+  {
+    "name": "scroll_blue-36",
+    "frame": 36,
+    "source": "makers/d/motion/scroll_blue/f036.json",
+    "sha256": "b4e84d4eb6333e8abab8c6c2585687e4d8c74cf5d764be90c6fec60516789fa3"
+  },
+  {
+    "name": "scroll_blue-37",
+    "frame": 37,
+    "source": "makers/d/motion/scroll_blue/f037.json",
+    "sha256": "92f9fe1fc5bfa0da26565a03caeec8667d780e3e0e7bf81dfd1f246b9d13c4e2"
+  },
+  {
+    "name": "scroll_blue-38",
+    "frame": 38,
+    "source": "makers/d/motion/scroll_blue/f038.json",
+    "sha256": "4b77efe1e97bab97bf33d26867c412c87915a0a7c72b5ddaacc0769b8c81fa97"
+  },
+  {
     "name": "venetian-36",
     "frame": 36,
     "source": "makers/d/motion/venetian/f036.json",
@@ -10,6 +34,54 @@
     "frame": 38,
     "source": "makers/d/motion/venetian/f038.json",
     "sha256": "7f2430970eb00faad224da6ffd71596016c352f3c9cecadbe23e828ed830e727"
+  },
+  {
+    "name": "two_lamps-0",
+    "frame": 0,
+    "source": "makers/d/motion/two_lamps_whole_bowl/f000.json",
+    "sha256": "a9f459157b69bc7c09e8ad12f938daae00d2ce0553174dbcb05ef69748c9c3da"
+  },
+  {
+    "name": "two_lamps-36",
+    "frame": 36,
+    "source": "makers/d/motion/two_lamps_whole_bowl/f036.json",
+    "sha256": "71523c752564d1cb4909f263455e4f64bb23e527f308d635b895458527936934"
+  },
+  {
+    "name": "two_lamps-37",
+    "frame": 37,
+    "source": "makers/d/motion/two_lamps_whole_bowl/f037.json",
+    "sha256": "2cd2cc03871c1832444639b6016d37a1043d9b280ceca8057cb2bd99d5026373"
+  },
+  {
+    "name": "two_lamps-38",
+    "frame": 38,
+    "source": "makers/d/motion/two_lamps_whole_bowl/f038.json",
+    "sha256": "d4f63b4b932aa2adb9cf0273e43d4e2a85a40ed7d67d6f89047ce7411c4c7b90"
+  },
+  {
+    "name": "lighthouse-0",
+    "frame": 0,
+    "source": "examples/python/lighthouse.py (hq, 30 fps)",
+    "sha256": "4998f01bbaa95f02dc21d433ba5637eecf4ebe29e15261d43c5bf036c0e33e8f"
+  },
+  {
+    "name": "lighthouse-36",
+    "frame": 36,
+    "source": "examples/python/lighthouse.py (hq, 30 fps)",
+    "sha256": "33b874a1f9c19baa566805420f23cc1327a6dd4a5b56155a3c920ea2ccda13be"
+  },
+  {
+    "name": "lighthouse-37",
+    "frame": 37,
+    "source": "examples/python/lighthouse.py (hq, 30 fps)",
+    "sha256": "ccbcdb59f919ec0ab2a50fd4a744a790801d63014c3c82f4915785a39baee3ea"
+  },
+  {
+    "name": "lighthouse-38",
+    "frame": 38,
+    "source": "examples/python/lighthouse.py (hq, 30 fps)",
+    "sha256": "cec1cb3498086096705f029969058d2a5f4e6b2d4a596a03162e512ee3f9e257"
   },
   {
     "name": "counterweight-36",
@@ -24,6 +96,30 @@
     "sha256": "e6c554b7dd4e035c7ccee6eb7d5aa6a66ad8264c205af3e55b363c91837f77b9"
   },
   {
+    "name": "prism_spectrum-0",
+    "frame": 0,
+    "source": "examples/python/prism_spectrum.py (hq, 30 fps)",
+    "sha256": "fefd637baec3871e483f7463a601d014962f8348ebb63168c38376191ad6dbb1"
+  },
+  {
+    "name": "prism_spectrum-36",
+    "frame": 36,
+    "source": "examples/python/prism_spectrum.py (hq, 30 fps)",
+    "sha256": "7231d46fab41aefb2e787df7e270e4ebec9399e3b03acff26e9391804fcf6136"
+  },
+  {
+    "name": "prism_spectrum-37",
+    "frame": 37,
+    "source": "examples/python/prism_spectrum.py (hq, 30 fps)",
+    "sha256": "16d148de8440a61de4c39d6705bdf35baab72c85635e83e0362d96fc3021d5cd"
+  },
+  {
+    "name": "prism_spectrum-38",
+    "frame": 38,
+    "source": "examples/python/prism_spectrum.py (hq, 30 fps)",
+    "sha256": "4e919c1e4b5c044913f56b35af42d339b3e5eec5f81cd8132ba351f74f977695"
+  },
+  {
     "name": "open_cup-36",
     "frame": 36,
     "source": "makers/d/motion/Open_Cup/f036.json",
@@ -34,6 +130,12 @@
     "frame": 38,
     "source": "makers/d/motion/Open_Cup/f038.json",
     "sha256": "e040fc6e4902c1708c40c984404d609947af85bbb4a13da6107f25de61d2d158"
+  },
+  {
+    "name": "tesserae-0",
+    "frame": 0,
+    "source": "makers/d/motion/Tesserae/f000.json",
+    "sha256": "48e47ef1baf8dbd34f368a32e0a58b173f738a6b7ec988a94ed14f4961aafbee"
   },
   {
     "name": "tesserae-36",

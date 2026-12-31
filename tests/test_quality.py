@@ -11,22 +11,82 @@ from tools import bench_quality as quality
 from tools import bench_round
 
 
-def test_adjacent_frames_use_the_same_scenes_as_round():
+def adjacent():
+    return {case.name: case for case in quality.cases("adjacent")}
+
+
+def test_adjacent_frames_cover_the_intended_motion():
     changes = {
-        "venetian": {"lights"},
-        "counterweight": {"shapes"},
-        "open_cup": {"lights", "shapes"},
-        "tesserae": {"lights"},
+        "scroll_blue": {"lights": [["position"]]},
+        "venetian": {"lights": [["direction"]]},
+        "two_lamps": {"lights": [["direction", "position"]] * 2},
+        "lighthouse": {"lights": [["direction"]] * 2},
+        "counterweight": {"shapes": [["center"]] * 2},
+        "prism_spectrum": {"shapes": [["vertices"]]},
+        "open_cup": {"lights": [["direction", "position"]], "shapes": [["center"]] * 2},
+        "tesserae": {"lights": [["intensity"]]},
     }
-    clips = dict(quality.cases("adjacent"))
+    clips = adjacent()
     assert clips.keys() == changes.keys()
-    for name, rows in clips.items():
+    for name, case in clips.items():
+        rows = case.rows
+        assert case.calibration is not None
+        assert case.calibration["name"] == f"{name}-0"
+        assert case.calibration["frame"] == 0
         assert [row["frame"] for row in rows] == [36, 37, 38]
         assert [row["name"] for row in rows] == [f"{name}-{i}" for i in (36, 37, 38)]
         a, b, c = [json.loads(bench_round.shot_bytes(row)) for row in rows]
-        for neighbour in a, c:
+        for neighbour in a, c, json.loads(bench_round.shot_bytes(case.calibration)):
             assert neighbour.keys() == b.keys()
-            assert {k for k in b if neighbour[k] != b[k]} == changes[name]
+            assert {k for k in b if neighbour[k] != b[k]} == changes[name].keys()
+            for kind, expected in changes[name].items():
+                pairs = zip(b[kind], neighbour[kind], strict=True)
+                assert [
+                    sorted(k for k in x if x[k] != y[k]) for x, y in pairs if x != y
+                ] == expected
+
+
+def test_authored_curve_preserves_per_scene_budgets(tmp_path):
+    args = quality.parse_args(["build", "--authored", "--out", str(tmp_path / "r.json")])
+    assert args.width == 1920
+    clips = adjacent()
+    assert quality.authored_budgets(clips["lighthouse"].rows) == (
+        [4_000_000, 8_000_000, 10_000_000, 12_000_000, 14_000_000, 16_000_000],
+        134_217_728,
+    )
+    budgets, ref = quality.authored_budgets(clips["open_cup"].rows)
+    assert (budgets[-1], ref) == (40_000_000, 536_870_912)
+    with pytest.raises(ValueError, match="varying ray counts"):
+        quality.authored_budgets([clips["lighthouse"].rows[0], clips["open_cup"].rows[0]])
+
+
+def test_authored_references_and_budgets_are_local_to_the_case(tmp_path):
+    a, b = adjacent()["scroll_blue"].rows[:2]
+    for row in (a, b):
+        data = json.loads(bench_round.shot_bytes(row))
+        data["trace"]["rays"] = 1024
+        (tmp_path / row["name"]).write_text(json.dumps(data))
+    out = tmp_path / "compare.json"
+    args = quality.parse_args(
+        [
+            str(Path(_lpt2d.__file__).parent),
+            "--authored",
+            "--clip",
+            str(tmp_path / a["name"]),
+            str(tmp_path / b["name"]),
+            "--width",
+            "96",
+            "--seeds",
+            "2",
+            "--out",
+            str(out),
+        ]
+    )
+    quality.compare(args)
+    record = json.loads(out.read_bytes())["results"]["clip"]
+    assert record["reference_rays"] == 8192
+    assert [t["rays"] for t in record["trials"]] == [256, 512, 640, 768, 896, 1024]
+    assert record["trials"][-1]["runs"][0]["traced_rays"] == [[1024, 1024]] * 2
 
 
 def test_constant_shift_has_bias_without_noise_even_across_black():
@@ -74,20 +134,21 @@ def test_clip_match_reports_a_regression_on_an_individual_transition():
         scores.add(-trial)
         return scores.report()
 
-    def run(motion):
+    def run(motion, ms=1):
         still = errors([1, 2, 1])
         return dict(
             hdr=still,
             rgb=still,
             hdr_change=motion,
             rgb_change=motion,
-            median_ms=1,
+            median_ms=ms,
             rays_per_frame=8,
         )
 
     base = run(errors([4, 1]))
-    candidate = run(errors([1, 2]))
-    assert candidate["hdr_change"]["by_frame"][1] == {
+    motion = errors([1, 2])
+    candidate = run(motion)
+    assert motion["by_frame"][1] == {
         "rmse": 2,
         "coarse_rmse": 2,
         "worst_tile_rmse": 2,
@@ -95,9 +156,20 @@ def test_clip_match_reports_a_regression_on_an_individual_transition():
     trials = [{"rays": 8, "runs": [base, candidate]}]
     matches = quality.matches(trials)
     assert matches[0]["fastest_rays_within_error"] == 8
+    assert matches[0]["fastest_rays_checked"] is None
     text = quality.summary({"trials": trials, "matches": matches})
     assert "3/3 frames" in text
     assert "1/2 transitions" in text
+    assert "Passed all checks" not in text
+
+    slower = run(errors([2, 1]), ms=2)
+    trials.append({"rays": 16, "runs": [base, slower]})
+    matches = quality.matches(trials)
+    assert matches[-1]["fastest_rays_stable"] == 8
+    assert matches[-1]["fastest_rays_checked"] == 16
+    text = quality.summary({"trials": trials, "matches": matches})
+    assert "2/2 transitions" in text
+    assert "No time saved" in text
 
 
 def test_omitting_a_pair_finds_the_new_worst_tile_and_flags_a_fragile_match():
@@ -128,7 +200,8 @@ def test_omitting_a_pair_finds_the_new_worst_tile_and_flags_a_fragile_match():
     matches = quality.matches(trials)
     assert matches[-1]["fastest_rays_within_error"] == 100
     assert matches[-1]["fastest_rays_stable"] == 200
-    assert "omitted used 200" in quality.summary({"trials": trials, "matches": matches})
+    assert matches[-1]["fastest_rays_checked"] == 200
+    assert "Passed all checks at 200" in quality.summary({"trials": trials, "matches": matches})
 
 
 def test_coherent_noise_survives_averaging_even_when_pixel_errors_match():
@@ -168,6 +241,8 @@ def test_temporal_error_removes_real_motion_and_keeps_flicker():
         "--seeds 3",
         "--width 95",
         "--rays 100 100",
+        "--authored --rays 100",
+        "--authored --reference-rays 32768",
         "--rays 0",
         "--pilot-rays 0",
         "--rgb-noise -1",
@@ -191,7 +266,7 @@ def test_invalid_comparisons_are_rejected_before_rendering(tmp_path, flags):
 
 
 def test_local_clip_can_start_in_the_dark_and_calibrate_outside_the_window(tmp_path):
-    rows = dict(quality.cases("adjacent"))["open_cup"]
+    rows = adjacent()["open_cup"].rows
     pilot, middle, last = map(bench_round.shot_bytes, rows)
     dark = json.loads(middle)
     dark["lights"] = []
@@ -308,7 +383,7 @@ def test_budget_matching_does_not_extrapolate_or_trade_away_a_local_error():
 
 @pytest.mark.parametrize("vary", [False, True])
 def test_planned_sampling_pays_for_calibration_and_cold_start_on_each_clip(tmp_path, vary):
-    rows = dict(quality.cases("adjacent"))["tesserae"]
+    rows = adjacent()["tesserae"].rows
     binary = Path(_lpt2d.__file__)
     args = quality.parse_args(
         [

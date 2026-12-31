@@ -109,8 +109,39 @@ report. The built-in scenes remain available via `python tools/bench.py`.
 ## Sampling quality
 
 When a sampler changes which rays are drawn, measure its convergence separately
-from the byte checks. Start with one build to measure the current noise. Give the
-runner a second build to compare two methods on the same inputs and seeds.
+from the byte checks. The quality runner defaults to **1920 × 1080**.
+Use `--width 1280` for 720p or `--width 3840` for 4K. These commands
+compare against each scene's own ray budget.
+
+```sh
+python tools/bench_quality.py build --sampling planned --group adjacent --authored --seeds 8 --out build/moving.json
+python tools/bench_quality.py build --sampling weighted --group core --authored --seeds 8 --out build/stills.json
+```
+
+`--authored` tries 25%, 50%, 62.5%, 75%, 87.5% and 100% of the stored rays.
+Each reference gets at least eight times the original budget, rounded up
+to a power of two. Read `reference_rays` and `trials` **inside each result**
+in this mode. A clip must use the same budget throughout. Expect a longer
+run than a byte check, especially at 4K.
+
+The animation cases use frame 0 to plan, then measure frames 36–38.
+The [adjacent manifest](adjacent/manifest.json) supplements the regular
+motion shots. Seven cases move lights or geometry. One control isolates
+how much work we can reuse when only the brightness changes.
+
+| Clip | What changes |
+| --- | --- |
+| Scroll Blue | One point light travels while a second stays fixed |
+| Venetian | One projector turns while another stays fixed |
+| Two Lamps | Both projectors move and turn |
+| Lighthouse | Two beams rotate in opposite directions |
+| Counterweight | Two circles move under fixed lamps |
+| Prism Spectrum | A prism rotates under a fixed beam |
+| Open Cup | A projector moves and turns while two objects move |
+| Tesserae (control) | Only one lamp's intensity changes |
+
+For a shorter check, start with one build to measure the current noise.
+Give the runner a second build to compare two versions on the same inputs and seeds.
 
 ```sh
 python tools/bench_quality.py build/before --shot bowl lotus --out build/noise.json
@@ -147,7 +178,8 @@ download. The extra HDR readback and analysis are outside the timer. Repeated
 shots can keep geometry resident. Use the regular core run for throughput.
 
 With `--sampling planned`, the candidate measures a [sampling plan](../../docs/SEED_MODE.md#sampling-plans)
-on the first shot of each case. The runner checks that rebuilding the plan
+on the calibration frame or, if none was specified, the first shot.
+The runner checks that rebuilding the plan
 gives the same allocation. It records the initial warm-up and uses the median
 of three further calibrations for `pilot_ms`. Set `--pilot-rays` to change the
 budget of each probe. Each trial starts with a different seed from the preceding
@@ -178,9 +210,7 @@ Read each shot separately. Lower errors are better.
   16 × 16 pixel tiles and frames, averaging each tile over trials first.
   `coarse_rmse` averages each tile's signed error per channel before squaring.
   This catches noise that moves many nearby pixels together.
-- The [adjacent inputs](adjacent/manifest.json) add frames 36 and 38 around each
-  motion shot at frame 37, plus the same three frames of Tesserae to isolate
-  changing lamp intensities. **RGB Δ** compares signed changes between neighbouring
+- **RGB Δ** compares signed changes between neighbouring
   frames against the same changes in the reference. Each trial locks the scramble
   across a clip. Repeat with `--vary-seeds` to change it every frame. Both runs
   use the same reference clips. The report also includes HDR changes.
@@ -194,12 +224,15 @@ candidate budget within the baseline median time and the fastest tested budget
 matching or improving **all** global and local errors, including changes on clips.
 A separate field, `fewest_traced_rays_per_frame_within_error`, gives the
 smallest actual ray cost meeting the same checks. The fastest choice can differ.
-A missing match is `null`. The console summarizes the fastest match against the
-highest baseline budget, including the time for both.
+A missing match is `null`.
 
 For each trial seed, the runner also drops the corresponding pair of renders
 and recomputes all errors, including which tile is worst. `fastest_rays_stable`
-requires a match on the full sample and on every such subset. The JSON retains
+requires a pooled match on the full sample and on every such subset.
+`fastest_rays_checked` also requires a match on **each frame and each transition**
+using the full sample. The console reports this stricter choice against the
+highest baseline budget. It flags cases where the gain only holds on average
+or the candidate takes longer. The JSON retains
 the individual `omit_one` results in seed order. This checks sensitivity to a
 single trial. The same two references are used throughout. Add budgets near a
 crossover and repeat close calls with fresh trials and references before
