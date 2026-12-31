@@ -228,6 +228,14 @@ boundary all the way to infinity. Stopping at the first opaque surface would
 leave it unsure which glass the ray is in. The order of tests matters too.
 Two pieces can tie at a joint.
 
+Each crossing toggles a bit for the glass region it bounds. At a contact,
+each layer that bounds a region toggles its own bit. The smallest enclosing
+region has the lowest set bit. Up to 32 regions the tracer keeps the bits
+in a single word. Above that, up to 1,024 regions, a summary word marks
+which of the 32 words contain set bits. The lowest set bit of the summary
+selects the first nonempty word. Starting a new search clears only the
+summary. An unmarked word counts as zero, including on its first toggle.
+
 For larger scenes, `GPUScene::ray_index` groups **lines** by slope and
 intercept. This is separate from the line space used to draw light. The
 index is built from world geometry on upload and stays valid across changes

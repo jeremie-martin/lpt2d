@@ -146,7 +146,7 @@ private:
     // --- GPU tracing ---
     // Tracer layouts, each with and without contacts and surface overrides.
     enum class Tracer { General, SingleRun, SingleRunWithConics, Indexed, Count };
-    std::optional<GLuint> trace_programs_[2][static_cast<size_t>(Tracer::Count)] = {};
+    std::optional<GLuint> trace_programs_[2][2][static_cast<size_t>(Tracer::Count)] = {};
     std::vector<SurfaceEmitter> emitters_;
     RayGrid indexed_grid_ = RayGrid::Standard;
     std::optional<GPUPrimitives> indexed_; // exact contents of the four resident primitive buffers when indexed
@@ -225,7 +225,7 @@ private:
     void delete_framebuffers();
     bool create_inside_buffers(GLenum format);
     void delete_inside_buffers();
-    GLuint trace_program(bool surfaces, Tracer variant);
+    GLuint trace_program(bool surfaces, bool single_word, Tracer variant);
     bool create_fill_shader();
     bool create_pp_shader();
     // Traced segments are accumulated in line space (linespace.h): deposited as they are

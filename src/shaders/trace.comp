@@ -397,9 +397,26 @@ struct Hit {
 // A search notes every crossing ahead of the ray, not only the nearest: a
 // region whose boundary is crossed an odd number of times is one the ray is
 // inside as it sets out. One bit a region.
-const int REGION_WORDS = 32; // 1024 regions, the most the host uploads
 const uint CONTACT = 1024u; // a primitive with a region from here on is a contact, and this many less its first layer
-uint in_region[REGION_WORDS];
+// Up to 32 regions, the entire set fits in one register. For larger
+// scenes each bit of the mask identifies a nonempty word. A clear bit
+// means zero regardless of what a previous search left in that word.
+uint region_mask;
+#ifndef SINGLE_REGION_WORD
+uint region_words[32]; // up to 1024 regions
+#endif
+
+void toggle_region(uint region) {
+#ifdef SINGLE_REGION_WORD
+    region_mask ^= 1u << region;
+#else
+    uint word = region >> 5, bit = 1u << word;
+    uint previous = (region_mask & bit) != 0u ? region_words[word] : 0u;
+    uint current = previous ^ (1u << (region & 31u));
+    region_words[word] = current;
+    region_mask = current == 0u ? region_mask & ~bit : region_mask | bit;
+#endif
+}
 
 void crossed(uint medium) {
     if ((medium & 0x8000u) != 0u) {
@@ -408,12 +425,12 @@ void crossed(uint medium) {
             for (uint i = uNumRegions + (region - CONTACT);; i++) {
                 uint word = regions[i].medium;
                 if ((word & 0x8000u) != 0u)
-                    in_region[word >> 21] ^= 1u << ((word >> 16) & 31u);
+                    toggle_region(word >> 16);
                 if ((regions[i].layer & 1u) != 0u)
                     return;
             }
         }
-        in_region[region >> 5] ^= 1u << (region & 31u);
+        toggle_region(region);
     }
 }
 
@@ -929,10 +946,13 @@ float ior_at(int m, float nm) {
 }
 
 int innermost() {
-    for (uint word = 0u; word * 32u < uNumRegions; word++)
-        if (in_region[word] != 0u)
-            return int(regions[word * 32u + uint(findLSB(in_region[word]))].medium);
-    return -1;
+    if (region_mask == 0u)
+        return -1;
+    int first = findLSB(region_mask);
+#ifndef SINGLE_REGION_WORD
+    first = first * 32 + findLSB(region_words[first]);
+#endif
+    return int(regions[first].medium);
 }
 
 // Crossing the boundary leaves each region the ray is inside and enters the others.
@@ -946,8 +966,7 @@ int medium_beyond(uint medium) {
 // The nearest hit of a ray that has just left primitive `from`, and with it the regions the
 // ray is inside on its way there.
 Hit search(vec2 ro, vec2 rd, int from, float from_u) {
-    for (uint word = 0u; word * 32u < uNumRegions; word++)
-        in_region[word] = 0u;
+    region_mask = 0u;
     Hit h = hit_scene(ro, rd, from, from_u);
     medium_now = innermost();
     return h;

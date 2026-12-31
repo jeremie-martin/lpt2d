@@ -427,10 +427,14 @@ def test_total_internal_reflection_starts_at_the_critical_angle(offset):
         assert np.abs(headings(escaped) - refract(d, (0.0, -1.0), n)).max() < 2e-5
 
 
-def test_nested_glass_across_two_region_words():
+@pytest.mark.parametrize("regions", [32, 33, 65, 993, 1024])
+def test_nested_glass_at_region_word_boundaries(regions):
     """The beam sees air, the host, the insert, the host again and air again."""
-    # The 31 smaller circles put the insert and host on opposite sides of bit 32.
-    shapes = [circle((0.08 * i, 1.5), 0.02) for i in range(-15, 16)]
+    # Smaller circles away from the beam put the insert and host in the
+    # last two bits used, including the first and last word boundaries.
+    shapes = [
+        circle((0.08 * (i % 32 - 16), 1.5 + 0.08 * (i // 32)), 0.02) for i in range(regions - 2)
+    ]
     shapes.extend(
         [
             circle((0.0, 0.0), 1.0),

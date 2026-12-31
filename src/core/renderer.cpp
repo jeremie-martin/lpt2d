@@ -152,12 +152,12 @@ void Renderer::shutdown() {
     auto del_prog = [](GLuint& p) {
         if (p) { glDeleteProgram(p); p = 0; }
     };
-    for (auto& variants : trace_programs_) {
-        for (auto& program : variants) {
-            if (program) del_prog(*program);
-            program.reset();
-        }
-    }
+    for (auto& surfaces : trace_programs_)
+        for (auto& variants : surfaces)
+            for (auto& program : variants) {
+                if (program) del_prog(*program);
+                program.reset();
+            }
     trace_program_ = 0;
     del_prog(fill_program_);
     del_prog(pp_program_);
@@ -295,13 +295,14 @@ void Renderer::delete_inside_buffers() {
     if (fill_ms_stencil_) { glDeleteRenderbuffers(1, &fill_ms_stencil_); fill_ms_stencil_ = 0; }
 }
 
-GLuint Renderer::trace_program(bool surfaces, Tracer variant) {
-    auto& cached = trace_programs_[surfaces][static_cast<size_t>(variant)];
+GLuint Renderer::trace_program(bool surfaces, bool single_word, Tracer variant) {
+    auto& cached = trace_programs_[surfaces][single_word][static_cast<size_t>(variant)];
     if (cached) return *cached; // also remember a failed specialization
 
     std::string source = "#version 430 core\n";
     source += segment_define();
     source += surfaces ? "#define SURFACES true\n" : "#define SURFACES false\n";
+    if (single_word) source += "#define SINGLE_REGION_WORD\n";
     if (variant == Tracer::Indexed) source += "#define RAY_INDEX\n";
     const bool single = variant == Tracer::SingleRun || variant == Tracer::SingleRunWithConics;
     if (single) source += "#define SINGLE_SEGMENT_RUN\n";
@@ -424,11 +425,12 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds, std::optio
     if (num_ellipses_ == 0 && num_segment_runs_ == 1)
         variant = num_runs_ == 1 ? Tracer::SingleRun : Tracer::SingleRunWithConics;
     if (reuse || !index.empty()) variant = Tracer::Indexed;
-    trace_program_ = trace_program(gpu.surfaces, variant);
-    if (!trace_program_ && variant != Tracer::General) {
+    const bool single_word = num_regions_ <= 32;
+    trace_program_ = trace_program(gpu.surfaces, single_word, variant);
+    if (!trace_program_ && (single_word || variant != Tracer::General)) {
         indexed_.reset();
         index.clear();
-        trace_program_ = trace_program(gpu.surfaces, Tracer::General);
+        trace_program_ = trace_program(gpu.surfaces, false, Tracer::General);
     }
     if (!trace_program_) throw std::runtime_error("Renderer: the trace shader did not compile");
 
