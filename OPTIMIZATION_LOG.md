@@ -22,6 +22,63 @@ can be summarized in this file.
 - Keep experiment-by-experiment detail only when it remains useful for future
   optimization work.
 
+## Shorter intersection lists and compact single-row deposits
+
+Paired against `9bb3b0c` on an RTX 4090, driver 620.73.04, GCC Release.
+Times sum the per-shot median Python frame calls including RGB readback,
+with one warm-up and alternating build order per pass.
+
+| Round | Size | Rays | Passes | Before | After | Time saved |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| All 23 | 960 × 540 | 500k | 6 | 663.1 ms | 592.7 ms | 10.6% |
+| All 23 | 1920 × 1080 | 100k | 6 | 261.7 ms | 257.2 ms | 1.8% |
+| Core 12 | 1920 × 1080 | 10M | 6 | 6166 ms | 5702 ms | 7.5% |
+| All 23 | 3840 × 2160 | 1M | 4 | 2155 ms | 2002 ms | 7.1% |
+
+At 10M rays the median shot saved 4.5%. Lotus saved 13.1%, Aureole
+12.1%, and Bowl took 2.0% longer. At 4K the median shot saved 4.2%.
+Spiral saved 15.7% and Contact 13.6%. Sodium took 2.7% longer.
+The nine 4K motion frames went from 583 to 552 ms in total.
+At 100k rays the median shot was essentially unchanged. Double-digit
+slowdowns on Cloudbank, Aureole and Counterweight 0 did not repeat
+in a 20-pass check of those shots with Bowl, Pollen and Sodium.
+
+RGB and HDR matched in every paired render. Clang on NVIDIA at 960 × 540
+and GCC on Intel at 640 × 360 also matched all 23 shots at 500k rays.
+The 2851-shot audit matched both normally and with the finer grid requested
+even at 16,384 rays. Separate checks at sizes from 1 × 1 to 1613 × 957
+matched segment and deposit counts as well as both images across 44 frames.
+
+### Choosing and building the line index
+
+At 2M rays and 960 × 540, doubling both grid dimensions saved 9.2% on
+Round core. Quadrupling both saved 8.9% in a separate pair and cost more
+memory and preparation. At 500k rays doubling saved 7.7% across all 23
+shots in an exploratory run. Use the doubled dimensions from 500k rays
+in render sessions and retain the standard grid for smaller budgets and
+editor previews. This is a workload heuristic. The finer grid may use up to
+24 MiB, with the original 8 MiB grid as a fallback.
+
+Count only the changes at the ends of each primitive's projected interval.
+Scanning the four running counts gives the same list lengths. A standalone
+comparison matched every word across 500 generated scenes at both grid
+sizes. Across five sets of 20 CPU builds, median fine-grid construction time
+fell from 9.75 to 7.43 ms for Spiral, 3.51 to 2.18 ms for Contact and
+0.66 to 0.40 ms for Aureole. A finer grid still costs more to prepare
+than the standard one, particularly for changing geometry.
+
+### Single rows
+
+The previous gather fusion made the −1 offset unnecessary in the level-1
+deposit buffer. It only receives light from level 2, which the pixel pass
+already reads. Index the two remaining slots by the rounded sum of the
+end columns. Keep the contribution from every parent, in order.
+
+The initial line-space allocation reported by the profiler fell from 634
+to 584 MB at 1080p and from 2527 to 2326 MB at 4K. These numbers include
+the intermediate image and exclude batch-dependent range storage, the
+trace buffers and the geometry index.
+
 ## Segment ranges, final gather and changing geometry
 
 Compared with `7aac0f3`, GCC Release on an RTX 4090, driver 620.73.04.
