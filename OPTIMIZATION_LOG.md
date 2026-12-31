@@ -22,6 +22,63 @@ can be summarized in this file.
 - Keep experiment-by-experiment detail only when it remains useful for future
   optimization work.
 
+## Reusing geometry across frames and skipping empty layers
+
+Compared with `972bfef` on an RTX 4090, GCC Release. A moving lamp, a
+camera move or a decorrelated seed still calls for new rays. The tracer can
+keep the uploaded line index and primitive buffers if the four packed
+arrays are identical. The CPU retains those records, at most 256 KiB of
+primitive data for 8,192 pieces. The index itself stays on the GPU. Scene
+validation, packing, contacts and light setup still run on every upload.
+The one-frame cache for deterministic look changes works independently.
+
+An empty fill used to clear and resolve a four-sample surface on every
+frame. Allocate interior targets on first use and keep them until a resize
+or format change. The display shader skips missing layers. Neon sets its
+own viewport, which the fill pass had set for it. Reading pixels into CPU
+memory already waits for the image, so both readbacks omit the extra
+`glFinish`. The waits that bound GPU submissions remain in place.
+
+### Python delivery
+
+Three runs per build of `anim.render`, with 60 frames at 960 × 540 and
+50k rays each, including session setup and H.264 encoding. The camera
+moves from (0, 0) to (0.1, 0) as its width goes from 3.55 to 2.95 over
+the timeline. The scene stays fixed. Median wall times in milliseconds
+were 1,267 to 982 for Spiral and 808 to 765 for Aureole. Each movie
+matched byte for byte across all six runs.
+
+The existing libdeflate path now computes PNG checksums too. For cached
+1080p RGB frames, the median of three runs of nine warm writes each fell
+from 23.7 to 21.0 ms for Three Spheres, 24.4 to 20.7 for Crown and 26.7 to
+23.7 for Two Blocks Ring. PNG bytes matched, and decoding recovered the
+input. The stb-only path is unchanged.
+
+For one-off stills, 20 timed pairs after two warm-ups alternated which
+build ran first. Median wall time for `anim.render_still` including a new
+session and saving a 1080p PNG, at 100k rays, went from 55.7 to 53.7 ms
+on Bowl, 95.3 to 94.4 on Spiral and 113.7 to 109.2 on Aureole. Each PNG
+matched exactly. Setup and output vary enough that small changes are
+inconclusive. An earlier three-run trial had Spiral 5% slower.
+
+### Measuring changing scenes
+
+Round now warms all shaders by walking the manifest, then times complete
+passes in the same order. This includes rebuilding when shapes move. The
+profiler still repeats each shot for the cost with geometry resident.
+
+At 1080p and 10M rays, six timed pairs per core shot gave 7.129 to 7.093 s
+for the sum of medians. Changes ranged from −3.1% on Paper to +2.8% on
+Sodium. At 960 × 540 and 500k rays the sums changed by less than 1% in
+each of core, stress and motion. Treat throughput on changing geometry as
+unchanged. The clearest gain was moving the camera over a large fixed path.
+
+RGB and HDR matched on all 23 shots with GCC and Clang at 500k rays,
+the full GCC core run and 23 Intel UHD 770 comparisons at 640 × 360 and
+40k rays. All 2,851 local shots also matched at 320 × 180 and 16,384 rays.
+Keep the neon-only tests alongside these checks. They caught a missing
+viewport setup that the collection missed.
+
 ## Indexing the lines a ray can travel along
 
 Compared with `c0b7da8` on an RTX 4090, driver 620.73.04, GCC 16.2.1 Release.
