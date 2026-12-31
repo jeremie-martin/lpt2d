@@ -75,7 +75,7 @@ void Preview::restart(const Shot& shot, const Scene& scene, int frame, const std
     scene_ = scene;
     free_ = view.has_value();
     camera_ = view ? view->bounds : camera_bounds(shot);
-    image_bounds_ = view ? view->bounds : frame_bounds(shot);
+    view_ = view ? view->bounds : frame_bounds(shot);
     trace_ = shot.trace.to_trace_config(frame);
     aspect_ = shot.canvas.aspect();
 
@@ -152,7 +152,7 @@ void Preview::trace_step(bool first) {
 
 float Preview::frame_height() const {
     if (!free_) return (float)height_;
-    return (float)height_ * (frame_.max.y - frame_.min.y) / (image_bounds_.max.y - image_bounds_.min.y);
+    return (float)height_ * (frame_.max.y - frame_.min.y) / (view_.max.y - view_.min.y);
 }
 
 void Preview::refresh() {
@@ -184,9 +184,8 @@ void Preview::show() {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        image.width = width_;
-        image.height = height_;
     }
+    image = {image.texture, width_, height_, view_, free_, width_ < full_width_};
     glBindFramebuffer(GL_READ_FRAMEBUFFER, copy_fbo_[0]);
     glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, renderer_.display_texture(), 0);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, copy_fbo_[1]);
@@ -202,9 +201,17 @@ void Preview::show() {
     ++shown_number_;
 }
 
-std::vector<uint8_t> Preview::pixels() {
-    std::vector<uint8_t> out;
-    if (ready_) renderer_.read_pixels(out, shown_look_, shown_frame_height_);
+std::vector<uint8_t> Preview::pixels() const {
+    if (!texture()) return {};
+    // Its rows come as the canvas's do: the bottom of the image first.
+    const size_t row = (size_t)width() * 3, rows = (size_t)height();
+    std::vector<uint8_t> stored(row * rows), out(row * rows);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glBindTexture(GL_TEXTURE_2D, texture());
+    glGetTexImage(GL_TEXTURE_2D, 0, GL_RGB, GL_UNSIGNED_BYTE, stored.data());
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    for (size_t y = 0; y < rows; ++y) std::copy_n(&stored[(rows - 1 - y) * row], row, &out[y * row]);
     return out;
 }
 

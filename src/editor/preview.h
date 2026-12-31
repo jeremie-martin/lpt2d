@@ -69,21 +69,21 @@ public:
     void update(const Shot& shot, const Scene& scene, int frame, const PreviewOptions& options = {},
                 const std::optional<FreeView>& view = {});
     // Whether the image is a free view, not the frame.
-    bool free() const { return free_; }
+    bool free() const { return shown_.free; }
 
     // Whether the renderer is set up.
     bool ready() const { return ready_; }
     // The image so far, mip-mapped, with its top row at v = 1. Zero until a successful update.
     unsigned texture() const { return shown_.texture; }
-    int width() const { return width_; }
-    int height() const { return height_; }
+    int width() const { return shown_.width; }
+    int height() const { return shown_.height; }
     // The selected preview resolution, unaffected by temporary reductions while dragging.
     Canvas requested_size() const { return requested_; }
     // Whether the image has fewer pixels than the canvas or the view it shows.
-    bool reduced() const { return width_ < full_width_; }
+    bool reduced() const { return shown_.reduced; }
 
     // The image as shown: RGB8, top row first.
-    std::vector<uint8_t> pixels();
+    std::vector<uint8_t> pixels() const;
 
     int64_t rays() const { return renderer_.total_rays(); }
     int64_t rays_of_frame() const { return target_rays_; }
@@ -121,12 +121,14 @@ public:
     // Transfer the finished texture to a reference picture, releasing the renderer separately.
     unsigned take_texture();
     // The world rectangle the image covers.
-    Bounds image_bounds() const { return image_bounds_; }
+    Bounds image_bounds() const { return shown_.bounds; }
 
 private:
     struct Image {
         unsigned texture = 0;
         int width = 0, height = 0;
+        Bounds bounds{{-1, -1}, {1, 1}};
+        bool free = false, reduced = false;
     };
 
     void restart(const Shot& shot, const Scene& scene, int frame, const std::optional<FreeView>& view, int divisor);
@@ -153,7 +155,7 @@ private:
     Bounds camera_{};  // as uploaded: the shot's camera, or the free view
     Canvas requested_{0, 0};
     int full_width_ = 0, full_height_ = 0; // the raster before any reduction
-    Bounds image_bounds_{{-1, -1}, {1, 1}};
+    Bounds view_{{-1, -1}, {1, 1}}; // the world rectangle of the raster
     TraceConfig trace_{};
     int64_t target_rays_ = 0;
     Look look_{};
@@ -171,7 +173,7 @@ private:
     float shown_frame_height_ = 0.0f;
     int64_t shown_rays_ = -1;
 
-    Image shown_;
+    Image shown_; // stays, with where it is, until there is one of what is being rendered
     unsigned copy_fbo_[2] = {0, 0};
 
     Measures measures_{};

@@ -21,6 +21,8 @@
 #include <fstream>
 #include <numeric>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <thread>
 #include <variant>
 
@@ -618,4 +620,132 @@ TEST(the_line_space_border_must_fit_the_texture) {
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &side);
     LineSpace space;
     ASSERT_FALSE(space.init(side, 1, Profiling::Off));
+}
+
+// While an export renders, the free view before it stays shown, and stays where it is.
+TEST(what_is_shown_keeps_its_place_until_something_else_is_shown) {
+    PreviewContext ctx;
+    REQUIRE_TRUE(ctx.preview.has_value());
+    ctx.use();
+    Shot shot = small_shot("prism", 1'000'000);
+    shot.trace.batch = 20'000; // several submissions
+    const FreeView view{{{-3.0f, -2.0f}, {-1.0f, 0.0f}}, 64, 64};
+    ctx.preview->update(shot, shot.scene, 0, {.coarse_while_changing = false}, view);
+    const auto before = ctx.preview->pixels();
+    ctx.preview->render_final(shot, 0);
+    ctx.preview->update(shot, shot.scene, 0);
+    REQUIRE_TRUE(ctx.preview->rendering_final());
+    ASSERT_EQ(ctx.preview->image_bounds(), view.bounds);
+    ASSERT_TRUE(ctx.preview->free());
+    ASSERT_EQ(ctx.preview->width(), 64);
+    ASSERT_TRUE(ctx.preview->pixels() == before);
+    while (ctx.preview->rendering_final()) ctx.preview->update(shot, shot.scene, 0);
+    ASSERT_EQ(ctx.preview->image_bounds(), frame_bounds(shot));
+    ASSERT_FALSE(ctx.preview->free());
+    ASSERT_EQ(ctx.preview->width(), shot.canvas.width);
+}
+
+// What the GPU has no memory for is said each time it is asked, and is there once it has.
+TEST(what_failed_to_be_held_is_asked_for_again) {
+    HeadlessGL gl;
+    REQUIRE_TRUE(gl.init());
+    Renderer renderer;
+    REQUIRE_TRUE(renderer.init());
+    Shot shot = small_shot("prism", 1000);
+    renderer.resize(64, 36);
+    const auto refused = [](const auto& action) {
+        static PFNGLBUFFERDATAPROC held;
+        held = glBufferData;
+        glBufferData = [](GLenum target, GLsizeiptr, const void* data, GLenum usage) { held(target, -1, data, usage); }; // an error
+        bool threw = false;
+        try {
+            action();
+        } catch (const std::exception&) {
+            threw = true;
+        }
+        glBufferData = held;
+        return threw;
+    };
+    const auto trace = [&] { renderer.trace_and_draw(shot.trace.to_trace_config(0), 1000); };
+    const auto upload = [&] { renderer.upload_scene(shot.scene, camera_bounds(shot)); };
+    upload();
+    renderer.clear();
+    ASSERT_TRUE(refused(trace));
+    ASSERT_EQ(renderer.total_rays(), (int64_t)0);
+    ASSERT_TRUE(refused(trace));
+    trace();
+    ASSERT_EQ(renderer.total_rays(), (int64_t)1000);
+    ASSERT_TRUE(refused(upload));
+    bool traced = true; // half a scene
+    try {
+        trace();
+    } catch (const std::logic_error&) {
+        traced = false;
+    }
+    ASSERT_FALSE(traced);
+    upload();
+    trace();
+}
+
+// The tracers made for the common layouts give the light the general one does, to the bit, whatever the
+// scene before was. The other renderer is refused every tracer but the general one.
+TEST(every_tracer_gives_the_same_light) {
+    HeadlessGL gl;
+    REQUIRE_TRUE(gl.init());
+    static PFNGLPROGRAMBINARYPROC from_binary;
+    static PFNGLSHADERSOURCEPROC source;
+    static int refused;
+    from_binary = glProgramBinary;
+    source = glShaderSource;
+    refused = 0;
+    Renderer chosen, general;
+    REQUIRE_TRUE(chosen.init() && general.init());
+    const Bounds view{{-1, -1}, {1, 1}};
+    Scene scene;
+    scene.materials["glass"] = mat_glass(1.5f, 20000.0f, 0.5f);
+    scene.materials["mirror"] = mat_mirror(0.9f);
+    scene.lights.push_back(PointLight{"lamp", {-0.7f, 0.1f}});
+    const auto light_of = [&](Renderer& renderer) {
+        renderer.resize(64, 64);
+        renderer.upload_scene(scene, view);
+        renderer.clear();
+        TraceConfig trace;
+        renderer.trace_and_draw(trace, 20'000);
+        std::vector<float> light;
+        renderer.read_light(light);
+        return light;
+    };
+    std::vector<std::vector<float>> all;
+    const auto compare = [&] {
+        const std::vector<float> light = light_of(chosen);
+        glProgramBinary = [](GLuint, GLenum, const void*, GLsizei) {};
+        glShaderSource = [](GLuint shader, GLsizei n, const GLchar* const* text, const GLint* length) {
+            const char* nothing = "";
+            const bool special = std::string_view(*text).contains("#define SINGLE_SEGMENT_RUN\n");
+            refused += special;
+            source(shader, n, special ? &nothing : text, length);
+        };
+        const std::vector<float> expected = light_of(general);
+        glProgramBinary = from_binary;
+        glShaderSource = source;
+        ASSERT_TRUE(light == expected);
+        for (const auto& other : all) ASSERT_TRUE(light != other); // each change is one that the light tells
+        all.push_back(light);
+    };
+    compare(); // nothing but light
+    scene.shapes.push_back(Segment{"line", {0.8f, -0.9f}, {0.8f, 0.9f}, "mirror"});
+    compare(); // one run of straight pieces
+    scene.shapes.push_back(Path{"round", {{{-0.2f, -0.4f}}, {{0.4f, -0.4f}}, {{0.1f, 0.4f}, 0.0f, true}}, "glass", true});
+    compare(); // and conics
+    scene.shapes.push_back(Ellipse{"egg", {-0.3f, 0.6f}, 0.2f, 0.1f, 0.3f, "glass"});
+    compare();
+    scene.shapes.push_back(Segment{"on it", {0.8f, -0.3f}, {0.8f, 0.3f}, "coat"});
+    scene.materials["coat"] = mat_diffuse(0.5f);
+    compare(); // bodies that touch
+    for (int i = 0; i < 40; ++i) scene.shapes.push_back(Segment{"s" + std::to_string(i), {-0.9f, -0.9f + 0.04f * (float)i}, {-0.88f, -0.9f + 0.04f * (float)i}, "mirror"});
+    compare(); // several runs
+    scene.shapes.erase(scene.shapes.begin() + 1, scene.shapes.end());
+    all.erase(all.begin() + 1);
+    compare(); // and back
+    ASSERT_TRUE(refused >= 2);
 }
