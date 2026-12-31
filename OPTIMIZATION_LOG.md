@@ -22,6 +22,84 @@ can be summarized in this file.
 - Keep experiment-by-experiment detail only when it remains useful for future
   optimization work.
 
+## Light deposition, animation updates and video delivery
+
+Compared with `84d0250`, GCC Release on an RTX 4090.
+
+### Light deposition
+
+Select the slot buffer once per deposit. Issue the three independent
+atomic adds for nonzero channels before checking their return values for
+overflow together. The CPU only tests whether any slot wrapped. Use the
+lowest set bit of the row and the highest set bit of the remaining length
+to get the largest aligned block that fits. This keeps block boundaries,
+random draws and fixed-point rounding unchanged.
+
+In exploratory 1080p profiles at 1M rays, summed deposition times across
+Round core went from about 307 to 236 ms. Changing just block selection
+gave 296 ms. Selecting the buffer inside the channel loop gave 299 ms
+even with a shared overflow check. Always issuing adds for zero channels
+cost time too. These are synchronized stage timings, separate from the
+full-frame run.
+
+At 1920 × 1080 and 10M rays, the sum of the 12 Round core frame
+medians went from 7.228 to 6.556 seconds (9.3% less). The median
+per-shot reduction was 10.3%. Each build rendered one warm-up and six
+timed passes in manifest order, alternating which ran first. All RGB and
+HDR buffers matched.
+
+### Scene preparation
+
+A session keeps an owned snapshot for animation, including decorrelated
+frames. Camera moves can reuse uploaded geometry and redraw existing
+interior meshes. Changing lamps rebuilds their spectra and shares, including
+the contributions of emitting surfaces. It skips preparing outlines and
+finding contacts again. The descriptors of emitting pieces retain material
+IDs so they remain valid when the previous shot is released.
+
+To isolate scene preparation, use decorrelated 640 × 360 previews with
+4,096 rays and one session. Separately change the seed alone, move the
+camera horizontally and vary the first lamp's intensity. Each cell below
+is the mean of two runs' median Python render times in ms. Each run used
+two warm-ups and 22 timed frames. Run order was baseline, candidate,
+candidate, baseline. Final RGB bytes agreed in every case.
+
+| Shot | Seed only | Moving camera | Changing lamp |
+| --- | ---: | ---: | ---: |
+| Contact | 18.80 → 4.31 | 19.01 → 4.34 | 18.88 → 4.46 |
+| Spiral | 4.51 → 2.81 | 4.30 → 2.60 | 4.34 → 2.66 |
+| Aureole | 2.45 → 1.85 | 2.49 → 1.90 | 2.42 → 2.19 |
+| Lotus | 1.89 → 1.43 | 1.87 → 1.44 | 1.92 → 1.75 |
+| Venetian 0 | 0.91 → 0.78 | 0.89 → 0.77 | 0.90 → 0.83 |
+
+Contact has 960 circles. The cost of finding their contacts dominates at
+this budget. A changing shape still triggers full preparation.
+
+### Movie delivery
+
+Median wall time in ms for three runs of `anim.render` per configuration,
+including H.264 encoding. Each camera move lasted 60 frames at 1280 × 720
+and 100k rays per frame. The middle column of timings pairs the new
+renderer with the previous Python writer. MP4 bytes matched in all nine
+runs of each shot.
+
+| Shot | Before | Native changes | With overlapped writes | Overall change |
+| --- | ---: | ---: | ---: | ---: |
+| Bowl | 418 | 410 | 382 | -8.7% |
+| Spiral | 1446 | 1297 | 1255 | -13.2% |
+| Aureole | 1180 | 1081 | 1038 | -12.0% |
+
+The video writer accepts one pending RGB frame. The next frame may render
+while FFmpeg takes the previous one. Callback and GPU work stay on the
+calling thread. A failed write, including the last one, prevents publication.
+
+Round matched in RGB and HDR on all 23 shots at 960 × 540 and 500k
+rays with GCC and Clang, and on Intel UHD 770 at 640 × 360 and 40k rays.
+The wider GCC comparison matched on 2,851 local shots at 320 × 180 and
+16,384 rays. Another 216 frames went through the animation API, varying
+seed mode, camera, lamps, sky, canvas and intensity on the Round inputs
+and playing the motion snapshots. All matched in RGB and HDR.
+
 ## Reusing geometry across frames and skipping empty layers
 
 Compared with `972bfef` on an RTX 4090, GCC Release. A moving lamp, a
