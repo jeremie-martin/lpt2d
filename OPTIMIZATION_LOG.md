@@ -22,6 +22,32 @@ can be summarized in this file.
 - Keep experiment-by-experiment detail only when it remains useful for future
   optimization work.
 
+## Project a row of hulls before updating the ray index
+
+Keep each vertex in its own array and compute the projected intervals
+in a loop without scattered writes. Then update the directory counts.
+Scan one cell at a time, keeping independent counts for the four kinds.
+The indices and their traversal order stay the same.
+
+For each of the 21 indexed Round shots, time the old and new builders
+on one CPU core in alternating order, ten sets of 2–30 builds. The sum
+of per-shot medians fell 29.8% on the standard grid and 28.4% on the
+fine grid with GCC, 21.3% and 20.4% with Clang. Each compiler produced
+the original index word for word on these shots and on 500 generated
+scenes at both resolutions.
+
+To see the cost in animation, move all top-level shapes together in
+a group, rotating by 0.0007 radians and translating by 0.001 in x per
+frame. Use 640 × 360, 4,096 rays, all Round scenes once (frame 37 for
+motion shots), four alternating passes of 20 frames. Omit the first
+two frames of each pass from timing. Summed median Python animation
+calls on the RTX 4090 fell from 32.56 to 30.85 ms with GCC and 35.51 to
+34.28 ms with Clang. Moving only the first top-level circle or ellipse
+in the 11 scenes with one saved 4.0% and 3.6%. At 16,384 rays a separate
+set of 62 authored shots with at least 64 shapes or eight ellipses
+saved 3.5% with GCC. All RGB and HDR images matched. Frames that reuse
+the index already skip the build.
+
 ## Bounded HDR readback
 
 Round now times `read_light()` separately, after the frame call. A
