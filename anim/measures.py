@@ -190,7 +190,7 @@ def sources(
         for source in all_sources:
             if source.power:
                 source.switch(True)
-                session.render_shot(small, frame)
+                session.trace_shot(small, frame)
                 rgb = session.read_light().sum(axis=(0, 1), dtype=np.float64)
                 source.light = float(rgb @ [0.2126, 0.7152, 0.0722])
                 source.switch(False)
@@ -201,13 +201,13 @@ def sources(
         def contribution(source: _Source) -> SourceMeasures:
             if any(source.shown.values()):
                 source.switch(False)
-                without = session.render_shot(small, frame)
+                without = (session.render_shot if pictures else session.trace_shot)(small, frame)
                 comparison = session.measure(maps=("steps", "against"), against=whole).maps
                 source.switch(True)
                 seen = comparison["against"] >= 0.03
                 change = steps - comparison["steps"]
             else:
-                without = whole
+                without = whole if pictures else None
                 seen = np.zeros((height, width), bool)
                 change = np.zeros_like(steps)
             gives, takes = change >= 0.02, change <= -0.02
@@ -216,7 +216,7 @@ def sources(
                 float(seen.mean()),
                 float(gives.mean()),
                 float(takes.mean()),
-                without if pictures else None,
+                without,
                 dict(seen=seen, gives=gives, takes=takes) if maps else {},
             )
 

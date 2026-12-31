@@ -61,13 +61,16 @@ public:
     // Resolves camera bounds, traces rays, applies the look.
     RenderResult render_shot(const Shot& shot, int frame = 0);
 
+    // The same without the picture, for its light (read_light) or its measures (measure).
+    void trace_shot(const Shot& shot, int frame = 0);
+
     // Keep an owned snapshot so in-place edits between animation frames are visible.
     RenderResult render_animation_frame(Shot shot, int frame);
 
     // Apply another look to the most recently traced frame, without tracing it again.
     RenderResult postprocess(const Look& look);
 
-    // Measure the picture last rendered or postprocessed (measure.h), where it is on the GPU.
+    // Measure the picture last rendered, traced or postprocessed (measure.h), where it is on the GPU.
     Measures measure(const MeasureRequest& request);
     // The pixels whose middle is inside a closed shape: the one of that id, or those of that
     // material. A byte a pixel of the shot's canvas, top row first, not 0 inside. Renders nothing,

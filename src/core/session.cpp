@@ -42,6 +42,8 @@ struct RenderSession::Impl {
     int width;
     int height;
     bool has_current_frame = false;
+    std::chrono::steady_clock::time_point started; // of the last frame, once there is room for it
+    std::optional<Look> undeveloped; // the look of a frame that has light and no picture yet
     std::optional<Shot> previous;
 
     void invalidate() {
@@ -108,6 +110,11 @@ RenderSession& RenderSession::operator=(RenderSession&& other) noexcept {
 }
 
 RenderResult RenderSession::render_shot(const Shot& shot, int frame) {
+    trace_shot(shot, frame);
+    return develop_result(shot.look, impl_->started);
+}
+
+void RenderSession::trace_shot(const Shot& shot, int frame) {
     refuse_faulty(shot.scene);
     use();
     const Bounds bounds = shot_bounds(shot);
@@ -120,7 +127,7 @@ RenderResult RenderSession::render_shot(const Shot& shot, int frame) {
     if (shot.canvas.width != impl_->width || shot.canvas.height != impl_->height)
         resize(shot.canvas.width, shot.canvas.height);
 
-    const auto t0 = std::chrono::steady_clock::now();
+    impl_->started = std::chrono::steady_clock::now();
     auto& r = impl_->renderer;
     impl_->invalidate();
 
@@ -131,9 +138,8 @@ RenderResult RenderSession::render_shot(const Shot& shot, int frame) {
     for (FrameTrace steps(r, trace, shot.trace.rays); !steps.done();)
         steps.step();
 
-    RenderResult result = develop_result(shot.look, t0);
     impl_->has_current_frame = true;
-    return result;
+    impl_->undeveloped = shot.look;
 }
 
 RenderResult RenderSession::render_animation_frame(Shot shot, int frame) {
@@ -163,6 +169,7 @@ RenderResult RenderSession::postprocess(const Look& look) {
 RenderResult RenderSession::develop_result(const Look& look, std::chrono::steady_clock::time_point t0) {
     auto& r = impl_->renderer;
 
+    impl_->undeveloped.reset();
     RenderResult result;
     r.read_pixels(result.pixels, look);
     result.width = impl_->width;
@@ -179,6 +186,10 @@ Measures RenderSession::measure(const MeasureRequest& request) {
     use();
     if (!impl_->has_current_frame)
         throw std::runtime_error("RenderSession: no frame has been rendered to measure");
+    if (impl_->undeveloped) {
+        impl_->renderer.update_display(*impl_->undeveloped);
+        impl_->undeveloped.reset();
+    }
     return impl_->renderer.measure(request);
 }
 

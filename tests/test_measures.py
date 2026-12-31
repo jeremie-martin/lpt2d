@@ -701,6 +701,38 @@ def test_a_session_measures_the_picture_it_shows(rendered):
         session.close()
 
 
+def test_a_frame_without_its_picture_has_the_same_light_and_measures():
+    shot = scene_shot("prism", rays=200_000, size=(96, 54))
+    session = _lpt2d.RenderSession(96, 54)
+    try:
+        session.render_shot(shot)
+        light, seen = session.read_light(), session.measure("tone", maps=("steps",))
+        other = scene_shot("prism", rays=200_000, size=(96, 54))
+        other.look.exposure -= 2.0
+        session.render_shot(other)  # what is shown before must not be what is measured
+        session.trace_shot(shot)
+        again = session.measure("tone", maps=("steps",))
+        assert again.tone.histogram == seen.tone.histogram and again.tone.mean == seen.tone.mean
+        assert np.array_equal(again.maps["steps"], seen.maps["steps"])
+        session.trace_shot(shot)
+        assert np.array_equal(session.read_light(), light)
+        dark = session.postprocess(other.look)  # and it takes a look as any other
+        assert session.measure("tone").tone.mean == measure(dark, "tone").tone.mean < seen.tone.mean
+    finally:
+        session.close()
+
+
+def test_maps_are_views_that_outlive_their_measures():
+    image = np.random.default_rng(3).integers(0, 256, (32, 48, 3), np.uint8)
+    m = measure(image, maps=("steps", "detail"))
+    steps, again = m.maps["steps"], m.maps["steps"]
+    assert np.shares_memory(steps, again) and not steps.flags.writeable
+    before = steps.copy()
+    del m, again
+    measure(image[::-1], maps=("steps", "detail"))
+    assert np.array_equal(steps, before)
+
+
 def test_floats_are_measured_as_codes_are(rendered):
     image = rendered[0]
     a = measure(image, *GROUPS, "separation", region=rendered[2])

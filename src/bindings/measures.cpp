@@ -77,11 +77,10 @@ template <class T> T asked(const std::optional<T>& measure, const char* name) {
     return *measure;
 }
 
-nb::object array_of(const MeasureMap& map) {
-    auto* values = new std::vector<float>(map.values);
+// Read-only, and not a copy: it keeps the measures it is of alive.
+nb::object array_of(const MeasureMap& map, nb::handle measures) {
     const size_t shape[2] = {(size_t)map.height, (size_t)map.width};
-    nb::capsule owner(values, [](void* p) noexcept { delete static_cast<std::vector<float>*>(p); });
-    return nb::cast(nb::ndarray<nb::numpy, float, nb::ndim<2>>(values->data(), 2, shape, owner));
+    return nb::cast(nb::ndarray<nb::numpy, const float, nb::ndim<2>>(map.values.data(), 2, shape, measures));
 }
 
 } // namespace
@@ -137,18 +136,19 @@ void bind_measures(nb::module_& m) {
         .def_prop_ro("hold", [](const Measures& all) { return asked(all.hold, "hold"); })
         .def_prop_ro("separation", [](const Measures& all) { return asked(all.separation, "separation"); })
         .def_prop_ro("against", [](const Measures& all) { return asked(all.against, "against"); })
-        .def_prop_ro("maps", [](const Measures& all) {
+        .def_prop_ro("maps", [](nb::handle_t<Measures> self) {
+            const Measures& all = nb::cast<const Measures&>(self);
             nb::dict maps;
             if (all.detail_maps) {
                 nb::list bands;
-                for (const MeasureMap& band : *all.detail_maps) bands.append(array_of(band));
+                for (const MeasureMap& band : *all.detail_maps) bands.append(array_of(band, self));
                 maps["detail"] = bands;
             }
-            if (all.edge_map) maps["edges"] = array_of(*all.edge_map);
-            if (all.hold_map) maps["hold"] = array_of(*all.hold_map);
-            if (all.step_map) maps["steps"] = array_of(*all.step_map);
-            if (all.difference_map) maps["against"] = array_of(*all.difference_map);
-            if (all.grey_map) maps["greys"] = array_of(*all.grey_map).attr("__gt__")(0.5);
+            if (all.edge_map) maps["edges"] = array_of(*all.edge_map, self);
+            if (all.hold_map) maps["hold"] = array_of(*all.hold_map, self);
+            if (all.step_map) maps["steps"] = array_of(*all.step_map, self);
+            if (all.difference_map) maps["against"] = array_of(*all.difference_map, self);
+            if (all.grey_map) maps["greys"] = array_of(*all.grey_map, self).attr("__gt__")(0.5);
             return maps;
         });
 
