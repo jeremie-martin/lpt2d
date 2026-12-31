@@ -2,11 +2,13 @@
 
 #include "geometry.h"
 #include "headless.h"
+#include "light_layers.h"
 #include "renderer.h"
 #include "scene.h"
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <stdexcept>
@@ -41,6 +43,9 @@ struct RenderSession::Impl {
 
     HeadlessGL gl;
     Renderer renderer;
+    std::unique_ptr<LightLayers> layers;
+    int64_t traced_rays = 0;
+    int frame = 0;
     int width;
     int height;
     bool has_current_frame = false;
@@ -70,6 +75,11 @@ RenderSession::RenderSession(int width, int height, Profiling profiling, Samplin
     impl_->renderer.set_clip_to_view(true);
     impl_->renderer.set_profiling(profiling);
     impl_->renderer.resize(width, height);
+}
+
+RenderSession::RenderSession(int width, int height, Profiling profiling, const SamplingPlan& plan)
+    : RenderSession(width, height, profiling, Sampling::Weighted) {
+    if (plan.pilot_rays()) impl_->layers = std::make_unique<LightLayers>(plan);
 }
 
 RenderSession::~RenderSession() { close(); }
@@ -111,16 +121,33 @@ RenderSession& RenderSession::operator=(RenderSession&& other) noexcept {
     return *this;
 }
 
+SamplingPlan SamplingPlan::measure(const Shot& shot, int64_t rays, int max_lamps) {
+    if (max_lamps < 1) throw std::invalid_argument("max_lamps must be positive");
+    if (rays < 1) throw std::invalid_argument("pilot rays must be positive");
+    refuse_scene_fault(scene_fault(shot.scene));
+    const Bounds bounds = shot_bounds(shot);
+    TraceConfig cfg = shot.trace.to_trace_config(0);
+    refuse_faulty(cfg, rays);
+    // Keep the frame and limit the cost of the pilot images and their readback.
+    const double scale = 512.0 / std::max(512, std::max(shot.canvas.width, shot.canvas.height));
+    const int width = std::max(1, (int)std::round(shot.canvas.width * scale));
+    const int height = std::max(1, (int)std::round(shot.canvas.height * scale));
+    RenderSession pilot(width, height, Profiling::Off, Sampling::Weighted);
+    auto& r = pilot.impl_->renderer;
+    r.upload_scene(shot.scene, bounds, shot.canvas, ray_grid(rays));
+    return LightLayers::measure(r, shot, cfg, rays, max_lamps);
+}
+
 RenderResult RenderSession::render_shot(const Shot& shot, int frame) {
     trace_shot(shot, frame);
     return develop_result(shot.look, impl_->started);
 }
 
 void RenderSession::trace_shot(const Shot& shot, int frame) {
-    trace_frame(shot, frame, Update::Scene);
+    trace_frame(shot, frame, Update::Scene, false);
 }
 
-void RenderSession::trace_frame(const Shot& shot, int frame, Update update) {
+void RenderSession::trace_frame(const Shot& shot, int frame, Update update, bool animation) {
     if (update == Update::Scene) refuse_scene_fault(scene_fault(shot.scene));
     if (update == Update::Lighting) refuse_scene_fault(lighting_fault(shot.scene));
     use();
@@ -136,21 +163,34 @@ void RenderSession::trace_frame(const Shot& shot, int frame, Update update) {
 
     impl_->started = std::chrono::steady_clock::now();
     auto& r = impl_->renderer;
+    // An automatic camera can change its view when a lamp moves. Compare the
+    // resolved bounds. The sources themselves are compared after placement.
+    const auto& prev = impl_->previous;
+    const bool reuse = update != Update::Scene && prev && prev->canvas == shot.canvas &&
+                       r.view() == bounds && prev->trace.batch == shot.trace.batch &&
+                       prev->trace.depth == shot.trace.depth && prev->trace.seed_mode == shot.trace.seed_mode &&
+                       (trace.seed_mode == SeedMode::Deterministic || impl_->frame == frame);
     impl_->invalidate();
 
+    std::optional<int64_t> fresh;
     if (update == Update::View) {
         r.reframe(bounds);
     } else if (update == Update::Lighting) {
-        r.relight(shot.scene, bounds, trace.intensity);
+        const bool same_paths = r.relight(shot.scene, bounds, trace.intensity);
+        if (reuse && !impl_->layers && same_paths && r.total_rays() == shot.trace.rays) fresh = 0;
     } else {
         r.upload_scene(shot.scene, bounds, {}, ray_grid(shot.trace.rays));
         r.upload_fills(shot.scene, bounds, trace.intensity);
     }
-    r.clear();
+    if (impl_->layers) fresh = impl_->layers->render(r, shot, trace, animation, reuse);
+    if (!fresh) {
+        r.clear();
+        for (FrameTrace steps(r, trace, shot.trace.rays); !steps.done();)
+            steps.step();
+    }
 
-    for (FrameTrace steps(r, trace, shot.trace.rays); !steps.done();)
-        steps.step();
-
+    impl_->traced_rays = fresh.value_or(r.total_rays());
+    impl_->frame = frame;
     impl_->has_current_frame = true;
     impl_->undeveloped = shot.look;
 }
@@ -161,7 +201,7 @@ static bool same_bodies(const Scene& a, const Scene& b) {
     return a.materials == b.materials && a.shapes == b.shapes &&
            std::equal(a.groups.begin(), a.groups.end(), b.groups.begin(), b.groups.end(),
                       [](const Group& x, const Group& y) {
-                          return x.transform == y.transform && x.shapes == y.shapes;
+                          return x.shapes == y.shapes && (x.shapes.empty() || x.transform == y.transform);
                       });
 }
 
@@ -181,7 +221,7 @@ RenderResult RenderSession::render_animation_frame(Shot shot, int frame) {
         }
     }
 
-    trace_frame(shot, frame, update);
+    trace_frame(shot, frame, update, true);
     auto result = develop_result(shot.look, impl_->started);
     impl_->previous = std::move(shot);
     return result;
@@ -194,6 +234,7 @@ RenderResult RenderSession::postprocess(const Look& look) {
         throw std::runtime_error("RenderSession: no frame has been rendered for postprocess replay");
 
     auto t0 = std::chrono::steady_clock::now();
+    impl_->traced_rays = 0;
     return develop_result(look, t0);
 }
 
@@ -206,6 +247,7 @@ RenderResult RenderSession::develop_result(const Look& look, std::chrono::steady
     result.width = impl_->width;
     result.height = impl_->height;
     result.total_rays = r.total_rays();
+    result.traced_rays = impl_->traced_rays;
 
     auto t1 = std::chrono::steady_clock::now();
     result.time_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
@@ -270,16 +312,13 @@ std::vector<float> RenderSession::trace_paths(const Shot& shot, int rays, int fr
     auto& r = impl_->renderer;
     impl_->invalidate();
     r.upload_scene(shot.scene, bounds, shot.canvas, ray_grid(rays));
-    r.clear();
     std::vector<float> segments;
     if (r.num_lights() == 0)
         return segments;
     r.set_clip_to_view(false);
     try {
-        for (int64_t left = rays; left > 0; left = rays - r.total_rays()) {
-            r.trace(cfg, std::min(left, r.most_rays(cfg.depth)));
-            r.read_segments(segments);
-        }
+        if (!impl_->layers || !impl_->layers->paths(r, shot, cfg, rays, segments))
+            r.append_paths(cfg, rays, segments);
     } catch (...) {
         r.set_clip_to_view(true);
         throw;
@@ -301,6 +340,7 @@ void RenderSession::close() {
         return;
 
     impl_->gl.make_current();
+    impl_->layers.reset();
     impl_->renderer.shutdown();
     impl_.reset();
 }
@@ -313,6 +353,7 @@ void RenderSession::resize(int width, int height) {
     impl_->invalidate();
     // If the GPU refuses the size, the renderer is left with one pixel, and so is the session.
     impl_->width = impl_->height = 1;
+    if (impl_->layers) impl_->layers->release();
     impl_->renderer.resize(width, height);
     impl_->width = width;
     impl_->height = height;

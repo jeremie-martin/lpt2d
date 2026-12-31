@@ -46,12 +46,14 @@ public:
     // The latter is multiplied by TraceConfig::intensity like the traced light.
     void upload_fills(const Scene& scene, const Bounds& bounds, float intensity);
 
-    // After upload_scene and upload_fills, with the same bodies, materials
-    // and group transforms. Lamps, sky, view and intensity can change.
-    void relight(const Scene& scene, const Bounds& bounds, float intensity);
+    // After upload_scene and upload_fills, with the same placed bodies and
+    // materials. Lamps, sky, view and intensity can change.
+    // Returns true if the lights still generate the very same paths.
+    bool relight(const Scene& scene, const Bounds& bounds, float intensity);
 
     // Same scene, intensity and canvas, with no view-dependent sky.
     void reframe(const Bounds& bounds);
+    const Bounds& view() const { return last_upload_bounds_; }
 
     // Record only what the uploaded view shows (plus a small border), so
     // that off-screen light costs nothing. Off, paths are recorded well beyond
@@ -74,6 +76,8 @@ public:
     // white-normalised XYZ and scaled so that each ray leaves its light
     // carrying the light's colour, which is (1, 1, 1) for the full spectrum.
     void read_segments(std::vector<float>& out);
+    // Collect all batches of a fresh set of paths, without drawing them.
+    void append_paths(const TraceConfig& cfg, int64_t rays, std::vector<float>& out);
 
     // Trace `rays` more rays and accumulate their segments.
     void trace_and_draw(const TraceConfig& cfg, int64_t rays);
@@ -115,6 +119,7 @@ public:
     float per_ray() const;
 
 private:
+    friend class LightLayers;
     // The insides of some of a scene's closed shapes, each in one colour.
     struct Insides {
         GLuint vao = 0, vbo = 0;
@@ -141,9 +146,14 @@ private:
     double room_ = 1.0;        // LineSpace::discard
     size_t last_trace_capacity_ = 0;
 
-    // Float accumulation FBO
-    GLuint fbo_ = 0;
-    GLuint float_texture_ = 0; // GL_RGB32F
+    // Floating point render targets. A sampled layer can exchange places
+    // with the working image without copying any pixels.
+    struct Target {
+        GLuint fbo = 0, texture = 0;
+        bool create(int width, int height, GLenum format = GL_RGB32F);
+        void drop();
+    };
+    Target light_;
 
     // Display FBO (8-bit for ImGui / export)
     GLuint display_fbo_ = 0;
@@ -157,6 +167,7 @@ private:
     std::vector<SurfaceEmitter> emitters_;
     RayGrid indexed_grid_ = RayGrid::Standard;
     std::optional<GPUPrimitives> indexed_; // exact contents of the four resident primitive buffers when indexed
+    std::optional<GPULighting> lighting_; // the full scene, even while tracing individual sources
     GLuint trace_program_ = 0;
 
     // Scene SSBOs
@@ -164,6 +175,7 @@ private:
     GLuint segment_ssbo_ = 0;
     GLuint conic_ssbo_ = 0;
     GLuint light_ssbo_ = 0;
+    uint32_t light_stream_ = 0;
     GLuint light_shares_ssbo_ = 0;
     GLuint spectral_lines_ssbo_ = 0;
     GLuint ellipse_ssbo_ = 0;
@@ -193,9 +205,7 @@ private:
     Insides fills_, bodies_;      // the fills, in colours of the display, and the light of bodies that glow, in any
     float body_intensity_ = 1.0f; // baked into the glowing bodies' vertex colours
     GLenum inside_format_ = 0;
-    struct InsideTarget {         // each resolved into a texture of its own, sampled in postprocess.frag
-        GLuint fbo = 0, texture = 0;
-    } fill_target_, bodies_target_;
+    Target fill_target_, bodies_target_;
     GLuint fill_ms_fbo_ = 0;      // Multisample render target (4x MSAA)
     GLuint fill_ms_rbo_ = 0;      // multisample renderbuffer
     GLuint fill_ms_stencil_ = 0;  // and its stencil: whether an outline goes round each sample
@@ -226,7 +236,8 @@ private:
         GLint zones, grade, curve, shadow_tone, highlight_tone, style, style_gain;
     } pp_loc_{};
 
-    void upload_lights(const Scene& scene, const Bounds& bounds, Canvas frame);
+    bool upload_lights(const Scene& scene, const Bounds& bounds, Canvas frame);
+    void set_lights(const GPULighting& gpu, uint32_t stream);
     void set_view(const Bounds& bounds);
     void upload_bodies(const Scene& scene, float intensity);
     void draw_fills(const Bounds& bounds);

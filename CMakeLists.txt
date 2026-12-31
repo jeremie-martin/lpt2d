@@ -25,6 +25,7 @@ set(SHADER_FILES
     ${SHADER_DIR}/postprocess.frag
     ${SHADER_DIR}/aces2.glsl
     ${SHADER_DIR}/glow.frag
+    ${SHADER_DIR}/light_add.frag
     ${SHADER_DIR}/measure.comp
     ${SHADER_DIR}/linespace_slots.glsl
     ${SHADER_DIR}/linespace_deposit.comp
@@ -66,6 +67,7 @@ add_library(lpt2d-core STATIC
     src/core/serialize_json.cpp
     src/core/headless.cpp
     src/core/session.cpp
+    src/core/light_layers.cpp
     src/core/measure.cpp
     src/core/gl_shader_utils.cpp
     src/core/linespace.cpp

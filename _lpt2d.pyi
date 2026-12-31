@@ -996,21 +996,53 @@ class RenderResult:
     @property
     def height(self) -> int: ...
     @property
-    def total_rays(self) -> int: ...
+    def total_rays(self) -> int:
+        """Rays represented by this image, including reused contributions."""
+        ...
+    @property
+    def traced_rays(self) -> int:
+        """Part of total_rays freshly traced by this call. Zero for look-only changes."""
+        ...
     @property
     def time_ms(self) -> float: ...
 
+class SamplingPlan:
+    """A fixed allocation among light sources, measured by plan_sampling()."""
+
+    @property
+    def lamps(self) -> list[int]:
+        """Indices of separately sampled lamps in scene order, ungrouped lamps first."""
+        ...
+    @property
+    def shares(self) -> list[float]:
+        """One fraction per selected lamp, then the share of all other sources together."""
+        ...
+    @property
+    def pilot_rays(self) -> int:
+        """Total cost in rays of the independent pilot renders."""
+        ...
+
+def plan_sampling(shot: Shot, *, rays: int = 32768, max_lamps: int = 8) -> SamplingPlan:
+    """Measure two probes of 'rays' per light layer. See anim.plan_sampling."""
+    ...
+
 class RenderSession:
     def __init__(
-        self, width: int, height: int, profile: str = "off", sampling: str = "standard"
+        self,
+        width: int,
+        height: int,
+        profile: str = "off",
+        sampling: str | SamplingPlan = "standard",
     ) -> None:
         """`profile` is "off", "times" (wait for the GPU after each step and time it: a little
         slower) or "counts" (count segments and deposits too: the times are then not those of
         a render). See `profile()`.
 
-        `sampling` is "standard" or "weighted". Weighted sampling keeps more paths
+        `sampling` can be "standard" or "weighted". Weighted sampling keeps more paths
         through partial absorption, reducing their weights. Compare light by energy,
-        since the number of paths in a direction can change."""
+        since the number of paths in a direction can change. A SamplingPlan uses
+        weighted paths and apportions the ray budget among light sources. Reuse
+        the same plan for animation and standalone renders of individual frames."""
         ...
     def profile(self) -> dict[str, float | int]:
         """What the time of the frames rendered since the session last changed size went to, if

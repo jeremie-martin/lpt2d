@@ -503,11 +503,16 @@ void for_each_shape(auto& scene, auto&& fn) {
             fn(shape);
 }
 
-void for_each_light(auto& scene, auto&& fn) {
-    for (auto& light : scene.lights) fn(light);
+void for_each_placed_light(auto& scene, auto&& fn) {
+    size_t i = 0;
+    for (auto& light : scene.lights) fn(i++, light, Transform2D{});
     for (auto& group : scene.groups)
         for (auto& light : group.lights)
-            fn(light);
+            fn(i++, light, group.transform);
+}
+
+void for_each_light(auto& scene, auto&& fn) {
+    for_each_placed_light(scene, [&](size_t, auto& light, const Transform2D&) { fn(light); });
 }
 
 struct Look;
@@ -522,7 +527,7 @@ std::string light_type_name(const Light& light);
 // share outside 0 to 1, a colour outside the gamut, ...), or nothing.
 std::string material_fault(const Material& m);
 std::string light_fault(const Light& light);
-// All lamps, including those in groups, and the sky.
+// All lamps, the sky and group placements, including groups with lamps alone.
 std::string lighting_fault(const Scene& scene);
 // What is wrong with a look's numbers, or nothing. A renderer refuses such a look, and it is
 // neither loaded nor saved.

@@ -42,6 +42,56 @@ carrying little light still applies.
 When inspecting `trace_paths`, compare the energy carried by the returned
 segments. A count of paths alone no longer measures reflectance.
 
+## Sampling plans
+
+For an animation that changes lighting on a fixed set, Python can measure
+how much noise each light contributes and give it a fixed share of the rays.
+Use a representative shot with the actual scene, camera and trace settings.
+Include the lamps that will shine during the sequence.
+
+```python
+import anim
+
+plan = anim.plan_sampling(shot)
+print(plan.lamps, plan.shares, plan.pilot_rays)
+anim.render(animate, timeline, "film.mp4", settings=shot, sampling=plan)
+still = anim.render_frame(animate, timeline, settings=shot, frame=10, sampling=plan)
+```
+
+Keep the same plan for previews, exports and individual frames. It contains
+only numbers. A new session starts with an empty cache and renders the same
+image. Choose a new plan if the lighting changes substantially. A poor
+allocation can increase noise, particularly where a faint lamp becomes bright.
+
+- `plan_sampling(shot, rays=32768, max_lamps=8)` runs two independent probes
+  per active layer on a raster with a longest side of at most 512 pixels.
+  The cost in rays is `plan.pilot_rays`. The probes use their own random
+  streams and contribute no light to the final image.
+- The highest-power lamps get separate layers. `plan.lamps` indexes them in
+  scene order, starting at zero with ungrouped lamps, then each group's lamps.
+  Keep that order stable. The last entry of `plan.shares` covers the remaining
+  lamps, sky and emissive surfaces together.
+- The probes compare linear light before the look. For each source, sum its
+  squared differences over the frame, weighting pixels by inverse brightness
+  with a floor of 4% of mean brightness. This approximates error after a
+  square-root response. Allocate in proportion to the square root of each sum.
+  For independent estimates with variance `v_i / n_i`, this allocation minimizes
+  total variance at a fixed budget. These probes are estimates. The rule keeps
+  at least 5% of each source's power share before normalization to protect
+  poorly sampled paths.
+- `shot.trace.rays` still sets the frame budget. Each active layer gets at least
+  one ray, with remaining rays assigned by largest remainder. A layer with
+  power `P` and `n` rays contributes its weighted path sum times `P / n`.
+  The renderer adds the contributions in floating point before glow and the
+  look. The same weights apply to `trace_paths`. With too few rays, a missing
+  lamp, a newly active layer without a share, or only one active layer, the
+  renderer uses ordinary weighted sampling for the frame.
+
+Plans have a setup cost and a separate accumulation pass per active layer.
+For stills, rapidly moving geometry or changing seeds, compare with ordinary
+weighted sampling. Use [the quality benchmark](../benchmarks/round/README.md#sampling-quality)
+to check smaller budgets.
+
 ## What carries over between frames
 
 Python's `anim.render` calls the animation callback for every selected
@@ -51,13 +101,27 @@ of the last successful animation frame. In-place edits are visible.
 | Change | Work for the next frame |
 | --- | --- |
 | Look only, deterministic seed | Apply the look to the previous light |
-| Camera or ray settings, including a decorrelated seed | Trace new rays with the uploaded scene. Redraw interiors if the view moved. |
-| Lamps, sky, canvas or trace intensity | Refresh lighting and interiors, keeping geometry and contacts |
-| Shapes, group placement or materials | Prepare the scene again |
+| Trace intensity or the same change of scale to all lights | Reuse paths if their sampling distribution stays identical. Refresh glowing interiors. |
+| A different view, canvas or seed | Trace new rays with the uploaded geometry. Redraw interiors when necessary. |
+| Lamps or sky | Refresh lighting and interiors, keeping geometry and contacts. A plan can reuse unaffected layers. |
+| Shapes, their placement or materials | Prepare the scene again |
 
 A lit sky encloses the view, so moving the camera with a sky also refreshes
 lighting. Trace intensity affects the light seen in glowing bodies and
-neon. Decorrelated frames always trace again.
+neon. With a decorrelated seed, a different frame number requires new paths.
+
+A plan retains a layer only while its placement, spectrum, ray count and
+other tracing inputs stay identical. Checks use the resolved view, including
+automatic framing. Intensity is applied when combining layers, so a lamp
+can brighten or dim without retracing it. Cached images share a 512 MiB
+budget, allowing 16 bytes per pixel per layer. When space is tight the
+renderer keeps the largest allocations first. Cache misses change the
+work and leave the image reproducible.
+
+`RenderResult.total_rays` counts rays represented in the image.
+`traced_rays` counts how many of those were new on this call. Replaying a
+look costs zero rays. These counts exclude probes and repeated attempts
+to accumulate the same rays after overflow.
 
 Use `RenderSession.render_animation_frame(shot, frame)` for the same
 behavior in a custom loop. `render_shot` prepares the scene and traces on

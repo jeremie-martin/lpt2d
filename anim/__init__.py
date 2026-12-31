@@ -30,6 +30,8 @@ from .easing import EASING_DERIVATIVES, EASINGS, resolve_easing_derivative, smoo
 from .measures import FilmMeasures, SourceMeasures, Sources, measure, measure_film, sources
 from .renderer import (
     FFmpegOutput,
+    SamplingPlan,
+    plan_sampling,
     render,
     render_frame,
     render_still,
@@ -99,6 +101,7 @@ __all__ = [
     "ProjectorLight",
     "ProjectorSource",
     "Quality",
+    "SamplingPlan",
     "Scene",
     "Sky",
     "SeedMode",
@@ -135,6 +138,7 @@ __all__ = [
     "mirror_box",
     "neon",
     "splitter",
+    "plan_sampling",
     "plano_convex_lens",
     "polygon",
     "polyline",

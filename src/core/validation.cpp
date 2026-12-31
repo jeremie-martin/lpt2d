@@ -197,7 +197,15 @@ std::string lighting_fault(const Scene& scene) {
     if (!why.empty()) return why;
     const auto sky = first_of({out_of("intensity", scene.sky.intensity, 0.0f, kMost, ">= 0"),
                                spectrum_fault(scene.sky.spectrum)});
-    return sky.empty() ? sky : "sky: " + sky;
+    if (!sky.empty()) return "sky: " + sky;
+    for (const Group& group : scene.groups) {
+        const Transform2D& t = group.transform;
+        const bool finite = std::isfinite(t.translate.x) && std::isfinite(t.translate.y) && std::isfinite(t.rotate) &&
+                            std::isfinite(t.scale.x) && std::isfinite(t.scale.y);
+        if (!finite) return named("group", group.id) + "transform must be finite";
+        if (t.scale.x == 0.0f || t.scale.y == 0.0f) return named("group", group.id) + "scale must not be 0";
+    }
+    return {};
 }
 
 std::string scene_fault(const Scene& scene) {
@@ -227,16 +235,7 @@ std::string scene_fault(const Scene& scene) {
                 why = named("shape", shape_id(shape)) + "only a closed shape of glass has a surface that is not its material's";
         });
     });
-    if (why.empty()) why = lighting_fault(scene);
-    for (const Group& group : scene.groups) {
-        if (!why.empty()) break;
-        const Transform2D& t = group.transform;
-        const bool finite = std::isfinite(t.translate.x) && std::isfinite(t.translate.y) && std::isfinite(t.rotate) &&
-                            std::isfinite(t.scale.x) && std::isfinite(t.scale.y);
-        if (!finite) why = named("group", group.id) + "transform must be finite";
-        else if (t.scale.x == 0.0f || t.scale.y == 0.0f) why = named("group", group.id) + "scale must not be 0";
-    }
-    return why;
+    return why.empty() ? lighting_fault(scene) : why;
 }
 
 bool validate_scene(const Scene& scene, std::string* error) {

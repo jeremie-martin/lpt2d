@@ -118,7 +118,7 @@ def test_invalid_trace_is_refused_before_submission_or_save(tmp_path):
         session.close()
 
 
-def test_animation_reuses_only_unchanged_deterministic_light():
+def test_animation_reuses_only_unchanged_deterministic_paths():
     frame = shot()
     session = _lpt2d.RenderSession(frame.canvas.width, frame.canvas.height, profile="counts")
     reference = _lpt2d.RenderSession(frame.canvas.width, frame.canvas.height)
@@ -128,6 +128,7 @@ def test_animation_reuses_only_unchanged_deterministic_light():
         actual = session.render_animation_frame(frame, i)
         after = session.profile()["segments"]
         assert (after == before) == reuse
+        assert actual.traced_rays == (0 if reuse else frame.trace.rays)
         expected = reference.render_shot(frame, i)
         assert actual.pixels == expected.pixels
         assert np.array_equal(session.read_light(), reference.read_light())
@@ -142,8 +143,8 @@ def test_animation_reuses_only_unchanged_deterministic_light():
         check(2)
         lamp = frame.scene.lights[0]
         assert isinstance(lamp, PointLight)
-        lamp.intensity *= 0.5
-        check(3)
+        lamp.intensity *= 0.5  # Only the power has changed. Its paths are identical.
+        check(3, reuse=True)
         frame.camera.width = 3
         check(4)
         frame.trace.rays //= 2

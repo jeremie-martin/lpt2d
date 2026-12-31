@@ -139,6 +139,7 @@ void Renderer::resize(int width, int height) {
 
 void Renderer::shutdown() {
     uploaded_ = false;
+    lighting_.reset();
     indexed_.reset();
     emitters_.clear();
     linespace_.reset();
@@ -190,21 +191,29 @@ void Renderer::shutdown() {
     }
 }
 
-bool Renderer::create_framebuffers() {
-    // Float accumulation texture
-    glGenTextures(1, &float_texture_);
-    glBindTexture(GL_TEXTURE_2D, float_texture_);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB32F,
-                 width_, height_, 0, GL_RGB, GL_FLOAT, nullptr);
+bool Renderer::Target::create(int width, int height, GLenum format) {
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexImage2D(GL_TEXTURE_2D, 0, (GLint)format, width, height, 0, GL_RGB, GL_FLOAT, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
-    glGenFramebuffers(1, &fbo_);
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, float_texture_, 0);
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+    return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+}
+
+void Renderer::Target::drop() {
+    if (fbo) glDeleteFramebuffers(1, &fbo);
+    if (texture) glDeleteTextures(1, &texture);
+    *this = {};
+}
+
+bool Renderer::create_framebuffers() {
+    if (!light_.create(width_, height_)) {
         std::cerr << "Float FBO incomplete\n";
         return false;
     }
@@ -235,25 +244,11 @@ bool Renderer::create_framebuffers() {
 // Accumulation and its resolve need the same range. Keep one multisample
 // buffer shared by the two passes, in the format the current scene needs.
 bool Renderer::create_inside_buffers(GLenum format) {
-    for (InsideTarget* target : {&fill_target_, &bodies_target_}) {
-        glGenTextures(1, &target->texture);
-        glBindTexture(GL_TEXTURE_2D, target->texture);
-        glTexImage2D(GL_TEXTURE_2D, 0, (GLint)format, width_, height_, 0, GL_RGB, GL_FLOAT, nullptr);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
-        glGenFramebuffers(1, &target->fbo);
-        glBindFramebuffer(GL_FRAMEBUFFER, target->fbo);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target->texture, 0);
-        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-            std::cerr << "Fill FBO incomplete\n";
-            return false;
-        }
+    if (!fill_target_.create(width_, height_, format) || !bodies_target_.create(width_, height_, format)) {
+        std::cerr << "Fill FBO incomplete\n";
+        return false;
     }
 
-    // Multisample fill renderbuffer (4x MSAA for antialiased fill edges)
     glGenRenderbuffers(1, &fill_ms_rbo_);
     glBindRenderbuffer(GL_RENDERBUFFER, fill_ms_rbo_);
     glRenderbufferStorageMultisample(GL_RENDERBUFFER, 4, format, width_, height_);
@@ -276,21 +271,17 @@ bool Renderer::create_inside_buffers(GLenum format) {
 }
 
 void Renderer::delete_framebuffers() {
-    if (fbo_) { glDeleteFramebuffers(1, &fbo_); fbo_ = 0; }
+    light_.drop();
     if (display_fbo_) { glDeleteFramebuffers(1, &display_fbo_); display_fbo_ = 0; }
     if (readback_) { glDeleteRenderbuffers(1, &readback_); readback_ = 0; }
     delete_inside_buffers();
-    if (float_texture_) { glDeleteTextures(1, &float_texture_); float_texture_ = 0; }
     if (display_texture_) { glDeleteTextures(1, &display_texture_); display_texture_ = 0; }
 }
 
 void Renderer::delete_inside_buffers() {
     inside_format_ = 0;
-    for (InsideTarget* target : {&fill_target_, &bodies_target_}) {
-        if (target->fbo) glDeleteFramebuffers(1, &target->fbo);
-        if (target->texture) glDeleteTextures(1, &target->texture);
-        *target = {};
-    }
+    fill_target_.drop();
+    bodies_target_.drop();
     if (fill_ms_fbo_) { glDeleteFramebuffers(1, &fill_ms_fbo_); fill_ms_fbo_ = 0; }
     if (fill_ms_rbo_) { glDeleteRenderbuffers(1, &fill_ms_rbo_); fill_ms_rbo_ = 0; }
     if (fill_ms_stencil_) { glDeleteRenderbuffers(1, &fill_ms_stencil_); fill_ms_stencil_ = 0; }
@@ -388,7 +379,7 @@ void Renderer::clear(double room) {
     room_ = room;
     if (linespace_)
         linespace_->discard(room);
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
+    glBindFramebuffer(GL_FRAMEBUFFER, light_.fbo);
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     glClear(GL_COLOR_BUFFER_BIT);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -455,19 +446,31 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds, std::optio
         indexed_grid_ = grid;
     }
     emitters_ = std::move(gpu.emitters);
+    lighting_.reset();
     upload_lights(scene, bounds, frame.value_or(Canvas{width_, height_}));
 }
 
-void Renderer::upload_lights(const Scene& scene, const Bounds& bounds, Canvas frame) {
-    const GPULighting gpu(scene, bounds, frame, emitters_);
+bool Renderer::upload_lights(const Scene& scene, const Bounds& bounds, Canvas frame) {
+    GPULighting gpu(scene, bounds, frame, emitters_);
+    const bool unchanged = lighting_ && lighting_->same_distribution(gpu);
+    if (unchanged)
+        total_power_ = gpu.total_power;
+    else
+        set_lights(gpu, 0);
+    lighting_ = std::move(gpu);
+    uploaded_ = true;
+    set_view(bounds);
+    return unchanged;
+}
+
+void Renderer::set_lights(const GPULighting& gpu, uint32_t stream) {
     upload(light_ssbo_, gpu.lights);
     upload(light_shares_ssbo_, gpu.share_ends);
     upload(spectral_lines_ssbo_, gpu.spectral_lines);
     check_gl("Renderer: the GPU cannot hold the lights");
     num_lights_ = (int)gpu.lights.size();
     total_power_ = gpu.total_power;
-    uploaded_ = true;
-    set_view(bounds);
+    light_stream_ = stream;
 }
 
 void Renderer::reframe(const Bounds& bounds) {
@@ -649,18 +652,22 @@ void Renderer::upload_bodies(const Scene& scene, float intensity) {
     body_intensity_ = intensity;
 }
 
-void Renderer::relight(const Scene& scene, const Bounds& bounds, float intensity) {
+bool Renderer::relight(const Scene& scene, const Bounds& bounds, float intensity) {
     // A resize drops the targets. Neon shares the glowing bodies' texture,
     // so even removing its last lamp requires a fresh draw.
     const bool redraw = !inside_format_ || bounds != last_upload_bounds_ || !neon_.empty();
     const bool rescale = !bodies_.empty() && intensity != body_intensity_;
     uploaded_ = false;
     clear_gl_errors();
-    upload_lights(scene, bounds, {width_, height_});
+    const bool unchanged = upload_lights(scene, bounds, {width_, height_});
+    if (!std::isfinite((float)(total_power_ * intensity)))
+        throw std::invalid_argument("Renderer: the lights are too bright together");
+    intensity_ = intensity;
     if (rescale) upload_bodies(scene, intensity);
     neon_.upload(scene, intensity);
     check_gl("Renderer: the GPU cannot hold the insides of the shapes");
     if (redraw || rescale || !neon_.empty()) draw_fills(bounds);
+    return unchanged;
 }
 
 void Renderer::draw_fills(const Bounds& bounds) {
@@ -673,7 +680,7 @@ void Renderer::draw_fills(const Bounds& bounds) {
         delete_inside_buffers();
         if (!create_inside_buffers(format)) throw std::runtime_error("Renderer: cannot allocate buffers for shape interiors");
     }
-    const auto draw = [&](const Insides& insides, const InsideTarget& target) {
+    const auto draw = [&](const Insides& insides, const Target& target) {
         // With 4x multisampling, then into the texture the display stage reads.
         glBindFramebuffer(GL_FRAMEBUFFER, fill_ms_fbo_);
         draw_insides(insides, bounds, width_, height_);
@@ -747,7 +754,7 @@ void Renderer::trace_and_draw(const TraceConfig& cfg, int64_t rays) {
         throw std::runtime_error("Renderer: this GPU cannot hold an image of " + std::to_string(width_) + " x " +
                                  std::to_string(height_) + " in line space");
     if (linespace_->must_resolve_before(rays))
-        linespace_->resolve(fbo_);
+        linespace_->resolve(light_.fbo);
     const LineSpace::View view{last_upload_bounds_.min.x, last_upload_bounds_.min.y, viewport_scale_,
                                viewport_offset_x_, viewport_offset_y_};
     linespace_->deposit(output_ssbo_, traced_count_buffer_, last_trace_capacity_, view, rays);
@@ -765,6 +772,14 @@ void Renderer::read_segments(std::vector<float>& out) {
     if (count > 0)
         glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, (GLsizeiptr)(count * kSegmentBytes), out.data() + before);
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+}
+
+void Renderer::append_paths(const TraceConfig& cfg, int64_t rays, std::vector<float>& out) {
+    clear();
+    while (total_rays_ < rays) {
+        trace(cfg, std::min(rays - total_rays_, most_rays(cfg.depth)));
+        read_segments(out);
+    }
 }
 
 void Renderer::trace(const TraceConfig& cfg, int64_t rays) {
@@ -829,7 +844,7 @@ void Renderer::trace(const TraceConfig& cfg, int64_t rays) {
     glUniform1ui(uniform("uNumLights"), num_lights_);
     glUniform1ui(uniform("uRayCount"), (GLuint)rays);
     glUniform1ui(uniform("uRayBase"), (GLuint)(total_rays_ & 0xFFFFFFFFll));
-    glUniform1ui(uniform("uSeed"), trace_seed(cfg));
+    glUniform1ui(uniform("uSeed"), trace_seed(cfg) ^ light_stream_);
     glUniform1ui(uniform("uMaxDepth"), cfg.depth);
     glUniform1ui(uniform("uMaxSegments"), (GLuint)max_segs);
     glUniform4fv(uniform("uClip"), 1, clip);
@@ -872,7 +887,7 @@ void Renderer::finish() {
 
 void Renderer::flush_linespace() {
     if (linespace_ && linespace_->pending())
-        linespace_->resolve(fbo_);
+        linespace_->resolve(light_.fbo);
 }
 
 bool Renderer::settle() {
@@ -935,7 +950,7 @@ void Renderer::update_display(const Look& look, float frame_height) {
         glUseProgram(pp_program_);
         glUniform1i(pp_loc_.excess, excess);
         glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, float_texture_);
+        glBindTexture(GL_TEXTURE_2D, light_.texture);
         glActiveTexture(GL_TEXTURE1);
         glBindTexture(GL_TEXTURE_2D, fill_target_.texture);
         glActiveTexture(GL_TEXTURE2);
@@ -1004,7 +1019,7 @@ void Renderer::read_light(std::vector<float>& out_rgb) {
     const int block = std::clamp(static_cast<int>(kScratchBytes / (stride * sizeof(float))), 1, height_);
     std::vector<float> raw(stride * block);
     out_rgb.resize(stride * height_);
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
+    glBindFramebuffer(GL_FRAMEBUFFER, light_.fbo);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     const float per_ray = this->per_ray();
     const float* m = wxyz_to_rgb_matrix();

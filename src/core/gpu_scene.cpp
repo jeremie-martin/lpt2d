@@ -84,16 +84,23 @@ GPUMaterial gpu_material(const Material& m) {
     return g;
 }
 
+// Compare exactly what goes to GL, including signed zeros. These std430
+// records have explicit padding and their sizes are checked in gpu_scene.h.
+template<class T>
+bool same(const std::vector<T>& a, const std::vector<T>& b) {
+    return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(T)) == 0);
+}
+
 } // namespace
 
 bool GPUPrimitives::same_primitives(const GPUPrimitives& other) const {
-    // Compare exactly what goes to GL, including signed zeros. These std430
-    // records have explicit padding and their sizes are checked in gpu_scene.h.
-    const auto same = []<class T>(const std::vector<T>& a, const std::vector<T>& b) {
-        return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(T)) == 0);
-    };
     return same(circles, other.circles) && same(segments, other.segments) &&
            same(conics, other.conics) && same(ellipses, other.ellipses);
+}
+
+bool GPULighting::same_distribution(const GPULighting& other) const {
+    return same(lights, other.lights) && same(share_ends, other.share_ends) &&
+           same(spectral_lines, other.spectral_lines);
 }
 
 GPUScene::GPUScene(const Scene& scene) {
@@ -377,10 +384,16 @@ GPUScene::GPUScene(const Scene& scene) {
             records_per_piece = 4;
 }
 
-GPULighting::GPULighting(const Scene& scene, const Bounds& bounds, Canvas canvas,
-                         const std::vector<SurfaceEmitter>& emitters) {
+namespace {
+
+// Pack lamp, sky and surface emission with the same spectrum and power
+// conventions, whether tracing the whole scene or a single source.
+struct LightWriter {
+    GPULighting& gpu;
+    std::vector<double> up_to; // cumulative emitted power
+
     // The numbers of a light that are its spectrum's.
-    const auto set_spectrum = [&](GPULight& gl, const LightSpectrum& spectrum) {
+    void set_spectrum(GPULight& gl, const LightSpectrum& spectrum) {
         gl.wavelength_min = spectrum.type == LightSpectrumType::Range ? spectrum.wavelength_min : 380.0f;
         gl.wavelength_max = spectrum.type == LightSpectrumType::Range ? spectrum.wavelength_max : 780.0f;
         gl.spectrum_type = static_cast<uint32_t>(spectrum.type);
@@ -394,27 +407,26 @@ GPULighting::GPULighting(const Scene& scene, const Bounds& bounds, Canvas canvas
         } else if (spectrum.type == LightSpectrumType::Blackbody) {
             gl.spectral_c0 = spectrum.temperature;
         } else if (spectrum.type == LightSpectrumType::Lines) {
-            gl.lines_first = (uint32_t)spectral_lines.size();
+            gl.lines_first = (uint32_t)gpu.spectral_lines.size();
             gl.lines_count = (uint32_t)spectrum.lines.size();
             double share_end = 0.0;
             for (size_t i = 0; i < spectrum.lines.size(); ++i) {
                 share_end += line_share(spectrum, i);
-                spectral_lines.push_back({spectrum.lines[i].wavelength, (float)line_sigma(spectrum.lines[i]),
+                gpu.spectral_lines.push_back({spectrum.lines[i].wavelength, (float)line_sigma(spectrum.lines[i]),
                                           i + 1 == spectrum.lines.size() ? 1.0f : (float)share_end, 0.0f});
             }
         }
-    };
+    }
+
     // Every light has its share of the rays. One that is off has none and is left out: the tracer
     // chooses among lights that shine.
-    std::vector<double> up_to; // the power of each light and of those before it
-    const auto add_light = [&](const GPULight& gl, float intensity) {
-        total_power += intensity;
-        up_to.push_back(total_power);
-        lights.push_back(gl);
-    };
+    void add_light(const GPULight& gl, float intensity) {
+        gpu.total_power += intensity;
+        up_to.push_back(gpu.total_power);
+        gpu.lights.push_back(gl);
+    }
 
-    const auto lamp = [&](const Light& source, const Transform2D& placed) {
-        const float intensity = std::visit([](const auto& l) { return l.intensity; }, source);
+    void lamp(const Light& source, const Transform2D& placed, float intensity) {
         if (!(intensity > 0.0f)) return;
         GPULight gl{};
         gl.from = -1;
@@ -458,10 +470,29 @@ GPULighting::GPULighting(const Scene& scene, const Bounds& bounds, Canvas canvas
             },
         }, light);
         if (!neon) add_light(gl, intensity);
-    };
-    for (const Light& light : scene.lights) lamp(light, {});
-    for (const Group& group : scene.groups)
-        for (const Light& light : group.lights) lamp(light, group.transform);
+    }
+
+    void finish() {
+        for (const double power : up_to)
+            gpu.share_ends.push_back(static_cast<uint32_t>(std::min(power / gpu.total_power * 0x1p32, 0x1p32 - 1.0)));
+    }
+};
+
+} // namespace
+
+GPULighting::GPULighting(const Light& lamp, const Transform2D& placed) {
+    LightWriter writer{*this, {}};
+    writer.lamp(lamp, placed, 1.0f);
+    writer.finish();
+}
+
+GPULighting::GPULighting(const Scene& scene, const Bounds& bounds, Canvas canvas,
+                         const std::vector<SurfaceEmitter>& emitters, std::span<const size_t> separate) {
+    LightWriter writer{*this, {}};
+    for_each_placed_light(scene, [&](size_t i, const Light& lamp, const Transform2D& placed) {
+        if (!std::binary_search(separate.begin(), separate.end(), i))
+            writer.lamp(lamp, placed, std::visit([](const auto& l) { return l.intensity; }, lamp));
+    });
     if (scene.sky.intensity > 0.0f) {
         // The sky comes in through a circle around everything, evenly along it and by Lambert's
         // law, which is what light the same from every side does. The circle holds the shapes,
@@ -481,14 +512,14 @@ GPULighting::GPULighting(const Scene& scene, const Bounds& bounds, Canvas canvas
         gl.from = -1;
         gl.pos_a[0] = centre.x; gl.pos_a[1] = centre.y;
         gl.source_radius = radius;
-        set_spectrum(gl, scene.sky.spectrum);
-        add_light(gl, scene.sky.intensity * 2.0f * radius);
+        writer.set_spectrum(gl, scene.sky.spectrum);
+        writer.add_light(gl, scene.sky.intensity * 2.0f * radius);
     }
     std::map<const Material*, GPULight> glows; // a spectrum takes far longer to work out than a piece to add
     for (const SurfaceEmitter& e : emitters) {
         const Material& material = scene.materials.at(e.material_id);
         const auto [found, added] = glows.try_emplace(&material);
-        if (added) set_spectrum(found->second, material.emission_spectrum);
+        if (added) writer.set_spectrum(found->second, material.emission_spectrum);
         GPULight gl = found->second;
         gl.type = 3;
         gl.from = (int32_t)e.prim;
@@ -497,9 +528,8 @@ GPULighting::GPULighting(const Scene& scene, const Bounds& bounds, Canvas canvas
         gl.around = e.surface;
         gl.pos_a[0] = e.at_start; gl.pos_a[1] = e.at_end;
         gl.pos_b[0] = (float)e.layer;
-        add_light(gl, e.intensity);
+        writer.add_light(gl, e.intensity);
     }
 
-    for (const double power : up_to)
-        share_ends.push_back(static_cast<uint32_t>(std::min(power / total_power * 0x1p32, 0x1p32 - 1.0)));
+    writer.finish();
 }

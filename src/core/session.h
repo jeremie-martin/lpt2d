@@ -21,7 +21,27 @@ struct RenderResult {
     int width = 0;
     int height = 0;
     int64_t total_rays = 0;
+    int64_t traced_rays = 0; // the part of total_rays traced on this call
     double time_ms = 0.0; // wall-clock milliseconds of the frame, without setting up its size
+};
+
+// A fixed allocation learned from a representative shot. Only the allocation
+// travels between sessions, never an image or a GL resource.
+class SamplingPlan {
+public:
+    static SamplingPlan measure(const Shot& shot, int64_t rays, int max_lamps);
+    int64_t pilot_rays() const { return pilot_rays_; }
+    // Positions in for_each_light order. The last share is for all remaining
+    // lamps, the sky and emissive surfaces together.
+    const std::vector<size_t>& lamps() const { return lamps_; }
+    const std::vector<double>& shares() const { return shares_; }
+
+private:
+    friend class LightLayers;
+    SamplingPlan() = default;
+    int64_t pilot_rays_ = 0;
+    std::vector<size_t> lamps_;
+    std::vector<double> shares_;
 };
 
 // The GPU submissions a frame's rays are traced and accumulated in.
@@ -51,6 +71,7 @@ public:
     // `profiling` measures what the frames' time goes to: see profile().
     explicit RenderSession(int width, int height, Profiling profiling = Profiling::Off,
                            Sampling sampling = Sampling::Standard);
+    RenderSession(int width, int height, Profiling profiling, const SamplingPlan& plan);
     ~RenderSession();
 
     RenderSession(const RenderSession&) = delete;
@@ -104,9 +125,10 @@ public:
     int height() const;
 
 private:
+    friend class SamplingPlan;
     struct Impl;
     enum class Update { Scene, Lighting, View };
-    void trace_frame(const Shot& shot, int frame, Update update);
+    void trace_frame(const Shot& shot, int frame, Update update, bool animation);
     RenderResult develop_result(const Look& look, std::chrono::steady_clock::time_point t0);
     void use() const;
 

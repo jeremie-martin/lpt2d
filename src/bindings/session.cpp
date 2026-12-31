@@ -3,6 +3,8 @@
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/variant.h>
+#include <nanobind/stl/vector.h>
 
 #include "session.h"
 
@@ -11,6 +13,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <variant>
 #include <vector>
 
 using namespace nb::literals;
@@ -41,17 +44,29 @@ void bind_session(nb::module_& m) {
         .def_ro("width", &RenderResult::width)
         .def_ro("height", &RenderResult::height)
         .def_ro("total_rays", &RenderResult::total_rays)
+        .def_ro("traced_rays", &RenderResult::traced_rays)
         .def_ro("time_ms", &RenderResult::time_ms);
+
+    nb::class_<SamplingPlan>(m, "SamplingPlan")
+        .def_prop_ro("lamps", &SamplingPlan::lamps)
+        .def_prop_ro("shares", &SamplingPlan::shares)
+        .def_prop_ro("pilot_rays", &SamplingPlan::pilot_rays);
+    m.def("plan_sampling", [](const PyShot& shot, int64_t rays, int max_lamps) {
+        return SamplingPlan::measure(shot_of(shot), rays, max_lamps);
+    }, "shot"_a, nb::kw_only(), "rays"_a = 32'768, "max_lamps"_a = 8);
 
     // ── RenderSession ────────────────────────────────────────────
     nb::class_<RenderSession>(m, "RenderSession")
         .def("__init__", [](RenderSession* session, int width, int height, const std::string& profile,
-                            const std::string& sampling) {
+                            const std::variant<std::string, SamplingPlan>& sampling) {
             Profiling profiling = Profiling::Off;
             if (profile == "times") profiling = Profiling::Times;
             else if (profile == "counts") profiling = Profiling::Counts;
             else if (profile != "off") throw std::invalid_argument("profile is 'off', 'times' or 'counts'");
-            new (session) RenderSession(width, height, profiling, parse_sampling(sampling));
+            if (const auto* plan = std::get_if<SamplingPlan>(&sampling))
+                new (session) RenderSession(width, height, profiling, *plan);
+            else
+                new (session) RenderSession(width, height, profiling, parse_sampling(std::get<std::string>(sampling)));
         }, "width"_a, "height"_a, "profile"_a = "off", "sampling"_a = "standard")
         .def("profile", [](RenderSession& session) {
             const RenderProfile p = session.profile();

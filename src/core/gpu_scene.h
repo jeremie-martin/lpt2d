@@ -3,6 +3,7 @@
 #include "scene.h"
 
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -107,6 +108,7 @@ static_assert(sizeof(GPULight) == 104);
 struct GPUSpectralLine {
     float nm, sigma, share_end, unused;
 };
+static_assert(sizeof(GPUSpectralLine) == 16);
 
 // These four packed arrays fully determine the line index and its primitive IDs.
 struct GPUPrimitives {
@@ -155,10 +157,16 @@ struct GPUScene : GPUPrimitives {
 
 // Light selection depends on surface emitters, lamps and the extent of the sky.
 struct GPULighting {
-    GPULighting(const Scene& scene, const Bounds& bounds, Canvas canvas, const std::vector<SurfaceEmitter>& emitters);
+    // A single lamp at unit intensity, including all the pieces of a neon.
+    GPULighting(const Light& lamp, const Transform2D& placed);
+    // Omit lamps drawn separately, in increasing order of their position in for_each_light.
+    GPULighting(const Scene& scene, const Bounds& bounds, Canvas canvas, const std::vector<SurfaceEmitter>& emitters,
+                std::span<const size_t> separate = {});
     std::vector<GPULight> lights;
     // Where the share of each light ends among the 2^32 numbers one is chosen by (trace.comp), the last at the top.
     std::vector<uint32_t> share_ends;
     std::vector<GPUSpectralLine> spectral_lines;
     double total_power = 0.0;
+    // Power scales the accumulated image. Only the packed tables affect paths.
+    bool same_distribution(const GPULighting& other) const;
 };

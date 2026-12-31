@@ -240,6 +240,29 @@ def _resolve_frame_shot(
     )
 
 
+SamplingPlan = _lpt2d.SamplingPlan
+
+
+def plan_sampling(
+    shot: Shot | _lpt2d.Shot, *, rays: int = 32_768, max_lamps: int = 8
+) -> SamplingPlan:
+    """Apportion a ray budget using a representative frame of an animation.
+
+    Two independent probes of ``rays`` each estimate noise from each light
+    layer. Up to ``max_lamps`` lamps are measured separately. The sky,
+    emissive surfaces and remaining lamps form one more layer.
+
+    Pass the result as ``sampling`` to render, render_frame or RenderSession.
+    The plan keeps the allocation fixed while the shot's ray count sets the
+    total budget. Keep lamps in the same order across frames. The greatest
+    saving is on a fixed set with changing lamp intensities. A moving lamp
+    retraces its layer. Moving the camera or any shape requires new paths
+    for the whole image.
+    """
+    native = shot.to_cpp() if isinstance(shot, Shot) else shot
+    return _lpt2d.plan_sampling(native, rays=rays, max_lamps=max_lamps)
+
+
 def render(
     animate: AnimateFn,
     timeline: Timeline | float,
@@ -253,14 +276,15 @@ def render(
     end: float | None = None,
     stride: int = 1,
     frame: int | None = None,
-    sampling: str = "standard",
+    sampling: str | SamplingPlan = "standard",
 ) -> None:
     """Render an animation to video or image sequence.
 
     The first selected timestamp is at or after start, and end is excluded.
     With a negative stride, step back from the last timestamp at or before start.
     An explicit frame bypasses this selection.
-    ``sampling`` selects "standard" or "weighted" for the entire sequence.
+    ``sampling`` selects "standard", "weighted" or a plan made with
+    :func:`plan_sampling` for the entire sequence.
 
     Consecutive deterministic frames with identical scene, camera, canvas and
     trace settings reuse the traced light. The look is applied on every frame.
@@ -343,7 +367,7 @@ def render_frame(
     frame: int = 0,
     settings: Shot | Quality | str | None = None,
     camera: Camera2D | None = None,
-    sampling: str = "standard",
+    sampling: str | SamplingPlan = "standard",
 ) -> _lpt2d.RenderResult:
     """Render a single frame and return the result.
 
@@ -366,8 +390,9 @@ def render_frame(
     camera : Camera2D or None
         Override camera (takes precedence over shot camera but not per-frame
         camera from the animate callback).
-    sampling : str
-        "standard" or "weighted" for this render. The shot keeps its authored settings.
+    sampling : str or SamplingPlan
+        "standard", "weighted" or a plan made with :func:`plan_sampling`.
+        The shot keeps its authored settings.
 
     Returns
     -------
@@ -392,7 +417,7 @@ def render_still(
     frame: int = 0,
     settings: Shot | Quality | str | None = None,
     camera: Camera2D | None = None,
-    sampling: str = "standard",
+    sampling: str | SamplingPlan = "standard",
 ) -> None:
     """Render a single frame to an image file."""
     timeline, shot = _resolve_args(timeline, settings)
