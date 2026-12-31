@@ -997,7 +997,7 @@ class RenderResult:
     def height(self) -> int: ...
     @property
     def total_rays(self) -> int:
-        """Rays represented by this image, including reused contributions."""
+        """Rays represented by this image, including reused and zero-weight contributions."""
         ...
     @property
     def traced_rays(self) -> int:

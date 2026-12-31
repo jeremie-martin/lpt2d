@@ -128,13 +128,16 @@ allocation can increase noise, particularly where a faint lamp becomes bright.
   total variance at a fixed budget. These probes are estimates. The rule keeps
   at least 5% of each source's power share before normalization to protect
   poorly sampled paths.
-- `shot.trace.rays` still sets the frame budget. Each active layer gets at least
-  one ray, with remaining rays assigned by largest remainder. A layer with
+- `shot.trace.rays` still sets the frame budget. Each measured layer gets at
+  least one ray, with remaining rays assigned by largest remainder. A layer with
   power `P` and `n` rays contributes its weighted path sum times `P / n`.
   The renderer adds the contributions in floating point before glow and the
-  look. The same weights apply to `trace_paths`. With too few rays, a missing
-  lamp, a newly active layer without a share, or only one active layer, the
-  renderer uses ordinary weighted sampling for the frame.
+  look. The same weights apply to `trace_paths`. If a layer fades to zero,
+  its allocation contributes zero without tracing. The other layers keep
+  their samples, so their noise stays still as the lamp goes out.
+- With too few rays, a missing lamp or a newly active layer without a share,
+  the renderer uses ordinary weighted sampling for the frame. A plan measured
+  with only one active layer also uses ordinary weighted sampling.
 
 Plans have a setup cost and a separate accumulation pass per active layer.
 For stills, rapidly moving geometry or changing seeds, compare with ordinary
@@ -167,7 +170,8 @@ budget, allowing 16 bytes per pixel per layer. When space is tight the
 renderer keeps the largest allocations first. Cache misses change the
 work and leave the image reproducible.
 
-`RenderResult.total_rays` counts rays represented in the image.
+`RenderResult.total_rays` counts rays represented in the image, including a
+plan's zero-weight allocations. With all lights off it is zero.
 `traced_rays` counts how many of those were new on this call. Replaying a
 look costs zero rays. These counts exclude probes and repeated attempts
 to accumulate the same rays after overflow.

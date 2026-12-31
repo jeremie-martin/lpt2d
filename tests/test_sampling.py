@@ -197,6 +197,44 @@ def test_moving_a_group_of_lamps_does_not_invalidate_unrelated_paths():
         assert moved.pixels == session.render_shot(shot, 1).pixels
 
 
+def test_fading_a_lamp_to_zero_keeps_the_other_lamps_sample_pattern():
+    shot = pair()
+    plan = plan_sampling(shot, rays=2048)
+    native = shot.to_cpp()
+    with (
+        closing(RenderSession(128, 96, sampling=plan)) as live,
+        closing(RenderSession(128, 96, sampling=plan)) as still,
+    ):
+        full = live.render_animation_frame(native, 0)
+        lamp = native.scene.lights[1]
+        original = [src.intensity for src in native.scene.lights]
+        lamp.intensity = 1e-10
+        assert live.render_animation_frame(native, 1).traced_rays == 0
+        almost = live.read_light()
+        lamp.intensity = 0
+        off = live.render_animation_frame(native, 2)
+        assert off.traced_rays == 0
+        np.testing.assert_allclose(live.read_light(), almost, rtol=2e-6, atol=1e-8)
+        independent = still.render_shot(native)
+        assert independent.pixels == off.pixels
+        np.testing.assert_array_equal(live.read_light(), still.read_light())
+        assert independent.total_rays == shot.trace.rays
+        assert independent.traced_rays == pytest.approx(shot.trace.rays * plan.shares[0], abs=2)
+        native.scene.lights[0].intensity = 0
+        dark = live.render_animation_frame(native, 3)
+        assert dark.traced_rays == dark.total_rays == 0
+        assert not np.any(live.read_light())
+        for src, value in zip(native.scene.lights, original, strict=True):
+            src.intensity = value
+        restored = live.render_animation_frame(native, 4)
+        assert restored.traced_rays == 0 and restored.pixels == full.pixels
+
+    shot.scene.lights[1].intensity = 0
+    drawn = light(shot, sampling=plan)
+    exact = exact_light(shot, sampling=plan)
+    assert drawn.sum() == pytest.approx(exact.sum(), rel=0.004)
+
+
 def test_fallback_preserves_all_sources_if_the_plan_no_longer_applies():
     shot = pair()
     plan = plan_sampling(shot, rays=2048)

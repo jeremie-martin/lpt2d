@@ -47,24 +47,28 @@ std::vector<Source> sources(const Scene& scene, const Bounds& bounds, Canvas can
     return out;
 }
 
-// Allocate at least one ray per shining source and distribute the rest by
-// largest remainder. A source unseen by the pilot must still get its light
-// into the picture. Use ordinary weighted tracing if the plan no longer fits.
+// Allocate at least one ray per measured source and distribute the rest by
+// largest remainder. Keep its share through a fade to black. Redistributing it
+// at zero would suddenly change the noise of every other lamp.
 bool allocate(std::vector<Source>& parts, const std::vector<double>& shares, int64_t rays) {
     if (parts.size() != shares.size()) return false;
     double sum = 0.0;
     int64_t count = 0;
+    bool lit = false;
     for (size_t i = 0; i < parts.size(); ++i) {
-        if (!(parts[i].power > 0.0)) continue;
-        if (!(shares[i] > 0.0)) return false;
+        if (parts[i].power > 0.0) {
+            lit = true;
+            if (!(shares[i] > 0.0)) return false; // a new source needs ordinary weighted tracing
+        }
+        if (!(shares[i] > 0.0)) continue;
         sum += shares[i];
         ++count;
     }
-    if (count < 2 || count > rays) return false;
+    if (!lit || count > rays) return false;
     std::vector<std::pair<double, size_t>> fractions;
     int64_t left = rays;
     for (size_t i = 0; i < parts.size(); ++i) {
-        if (!(parts[i].power > 0.0)) continue;
+        if (!(shares[i] > 0.0)) continue;
         const double n = (rays - count) * shares[i] / sum;
         parts[i].rays = 1 + (int64_t)n;
         fractions.emplace_back(std::floor(n) - n, i);
@@ -72,6 +76,8 @@ bool allocate(std::vector<Source>& parts, const std::vector<double>& shares, int
     }
     std::sort(fractions.begin(), fractions.end());
     for (int64_t i = 0; i < left; ++i) ++parts[fractions[i].second].rays;
+    for (auto& part : parts)
+        if (!(part.power > 0.0)) part.rays = 0; // zero contribution, no work
     return true;
 }
 
