@@ -22,6 +22,34 @@ can be summarized in this file.
 - Keep experiment-by-experiment detail only when it remains useful for future
   optimization work.
 
+## Store two primitive indices per word
+
+The ray index accepts up to 8,192 pieces. Its directory needs 32-bit
+offsets, while each candidate fits in 16 bits. With the same slopes
+and intercepts, the indices for the 21 indexed Round shots together
+took 37.7% fewer bytes at standard resolution and 34.1% fewer at fine
+resolution. Writing each half directly avoided the CPU cost of reading
+and modifying the other half. Compared with the builder before
+`f84aed2`, CPU construction still saved 27–28% with GCC and 21–22%
+with Clang in the alternating test below.
+
+Compared with `f84aed2`, all 23 Round shots on the RTX 4090 took 0.7%
+less frame time at 960 × 540 and 1M rays with GCC (eight passes), within
+normal variation. The 62 additional dense shots saved 4.0% at 500k
+rays (six passes). At 1080p and 500k with Clang, all shots saved 4.6%.
+The Intel RPL-S core shots at 640 × 360 and 100k took 2.4% longer
+(four passes each). All paired images matched.
+
+Decoding both grids on 510 generated inputs per
+compiler gave exactly the original lists at the same resolution,
+including cases with 8,189–8,192 pieces. The smaller representation can
+fit more scenes under the same byte limits before falling back.
+
+Putting that memory into twice as many intercept bins helped tracing
+long outlines. It also cost enough additional preparation to lose time
+on the dense set, especially on straight segments. Keep the existing
+grid sizes.
+
 ## Project a row of hulls before updating the ray index
 
 Keep each vertex in its own array and compute the projected intervals

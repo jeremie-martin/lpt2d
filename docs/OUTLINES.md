@@ -265,8 +265,10 @@ touches. Extra candidates cost time but cannot create a hit on their own.
 For each slope interval the CPU records where each primitive enters and
 leaves the sequence of intercept bins. A running count for each kind gives
 the list lengths. The CPU fills the lists in original traversal order.
-Each cell has four offsets into the lists in circle, segment,
-conic, ellipse order. The next offset ends the previous list. A final cell
+Each cell has four 32-bit offsets in circle, segment, conic, ellipse
+order. Each offset counts 16-bit indices from the start of the directory.
+Two indices share a word, low half first, with no padding between lists.
+The next offset ends the previous list. A final cell
 lists everything for origins so distant that cancellation in the intercept
 could exceed the padding.
 

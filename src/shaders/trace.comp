@@ -173,6 +173,11 @@ layout(std430, binding = 10) readonly buffer IndexBuf {
     float binScale, nearLimit;
     uint indexWords[];
 };
+
+// The offsets count 16-bit primitive indices, two to each word.
+uint candidate(uint j) {
+    return (indexWords[j >> 1u] >> (16u * (j & 1u))) & 0xffffu;
+}
 #else
 // The runs of segments, then those of conics.
 layout(std430, binding = 10) readonly buffer RunBuf { GPURun runs[]; };
@@ -721,19 +726,19 @@ Hit hit_scene(vec2 ro, vec2 rd, int from, float from_u) {
     }
     uint base = cell * 4u; // four starts, the next cell starts where this one ends
     for (uint j = indexWords[base + 0u]; j < indexWords[base + 1u]; ++j) {
-        uint i = indexWords[j];
+        uint i = candidate(j);
         hit_circle(ro, rd, circles[i], CIRCLE + int(i), from == CIRCLE + int(i), best);
     }
     for (uint j = indexWords[base + 1u]; j < indexWords[base + 2u]; ++j) {
-        uint i = indexWords[j];
+        uint i = candidate(j);
         if (from != SEGMENT + int(i)) hit_segment(ro, rd, segments[i], SEGMENT + int(i), best);
     }
     for (uint j = indexWords[base + 2u]; j < indexWords[base + 3u]; ++j) {
-        uint i = indexWords[j];
+        uint i = candidate(j);
         hit_conic(ro, rd, conics[i], CONIC + int(i), from == CONIC + int(i), best);
     }
     for (uint j = indexWords[base + 3u]; j < indexWords[base + 4u]; ++j) {
-        uint i = indexWords[j];
+        uint i = candidate(j);
         hit_ellipse(ro, rd, ellipses[i], ELLIPSE + int(i), from == ELLIPSE + int(i), best);
     }
 #else

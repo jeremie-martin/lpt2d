@@ -9,6 +9,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -136,11 +137,17 @@ static void check_ray_index(RayGrid grid) {
     const float scale = std::bit_cast<float>(data[4]);
     const auto words = std::span(data).subspan(6);
     const int cells = 2 * slopes * bins;
-    REQUIRE_TRUE(words.size() > size_t(4 * (cells + 1)));
+    const size_t sentinel = 4 * (cells + 1);
+    REQUIRE_TRUE(words.size() > sentinel);
+    ASSERT_EQ(words.front(), 2 * (sentinel + 1));
+    ASSERT_EQ((words[sentinel] + 1) / 2, words.size());
     const auto list = [&](int cell, int kind) {
         const int j = cell * 4 + kind;
-        REQUIRE_TRUE(words[j] <= words[j + 1] && words[j + 1] <= words.size());
-        return words.subspan(words[j], words[j + 1] - words[j]);
+        REQUIRE_TRUE(words[j] <= words[j + 1] && words[j + 1] <= 2 * words.size());
+        std::vector<uint32_t> indices;
+        for (uint32_t k = words[j]; k < words[j + 1]; ++k)
+            indices.push_back((words[k / 2] >> (16 * (k % 2))) & 0xffffu);
+        return indices;
     };
     for (int kind = 0; kind < 4; ++kind) {
         for (int cell = 0; cell <= cells; ++cell) {
@@ -180,6 +187,23 @@ static void check_ray_index(RayGrid grid) {
 TEST(ray_index_covers_both_ends_of_every_slope_interval) {
     check_ray_index(RayGrid::Standard);
     check_ray_index(RayGrid::Fine);
+}
+
+TEST(ray_index_keeps_large_primitive_numbers) {
+    GPUScene gpu(Scene{});
+    for (int i = 0; i < 8192; ++i)
+        gpu.circles.push_back({{static_cast<float>(i), 0}, 0.1f, 0});
+    const auto data = gpu.ray_index();
+    REQUIRE_TRUE(data.size() > 6);
+    const auto words = std::span(data).subspan(6);
+    const auto last_cell = 2 * data[0] * data[1];
+    const uint32_t first = words[4 * last_cell];
+    ASSERT_EQ(words[4 * last_cell + 1] - first, 8192u);
+    REQUIRE_TRUE(first + 8192 <= 2 * words.size());
+    for (uint32_t i = 0; i < 8192; ++i) {
+        const auto j = first + i;
+        ASSERT_EQ((words[j / 2] >> (16 * (j % 2))) & 0xffffu, i);
+    }
 }
 
 TEST(a_fine_grid_falls_back_to_standard_when_roundoff_exceeds_its_bin_width) {

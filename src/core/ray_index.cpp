@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstring>
+#include <span>
 
 namespace {
 
@@ -85,7 +87,9 @@ std::vector<uint32_t> build_index(const GPUScene& scene, size_t count, int slope
     const auto bin = [=](float b) { return std::clamp(int(b * scale + bins * 0.5f), 0, bins - 1); };
 
     // IndexBuf in trace.comp. After the header, one offset per cell and
-    // kind, a sentinel, then the lists. Offsets are relative to the directory.
+    // kind, a sentinel, then the lists. Each 32-bit offset counts 16-bit
+    // primitive indices from the start of the directory. Consecutive lists
+    // can share a word, including across rows.
     std::vector<uint32_t> data{uint32_t(slopes),
                                uint32_t(bins),
                                std::bit_cast<uint32_t>(centre.x),
@@ -94,8 +98,19 @@ std::vector<uint32_t> build_index(const GPUScene& scene, size_t count, int slope
                                std::bit_cast<uint32_t>(8 * extent)};
     const size_t header = data.size();
     const int directory = kKinds * (cells + 1) + 1;
-    data.reserve(std::min(max_words, size_t(directory) * 5 + count * slopes * 8));
+    data.reserve(std::min(max_words, size_t(directory) * 3 + count * slopes * 4));
     data.resize(header + directory);
+    uint32_t end = 2 * directory;
+    const auto words_for = [=](size_t n) { return header + (n + 1) / 2; };
+    const auto put = [&](uint32_t j, uint16_t piece) {
+        // Write just this half, without reading the neighbouring index.
+        // The shader takes the low half first, independent of byte order.
+        if constexpr (std::endian::native == std::endian::big)
+            j ^= 1;
+        auto bytes = std::as_writable_bytes(std::span(data).subspan(header));
+        std::memcpy(bytes.data() + j * sizeof(piece), &piece, sizeof(piece));
+    };
+
     std::vector<Span> spans(count);
     const float half_width = 1.0f / slopes;
     const size_t sizes[] = {scene.circles.size(), scene.segments.size(), scene.conics.size(), scene.ellipses.size()};
@@ -136,35 +151,35 @@ std::vector<uint32_t> build_index(const GPUScene& scene, size_t count, int slope
         // Scan the four kinds independently for list lengths and accumulate
         // those lengths into end offsets. Filling backwards leaves start offsets.
         uint32_t active[kKinds] = {};
-        auto total = static_cast<uint32_t>(data.size() - header);
         for (int col = 0; col < bins; ++col) {
             for (int kind = 0; kind < kKinds; ++kind)
                 active[kind] += offset(col, kind);
             for (int kind = 0; kind < kKinds; ++kind) {
-                total += active[kind];
-                offset(col, kind) = total;
+                end += active[kind];
+                offset(col, kind) = end;
             }
         }
-        if (header + total + count > max_words)
+        if (words_for(end + count) > max_words)
             return {};
-        data.resize(header + total);
+        data.resize(words_for(end));
         for (int kind = kKinds - 1; kind >= 0; --kind) {
             for (size_t i = sizes[kind]; i-- > 0;) {
                 const auto [lo, hi] = spans[--next];
                 for (int col = lo; col <= hi; ++col)
-                    data[header + --offset(col, kind)] = static_cast<uint32_t>(i);
+                    put(--offset(col, kind), static_cast<uint16_t>(i));
             }
         }
     }
 
     // One exhaustive cell for origins too far away to compute b reliably.
+    data.resize(words_for(end + count));
     size_t cursor = header + cells * kKinds;
     for (const size_t n : sizes) {
-        data[cursor++] = static_cast<uint32_t>(data.size() - header);
-        for (uint32_t i = 0; i < n; ++i)
-            data.push_back(i);
+        data[cursor++] = end;
+        for (uint16_t i = 0; i < n; ++i)
+            put(end++, i);
     }
-    data[cursor] = static_cast<uint32_t>(data.size() - header);
+    data[cursor] = end;
     return data;
 }
 
