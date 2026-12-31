@@ -22,6 +22,123 @@ can be summarized in this file.
 - Keep experiment-by-experiment detail only when it remains useful for future
   optimization work.
 
+## Phase 1 at a fixed ray budget
+
+These measurements compare Release builds of `87d2ad3` and `87e9058` directly.
+Each row sums per-shot medians in ms after one warm-up per shot,
+alternating build order on each pass through [Round](benchmarks/round/README.md).
+The timer covers `render_shot` through post-processing and RGB readback.
+HDR readback and file export are separate. The machine had an i9-14900K
+and an RTX 4090 (driver 620.73.04). Runs used GCC 16 on the RTX unless noted.
+
+| Shots | Size | Rays | Passes | Before | After | Time saved | Faster |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Round | 960 × 540 | 500k | 6 | 401.0 | 266.8 | 33.5% | 23/23 |
+| Round | 1080p | 100k | 8 | 218.4 | 137.9 | 36.9% | 23/23 |
+| Core | 1080p | 10M | 6 | 3853.8 | 2857.7 | 25.8% | 12/12 |
+| Round | 4K | 100k | 6 | 762.2 | 422.2 | 44.6% | 23/23 |
+| Round | 4K | 1M | 4 | 1700.9 | 1191.5 | 29.9% | 23/23 |
+| Round | 4K | 10M | 4 | 12769.1 | 9652.7 | 24.4% | 23/23 |
+| Round, Clang 23 | 1080p | 1M | 6 | 1006.6 | 678.5 | 32.6% | 23/23 |
+| Round, Intel RPL-S | 960 × 540 | 100k | 8 | 2487.6 | 2239.7 | 10.0% | 22/23 |
+| Other shots | 960 × 540 | 500k | 4 | 935.9 | 637.7 | 31.9% | 96/96 |
+| Held back from tuning | 960 × 540 | 500k | 8 | 840.0 | 593.5 | 29.3% | 96/96 |
+| Other dense shots | 960 × 540 | 500k | 4 | 1518.5 | 824.9 | 45.7% | 62/62 |
+
+The three extra sets exclude Round. We sorted distinct local shots
+by SHA-256, took the first 96, reserved the next 96 for final timing,
+then selected remaining shots with at least 64 shapes or eight ellipses.
+An initial four-pass run on the reserved set saved 28.6% with one
+slowdown (2.58 → 2.71 ms). The same shot took 2.86 → 2.01 ms when
+we repeated the entire set with eight passes.
+
+All 3,484 frame pairs matched in both RGB and HDR, including warm-ups,
+revisits and the two four-pass runs repeated with eight passes. Each
+comparison used the same compiler, device and driver on both sides.
+The same check on 2,851 local shots at 320 × 180 and 16,384 rays
+passed separately for GCC and Clang against their starting binaries.
+
+On Intel, Paper took 8.7% longer over four passes and 8.9% longer over
+eight (197.3 → 214.8 ms). Separate five-pass profiles put its trace
+at 140.7 ms initially, 159.9 ms after the endpoint and colour changes
+and 171.1 ms with the packed ray index. Deposit and gather together
+fell from 51.4 to 38.0 ms. Profiling synchronizes at each step, so
+these times are for diagnosis only.
+
+At 4K and 10M rays the smallest saving was 2.3% on Sodium. The
+separate `read_light` call saved 20.6% across those 23 shots. At
+960 × 540 and 500k it took 1.2% longer, an extra 0.53 ms over all 23.
+The packed counters cost 91 MB more at 4K. Reading RGB can add another
+33 MB on the GPU. The CPU now needs at most 8 MiB of scratch for HDR.
+
+For Python animation at 640 × 360 and 4096 rays, we timed
+`render_animation_frame` over four alternating passes of two warm-ups
+and 18 timed frames. We used one shot per scene, frame 37 for motion.
+Every sequence improved and all 3,520 paired frames matched in RGB and
+HDR, including the warm-ups. Sums of per-scene medians in ms.
+
+| Change per frame | Scenes | Before | After | Time saved |
+|---|---:|---:|---:|---:|
+| Rotate ungrouped shapes together by 0.0007 radians and move 0.001 in x | 17 | 38.93 | 28.29 | 27.3% |
+| Move the first top-level circle or ellipse 0.001 in x | 11 | 19.36 | 14.79 | 23.6% |
+| Multiply top-level lamp intensities by 1.005 | 16 | 24.01 | 16.98 | 29.3% |
+
+Six alternating whole Python exports per build, median ms including
+session setup, encoding and publication. Stills used decorrelated seeds.
+Movies used libx264 at CRF 18 and 30 fps with the changes described
+[below](#let-python-writers-hold-a-read-only-view-of-the-frame).
+The decoded PNG pixels, movie input bytes and decoded movie frames
+matched. The encoder can account for most of a short clip.
+
+| Export | Size | Rays | Frames | Before | After |
+|---|---|---:|---:|---:|---:|
+| Paper PNG | 1080p | 100k | 1 | 92.3 | 53.7 |
+| Lotus PNG | 1080p | 10M | 1 | 443.6 | 338.7 |
+| Bowl PNG | 4K | 1M | 1 | 188.9 | 118.4 |
+| Paper, exposure | 720p | 20k | 30 | 246.5 | 297.5 |
+| Lotus, decorrelated | 720p | 100k | 24 | 604.8 | 573.4 |
+| Paper, lamp power | 1080p | 50k | 20 | 878.1 | 832.2 |
+
+Paper's exposure clip took 20.7% longer in the six-pass run. A
+separate 12-pass repeat took 256.8 → 264.8 ms, 3.1% longer. The
+median over all 18 timed exports was 251.1 → 268.6 ms. Treat this
+as a possible regression in whole-clip time with substantial variation.
+
+On 200 random scenes (`tools/stress.py`, seeds 1–200, 4000 rays),
+the independent checks passed for 1,019,131 turns, including 410,837
+refractions and 19,107 events at contacts. Mirror tests that forced
+repeated overflows matched the original segment counts, deposit counts,
+RGB and HDR, including the following frame.
+
+### Where ray count matters
+
+On the 12 core shots at 1080p on the RTX, tracing and depositing
+segments together accounted for 52.6% of profiled frame time at
+100k rays, 90.6% at 1M and 98.9% at 10M. At 10M, tracing accounted
+for 34.4% and deposition for 64.5%. These are sums of per-shot
+medians with synchronization for profiling, six passes at 100k and
+1M and three at 10M. Fewer rays can address both costs. Changing the
+distribution of paths can also change the cost per ray.
+
+Render each of the 23 Round shots at 960 × 540 with the scene fixed
+and `seed_mode="decorrelated"`. Use frames 0–7 at 262,144 rays and
+8–15 at 1,048,576 rays. Within each set, sum the sample variance of
+each pixel and channel over 20 × 20 tiles. Rank tiles on the first
+set and measure their share of variance on the second.
+
+The top 130 of 1,296 tiles predicted a median 29.5% of HDR variance
+when ranked by HDR variance, and 21.4% of RGB variance when ranked by
+RGB variance. Ranking by HDR variance captured just 5.1% of RGB
+variance. At four times the ray count, the median ratio of RMS noise
+was 0.489 in HDR and 0.499 in RGB.
+
+Using just two renders of 65,536 rays each (frames 0 and 1) to rank
+the tiles still captured 28.5% of HDR variance and 20.6% of RGB
+variance on the same validation frames. Ranking by HDR variance
+captured 4.6% of RGB variance. Measure both before and after the look.
+This tests predictability only. Each forward path contributes to many
+pixels, and the cost of the initial samples must count in any timing.
+
 ## Prepare contacts from the geometry alone
 
 Prepare each circle or ellipse once, without the names and materials.
