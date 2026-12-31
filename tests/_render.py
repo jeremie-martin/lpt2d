@@ -249,7 +249,10 @@ def exact_light(shot, rays: int | None = None) -> np.ndarray:
     assert all(m.emission == 0.0 for m in scene.materials.values()), "lights only"
     assert scene.sky.intensity == 0.0, "lights only"
     lights = [*scene.lights, *(light for group in scene.groups for light in group.lights)]
-    xyz = image * scale * sum(light.intensity for light in lights) / rays
+    # trace_paths reports unit-power rays. The global trace intensity is
+    # applied at readout, separately from each lamp's share of the rays.
+    power = shot.trace.intensity * sum(light.intensity for light in lights)
+    xyz = image * scale * power / rays
     return (xyz @ np.array(_lpt2d.wxyz_to_rgb()).T).reshape(height, width, 3)
 
 

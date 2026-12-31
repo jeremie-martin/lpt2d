@@ -14,6 +14,12 @@ from _render import exact_light, light, scene_shot
 SIZES = [(250, 141), (141, 250)]
 
 
+def test_exact_light_accounts_for_trace_intensity():
+    shot = scene_shot("prism", rays=12_000, size=(96, 54))
+    shot.trace.intensity = 3.0
+    assert light(shot).sum() == pytest.approx(exact_light(shot).sum(), rel=0.01)
+
+
 def averaged(image: np.ndarray, size: int = 9) -> np.ndarray:
     """The mean of each `size` x `size` window."""
     windows = np.lib.stride_tricks.sliding_window_view(image, (size, size), axis=(0, 1))
