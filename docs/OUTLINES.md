@@ -234,8 +234,9 @@ index is built from world geometry on upload and stays valid across changes
 of view. The renderer keeps the index and its four primitive buffers
 when the next upload produces byte-identical arrays, even across a camera
 move or a change of lamps. It compares the packed records after resolving
-contacts and transforms. Materials, lights and region data are refreshed
-on every upload. The cells contain indices into the original four arrays.
+contacts and transforms. [Animation](SEED_MODE.md#what-carries-over-between-frames)
+can also keep the prepared geometry itself when only the lamps or view change.
+The cells contain indices into the original four arrays.
 A lookup replaces the search for candidates. The same intersection, tie
 and crossing rules apply to those candidates.
 

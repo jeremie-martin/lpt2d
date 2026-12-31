@@ -115,7 +115,11 @@ RenderResult RenderSession::render_shot(const Shot& shot, int frame) {
 }
 
 void RenderSession::trace_shot(const Shot& shot, int frame) {
-    refuse_faulty(shot.scene);
+    trace_frame(shot, frame, Update::Scene);
+}
+
+void RenderSession::trace_frame(const Shot& shot, int frame, Update update) {
+    if (update != Update::View) refuse_faulty(shot.scene);
     use();
     const Bounds bounds = shot_bounds(shot);
 
@@ -131,8 +135,15 @@ void RenderSession::trace_shot(const Shot& shot, int frame) {
     auto& r = impl_->renderer;
     impl_->invalidate();
 
-    r.upload_scene(shot.scene, bounds);
-    r.upload_fills(shot.scene, bounds, trace.intensity);
+    if (update == Update::View) {
+        r.reframe(bounds);
+    } else {
+        if (update == Update::Lighting)
+            r.relight(shot.scene, bounds);
+        else
+            r.upload_scene(shot.scene, bounds);
+        r.upload_fills(shot.scene, bounds, trace.intensity);
+    }
     r.clear();
 
     for (FrameTrace steps(r, trace, shot.trace.rays); !steps.done();)
@@ -142,17 +153,34 @@ void RenderSession::trace_shot(const Shot& shot, int frame) {
     impl_->undeveloped = shot.look;
 }
 
+// Inputs to GPUScene. A group can contain both lamps and shapes.
+static bool same_bodies(const Scene& a, const Scene& b) {
+    return a.materials == b.materials && a.shapes == b.shapes &&
+           std::equal(a.groups.begin(), a.groups.end(), b.groups.begin(), b.groups.end(),
+                      [](const Group& x, const Group& y) {
+                          return x.transform == y.transform && x.shapes == y.shapes;
+                      });
+}
+
 RenderResult RenderSession::render_animation_frame(Shot shot, int frame) {
-    const bool deterministic = shot.trace.seed_mode == SeedMode::Deterministic;
-    if (deterministic && impl_ && impl_->previous) {
+    Update update = Update::Scene;
+    if (impl_ && impl_->previous) {
         const Shot& prev = *impl_->previous;
-        if (prev.trace == shot.trace && prev.canvas == shot.canvas &&
-            prev.camera == shot.camera && prev.scene == shot.scene)
-            return postprocess(shot.look);
+        if (prev.canvas == shot.canvas && prev.scene == shot.scene) {
+            if (shot.trace.seed_mode == SeedMode::Deterministic &&
+                prev.trace == shot.trace && prev.camera == shot.camera)
+                return postprocess(shot.look);
+            // The sky encloses the view. Emissive interiors bake in intensity.
+            update = shot.scene.sky.intensity == 0 && prev.trace.intensity == shot.trace.intensity
+                         ? Update::View : Update::Lighting;
+        } else if (same_bodies(prev.scene, shot.scene)) {
+            update = Update::Lighting;
+        }
     }
 
-    auto result = render_shot(shot, frame);
-    if (deterministic) impl_->previous = std::move(shot);
+    trace_frame(shot, frame, update);
+    auto result = develop_result(shot.look, impl_->started);
+    impl_->previous = std::move(shot);
     return result;
 }
 

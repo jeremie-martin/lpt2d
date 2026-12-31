@@ -16,8 +16,6 @@ namespace {
 
 constexpr Bounds kView{{-1, -1}, {1, 1}};
 
-GPUScene packed(const Scene& scene) { return GPUScene(scene, kView, {200, 200}); }
-
 Circle circle(std::string id, float radius, std::string material) { return {std::move(id), {0, 0}, radius, std::move(material)}; }
 
 } // namespace
@@ -28,9 +26,9 @@ TEST(what_is_far_away_does_not_join_what_is_near) {
     scene.shapes = {circle("outer", 1.0f, "glass"), circle("inner", 0.95f, "glass"),
                     // Two ends 1e-3 apart: two points.
                     Segment{"left", {-1, 0}, {0, 0}, "mirror"}, Segment{"right", {0.001f, 0}, {1, 0}, "mirror"}};
-    const GPUScene alone = packed(scene);
+    const GPUScene alone(scene);
     scene.shapes.push_back(Segment{"far", {100000, 0}, {100000, 1}, "mirror"});
-    const GPUScene both = packed(scene);
+    const GPUScene both(scene);
     ASSERT_EQ(alone.circles.size(), 2u);
     ASSERT_EQ(both.circles.size(), 2u);
     ASSERT_EQ(both.regions.size(), (size_t)both.num_regions); // no contact layers
@@ -47,7 +45,7 @@ TEST(a_mirror_on_a_circle_touches_it_wherever_it_is_and_however_short) {
             Scene scene;
             scene.materials = {{"glass", mat_glass(1.5f)}, {"mirror", mat_mirror(1.0f)}};
             scene.shapes = {circle("ball", 1.0f, "glass"), Arc{"cap", {0, 0}, 1.0f, start, sweep, "mirror"}};
-            const GPUScene gpu = packed(scene);
+            const GPUScene gpu(scene);
             float shared = 0.0f, all = 0.0f;
             for (const GPUConic& k : gpu.conics) {
                 const OutlinePiece piece{{k.p0[0], k.p0[1]}, {k.p1[0], k.p1[1]}, {k.p2[0], k.p2[1]}, k.w};
@@ -68,7 +66,7 @@ TEST(the_smaller_of_two_bodies_is_the_innermost_whatever_its_shape) {
         Scene scene;
         scene.materials = {{"path", mat_glass(1.4f)}, {"circle", mat_glass(1.6f)}};
         scene.shapes = {round, circle("circle", radius, "circle")};
-        const GPUScene gpu = packed(scene);
+        const GPUScene gpu(scene);
         REQUIRE_TRUE(gpu.num_regions == 2);
         const float innermost = gpu.materials[gpu.regions[0].medium & 0x7fffu].cauchy_a;
         ASSERT_NEAR(innermost, radius < 1.0f ? 1.6f : 1.4f, 1e-6f);
@@ -86,7 +84,7 @@ TEST(what_a_material_does_not_use_does_not_choose_the_coating_of_a_contact) {
         Scene scene;
         scene.materials = {{"red", red}, {"blue", blue}};
         scene.shapes = {Segment{"a", {0, 0}, {1, 1}, "red"}, Segment{"b", {0, 0}, {1, 1}, "blue"}};
-        const GPUScene gpu = packed(scene);
+        const GPUScene gpu(scene);
         const GPUMaterial& first = gpu.materials[gpu.regions[gpu.num_regions].medium & 0x7fffu];
         return std::vector<float>{first.spectral_c0, first.spectral_c1, first.spectral_c2};
     };
@@ -106,7 +104,7 @@ TEST(a_light_has_its_share_of_the_rays_however_weak_and_in_any_order) {
         Scene scene;
         if (neon_first) scene.lights = {neon, lamp};
         else scene.lights = {lamp, neon};
-        const GPUScene gpu = packed(scene);
+        const GPULighting gpu(scene, kView, {200, 200}, {});
         REQUIRE_TRUE(gpu.lights.size() == kPieces + 1 && gpu.share_ends.size() == gpu.lights.size());
         ASSERT_NEAR((float)(gpu.total_power / total - 1.0), 0.0f, 1e-6f);
         double before = 0.0;
@@ -122,7 +120,7 @@ TEST(a_light_has_its_share_of_the_rays_however_weak_and_in_any_order) {
 // At the boundary of two slope bins either bin may be chosen by rounding.
 // Every line through a vertex or tangent to a disk must find that primitive.
 TEST(ray_index_covers_both_ends_of_every_slope_interval) {
-    GPUScene gpu = packed({});
+    GPUScene gpu(Scene{});
     for (int i = 0; i < 10; ++i) {
         const float x = 5.0f + i, y = 2.0f - i;
         gpu.circles.push_back({{x, y}, 0.3f, 0});
@@ -179,7 +177,7 @@ TEST(ray_index_covers_both_ends_of_every_slope_interval) {
 }
 
 TEST(ray_index_falls_back_when_the_lists_would_exceed_the_budget) {
-    GPUScene gpu = packed({});
+    GPUScene gpu(Scene{});
     gpu.circles.resize(1024, GPUCircle{{0, 0}, 1, 0});
     ASSERT_TRUE(gpu.ray_index().empty());
 }

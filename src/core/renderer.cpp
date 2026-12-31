@@ -140,6 +140,7 @@ void Renderer::resize(int width, int height) {
 void Renderer::shutdown() {
     uploaded_ = false;
     indexed_.reset();
+    emitters_.clear();
     linespace_.reset();
     glow_.shutdown();
     neon_.shutdown();
@@ -394,18 +395,25 @@ void Renderer::clear(double room) {
 
 // ─── Scene upload ────────────────────────────────────────────────────
 
+template<class T>
+static void upload(GLuint& ssbo, const std::vector<T>& data) {
+    const size_t bytes = data.size() * sizeof(T);
+    if (!ssbo) glGenBuffers(1, &ssbo);
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, ssbo);
+    glBufferData(GL_SHADER_STORAGE_BUFFER, std::max(bytes, (size_t)4), data.data(), GL_STATIC_DRAW);
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+}
+
 void Renderer::upload_scene(const Scene& scene, const Bounds& bounds, std::optional<Canvas> frame) {
     uploaded_ = false; // until all of it is there
     clear_gl_errors();
-    GPUScene gpu(scene, bounds, frame.value_or(Canvas{width_, height_}));
+    GPUScene gpu(scene);
     num_circles_ = (int)gpu.circles.size();
     num_ellipses_ = (int)gpu.ellipses.size();
-    num_lights_ = (int)gpu.lights.size();
     num_runs_ = (int)gpu.runs.size();
     num_segment_runs_ = gpu.num_segment_runs;
     num_regions_ = gpu.num_regions;
     records_per_piece_ = gpu.records_per_piece;
-    total_power_ = gpu.total_power;
 
     // A light, camera or material edit can leave all indexed primitives
     // unchanged. Only reuse a completed upload, and always refresh shading.
@@ -424,15 +432,6 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds, std::optio
     }
     if (!trace_program_) throw std::runtime_error("Renderer: the trace shader did not compile");
 
-    // Upload SSBOs
-    auto upload = []<class T>(GLuint& ssbo, const std::vector<T>& data) {
-        const size_t bytes = data.size() * sizeof(T);
-        if (!ssbo) glGenBuffers(1, &ssbo);
-        glBindBuffer(GL_SHADER_STORAGE_BUFFER, ssbo);
-        glBufferData(GL_SHADER_STORAGE_BUFFER, std::max(bytes, (size_t)4), data.data(), GL_STATIC_DRAW);
-        glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
-    };
-
     if (!indexed_) {
         upload(circle_ssbo_, gpu.circles);
         upload(segment_ssbo_, gpu.segments);
@@ -443,16 +442,40 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds, std::optio
         else
             upload(run_ssbo_, index);
     }
-    upload(light_ssbo_, gpu.lights);
-    upload(light_shares_ssbo_, gpu.share_ends);
-    upload(spectral_lines_ssbo_, gpu.spectral_lines);
     upload(material_ssbo_, gpu.materials);
     upload(region_ssbo_, gpu.regions);
     check_gl("Renderer: the GPU cannot hold the scene");
 
     if (!index.empty()) indexed_.emplace(std::move(gpu));
-    uploaded_ = true;
+    emitters_ = std::move(gpu.emitters);
+    upload_lights(scene, bounds, frame.value_or(Canvas{width_, height_}));
+}
 
+void Renderer::relight(const Scene& scene, const Bounds& bounds) {
+    uploaded_ = false;
+    clear_gl_errors();
+    upload_lights(scene, bounds, {width_, height_});
+}
+
+void Renderer::upload_lights(const Scene& scene, const Bounds& bounds, Canvas frame) {
+    const GPULighting gpu(scene, bounds, frame, emitters_);
+    upload(light_ssbo_, gpu.lights);
+    upload(light_shares_ssbo_, gpu.share_ends);
+    upload(spectral_lines_ssbo_, gpu.spectral_lines);
+    check_gl("Renderer: the GPU cannot hold the lights");
+    num_lights_ = (int)gpu.lights.size();
+    total_power_ = gpu.total_power;
+    uploaded_ = true;
+    set_view(bounds);
+}
+
+void Renderer::reframe(const Bounds& bounds) {
+    if (bounds == last_upload_bounds_) return;
+    set_view(bounds);
+    draw_fills(bounds);
+}
+
+void Renderer::set_view(const Bounds& bounds) {
     auto vp = viewport_xform(bounds, width_, height_);
     viewport_scale_ = vp.scale;
     viewport_offset_x_ = vp.offset_x;
@@ -609,6 +632,10 @@ void Renderer::upload_fills(const Scene& scene, const Bounds& bounds, float inte
     });
     neon_.upload(scene, intensity);
     check_gl("Renderer: the GPU cannot hold the insides of the shapes");
+    draw_fills(bounds);
+}
+
+void Renderer::draw_fills(const Bounds& bounds) {
     // Keep targets across frames, but allocate and resolve only for scenes
     // with an interior. The display shader ignores stale or absent layers.
     if (fills_.empty() && bodies_.empty() && neon_.empty()) return;

@@ -3,6 +3,7 @@
 #include "scene.h"
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 // ─── GPU data structures (must match GLSL layout under std430) ───────
@@ -116,23 +117,42 @@ struct GPUPrimitives {
     bool same_primitives(const GPUPrimitives& other) const;
 };
 
-// Buffer contents and counts for trace.comp. The canvas determines how far the sky extends.
+// Primitives whose surface shines. One that goes from one surface to another shines as each
+// of them, by the share there is of it: `at_start` and `at_end` are 1 and 0, or 0 and 1.
+struct SurfaceEmitter {
+    uint32_t prim;
+    float length;
+    float intensity;
+    int32_t interior;
+    std::string material_id; // the original scene can be gone by the next frame
+    uint32_t surface;
+    int32_t layer;
+    float at_start, at_end;
+};
+
+// Geometry and materials for trace.comp, independent of the lamps and view.
 struct GPUScene : GPUPrimitives {
-    GPUScene(const Scene& scene, const Bounds& bounds, Canvas canvas);
+    explicit GPUScene(const Scene& scene);
     // IndexBuf for trace.comp, empty when the original traversal is preferable.
     std::vector<uint32_t> ray_index() const;
 
     std::vector<GPURun> runs;
-    std::vector<GPULight> lights;
-    // Where the share of each light ends among the 2^32 numbers one is chosen by (trace.comp), the last at the top.
-    std::vector<uint32_t> share_ends;
-    std::vector<GPUSpectralLine> spectral_lines;
+    std::vector<SurfaceEmitter> emitters;
     std::vector<GPUMaterial> materials;
     std::vector<GPURegion> regions;
 
     int num_segment_runs; // the rest of the runs are conics
     int num_regions;      // the rest of the region buffer holds contact layers
     int records_per_piece = 1;
-    double total_power = 0.0; // of the lights
     bool surfaces;
+};
+
+// Light selection depends on surface emitters, lamps and the extent of the sky.
+struct GPULighting {
+    GPULighting(const Scene& scene, const Bounds& bounds, Canvas canvas, const std::vector<SurfaceEmitter>& emitters);
+    std::vector<GPULight> lights;
+    // Where the share of each light ends among the 2^32 numbers one is chosen by (trace.comp), the last at the top.
+    std::vector<uint32_t> share_ends;
+    std::vector<GPUSpectralLine> spectral_lines;
+    double total_power = 0.0;
 };

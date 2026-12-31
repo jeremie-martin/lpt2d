@@ -44,6 +44,12 @@ public:
     // The latter is multiplied by TraceConfig::intensity like the traced light.
     void upload_fills(const Scene& scene, const Bounds& bounds, float intensity);
 
+    // The same bodies and materials, with new lamps or sky.
+    void relight(const Scene& scene, const Bounds& bounds);
+
+    // Same scene, intensity and canvas, with no view-dependent sky.
+    void reframe(const Bounds& bounds);
+
     // Record only what the uploaded view shows (plus a small border), so
     // that off-screen light costs nothing. Off, paths are recorded well beyond
     // the view, which is what read_segments is for.
@@ -140,6 +146,7 @@ private:
     // Tracer layouts, each with and without contacts and surface overrides.
     enum class Tracer { General, SingleRun, SingleRunWithConics, Indexed, Count };
     std::optional<GLuint> trace_programs_[2][static_cast<size_t>(Tracer::Count)] = {};
+    std::vector<SurfaceEmitter> emitters_;
     std::optional<GPUPrimitives> indexed_; // exact contents of the four resident primitive buffers when indexed
     GLuint trace_program_ = 0;
 
@@ -208,6 +215,9 @@ private:
         GLint zones, grade, curve, shadow_tone, highlight_tone, style, style_gain;
     } pp_loc_{};
 
+    void upload_lights(const Scene& scene, const Bounds& bounds, Canvas frame);
+    void set_view(const Bounds& bounds);
+    void draw_fills(const Bounds& bounds);
     void clear(double room);
     bool create_framebuffers();
     void delete_framebuffers();

@@ -143,7 +143,7 @@ def test_animation_reuses_only_unchanged_deterministic_light():
 
 
 def test_indexed_animation_matches_fresh_uploads():
-    """Only the packed pieces can be reused across camera, lamp and shading edits."""
+    """Camera, lamp and shading edits must agree with building the scene from scratch."""
     frame = make_shot(
         [
             Circle(
@@ -194,5 +194,61 @@ def test_indexed_animation_matches_fresh_uploads():
         check(6)
         session.render_shot(shot())  # replace the index with a direct traversal
         check(7)
+
+        # Reframe the existing geometry and its luminous interiors. A change
+        # of intensity or a sky that covers a different view needs a new upload.
+        frame.scene.materials["m"].emission = 0.1
+        frame.scene.materials["m"].fill = 0.2
+        check(8)
+        frame.camera.center = (0.25, 0)
+        check(9)
+        frame.trace.intensity *= 0.5
+        check(10)
+        frame.trace.seed_mode = "decorrelated"
+        check(11)
+        check(12)
+        frame.scene.sky = _lpt2d.Sky(1)
+        check(13)
+        frame.camera.width = 6.0
+        check(14)
     finally:
+        session.close()
+
+
+def test_relighting_preserves_surface_emitters_and_group_placement():
+    from anim import Group, Transform2D, neon
+
+    lamp = PointLight(position=(0.5, 0.2))
+    group = Group(
+        shapes=[Circle(id="body", material_id="m", radius=0.25)],
+        lights=[lamp],
+    )
+    frame = make_shot(
+        materials={"m": Material(emission=0.3)}, groups=[group], size=(112, 80), rays=8192
+    ).to_cpp()
+    session = _lpt2d.RenderSession(112, 80)
+    reference = _lpt2d.RenderSession(112, 80)
+
+    def check(i):
+        result = session.render_animation_frame(frame, i)
+        expected = reference.render_shot(frame, i)
+        assert result.pixels == expected.pixels
+        np.testing.assert_array_equal(session.read_light(), reference.read_light())
+        return result.pixels
+
+    try:
+        initial = check(0)
+        lamp.intensity = 0
+        assert check(1) != initial
+        group.lights = [neon([(-0.3, 0.5), (0.3, 0.5)], "blue")]
+        lit = check(2)
+        group.transform = Transform2D(translate=(0.25, 0.1))
+        assert check(3) != lit
+        group.lights = [PointLight(intensity=-1)]
+        with pytest.raises(ValueError, match="intensity"):
+            session.render_animation_frame(frame, 4)
+        group.lights = [lamp]
+        check(5)
+    finally:
+        reference.close()
         session.close()

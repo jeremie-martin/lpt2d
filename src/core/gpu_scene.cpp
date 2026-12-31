@@ -96,7 +96,7 @@ bool GPUPrimitives::same_primitives(const GPUPrimitives& other) const {
            same(conics, other.conics) && same(ellipses, other.ellipses);
 }
 
-GPUScene::GPUScene(const Scene& scene, const Bounds& bounds, Canvas canvas) {
+GPUScene::GPUScene(const Scene& scene) {
     // One GPU material per authored material in use; primitives refer to it
     // by index.
     std::map<std::string, uint32_t, std::less<>> material_index;
@@ -206,20 +206,6 @@ GPUScene::GPUScene(const Scene& scene, const Bounds& bounds, Canvas canvas) {
         return surface_of(id);
     };
 
-    // Primitives whose surface shines. One that goes from one surface to another shines as each
-    // of them, by the share there is of it: `at_start` and `at_end` are 1 and 0, or 0 and 1.
-    struct Emitter {
-        uint32_t prim;
-        float length;
-        float intensity;
-        int32_t interior;
-        const Material* material; // whose emission it is
-        uint32_t surface;
-        int32_t layer;
-        float at_start, at_end;
-    };
-    std::vector<Emitter> emitters;
-
     // A piece of a body as part of a primitive that runs the same way or the other: the surface it
     // gives it, and what of that shines from it. `piece` is null for a circle or an ellipse.
     const auto surface_word = [&](const Body& body, const OutlinePiece* piece, bool reversed) -> uint32_t {
@@ -236,7 +222,7 @@ GPUScene::GPUScene(const Scene& scene, const Bounds& bounds, Canvas canvas) {
         const auto shine = [&](const std::string& id, float at_start, float at_end) {
             const Material& m = resolve_material_id(id, scene.materials);
             if (m.emission > 0.0f)
-                emitters.push_back({prim, length, m.emission * length, interior, &m, word & kMaterialMask, layer, at_start, at_end});
+                emitters.push_back({prim, length, m.emission * length, interior, id, word & kMaterialMask, layer, at_start, at_end});
         };
         const std::string& from = surface_id(body, piece ? piece->surface_from : unnamed);
         const std::string& to = surface_id(body, piece ? piece->surface_to : unnamed);
@@ -345,6 +331,54 @@ GPUScene::GPUScene(const Scene& scene, const Bounds& bounds, Canvas canvas) {
         }, traced[s]);
     }
 
+    // The runs of pieces a ray is tried against before the pieces themselves. A conic arc lies
+    // within the triangle of its three points, its weight being positive.
+    const auto cut_runs = [&](std::vector<size_t> starts, size_t count, auto&& points_of) {
+        const auto add = [&](Vec2 centre, float radius, size_t first, size_t end) {
+            runs.push_back({{centre.x, centre.y}, radius, (uint32_t)(first << 8 | (end - first))});
+        };
+        size_t tried = 0; // the first piece in no run yet
+        const auto add_short = [&](size_t end) {
+            for (; tried < end; tried = std::min(tried + kMostPieces, end))
+                add({}, kEndless, tried, std::min(tried + kMostPieces, end));
+        };
+        starts.push_back(count);
+        for (size_t o = 0; o + 1 < starts.size(); ++o) {
+            if (starts[o + 1] - starts[o] < kLongOutline) continue;
+            add_short(starts[o]);
+            for (; tried < starts[o + 1]; tried = std::min(tried + kRunPieces, starts[o + 1])) {
+                const size_t end = std::min(tried + kRunPieces, starts[o + 1]);
+                std::vector<Vec2> points;
+                for (size_t i = tried; i < end; ++i) points_of(i, points);
+                Vec2 lo = points[0], hi = points[0];
+                for (const Vec2 p : points) {
+                    lo = {std::min(lo.x, p.x), std::min(lo.y, p.y)};
+                    hi = {std::max(hi.x, p.x), std::max(hi.y, p.y)};
+                }
+                const Vec2 centre = (lo + hi) * 0.5f;
+                float radius = 0.0f;
+                for (const Vec2 p : points) radius = std::max(radius, (p - centre).length());
+                add(centre, radius, tried, end);
+            }
+        }
+        add_short(count);
+    };
+    cut_runs(outline_segs, segments.size(), [&](size_t i, std::vector<Vec2>& points) {
+        points.insert(points.end(), {{segments[i].a[0], segments[i].a[1]}, {segments[i].b[0], segments[i].b[1]}});
+    });
+    num_segment_runs = (int)runs.size();
+    cut_runs(outline_conics, conics.size(), [&](size_t i, std::vector<Vec2>& points) {
+        const GPUConic& k = conics[i];
+        points.insert(points.end(), {{k.p0[0], k.p0[1]}, {k.p1[0], k.p1[1]}, {k.p2[0], k.p2[1]}});
+    });
+
+    for (const GPUMaterial& m : materials)
+        if (m.absorption > 0.0f && (m.spectral_c1 != 0.0f || m.spectral_c2 != 0.0f))
+            records_per_piece = 4;
+}
+
+GPULighting::GPULighting(const Scene& scene, const Bounds& bounds, Canvas canvas,
+                         const std::vector<SurfaceEmitter>& emitters) {
     // The numbers of a light that are its spectrum's.
     const auto set_spectrum = [&](GPULight& gl, const LightSpectrum& spectrum) {
         gl.wavelength_min = spectrum.type == LightSpectrumType::Range ? spectrum.wavelength_min : 380.0f;
@@ -451,9 +485,10 @@ GPUScene::GPUScene(const Scene& scene, const Bounds& bounds, Canvas canvas) {
         add_light(gl, scene.sky.intensity * 2.0f * radius);
     }
     std::map<const Material*, GPULight> glows; // a spectrum takes far longer to work out than a piece to add
-    for (const Emitter& e : emitters) {
-        const auto [found, added] = glows.try_emplace(e.material);
-        if (added) set_spectrum(found->second, e.material->emission_spectrum);
+    for (const SurfaceEmitter& e : emitters) {
+        const Material& material = scene.materials.at(e.material_id);
+        const auto [found, added] = glows.try_emplace(&material);
+        if (added) set_spectrum(found->second, material.emission_spectrum);
         GPULight gl = found->second;
         gl.type = 3;
         gl.from = (int32_t)e.prim;
@@ -467,49 +502,4 @@ GPUScene::GPUScene(const Scene& scene, const Bounds& bounds, Canvas canvas) {
 
     for (const double power : up_to)
         share_ends.push_back(static_cast<uint32_t>(std::min(power / total_power * 0x1p32, 0x1p32 - 1.0)));
-
-    // The runs of pieces a ray is tried against before the pieces themselves. A conic arc lies
-    // within the triangle of its three points, its weight being positive.
-    const auto cut_runs = [&](std::vector<size_t> starts, size_t count, auto&& points_of) {
-        const auto add = [&](Vec2 centre, float radius, size_t first, size_t end) {
-            runs.push_back({{centre.x, centre.y}, radius, (uint32_t)(first << 8 | (end - first))});
-        };
-        size_t tried = 0; // the first piece in no run yet
-        const auto add_short = [&](size_t end) {
-            for (; tried < end; tried = std::min(tried + kMostPieces, end))
-                add({}, kEndless, tried, std::min(tried + kMostPieces, end));
-        };
-        starts.push_back(count);
-        for (size_t o = 0; o + 1 < starts.size(); ++o) {
-            if (starts[o + 1] - starts[o] < kLongOutline) continue;
-            add_short(starts[o]);
-            for (; tried < starts[o + 1]; tried = std::min(tried + kRunPieces, starts[o + 1])) {
-                const size_t end = std::min(tried + kRunPieces, starts[o + 1]);
-                std::vector<Vec2> points;
-                for (size_t i = tried; i < end; ++i) points_of(i, points);
-                Vec2 lo = points[0], hi = points[0];
-                for (const Vec2 p : points) {
-                    lo = {std::min(lo.x, p.x), std::min(lo.y, p.y)};
-                    hi = {std::max(hi.x, p.x), std::max(hi.y, p.y)};
-                }
-                const Vec2 centre = (lo + hi) * 0.5f;
-                float radius = 0.0f;
-                for (const Vec2 p : points) radius = std::max(radius, (p - centre).length());
-                add(centre, radius, tried, end);
-            }
-        }
-        add_short(count);
-    };
-    cut_runs(outline_segs, segments.size(), [&](size_t i, std::vector<Vec2>& points) {
-        points.insert(points.end(), {{segments[i].a[0], segments[i].a[1]}, {segments[i].b[0], segments[i].b[1]}});
-    });
-    num_segment_runs = (int)runs.size();
-    cut_runs(outline_conics, conics.size(), [&](size_t i, std::vector<Vec2>& points) {
-        const GPUConic& k = conics[i];
-        points.insert(points.end(), {{k.p0[0], k.p0[1]}, {k.p1[0], k.p1[1]}, {k.p2[0], k.p2[1]}});
-    });
-
-    for (const GPUMaterial& m : materials)
-        if (m.absorption > 0.0f && (m.spectral_c1 != 0.0f || m.spectral_c2 != 0.0f))
-            records_per_piece = 4;
 }
