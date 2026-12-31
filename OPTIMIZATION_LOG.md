@@ -22,6 +22,80 @@ can be summarized in this file.
 - Keep experiment-by-experiment detail only when it remains useful for future
   optimization work.
 
+## Segment ranges, final gather and changing geometry
+
+Compared with `7aac0f3`, GCC Release on an RTX 4090, driver 620.73.04.
+Round times are sums of per-shot median Python frame calls, including RGB
+readback. One warm-up, then alternating build order on each timed pass.
+
+| Round | Size | Rays | Passes | Before | After | Time saved |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| All 23 | 960 × 540 | 500k | 4 | 664.4 ms | 644.7 ms | 3.0% |
+| All 23 | 1920 × 1080 | 100k | 6 | 282.5 ms | 260.0 ms | 8.0% |
+| Core 12 | 1920 × 1080 | 10M | 6 | 6582 ms | 6388 ms | 2.95% |
+| All 23 | 3840 × 2160 | 1M | 4 | 2369 ms | 2130 ms | 10.1% |
+| Selected 5 | 3840 × 2160 | 10M | 4 | 4476 ms | 3655 ms | 18.3% |
+
+The 4K high-ray subset covers Bowl, Cloudbank, Lotus, Pollen and Paper.
+Pollen saved 25.5% and Cloudbank took 0.3% longer. The selection includes
+several of the larger gains at 1M rays, so use the all-shot run to judge
+the broader workload.
+
+All paired HDR and RGB buffers matched, including warm-ups and motion
+revisits. Separate checks also matched all 23 shots with Clang at 1080p
+and 200k rays and on Intel at 640 × 360 and 40k rays. The 2851-shot
+small-image audit was unchanged.
+
+At 960 × 540 the median shot took 1.1% longer, with gains concentrated
+in the stress scenes. Short timings vary. At 1080p and 100k rays Fibres
+and Crossing took 17.5% and 6.6% longer, respectively. Neither slowdown
+repeated in an 18-pass check of those shots with Bowl, Cloudbank and Pollen.
+
+### Deposition and gather
+
+Keep the band boundaries and seeds. With at least eight bands, remember the
+range of bands each clipped segment reaches while handling the first band.
+Later bands still dispatch over the batch but can reject misses with a
+four-byte read. This costs up to 53.4 MB of extra GPU memory. Eight is a
+crossover heuristic between the small and full HD workloads on this GPU.
+The final gather runs in the pixel pass, computing neighbouring contributions
+again to avoid a full write and read of level 1. Slot storage is unchanged.
+
+A separate synchronized profile at 4K and 400k rays summed the medians
+of three passes on Bowl, Cloudbank, Lotus, Pollen, Paper, Spiral, Venetian
+37 and Counterweight 37. Deposition went from 185 to 134 ms and gather
+from 94 to 84 ms. These are stage timings, separate from the table.
+
+At 4K the median per-shot reduction was 6.6%. Pollen saved 27.7% and
+Paper 19.2%. Cloudbank took 4.7% longer. Global lists with atomic appends
+cost more than scanning ranges. Compacting 256 segments at a time in shared
+memory beat ranges on a subset of short-segment workloads, but regressed
+Cloudbank and Venetian substantially. Keep those as controls for future
+compaction experiments. Tiling the pixel pass with a shared halo and
+specializing the level division did not give a clear additional win.
+
+Splitting off the unfocused full-row loop cost 2.5% across Round at
+1080p and 400k rays. Copying the overflow word to the dispatch buffer
+and waiting on an explicit fence after submission more than doubled
+total time in the same workload. A separate stream-read buffer mapped
+without an explicit fence took 4% longer on the five-shot 1080p preview
+recheck. Keep the existing overflow readback and retry path.
+
+### Changing geometry
+
+A matching arc or round must pass the first of five sample tests. Sort
+those points by x and search a conservative interval around each ellipse.
+Keep the original contact predicate, group order and conversion rules.
+The search can still be quadratic for heavily overlapping intervals.
+
+To isolate preparation, move the first top-level circle or ellipse by
++0.001 in x before each of 24 animation frames at 640 × 360 and 4096 rays.
+Use the frame index as the frame number. Exclude the first two timings
+and take the median, then repeat with the builds in reverse order.
+Contact fell from 20.5–20.8 to 6.7 ms and Pollen from 3.6–3.7 to
+1.6–1.7 ms. Aureole was slightly slower at 2.9–3.0 vs 2.7–2.8 ms.
+All three sequences matched in light and pixels.
+
 ## Light deposition, animation updates and video delivery
 
 Compared with `84d0250`, GCC Release on an RTX 4090.
