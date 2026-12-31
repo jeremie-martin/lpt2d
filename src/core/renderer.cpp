@@ -107,7 +107,7 @@ bool Renderer::hold(int width, int height) {
     width_ = width;
     height_ = height;
     // Line space first: it is what a GPU refuses, and it says so before anything is allocated.
-    if (!linespace_) linespace_ = std::make_unique<LineSpace>();
+    if (!linespace_) linespace_ = std::make_unique<LineSpace>(sampling_);
     if (!linespace_->init(width, height, profiling_) || !create_framebuffers()) {
         linespace_.reset();
         delete_framebuffers();
@@ -301,7 +301,7 @@ GLuint Renderer::trace_program(bool surfaces, bool single_word, Tracer variant) 
     if (cached) return *cached; // also remember a failed specialization
 
     std::string source = "#version 430 core\n";
-    source += segment_define();
+    source += segment_defines(sampling_);
     source += surfaces ? "#define SURFACES true\n" : "#define SURFACES false\n";
     if (single_word) source += "#define SINGLE_REGION_WORD\n";
     if (variant == Tracer::Indexed) source += "#define RAY_INDEX\n";

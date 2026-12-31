@@ -45,13 +45,14 @@ void bind_session(nb::module_& m) {
 
     // ── RenderSession ────────────────────────────────────────────
     nb::class_<RenderSession>(m, "RenderSession")
-        .def("__init__", [](RenderSession* session, int width, int height, const std::string& profile) {
+        .def("__init__", [](RenderSession* session, int width, int height, const std::string& profile,
+                            const std::string& sampling) {
             Profiling profiling = Profiling::Off;
             if (profile == "times") profiling = Profiling::Times;
             else if (profile == "counts") profiling = Profiling::Counts;
             else if (profile != "off") throw std::invalid_argument("profile is 'off', 'times' or 'counts'");
-            new (session) RenderSession(width, height, profiling);
-        }, "width"_a, "height"_a, "profile"_a = "off")
+            new (session) RenderSession(width, height, profiling, parse_sampling(sampling));
+        }, "width"_a, "height"_a, "profile"_a = "off", "sampling"_a = "standard")
         .def("profile", [](RenderSession& session) {
             const RenderProfile p = session.profile();
             nb::dict out;

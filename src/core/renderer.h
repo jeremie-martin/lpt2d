@@ -22,6 +22,7 @@ struct TraceConfig;
 
 class Renderer {
 public:
+    explicit Renderer(Sampling sampling = Sampling::Standard) : sampling_(sampling) {}
     ~Renderer();
 
     // Set up in the current context, holding an image of one pixel. False when the GPU cannot
@@ -242,6 +243,7 @@ private:
     bool hold(int width, int height);
     void flush_linespace();
     std::unique_ptr<LineSpace> linespace_;
+    const Sampling sampling_;
     Profiling profiling_ = Profiling::Off;
     void create_wavelength_lut();
 };

@@ -60,7 +60,7 @@ def extension(build):
     return found[0].resolve()
 
 
-def worker(binary, width):
+def worker(binary, width, sampling):
     import numpy as np
 
     # Load this binary explicitly even with an editable installation.
@@ -70,7 +70,9 @@ def worker(binary, width):
     lib = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(lib)
     height = width * 9 // 16
-    session = lib.RenderSession(width, height)
+    # Calling the default constructor also works with a saved reference build.
+    options = {} if sampling == "standard" else {"sampling": sampling}
+    session = lib.RenderSession(width, height, **options)
     try:
         # Retain just the last pair of buffers for on-demand comparison.
         buffers = {}
@@ -131,12 +133,14 @@ def delta(before, after, key):
 
 
 @contextmanager
-def renderers(binaries, width):
+def renderers(binaries, width, *, methods=None):
     """One persistent, isolated GL session per binary, driven serially by the caller."""
+    if methods is None:
+        methods = ["standard"] * len(binaries)
     with ExitStack() as stack:
         workers = []
-        for build in binaries:
-            command = [sys.executable, __file__, "_worker", str(build), str(width)]
+        for build, method in zip(binaries, methods, strict=True):
+            command = [sys.executable, __file__, "_worker", str(build), str(width), method]
             proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
             stack.enter_context(proc)
             workers.append(proc)
@@ -196,6 +200,7 @@ def compare(args):
         "width": args.width,
         "height": args.width * 9 // 16,
         "rays": args.rays,
+        "sampling": args.sampling,
         "group": args.group,
         "repeat": args.repeat,
         "order": "manifest per pass",
@@ -205,7 +210,7 @@ def compare(args):
     }
     print(f"Round {args.group}   {args.width} × {report['height']}   {args.rays:,} rays")
     print(f"{'shot':20} {'before':>9} {'after':>9}     {'change':>7}")
-    with renderers(binaries, args.width) as workers:
+    with renderers(binaries, args.width, methods=[args.sampling] * 2) as workers:
 
         def pair(row, reverse=False):
             name = row["name"]
@@ -264,7 +269,7 @@ def compare(args):
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["_worker"]:
-        worker(sys.argv[2], int(sys.argv[3]))
+        worker(sys.argv[2], int(sys.argv[3]), sys.argv[4])
     else:
         parser = argparse.ArgumentParser(
             description=__doc__, formatter_class=argparse.ArgumentDefaultsHelpFormatter
@@ -282,6 +287,12 @@ if __name__ == "__main__":
             "--width", type=int, default=960, help="16:9 canvas width, a multiple of 16"
         )
         parser.add_argument("--rays", type=int, default=500_000, help="rays per frame")
+        parser.add_argument(
+            "--sampling",
+            choices=("standard", "weighted"),
+            default="standard",
+            help="method for both builds",
+        )
         parser.add_argument(
             "--repeat", type=int, default=2, help="timed renders per build after warm-up"
         )

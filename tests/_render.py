@@ -9,6 +9,7 @@ field of what they trace.
 from __future__ import annotations
 
 import json
+from functools import cache
 from pathlib import Path
 
 import numpy as np
@@ -141,13 +142,13 @@ def _cpp(shot) -> _lpt2d.Shot:
     return shot.to_cpp() if isinstance(shot, Shot) else shot
 
 
-def light(shot, *, frames=(0,)) -> np.ndarray:
+def light(shot, *, frames=(0,), sampling="standard") -> np.ndarray:
     """The light of a render before the look: (H, W, 3), linear, per traced ray.
 
     With several `frames`, one array for each, rendered in one session.
     """
     shot = _cpp(shot)
-    session = _lpt2d.RenderSession(shot.canvas.width, shot.canvas.height)
+    session = _lpt2d.RenderSession(shot.canvas.width, shot.canvas.height, sampling=sampling)
     try:
         images = []
         for frame in frames:
@@ -158,16 +159,15 @@ def light(shot, *, frames=(0,)) -> np.ndarray:
     return images[0] if len(images) == 1 else np.array(images)
 
 
-_paths_session = None
+@cache
+def _paths_session(sampling):
+    return _lpt2d.RenderSession(64, 64, sampling=sampling)
 
 
-def paths(shot, rays: int) -> np.ndarray:
+def paths(shot, rays: int, *, sampling="standard") -> np.ndarray:
     """Straight pieces of traced paths, undrawn: start x, y, end x, y, colour at the start (3) and at
     the end (3), how far behind the start the ray meets its neighbours, and the ray's number."""
-    global _paths_session
-    if _paths_session is None:
-        _paths_session = _lpt2d.RenderSession(64, 64)
-    return np.array(_paths_session.trace_paths(_cpp(shot), rays), dtype=np.float64)
+    return np.array(_paths_session(sampling).trace_paths(_cpp(shot), rays), dtype=np.float64)
 
 
 def faded(pieces: np.ndarray, start: np.ndarray, part: np.ndarray) -> np.ndarray:
@@ -186,7 +186,7 @@ def faded(pieces: np.ndarray, start: np.ndarray, part: np.ndarray) -> np.ndarray
     return np.exp(rate[:, None] * start) * mean
 
 
-def exact_light(shot, rays: int | None = None) -> np.ndarray:
+def exact_light(shot, rays: int | None = None, *, sampling="standard") -> np.ndarray:
     """What `light(shot)` tends to, with nothing between the rays and the pixels: every piece
     of every path gives each pixel its colour times the length of it inside that pixel, over
     the pixel's area and the number of rays. The same rays as a render of the shot traces, or
@@ -203,7 +203,7 @@ def exact_light(shot, rays: int | None = None) -> np.ndarray:
     scale = min(width / (x_max - x_min), height / (y_max - y_min))
     margin = (0.5 * (width - scale * (x_max - x_min)), 0.5 * (height - scale * (y_max - y_min)))
     rays = rays or shot.trace.rays
-    pieces = paths(shot, rays)
+    pieces = paths(shot, rays, sampling=sampling)
     start = (pieces[:, 0:2] - (x_min, y_min)) * scale + margin
     step = (pieces[:, 2:4] - pieces[:, 0:2]) * scale
     # The part of each piece inside the image, as a range of its parameter (Liang-Barsky).

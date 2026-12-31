@@ -176,7 +176,8 @@ def test_render_selects_only_the_requested_frame(tmp_path):
     assert seen == [123]
 
 
-def test_animation_matches_independent_frames(tmp_path):
+@pytest.mark.parametrize("sampling", ["standard", "weighted"])
+def test_animation_matches_independent_frames(tmp_path, sampling):
     from anim import Canvas, Frame, render, render_frame
 
     shot = Shot.load(ROOT / "scenes" / "prism.json")
@@ -187,13 +188,50 @@ def test_animation_matches_independent_frames(tmp_path):
     def animate(ctx):
         return Frame(shot.scene, look={"exposure": ctx.frame / 4})
 
-    render(animate, timeline, str(tmp_path), settings=shot, stride=2)
+    render(animate, timeline, str(tmp_path), settings=shot, stride=2, sampling=sampling)
     paths = sorted(tmp_path.glob("*.ppm"))
     assert len(paths) == 4
     for i, path in enumerate(paths):
-        expected = render_frame(animate, timeline, settings=shot, frame=i * 2)
+        expected = render_frame(animate, timeline, settings=shot, frame=i * 2, sampling=sampling)
         with Image.open(path) as image:
             assert image.tobytes() == expected.pixels
+
+
+def test_weighted_sampling_agrees_across_exports_and_leaves_the_shot_alone(tmp_path):
+    from anim import Canvas, render_frame, render_still
+
+    shot = Shot.load(ROOT / "benchmarks" / "round" / "shots" / "bowl.json")
+    shot.canvas = Canvas(160, 90)
+    shot.trace.rays = 24577
+    shot.trace.seed_mode = "decorrelated"
+    original = tmp_path / "before.json"
+    saved = tmp_path / "after.json"
+    shot.save(original)
+
+    def animate(ctx):
+        return shot.scene
+
+    baseline = render_frame(animate, 1.0, settings=shot, frame=3)
+    weighted = render_frame(animate, 1.0, settings=shot, frame=3, sampling="weighted")
+    assert weighted.pixels != baseline.pixels
+    assert weighted.total_rays == baseline.total_rays == shot.trace.rays
+    still, cli = tmp_path / "still.png", tmp_path / "cli.png"
+    render_still(animate, 1.0, str(still), settings=shot, frame=3, sampling="weighted")
+    args = [CLI, "--scene", original, "--frame", "3", "--sampling", "weighted"]
+    subprocess.run([*args, "--output", cli], check=True)
+    subprocess.run([*args, "--save-shot", saved], check=True)
+    for path in (still, cli):
+        with Image.open(path) as image:
+            assert image.tobytes() == weighted.pixels
+    assert saved.read_bytes() == original.read_bytes()
+    assert render_frame(animate, 1.0, settings=shot, frame=3).pixels == baseline.pixels
+
+
+def test_unknown_sampling_is_rejected():
+    with pytest.raises(ValueError, match="sampling"):
+        _lpt2d.RenderSession(16, 16, sampling="unknown")
+    failed = subprocess.run([CLI, "--sampling", "unknown"], capture_output=True)
+    assert failed.returncode and b"sampling" in failed.stderr
 
 
 @pytest.mark.parametrize("fail_at", [1, 3])

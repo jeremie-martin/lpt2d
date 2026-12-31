@@ -196,7 +196,11 @@ def measure(rows, workers, args):
 
 
 def compare(args):
-    paths = [args.baseline] + ([args.candidate] if args.candidate else [])
+    paths = [args.baseline]
+    methods = ["standard"]
+    if args.candidate or args.sampling != "standard":
+        paths.append(args.candidate or args.baseline)
+        methods.append(args.sampling)
     binaries = [suite.extension(p) for p in paths]
     selected = list(cases(args.group, args.shot))
     report = {
@@ -208,12 +212,15 @@ def compare(args):
         "first_seed": args.first_seed,
         "seeds": args.seeds,
         "vary_seeds": args.vary_seeds,
-        "builds": [{"path": str(b), "sha256": suite.digest(b.read_bytes())} for b in binaries],
+        "builds": [
+            {"path": str(b), "sha256": suite.digest(b.read_bytes()), "sampling": method}
+            for b, method in zip(binaries, methods, strict=True)
+        ],
         "results": {},
     }
     heading = f"{'case':20} {'rays':>10} {'build':>9} {'ms':>9} {'HDR RMS':>11} {'RGB RMS':>9} {'tile':>9}"
     print(heading + (f" {'RGB Δ':>9}" if args.group == "adjacent" else ""))
-    with suite.renderers(binaries, args.width) as workers:
+    with suite.renderers(binaries, args.width, methods=methods) as workers:
         for name, rows in selected:
             result = measure(rows, workers, args)
             report["results"][name] = result
@@ -240,6 +247,12 @@ def parse_args(argv=None):
     )
     parser.add_argument("baseline", type=Path, help="directory with the fixed reference build")
     parser.add_argument("candidate", type=Path, nargs="?", help="optional second build")
+    parser.add_argument(
+        "--sampling",
+        choices=("standard", "weighted"),
+        default="standard",
+        help="candidate method (use the baseline build if no candidate is given)",
+    )
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--group", choices=("all", *suite.GROUPS, "adjacent"), default="core")
     group.add_argument("--shot", nargs="+", default=(), help="one or more Round shots")

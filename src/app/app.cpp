@@ -244,7 +244,7 @@ int run_app(const AppConfig& config) {
 
     int status = 0;
     {
-        App app; // its GL objects go before the context does
+        App app(config.sampling); // its GL objects go before the context does
         app.window = window;
         float xscale = 1.0f, yscale = 1.0f;
         glfwGetWindowContentScale(window, &xscale, &yscale);

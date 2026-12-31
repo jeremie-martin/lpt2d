@@ -116,7 +116,13 @@ runner a second build to compare two methods on the same inputs and seeds.
 python tools/bench_quality.py build/before --shot bowl lotus --out build/noise.json
 python tools/bench_quality.py build/before build --out build/quality.json
 python tools/bench_quality.py build/before build --group adjacent --out build/clips.json
+python tools/bench_quality.py build --sampling weighted --out build/weighted.json
 ```
+
+With `--sampling weighted`, compare standard and weighted sampling in one
+build, or use the second build for weighted sampling when given. For a
+byte-for-byte regression check, `bench_round.py --sampling weighted` uses
+weighted sampling in **both** builds. Both must support it.
 
 By default, the first build renders **two independent 16,777,216-ray references**
 per frame. Each method renders six scrambles at each of three ray counts. Use

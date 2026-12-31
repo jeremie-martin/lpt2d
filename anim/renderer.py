@@ -253,12 +253,14 @@ def render(
     end: float | None = None,
     stride: int = 1,
     frame: int | None = None,
+    sampling: str = "standard",
 ) -> None:
     """Render an animation to video or image sequence.
 
     The first selected timestamp is at or after start, and end is excluded.
     With a negative stride, step back from the last timestamp at or before start.
     An explicit frame bypasses this selection.
+    ``sampling`` selects "standard" or "weighted" for the entire sequence.
 
     Consecutive deterministic frames with identical scene, camera, canvas and
     trace settings reuse the traced light. The look is applied on every frame.
@@ -296,7 +298,11 @@ def render(
             out.write_frame(pixels)
         return result.time_ms / 1000
 
-    with out, closing(RenderSession(width, height)) as session, ThreadPoolExecutor(1) as writer:
+    with (
+        out,
+        closing(RenderSession(width, height, sampling=sampling)) as session,
+        ThreadPoolExecutor(1) as writer,
+    ):
         if frame is not None:
             sys.stderr.write(_header(shot, f"frame {frame}", output) + "\n")
             seconds = _render_frame(frame)
@@ -337,6 +343,7 @@ def render_frame(
     frame: int = 0,
     settings: Shot | Quality | str | None = None,
     camera: Camera2D | None = None,
+    sampling: str = "standard",
 ) -> _lpt2d.RenderResult:
     """Render a single frame and return the result.
 
@@ -359,6 +366,8 @@ def render_frame(
     camera : Camera2D or None
         Override camera (takes precedence over shot camera but not per-frame
         camera from the animate callback).
+    sampling : str
+        "standard" or "weighted" for this render. The shot keeps its authored settings.
 
     Returns
     -------
@@ -367,7 +376,7 @@ def render_frame(
         Use ``memoryview(result)`` for a read-only view without copying the pixels.
     """
     timeline, shot = _resolve_args(timeline, settings)
-    session = RenderSession(shot.canvas.width, shot.canvas.height)
+    session = RenderSession(shot.canvas.width, shot.canvas.height, sampling=sampling)
     try:
         cpp_shot = _resolve_frame_shot(shot, animate(timeline.context_at(frame)), camera)
         return session.render_shot(cpp_shot, frame)
@@ -383,10 +392,13 @@ def render_still(
     frame: int = 0,
     settings: Shot | Quality | str | None = None,
     camera: Camera2D | None = None,
+    sampling: str = "standard",
 ) -> None:
     """Render a single frame to an image file."""
     timeline, shot = _resolve_args(timeline, settings)
-    rr = render_frame(animate, timeline, frame=frame, settings=shot, camera=camera)
+    rr = render_frame(
+        animate, timeline, frame=frame, settings=shot, camera=camera, sampling=sampling
+    )
     w, h = shot.canvas.width, shot.canvas.height
     save_image(output, memoryview(rr), w, h)
     sys.stderr.write(

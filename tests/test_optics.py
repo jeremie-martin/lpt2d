@@ -101,13 +101,19 @@ def circle(center, radius, material_id: str = "glass") -> dict:
 
 
 def paths(
-    materials: dict, shapes: list, lights: list, rays: int = 20_000, depth: int = 12
+    materials: dict,
+    shapes: list,
+    lights: list,
+    rays: int = 20_000,
+    depth: int = 12,
+    *,
+    sampling="standard",
 ) -> np.ndarray:
     """The pieces of `rays` paths through a scene (`_render.paths` names the columns)."""
     shot = json_shot(
         materials, shapes, lights, bounds=(-2.0, -2.0, 2.0, 2.0), size=(64, 64), depth=depth
     )
-    return trace(shot, rays)
+    return trace(shot, rays, sampling=sampling)
 
 
 def start(s):
@@ -215,15 +221,60 @@ def test_a_splitter_reflects_a_share_and_passes_the_rest_unbent(share):
 
 @pytest.mark.parametrize("kind", ["mirror", "splitter", "diffuse"])
 @pytest.mark.parametrize("nm", [450.0, 550.0, 650.0])
-def test_a_coloured_surface_returns_each_wavelength_by_its_reflectance_and_its_colour(kind, nm):
+@pytest.mark.parametrize("sampling", ["standard", "weighted"])
+def test_a_coloured_surface_returns_each_wavelength_by_its_reflectance_and_its_colour(
+    kind, nm, sampling
+):
     brick, share = [0.7, 0.25, 0.15], 0.8
     floor = {"type": "segment", "a": [-2.0, 0.0], "b": [2.0, 0.0], "material_id": "wall"}
     s = paths({"wall": material(kind, reflectance=share, color=brick)}, [floor],
-              [beam((0.0, 1.0), (0, -1), radius=0.05, nm=nm)], depth=2)  # fmt: skip
+              [beam((0.0, 1.0), (0, -1), radius=0.05, nm=nm)], depth=2, sampling=sampling)  # fmt: skip
     arriving, returned = s[s[:, 3] == 0.0], s[(s[:, 1] == 0.0) & (s[:, 3] > 0.0)]
     assert len(arriving) == 20_000
     expected = share * _lpt2d.color_response(brick, nm)
     assert flux(returned).sum() == pytest.approx(expected * flux(arriving).sum(), rel=0.03)
+
+
+@pytest.mark.parametrize("kind", ["mirror", "diffuse"])
+@pytest.mark.parametrize("reflectance", [0.0, 0.00025, 0.1, 0.25, 0.5, 1.0])
+def test_weighted_absorption_preserves_energy_even_for_rare_paths(kind, reflectance):
+    wall = {"type": "segment", "a": [-1, 0], "b": [1, 0], "material_id": "wall"}
+    rays = 65536
+    s = paths(
+        {"wall": material(kind, reflectance=reflectance)},
+        [wall],
+        [beam((0, 1), (0, -1), radius=0.1)],
+        rays=rays,
+        depth=2,
+        sampling="weighted",
+    )
+    arriving, returned = s[s[:, 3] == 0], s[s[:, 1] == 0]
+    assert len(arriving) == rays
+    # One Sobol stratum per ray at the first event. At most one stratum
+    # crosses the boundary between reflection and absorption.
+    weight = max(0.25, reflectance)
+    assert len(returned) == pytest.approx(rays * reflectance / weight, abs=1)
+    assert flux(returned).sum() / flux(arriving).sum() == pytest.approx(reflectance, abs=1 / rays)
+
+
+@pytest.mark.parametrize("reflectance", [0.2, 0.5, 0.8, 1.0])
+def test_weighted_repeated_reflections_follow_the_geometric_series(reflectance):
+    """A ray travels half a unit to the first plate, then one per reflection."""
+    plates = [
+        {"type": "segment", "a": [-1, y], "b": [1, y], "material_id": "plate"} for y in (-0.5, 0.5)
+    ]
+    depth = 9
+    s = paths(
+        {"plate": material("mirror", reflectance=reflectance)},
+        plates,
+        [beam((0, 0), (0, -1), radius=0.1)],
+        rays=65536,
+        depth=depth,
+        sampling="weighted",
+    )
+    expected = 0.5 + sum(reflectance**i for i in range(1, depth))
+    emitted = flux(s[s[:, 1] == 0]).sum()
+    assert np.dot(flux(s), length(s)) / emitted == pytest.approx(expected, rel=0.01)
 
 
 # What the makers' data sheets give for a few of the glasses a material can be by name: the

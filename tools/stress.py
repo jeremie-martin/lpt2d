@@ -730,9 +730,9 @@ def lossless(doc: dict) -> bool:
     )
 
 
-def check_images(doc, shot) -> dict:
+def check_images(doc, shot, sampling) -> dict:
     out = {"bad": {}}
-    session = _lpt2d.RenderSession(shot.canvas.width, shot.canvas.height)
+    session = _lpt2d.RenderSession(shot.canvas.width, shot.canvas.height, sampling=sampling)
     try:
         session.render_shot(shot)
         light = np.array(session.read_light(), dtype=np.float64)
@@ -785,6 +785,7 @@ def main() -> int:
     parser.add_argument("--scenes", type=int, default=100)
     parser.add_argument("--seed", type=int, default=1, help="the first scene's seed; the rest follow it")
     parser.add_argument("--rays", type=int, default=20_000)
+    parser.add_argument("--sampling", choices=("standard", "weighted"), default="standard")
     parser.add_argument("--depth", type=int, default=40)
     parser.add_argument("--out", type=Path, default=ROOT / ".scratch" / "stress")
     parser.add_argument("--images", action="store_true", help="save a picture of every scene")
@@ -792,7 +793,7 @@ def main() -> int:
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
 
-    session = _lpt2d.RenderSession(64, 64)
+    session = _lpt2d.RenderSession(64, 64, sampling=args.sampling)
     failed, totals, began = [], {"pieces": 0, "events": 0, "refractions": 0, "zero length": 0, "sharp": 0, "contacts": 0, "unlinked": 0}, time.time()
     worst_end, balance = 0.0, []
     for seed in range(args.seed, args.seed + args.scenes):
@@ -810,14 +811,14 @@ def main() -> int:
                 result["bad"]["light lost or made in a scene that absorbs nothing"] = round(result["left"], 4)
         doc["trace"].update(rays=200_000, depth=12)
         picture = _lpt2d.load_shot_json_string(json.dumps(doc))
-        images = check_images(doc, picture)
+        images = check_images(doc, picture, args.sampling)
         result["bad"].update(images["bad"])
         result["image / pieces"] = images.get("image / pieces")
         for name in totals:
             totals[name] += result.get(name, 0)
         worst_end = max(worst_end, result.get("worst end", 0.0))
         if args.images:
-            big = _lpt2d.RenderSession(512, 512)
+            big = _lpt2d.RenderSession(512, 512, sampling=args.sampling)
             doc["canvas"] = {"width": 512, "height": 512}
             doc["trace"].update(rays=1_000_000)
             rendered = big.render_shot(_lpt2d.load_shot_json_string(json.dumps(doc)))

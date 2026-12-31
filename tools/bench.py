@@ -54,18 +54,18 @@ def load(name: str, size: tuple[int, int] | None, rays: int | None):
     return _lpt2d.load_shot_json_string(json.dumps(doc))
 
 
-def measure(shot, repeat: int, counts: bool, frame_index: int = 0) -> dict:
+def measure(shot, repeat: int, counts: bool, frame_index: int, sampling: str) -> dict:
     """The fastest of `repeat` frames of a shot, and what its time went to."""
     width, height = shot.canvas.width, shot.canvas.height
-    out = {"width": width, "height": height}
+    out = {"width": width, "height": height, "sampling": sampling}
 
-    session = _lpt2d.RenderSession(width, height)
+    session = _lpt2d.RenderSession(width, height, sampling=sampling)
     # Report the actual rays traced during warm-up.
     out["rays"] = session.render_shot(shot, frame_index).total_rays
     out["frame_ms"] = min(session.render_shot(shot, frame_index).time_ms for _ in range(repeat))
     session.close()
 
-    session = _lpt2d.RenderSession(width, height, profile="times")
+    session = _lpt2d.RenderSession(width, height, profile="times", sampling=sampling)
     session.render_shot(shot, frame_index)
     steps = ("trace_ms", "deposit_ms", "gather_ms")
     best = None
@@ -81,7 +81,7 @@ def measure(shot, repeat: int, counts: bool, frame_index: int = 0) -> dict:
     session.close()
 
     if counts:
-        session = _lpt2d.RenderSession(width, height, profile="counts")
+        session = _lpt2d.RenderSession(width, height, profile="counts", sampling=sampling)
         session.render_shot(shot, frame_index)
         counted = session.profile()
         out["segments"], out["deposits"] = counted["segments"], counted["deposits"]
@@ -89,10 +89,10 @@ def measure(shot, repeat: int, counts: bool, frame_index: int = 0) -> dict:
     return out
 
 
-def time_measures(shot, repeat: int, frame_index: int = 0) -> dict:
+def time_measures(shot, repeat: int, frame_index: int, sampling: str) -> dict:
     """The fastest and the median of `repeat` calls of each group of measures, in ms."""
     width, height = shot.canvas.width, shot.canvas.height
-    session = _lpt2d.RenderSession(width, height)
+    session = _lpt2d.RenderSession(width, height, sampling=sampling)
     frame = np.frombuffer(session.render_shot(shot, frame_index).pixels, np.uint8).reshape(
         height, width, 3
     )
@@ -137,6 +137,7 @@ def main() -> int:
     parser.add_argument(
         "--repeat", type=int, default=2, help="frames timed per scene, at least 1 (default 2)"
     )
+    parser.add_argument("--sampling", choices=("standard", "weighted"), default="standard")
     parser.add_argument("--counts", action="store_true", help="also count segments and deposits")
     parser.add_argument(
         "--measures", action="store_true", help="time the measures of a frame instead"
@@ -168,7 +169,9 @@ def main() -> int:
         if args.save or args.against:
             parser.error("--measures only prints")
         for name, shot, frame_index, _ in inputs():
-            for group, (best, median) in time_measures(shot, args.repeat, frame_index).items():
+            for group, (best, median) in time_measures(
+                shot, args.repeat, frame_index, args.sampling
+            ).items():
                 print(
                     f"{name:15} {group:18} best {best:6.2f} ms, median {median:6.2f} ms", flush=True
                 )
@@ -184,7 +187,7 @@ def main() -> int:
 
     results = {}
     for name, shot, frame_index, checksum in inputs():
-        result = results[name] = measure(shot, args.repeat, args.counts, frame_index)
+        result = results[name] = measure(shot, args.repeat, args.counts, frame_index, args.sampling)
         if checksum:
             result.update(sha256=checksum, frame=frame_index)
         line = (

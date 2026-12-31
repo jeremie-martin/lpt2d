@@ -37,6 +37,8 @@ void FrameTrace::step() {
 }
 
 struct RenderSession::Impl {
+    explicit Impl(Sampling sampling) : renderer(sampling) {}
+
     HeadlessGL gl;
     Renderer renderer;
     int width;
@@ -52,7 +54,8 @@ struct RenderSession::Impl {
     }
 };
 
-RenderSession::RenderSession(int width, int height, Profiling profiling) : impl_(std::make_unique<Impl>()) {
+RenderSession::RenderSession(int width, int height, Profiling profiling, Sampling sampling)
+    : impl_(std::make_unique<Impl>(sampling)) {
     if (width < 1 || height < 1)
         throw std::runtime_error("RenderSession: width and height must be >= 1");
 

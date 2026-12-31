@@ -49,7 +49,8 @@ public:
     // Throws when the GPU cannot hold an image of this size in line space
     // (docs/LINE_SPACE.md), where traced segments are accumulated.
     // `profiling` measures what the frames' time goes to: see profile().
-    explicit RenderSession(int width, int height, Profiling profiling = Profiling::Off);
+    explicit RenderSession(int width, int height, Profiling profiling = Profiling::Off,
+                           Sampling sampling = Sampling::Standard);
     ~RenderSession();
 
     RenderSession(const RenderSession&) = delete;

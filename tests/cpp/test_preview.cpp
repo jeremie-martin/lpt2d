@@ -24,6 +24,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <variant>
 
 namespace {
@@ -48,8 +49,8 @@ struct PreviewContext {
     HeadlessGL gl;
     std::optional<Preview> preview;
 
-    PreviewContext() {
-        if (gl.init()) preview.emplace();
+    explicit PreviewContext(Sampling sampling = Sampling::Standard) {
+        if (gl.init()) preview.emplace(sampling);
     }
     ~PreviewContext() {
         if (preview) {
@@ -177,13 +178,15 @@ TEST(browsing_is_lazy_and_keeps_the_preview_intact) {
 }
 
 TEST(preview_final_frame_is_the_headless_frame_bit_for_bit) {
-    for (const char* name : {"prism", "three_spheres"}) {
+    for (const auto& [name, sampling] : {std::pair{"prism", Sampling::Standard},
+                                        std::pair{"three_spheres", Sampling::Standard},
+                                        std::pair{"prism", Sampling::Weighted}}) {
         Shot shot = small_shot(name, 700'000);
         shot.trace.batch = 150'000; // four full batches and a tail
-        RenderSession session(shot.canvas.width, shot.canvas.height);
+        RenderSession session(shot.canvas.width, shot.canvas.height, Profiling::Off, sampling);
         const RenderResult headless = session.render_shot(shot);
 
-        PreviewContext ctx;
+        PreviewContext ctx(sampling);
         REQUIRE_TRUE(ctx.preview.has_value());
         ctx.use();
         // The preview is part way through a frame of its own when the final one is asked for.

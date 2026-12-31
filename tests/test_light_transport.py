@@ -249,11 +249,12 @@ def test_result_does_not_depend_on_batch_size():
 @pytest.mark.parametrize(
     ("scene", "least"), [("prism", 33.5), ("lens", 34.5), ("twin_prisms", 32.0)]
 )
-def test_line_space_draws_the_exact_image_of_its_rays(scene, least):
+@pytest.mark.parametrize("sampling", ["standard", "weighted"])
+def test_line_space_draws_the_exact_image_of_its_rays(scene, least, sampling):
     """Against what the rays it traced amount to, pixel by pixel, with nothing in between
     (`exact_light`): the same light in all, and close to it in each."""
     shot = scene_shot(scene, rays=40_000, size=(W // 2, H // 2))
-    drawn, exact = light(shot), exact_light(shot)
+    drawn, exact = light(shot, sampling=sampling), exact_light(shot, sampling=sampling)
     # A line is drawn a pixel wide, so of the light in the last row of pixels before the walls
     # these scenes have along their frame, part falls outside it: 0.2 % of all of it. Away from
     # the frame's edge the two agree to 0.01 %.
@@ -342,7 +343,8 @@ def light_around_a_point(px: float, py: float, size: int, samples: int = 200_000
     return image
 
 
-def test_light_around_a_point_has_no_pattern():
+@pytest.mark.parametrize("sampling", ["standard", "weighted"])
+def test_light_around_a_point_has_no_pattern(sampling):
     """Line space draws a point light's rays as they are: what is left over is noise, not spokes.
 
     Rays that share a point repeat, from one to the next, whatever the accumulator does to a line
@@ -358,7 +360,7 @@ def test_light_around_a_point_has_no_pattern():
     sh = json_shot(
         {}, [], [point(*at)], size=(size, size), rays=4_000_000, depth=1, seed_mode="decorrelated"
     )
-    frames = light(sh, frames=(0, 1)).sum(axis=3)
+    frames = light(sh, frames=(0, 1), sampling=sampling).sum(axis=3)
 
     rows, columns = np.mgrid[0:size, 0:size]
     dx, dy = np.abs(columns + 0.5 - px), np.abs(rows + 0.5 - py)
@@ -377,7 +379,8 @@ def test_light_around_a_point_has_no_pattern():
     assert pattern(ring & (near > 0.93 * far)) < 6e-3  # along the diagonals
 
 
-def test_the_image_of_a_light_in_a_mirror_has_no_pattern_either():
+@pytest.mark.parametrize("sampling", ["standard", "weighted"])
+def test_the_image_of_a_light_in_a_mirror_has_no_pattern_either(sampling):
     """A lamp three pixels from a flat mirror: above it, its light and that of its image, a lamp
     six pixels further down. The reflected rays share that point as the direct ones share the lamp,
     which the tracer tells line space for every piece of a ray (`test_optics.py`); treated as any
@@ -393,7 +396,7 @@ def test_the_image_of_a_light_in_a_mirror_has_no_pattern_either():
     lamp = point(px * 2.0 / size - 1.0, 1.0 - py * 2.0 / size)
     sh = json_shot({"mirror": material("mirror")}, [mirror], [lamp], size=(size, size), rays=4_000_000, depth=2,
                    seed_mode="decorrelated")  # fmt: skip
-    frames = light(sh, frames=(0, 1)).sum(axis=3)
+    frames = light(sh, frames=(0, 1), sampling=sampling).sum(axis=3)
 
     # Above the lamp and within 39 degrees of straight up, where every ray of both is in one hierarchy.
     rows, columns = np.mgrid[0:size, 0:size]

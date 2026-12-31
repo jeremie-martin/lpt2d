@@ -84,6 +84,14 @@ This builds:
 python examples/python/beam_chamber_starter.py --frame 0
 ```
 
+For scenes where surfaces absorb some of the light, try
+`--sampling weighted` in the GUI or CLI, or pass `sampling="weighted"`
+to `anim.render`, `render_frame`, `render_still` or `RenderSession`.
+This can reduce noise per ray. Paths can also run longer, so compare
+[quality at equal time](benchmarks/round/README.md#sampling-quality).
+The [sampling method](docs/SEED_MODE.md#sampling-method) applies to that
+session. Opening a shot without the option uses the standard sampler.
+
 The GUI edits a shot. Its viewport opens on the frame view: the shot's camera
 on its canvas, traced a step at a time up to the shot's ray count, with the
 same tracer, line-space accumulation and look as the CLI, in the pixels an

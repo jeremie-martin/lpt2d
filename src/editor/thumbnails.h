@@ -11,6 +11,8 @@
 // after the window has been drawn, shared by the browser and the version strip.
 class Thumbnails {
 public:
+    explicit Thumbnails(Sampling sampling = Sampling::Standard) : renderer_(sampling) {}
+
     struct Tile {
         std::filesystem::path path;
         std::optional<FileStamp> stamp;

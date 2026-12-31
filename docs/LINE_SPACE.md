@@ -162,6 +162,14 @@ meeting point (its focus), wherever on its line that is:
   noise is then what it is across the image, not what picking rays at random
   would make it.
 
+With [weighted sampling](SEED_MODE.md#sampling-method), the same coordinate
+also chooses the chord. A block with retention probability `p` is drawn
+when the ray's coordinate `u` is below `p`. Given that choice, `u/p` is
+uniform on the unit interval. Using it instead of a fresh draw for each
+block stratifies chord choices across nearby rays, and correlates the
+choices along one ray. The block lengths, retention probabilities and
+fixed-point rounding rule are unchanged.
+
 Measured against the reference (512 pixels square, 40 million rays, two
 frames with different noise; what the two errors share is pattern, the rest
 noise), around a point light in an empty image:

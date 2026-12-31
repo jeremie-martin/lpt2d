@@ -16,6 +16,32 @@ like over time: the GUI, the CLI and Python must agree on it. The frame number
 is not saved. It is render context: Python takes it from the timeline, the CLI
 from `--frame`, the GUI from the Shot tab's frame number.
 
+## Sampling method
+
+The renderer chooses how to spend the shot's ray budget. Its sampling method
+applies to the entire session, including previews and retries. It does not
+change the shot file. Set the same method when reproducing an export. Both
+methods follow the seed rules above.
+
+- `standard` is the default. At a surface each ray can be reflected,
+  transmitted, scattered or absorbed.
+- `weighted` keeps more paths at partially absorbing surfaces and reduces
+  their weights. It also stratifies [line-space rounding](LINE_SPACE.md).
+  It changes the noise, including at a fixed seed. It uses no pilot renders
+  or image filter.
+
+Suppose the first three outcomes occupy a total probability `S`. Weighted
+sampling draws on an interval of length `L = max(S, 0.25)`. An event of
+width `p` is chosen with probability `p/L`. Its contribution at each
+wavelength is multiplied by the surface response at that wavelength times
+`L/p`. This preserves the expected energy of each event. For example, a
+half-reflecting mirror returns every ray at half weight. The lower bound
+on `L` limits the extra work on dark surfaces. The usual roulette on paths
+carrying little light still applies.
+
+When inspecting `trace_paths`, compare the energy carried by the returned
+segments. A count of paths alone no longer measures reflectance.
+
 ## What carries over between frames
 
 Python's `anim.render` calls the animation callback for every selected

@@ -8,7 +8,9 @@
 #include <cstring>
 #include <iostream>
 #include <numbers>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace {
 
@@ -52,7 +54,17 @@ double now_ms() {
 
 } // namespace
 
-std::string segment_define() { return "#define SEGMENT_FLOATS " + std::to_string(kSegmentFloats) + "\n"; }
+Sampling parse_sampling(std::string_view name) {
+    if (name == "standard") return Sampling::Standard;
+    if (name == "weighted") return Sampling::Weighted;
+    throw std::invalid_argument("sampling must be 'standard' or 'weighted'");
+}
+
+std::string segment_defines(Sampling sampling) {
+    std::string source = "#define SEGMENT_FLOATS " + std::to_string(kSegmentFloats) + "\n";
+    if (sampling == Sampling::Weighted) source += "#define WEIGHTED_SAMPLING\n";
+    return source;
+}
 
 LineSpace::~LineSpace() { shutdown(); }
 
@@ -141,7 +153,7 @@ bool LineSpace::build_programs(bool counting) {
     if (deposit_ && counting == counting_)
         return true;
     shutdown();
-    const std::string header = "#version 430 core\n" + segment_define() +
+    const std::string header = "#version 430 core\n" + segment_defines(sampling_) +
                                "#define LEVELS " + std::to_string(kLevels) + "\n" +
                                "#define TILE_WIDTH " + std::to_string(kTileWidth) + "\n" +
                                "#define TILE_HEIGHT " + std::to_string(kLongest / 2) + "\n";

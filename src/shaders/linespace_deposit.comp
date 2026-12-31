@@ -103,12 +103,24 @@ void add(int o, int k, int r, int a, int b, vec3 w) {
 //
 // So the chords are kept as close to the segment as the hierarchy allows.
 //
+float seg_number;
+float chord_sample(float p) {
+#ifdef WEIGHTED_SAMPLING
+    // The block is drawn exactly when the fifth Sobol coordinate is in
+    // [0, p). Conditional on that choice it is uniform there. Stretching
+    // it back to [0, 1) stratifies the chord choice among neighbouring rays.
+    return seg_number / p;
+#else
+    return rand();
+#endif
+}
+
 // One row: only the sum of the two ends shows, and rounding that at random is
 // exact. Rows drawn one by one are the segment, with no spread at all.
-void put_row(int o, int r, float xs, float xe, vec3 w) {
+void put_row(int o, int r, float xs, float xe, vec3 w, float p) {
     if (r < band_from || r >= band_to)
         return;
-    int sum = int(floor(xs + xe + rand()));
+    int sum = int(floor(xs + xe + chord_sample(p)));
     // The ends are floor(sum/2) and ceil(sum/2). Store only offsets
     // 0 and 1, so their clamped sum is the slot within this row.
     int cols = uCols[o];
@@ -123,7 +135,6 @@ const int KMAX = LEVELS - 1;
 // after the segment), and has a number in [0, 1) among them.
 bool seg_focused;
 float seg_focus;
-float seg_number;
 float seg_steep_bound; // a steep block is no longer than its distance from the focus over this
 
 float column_at(float y) { return seg_x0 + seg_slope * (y - seg_y0) - 0.5; }
@@ -142,13 +153,13 @@ bool steep(int k, int r) {
 }
 
 // The block of the segment that starts at row r, 1 << k rows long.
-void put(int k, int r, vec3 w) {
+void put(int k, int r, vec3 w, float p) {
     float xs = column_at(float(r)), xe = column_at(float(r + (1 << k)));
     if (k == 0) {
-        put_row(seg_o, r, xs, xe, w);
+        put_row(seg_o, r, xs, xe, w, p);
         return;
     }
-    float u = rand();
+    float u = chord_sample(p);
     // The two ends are rounded opposite ways: the chord turns about the middle
     // of the block, where it is exact, instead of moving aside. A steep block
     // has no room for that, a chord turned further being longer than any the
@@ -241,18 +252,18 @@ void draw(float ya, float yb, vec3 w) {
     if (ra > rb) { // within one row
         float x = column_at(0.5 * (ya + yb)), p = share(ya, yb);
         if (seg_number < p)
-            put_row(seg_o, int(floor(ya)), x, x, w * ((yb - ya) / p));
+            put_row(seg_o, int(floor(ya)), x, x, w * ((yb - ya) / p), p);
         return;
     }
     if (float(ra) - ya > 1e-4) {
         float x = column_at(0.5 * (ya + float(ra))), p = share(ya, float(ra));
         if (seg_number < p)
-            put_row(seg_o, ra - 1, x, x, w * ((float(ra) - ya) / p));
+            put_row(seg_o, ra - 1, x, x, w * ((float(ra) - ya) / p), p);
     }
     if (yb - float(rb) > 1e-4) {
         float x = column_at(0.5 * (float(rb) + yb)), p = share(float(rb), yb);
         if (seg_number < p)
-            put_row(seg_o, rb, x, x, w * ((yb - float(rb)) / p));
+            put_row(seg_o, rb, x, x, w * ((yb - float(rb)) / p), p);
     }
     // The rows crossed whole, in aligned blocks. Those within reach of the focus, where this ray
     // is not drawn, are passed over at once: a block never crosses a multiple of the longest
@@ -278,7 +289,7 @@ void draw(float ya, float yb, vec3 w) {
             k = level_near(k, r);
         float p = share(float(r), float(r + (1 << k)));
         if (seg_number < p)
-            put(k, r, w / p);
+            put(k, r, w / p, p);
         r += 1 << k;
     }
 }

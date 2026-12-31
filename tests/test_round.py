@@ -32,10 +32,11 @@ def test_motion_changes_only_the_intended_inputs(sequence, changes):
         assert {k for k in doc if doc[k] != first[k]} == changes
 
 
-def test_round_light_and_pixels_survive_scene_changes():
+@pytest.mark.parametrize("sampling", ["standard", "weighted"])
+def test_round_light_and_pixels_survive_scene_changes(sampling):
     """Compare every frame with itself after visiting other scenes in a different order."""
     rows = round_suite.shots()
-    session = _lpt2d.RenderSession(160, 90)
+    session = _lpt2d.RenderSession(160, 90, sampling=sampling)
 
     def render(row):
         shot = round_suite.load_shot(_lpt2d, row, (160, 90), 16_384)
@@ -101,14 +102,15 @@ def test_hdr_difference_preserves_small_changes_before_display_rounding():
     assert stats["max_abs"] == np.finfo(np.float32).eps
 
 
-def test_animation_crossing_the_ray_grid_threshold_matches_independent_frames():
+@pytest.mark.parametrize("sampling", ["standard", "weighted"])
+def test_animation_crossing_the_ray_grid_threshold_matches_independent_frames(sampling):
     row = next(row for row in round_suite.shots("core") if row["name"] == "pollen")
     size = (160, 90)
-    with closing(_lpt2d.RenderSession(*size)) as session:
+    with closing(_lpt2d.RenderSession(*size, sampling=sampling)) as session:
         for rays in (16_384, 500_000, 16_384):
             shot = round_suite.load_shot(_lpt2d, row, size, rays)
             frame = session.render_animation_frame(shot, 0)
             light = session.read_light().tobytes()
-            with closing(_lpt2d.RenderSession(*size)) as fresh:
+            with closing(_lpt2d.RenderSession(*size, sampling=sampling)) as fresh:
                 assert frame.pixels == fresh.render_shot(shot, 0).pixels
                 assert light == fresh.read_light().tobytes()

@@ -22,6 +22,46 @@ can be summarized in this file.
 - Keep experiment-by-experiment detail only when it remains useful for future
   optimization work.
 
+## Sampling at different ray budgets
+
+Use the [quality runner](benchmarks/round/README.md#sampling-quality) when
+changing the distribution of paths. Report error in linear light and after
+the look. Check peak local errors, signed patch averages and changes between
+frames before calling a smaller budget a match.
+
+### Weighted paths and stratified chords
+
+The opt-in [weighted sampler](docs/SEED_MODE.md#sampling-method) spends more
+work following paths through partial absorption. The same ray budget can take
+longer. On Round core, at 960 × 540 and 2,097,152 rays, the geometric mean
+of per-shot RMSE ratios fell by 18.5% in HDR and 16.2% in RGB. Both improved
+in all 12 shots. The sum of median frame times rose 8.8%. At three quarters
+of the rays total time fell 17.9%, with only three shots matching all six errors.
+At half and a quarter only Bowl did. There is no single ray multiplier.
+
+| Case | Standard rays | Weighted rays | Time, ms | HDR RMSE | RGB RMSE |
+|---|---:|---:|---:|---:|---:|
+| Bowl | 2,097,152 | 524,288 | 5.68 → 2.62 | 0.00428 → 0.00351 | 0.380 → 0.344 |
+| Open Cup, frames 36–38 | 2,097,152 | 1,048,576 | 30.59 → 18.23 | 0.00753 → 0.00591 | 1.447 → 1.352 |
+
+Times are per frame through RGB readback, including the sampling work. Open
+Cup improved all twelve errors, including those of frame differences. Neither
+Venetian nor Counterweight matched at half the rays. These runs used GCC 16,
+an RTX 4090, driver 620.73.04, eight scrambles starting at 71000, locked
+across each clip, and two independent 33,554,432-ray standard references per
+frame. The standard build was `e0d070e`. Reproduce with `tools/bench_quality.py
+build --sampling weighted --width 960 --rays 524288 1048576 1572864 2097152
+--reference-rays 33554432 --first-seed 71000 --seeds 8 --out build/core.json`
+and repeat with `--group adjacent` and a fresh output path.
+
+Other approaches tried on core included learning a distribution over source,
+heading and position from an independent pilot and weighting the remaining
+rays by the change of density. A first pass using path length, carried power
+and estimated cost cut global errors by about 4–6% at 2M rays. The extra
+pass, readback and sampling cost about 9%. This was a weak trade after
+implicit capture. Changing Sobol dimension order or using more aggressive
+roulette also gave little benefit or increased noise.
+
 ## Phase 1 at a fixed ray budget
 
 These measurements compare Release builds of `87d2ad3` and `87e9058` directly.

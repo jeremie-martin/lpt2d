@@ -122,6 +122,7 @@ static void print_usage() {
               << "  --background <r,g,b>     Where no light arrives, linear RGB 0-1 (overrides shot look)\n"
               << "  --opacity <float>        A fade to black, 0-1 (overrides shot look)\n"
               << "  --intensity <float>      Trace intensity multiplier (overrides shot trace)\n"
+              << "  --sampling <method>      standard (default) or weighted, for this render only\n"
               << "  --profile <times|counts> Print what the frame's time went to: tracing, depositing\n"
               << "                           into line space and gathering it. counts also counts\n"
               << "                           segments and deposits, which slows the deposits\n"
@@ -165,6 +166,7 @@ int main(int argc, char** argv) try {
     std::string save_shot_path;
     std::string hdr_path;
     Profiling profiling = Profiling::Off;
+    Sampling sampling = Sampling::Standard;
     int frame = 0;
 
     CliOverrides overrides;
@@ -220,6 +222,8 @@ int main(int argc, char** argv) try {
             overrides.intensity = numbers<1>(argv[++i])[0];
         else if (std::strcmp(argv[i], "--background") == 0 && i + 1 < argc)
             overrides.background = numbers<3>(argv[++i], true); // a single value is grey
+        else if (std::strcmp(argv[i], "--sampling") == 0 && i + 1 < argc)
+            sampling = parse_sampling(argv[++i]);
         else if (std::strcmp(argv[i], "--profile") == 0 && i + 1 < argc) {
             const std::string mode = argv[++i];
             if (mode == "times") profiling = Profiling::Times;
@@ -263,7 +267,7 @@ int main(int argc, char** argv) try {
     }
 
     // Render using RenderSession
-    RenderSession session(shot.canvas.width, shot.canvas.height, profiling);
+    RenderSession session(shot.canvas.width, shot.canvas.height, profiling, sampling);
     auto result = session.render_shot(shot, frame);
     if (profiling != Profiling::Off) {
         const RenderProfile p = session.profile();

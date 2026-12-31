@@ -1001,10 +1001,16 @@ class RenderResult:
     def time_ms(self) -> float: ...
 
 class RenderSession:
-    def __init__(self, width: int, height: int, profile: str = "off") -> None:
+    def __init__(
+        self, width: int, height: int, profile: str = "off", sampling: str = "standard"
+    ) -> None:
         """`profile` is "off", "times" (wait for the GPU after each step and time it: a little
         slower) or "counts" (count segments and deposits too: the times are then not those of
-        a render). See `profile()`."""
+        a render). See `profile()`.
+
+        `sampling` is "standard" or "weighted". Weighted sampling keeps more paths
+        through partial absorption, reducing their weights. Compare light by energy,
+        since the number of paths in a direction can change."""
         ...
     def profile(self) -> dict[str, float | int]:
         """What the time of the frames rendered since the session last changed size went to, if

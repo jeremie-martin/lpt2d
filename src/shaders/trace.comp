@@ -1114,6 +1114,17 @@ uint ray_of(uint gid) {
     return ray;
 }
 
+// A chosen event with per-wavelength response f occupies width p in the
+// sampling interval. In weighted mode its probability is p / span. Apply
+// that correction once, to the selected event only.
+vec4 event_weight(vec4 f, float p, float span) {
+#ifdef WEIGHTED_SAMPLING
+    return (f / p) * span;
+#else
+    return f / p;
+#endif
+}
+
 void main() {
     uint gid = gl_GlobalInvocationID.x;
     if (uNumLights == 0u || gid >= uRayCount)
@@ -1413,20 +1424,28 @@ void main() {
             float pr = dot(weight, p_reflect) / total;
             float pt = dot(weight, p_transmit) / total;
             float pd = dot(weight, p_diffuse) / total;
+#ifdef WEIGHTED_SAMPLING
+            // Implicit capture. Draw on a shorter interval so that partial
+            // absorption usually dims the ray instead of ending it.
+            // Keep a floor so a nearly black surface still ends most paths.
+            float span = max(pr + pt + pd, ROULETTE_BELOW);
+#else
             // Absorption is the fourth outcome. The number is scaled by the sum of
             // the four as computed, so that an outcome of probability zero is
             // never chosen through rounding: clear glass loses no ray.
             float pa = dot(weight, max(1.0 - p_reflect - p_transmit - p_diffuse, 0.0)) / total;
-            float u = (first_event ? u_event : rand01()) * (pr + pt + pd + pa);
+            float span = pr + pt + pd + pa;
+#endif
+            float u = (first_event ? u_event : rand01()) * span;
             first_event = false;
 
             if (u < pr) {
-                carried *= p_reflect / pr;
+                carried *= event_weight(p_reflect, pr, span);
                 rd = reflect(rd, n);
                 scattered = alpha > 0.0;
                 curvature = reflected_curvature(curvature, bend_of(h, n), max(cos_i, 1e-6));
             } else if (u < pr + pt) {
-                carried *= p_transmit / pt;
+                carried *= event_weight(p_transmit, pt, span);
                 // Where the refracted direction depends on wavelength, go on with one.
                 if (share < 1.0 && (eta.x != eta.y || eta.x != eta.z || eta.x != eta.w)) {
                     weight = carried * visibility;
@@ -1461,7 +1480,7 @@ void main() {
                 n1 = n2;
                 n2 = swap;
             } else if (u < pr + pt + pd) {
-                carried *= p_diffuse / pd;
+                carried *= event_weight(p_diffuse, pd, span);
                 rd = cosine_scatter_2d(n);
             } else {
                 return;
