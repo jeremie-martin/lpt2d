@@ -61,6 +61,8 @@ def linear_oklab(rgb: np.ndarray) -> np.ndarray:
 def ranked(values: np.ndarray, percent: int) -> float:
     """The percentile by nearest rank: the least value that at least that many % are at or below."""
     ordered = np.sort(values, axis=None)
+    if not ordered.size:
+        return math.nan
     return float(ordered[max(1, -(-percent * ordered.size // 100)) - 1])
 
 
@@ -68,6 +70,9 @@ def tone(image: np.ndarray, region: np.ndarray | None = None) -> dict:
     seen = image[region] if region is not None else image.reshape(-1, 3)
     exact = lightness(seen)
     level = np.round(exact, 2)
+    if not level.size:
+        names = ("mean", "deviation", "p1", "p5", "p50", "p95", "p99", "clipped", "dark")
+        return {**dict.fromkeys(names, math.nan), "histogram": np.zeros(100, dtype=int)}
     return {
         "mean": level.mean(),
         "deviation": level.std(),
@@ -82,8 +87,14 @@ def color(image: np.ndarray, region: np.ndarray | None = None) -> dict:
     seen = image[region] if region is not None else image.reshape(-1, 3)
     _, a, b = oklab(seen).T
     chroma = np.hypot(a, b)
+    if not chroma.size:
+        names = ("chroma", "chroma_p95", "colorfulness")
+        return {**dict.fromkeys(names, math.nan), "hues": np.full(36, math.nan)}
     turn = np.arctan2(b, a) / (2.0 * np.pi) % 1.0
-    hues = np.bincount((turn * 36).astype(int) % 36, chroma, minlength=36)
+    # A pixel counts by its chroma to the nearest 0.0005: a grey, which has none but for the digits
+    # of the matrices, has no hue.
+    weight = np.floor(chroma * 2000.0 + 0.5)
+    hues = np.bincount((turn * 36).astype(int) % 36, weight, minlength=36)
     red, green, blue = 255.0 * seen.T
     rg, yb = red - green, 0.5 * (red + green) - blue
     return {
@@ -269,7 +280,7 @@ def edge_widths(image: np.ndarray, region: np.ndarray | None = None) -> tuple:
                     widths.append(w * squareness)
                     lengths.append(squareness)
                     places.append(p)
-    return np.array(widths), np.array(lengths), np.array(places).reshape(-1, 2)
+    return np.array(widths), np.array(lengths), np.array(places, dtype=int).reshape(-1, 2)
 
 
 def edges(image: np.ndarray, region: np.ndarray | None = None) -> dict:
@@ -281,7 +292,7 @@ def edges(image: np.ndarray, region: np.ndarray | None = None) -> dict:
     inside = np.argwhere(np.ones((height, width), bool) if region is None else region)
     for cells, where in ((held, inside), (marked, places)):
         cells[where[:, 0] * rows // height, where[:, 1] * columns // width] = True
-    out = {"share": marked.sum() / held.sum()}
+    out = {"share": marked.sum() / held.sum() if held.any() else math.nan}
     order = np.argsort(widths)
     passed = np.cumsum(lengths[order])
     for p in (10, 50, 90):
@@ -381,10 +392,12 @@ def separation(image: np.ndarray, region: np.ndarray) -> dict:
     return {f"p{p}": ranked(np.array(away), p) for p in (10, 50, 90)}
 
 
-def against(image: np.ndarray, other: np.ndarray) -> dict:
+def against(image: np.ndarray, other: np.ndarray, region: np.ndarray | None = None) -> dict:
     away = np.linalg.norm(oklab(image) - oklab(other), axis=-1)
+    if region is not None:
+        away = away[region]
     return {
-        "rms": math.sqrt(np.mean(away**2)),
+        "rms": math.sqrt(np.mean(away**2)) if away.size else math.nan,
         "p95": ranked(away, 95),
         "p99": ranked(away, 99),
     }

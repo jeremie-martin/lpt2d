@@ -19,19 +19,14 @@
 
 layout(local_size_x = 16, local_size_y = 16) in;
 
-// Where each histogram starts; as in measure.cpp.
-const uint LIGHTNESS = 0u;        // 20001 steps of 0.005, then the same for the pixels that are clipped
-const uint CHROMA = 40002u;       // 701 levels of 0.0005 for each of 36 hues
-const uint DIFFERENCE = 65238u;   // 10001 levels of 0.0001
-const uint SEPARATIONS = 75239u;  // 10001 levels of 0.0001
-const uint WIDTHS = 85240u;       // 1024 of a 64th of an octave, 64 bits each, the low ones first
-const uint CELLS = 87288u;        // the cells of the frame: 1 where there is an edge
+// Where each histogram starts in the counts and how many places it has are defined by measure.cpp,
+// layout_defines(): LIGHTNESS, CHROMA, DIFFERENCE, SEPARATIONS, WIDTHS and CELLS.
 
 layout(std430, binding = 0) buffer Counts { uint counts[]; };
 layout(std430, binding = 1) writeonly buffer Tiles { vec4 tiles[]; };
 layout(std430, binding = 2) readonly buffer Tables {
     // Luminances of 63 bits after the point: 31 in x and 32 in y.
-    uvec2 lightness_from[20002]; // the least of each step
+    uvec2 lightness_from[LIGHTNESS_STEPS]; // the least of each step
     uvec2 luminance_of[768];     // of each code of red, green and blue
 };
 
@@ -140,9 +135,9 @@ uint step_of(vec3 c, vec3 rgb) {
     } else {
         y = uvec2(uint(dot(rgb, vec3(0.2126, 0.7152, 0.0722)) * 2147483648.0 + 0.5), 0u);
     }
-    uint found = min(uint(200.0 * lightness(float(y.x) / 2147483648.0)), 20000u);
+    uint found = min(uint(200.0 * lightness(float(y.x) / 2147483648.0)), LIGHTNESS_STEPS - 1u);
     while (less(y, lightness_from[found])) --found;
-    while (found < 20000u && !less(y, lightness_from[found + 1u])) ++found;
+    while (found < LIGHTNESS_STEPS - 1u && !less(y, lightness_from[found + 1u])) ++found;
     return found;
 }
 
@@ -151,18 +146,21 @@ void main() {
     uint own = gl_LocalInvocationIndex;
     uint level = NO_LEVEL, strength = NO_LEVEL, difference = NO_LEVEL;
     vec4 opponent = vec4(0.0);
+    float squared = 0.0; // of the difference, which its level rounds
     float away = uintBitsToFloat(0x7FC00000u); // NaN outside the region
     bool grey = false;
     if (all(lessThan(p, uSize)) && inside(p)) {
         vec3 c = picture(p), rgb = to_linear(c);
-        if (uTone) level = step_of(c, rgb) + (any(greaterThanEqual(c, vec3(1.0))) ? 20001u : 0u);
+        if (uTone) level = step_of(c, rgb) + (any(greaterThanEqual(c, vec3(1.0))) ? LIGHTNESS_STEPS : 0u);
         if (uColor || uAgainst || uGreys) {
             vec3 lab = oklab(rgb);
             float chroma = length(lab.yz);
-            float turn = chroma > 0.0 ? fract(atan(lab.z, lab.y) / 6.283185307) : 0.0;
-            strength = 701u * min(uint(turn * 36.0), 35u) + min(uint(chroma * 2e3 + 0.5), 700u);
-            float rg = 255.0 * (c.r - c.g), yb = 255.0 * (0.5 * (c.r + c.g) - c.b);
-            opponent = vec4(rg, yb, rg * rg, yb * yb);
+            if (uColor) {
+                float turn = chroma > 0.0 ? fract(atan(lab.z, lab.y) / 6.283185307) : 0.0;
+                strength = CHROMA_LEVELS * min(uint(turn * float(HUES)), HUES - 1u) + min(uint(chroma * 2e3 + 0.5), CHROMA_LEVELS - 1u);
+                float rg = 255.0 * (c.r - c.g), yb = 255.0 * (0.5 * (c.r + c.g) - c.b);
+                opponent = vec4(rg, yb, rg * rg, yb * yb);
+            }
             if (uGreys) {
                 float light = lightness(dot(rgb, vec3(0.2126, 0.7152, 0.0722)));
                 grey = light >= 25.0 && light <= 75.0 && chroma < 0.04;
@@ -170,14 +168,20 @@ void main() {
             if (uAgainst) {
                 vec3 other = clamp(texelFetch(uOther, p, 0).rgb, 0.0, 1.0);
                 away = distance(lab, oklab(to_linear(other)));
-                difference = min(uint(away * 1e4 + 0.5), 10000u);
+                difference = min(uint(away * 1e4 + 0.5), DIFFERENCE_LEVELS - 1u);
+                squared = away * away;
             }
         }
     }
     if (uDifferenceMap) imageStore(uDifference, p, vec4(away));
     if (uGreys) imageStore(uGreysMap, p, vec4(grey));
     if (uTone) count_tile(LIGHTNESS, level);
-    if (uAgainst) count_tile(DIFFERENCE, difference);
+    if (uAgainst) {
+        tile_values[own] = vec4(squared);
+        sum_tile();
+        if (own == 0u) tiles[gl_NumWorkGroups.x * gl_NumWorkGroups.y + tile()] = tile_values[0]; // after those of the colours
+        count_tile(DIFFERENCE, difference);
+    }
     if (uColor) {
         tile_values[own] = opponent;
         sum_tile();
@@ -450,7 +454,7 @@ void main() {
             if (width > uWidest) continue;
             // An edge crosses that share of its length in rows, and in columns the sine of its slant:
             // each weighed by itself, the two add up to its length, whatever the slant.
-            int bin = clamp(int(floor(64.0 * (log2(width / uHeight) + 14.0))), 0, 1023);
+            int bin = clamp(int(floor(WIDTH_BINS_PER_OCTAVE * (log2(width) + WIDTH_OCTAVES_BELOW))), 0, WIDTH_BINS - 1);
             uint weight = uint(256.0 * squareness + 0.5), low_word = WIDTHS + 2u * uint(bin);
             if (atomicAdd(counts[low_word], weight) > 0xFFFFFFFFu - weight) atomicAdd(counts[low_word + 1u], 1u);
             found = found > 0.0 ? min(found, width) : width;
@@ -592,6 +596,6 @@ void main() {
             else beyond += lab;
         }
     float away = distance(within.xyz / within.w, beyond.xyz / beyond.w);
-    atomicAdd(counts[SEPARATIONS + min(uint(away * 1e4 + 0.5), 10000u)], 1u);
+    atomicAdd(counts[SEPARATIONS + min(uint(away * 1e4 + 0.5), DIFFERENCE_LEVELS - 1u)], 1u);
 }
 #endif

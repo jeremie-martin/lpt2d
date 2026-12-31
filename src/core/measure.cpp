@@ -8,23 +8,47 @@
 #include <limits>
 #include <map>
 #include <numbers>
+#include <numeric>
 #include <stdexcept>
 
 namespace {
 
-// Where each histogram starts in the buffer of counts; as in measure.comp.
+// The histograms, and where each starts in the buffer of counts.
 constexpr int kLightnessSteps = 20001;  // half a hundredth of L*
 constexpr int kChromaLevels = 701;      // 0.0005 of Oklab; no colour of sRGB has more than 0.33
 constexpr int kHues = 36;
 constexpr int kDifferenceLevels = 10001; // a ten-thousandth of Oklab
 constexpr int kWidthBins = 1024; // a 64th of an octave
-constexpr double kWidthBinsPerOctave = 64.0, kWidthOctaves = 14.0;
+// In pixels: from half a pixel, less than a hard edge has at any slant, to twice the largest picture there is.
+constexpr double kWidthBinsPerOctave = 64.0, kWidthOctavesBelow = 1.0;
 constexpr int kLightness = 0; // of the pixels that are not clipped, then of those that are
 constexpr int kChroma = kLightness + 2 * kLightnessSteps; // of each hue in turn
 constexpr int kDifference = kChroma + kHues * kChromaLevels;
 constexpr int kSeparations = kDifference + kDifferenceLevels;
 constexpr int kWidths = kSeparations + kDifferenceLevels;
 constexpr int kCells = kWidths + 2 * kWidthBins;
+
+// The same for measure.comp.
+std::string layout_defines() {
+    std::string out;
+    const auto whole = [&](const char* name, int value, const char* suffix = "u") {
+        out += "#define " + std::string(name) + " " + std::to_string(value) + suffix + "\n";
+    };
+    whole("LIGHTNESS", kLightness);
+    whole("LIGHTNESS_STEPS", kLightnessSteps);
+    whole("CHROMA", kChroma);
+    whole("CHROMA_LEVELS", kChromaLevels);
+    whole("HUES", kHues);
+    whole("DIFFERENCE", kDifference);
+    whole("DIFFERENCE_LEVELS", kDifferenceLevels);
+    whole("SEPARATIONS", kSeparations);
+    whole("WIDTHS", kWidths);
+    whole("WIDTH_BINS", kWidthBins, "");
+    whole("WIDTH_BINS_PER_OCTAVE", (int)kWidthBinsPerOctave, ".0");
+    whole("WIDTH_OCTAVES_BELOW", (int)kWidthOctavesBelow, ".0");
+    whole("CELLS", kCells);
+    return out;
+}
 
 constexpr int kHoldRows = 180;           // across the height, at every resolution
 constexpr int kFar = kHoldRows / 10;     // a tenth of the height from the nearest edge
@@ -60,14 +84,13 @@ Fixed fixed(double luminance) {
 }
 
 struct Tables {
-    std::array<Fixed, kLightnessSteps + 1> lightness_from;
+    std::array<Fixed, kLightnessSteps> lightness_from;
     std::array<Fixed, 768> luminance_of;
 };
 
 Tables tables() {
     Tables t;
     for (int step = 0; step < kLightnessSteps; ++step) t.lightness_from[step] = fixed(luminance_at(step / 200.0));
-    t.lightness_from[kLightnessSteps] = {std::numeric_limits<uint32_t>::max(), 0};
     constexpr double kShare[3] = {0.2126, 0.7152, 0.0722};
     for (int channel = 0; channel < 3; ++channel)
         for (int code = 0; code < 256; ++code) t.luminance_of[256 * channel + code] = fixed(kShare[channel] * linear_of(code));
@@ -183,7 +206,7 @@ struct Program {
 
     void use(const char* pass) {
         if (!id) {
-            const std::string source = "#version 430 core\n#define " + std::string(pass) + "\n#line 1\n" + measure_comp;
+            const std::string source = "#version 430 core\n#define " + std::string(pass) + "\n" + layout_defines() + "#line 1\n" + measure_comp;
             const std::string label = std::string("measure.comp ") + pass;
             id = build_gl_program({{GL_COMPUTE_SHADER, source}}, label.c_str());
             if (!id) throw std::runtime_error("Measurer: " + label + " does not compile on this GPU");
@@ -277,8 +300,8 @@ struct Measurer::Gpu {
         Texture from, across, coarse, map;
     };
     std::vector<Level> levels;
-    // Of lab_image and what is blurred of it. 16 bits hold L* to 0.0015. A wide blur of a small
-    // region leaves shares of a millionth, by which the rest is divided: that takes floats.
+    // Of what is blurred of lab_image, which has 16 bits: they hold L* to 0.0015. A wide blur of a
+    // small region leaves shares of a millionth, by which the rest is divided: that takes floats.
     GLenum lab_format = GL_RGBA16;
     std::map<double, Taps> gaussians; // by their standard deviation in texels
 
@@ -505,7 +528,7 @@ Measures Measurer::Gpu::measure(const Source& source, const MeasureRequest& requ
     const size_t pixel_count = (size_t)width * (size_t)height;
     const bool whole = !request.region;
 
-    if (tables.size == 0) {
+    if (request.tone && tables.size == 0) {
         const Tables t = ::tables();
         tables.hold(sizeof t);
         glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof t, &t);
@@ -531,9 +554,10 @@ Measures Measurer::Gpu::measure(const Source& source, const MeasureRequest& requ
     Measures out;
     out.height = height;
     Sum opponent{};
+    double differences = 0.0; // squared
     if (in_pixels) {
         const size_t tile_count = (size_t)groups(width) * (size_t)groups(height);
-        tiles.hold(tile_count * 4 * sizeof(float));
+        tiles.hold(2 * tile_count * 4 * sizeof(float));
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, tiles.id);
         if (request.against) hold(other, *request.against);
         pixels.use("PIXELS");
@@ -554,6 +578,7 @@ Measures Measurer::Gpu::measure(const Source& source, const MeasureRequest& requ
         }
         over(width, height);
         if (request.color) opponent = tiles.sum(0, tile_count);
+        if (request.against) differences = tiles.sum(tile_count, tile_count)[0];
         if (request.difference_map) out.difference_map = difference_map.read();
         if (request.grey_map) out.grey_map = grey_map.read();
     }
@@ -561,7 +586,7 @@ Measures Measurer::Gpu::measure(const Source& source, const MeasureRequest& requ
     if (steps_wanted) run_hold(source, request, out);
     if (detail || edge) {
         lab_format = whole ? GL_RGBA16 : GL_RGBA32F;
-        lab_image.hold(width, height, lab_format);
+        lab_image.hold(width, height, GL_RGBA16);
         lab.use("LAB");
         read_source(lab, source, whole);
         write_to(0, lab_image);
@@ -668,12 +693,8 @@ Measures Measurer::Gpu::measure(const Source& source, const MeasureRequest& requ
     }
     if (request.against) {
         const std::vector<uint32_t> levels_of = counts.read<uint32_t>(kDifference, kDifferenceLevels);
-        double n = 0.0, squares = 0.0;
-        for (int i = 0; i < kDifferenceLevels; ++i) {
-            n += levels_of[i];
-            squares += 1e-8 * i * i * levels_of[i];
-        }
-        out.against = Difference{std::sqrt(squares / n), percentile(levels_of, 95, 1e-4), percentile(levels_of, 99, 1e-4)};
+        const double n = std::accumulate(levels_of.begin(), levels_of.end(), 0.0);
+        out.against = Difference{std::sqrt(differences / n), percentile(levels_of, 95, 1e-4), percentile(levels_of, 99, 1e-4)};
     }
     if (request.separation) {
         const std::vector<uint32_t> levels_of = counts.read<uint32_t>(kSeparations, kDifferenceLevels);
@@ -684,7 +705,7 @@ Measures Measurer::Gpu::measure(const Source& source, const MeasureRequest& requ
         const std::vector<uint32_t> words = counts.read<uint32_t>(kWidths, count_size - kWidths);
         std::vector<uint64_t> widths(kWidthBins);
         for (int i = 0; i < kWidthBins; ++i) widths[i] = words[2 * i] + ((uint64_t)words[2 * i + 1] << 32);
-        const auto at = [&](int percent) { return std::exp2((percentile(widths, percent, 1.0) + 0.5) / kWidthBinsPerOctave - kWidthOctaves); };
+        const auto at = [&](int percent) { return std::exp2((percentile(widths, percent, 1.0) + 0.5) / kWidthBinsPerOctave - kWidthOctavesBelow) / height; };
         // The cells the region has a pixel in.
         std::vector<uint8_t> held((size_t)cell_rows * (size_t)cell_columns, whole);
         if (!whole)

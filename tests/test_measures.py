@@ -149,6 +149,16 @@ def test_grey_has_no_color():
     assert c.hues == [0.0] * 36
 
 
+@pytest.mark.parametrize("tint", [0.0, 1.5e-4, 5e-3])
+def test_the_hue_of_nearly_nothing(tint):
+    """What has less chroma than a pixel is counted by has no hue, in the reference as on the GPU."""
+    image = np.full((16, 16, 3), 0.5, np.float32)
+    image[..., 0] += tint
+    c, expected = measure(image, "color").color, ref.color(image.astype(np.float64))
+    assert c.hues == pytest.approx(expected["hues"], abs=1e-6)
+    assert sum(c.hues) == (1.0 if tint > 1e-3 else 0.0)
+
+
 def test_threads_that_count_the_same_color_lose_nothing():
     """Every time: a large picture in which every pixel counts in one place."""
     blue = np.zeros((1080, 1920, 3), np.uint8)
@@ -190,6 +200,17 @@ def test_detail_does_not_depend_on_where_a_wave_falls(height, phase, waves):
         assert found[4] == pytest.approx(10.0 / math.sqrt(2.0) * ref.answer(-1), rel=0.015)
 
 
+@pytest.mark.parametrize("phase", [0.0, math.pi / 2])
+def test_the_widest_band_sees_the_picture_mirrored_at_its_border(phase):
+    """One wave to the height is itself when a crest is at the border, and another when it is not."""
+    y = (np.arange(256) + 0.5) / 256
+    wave = grey(50.0 + 10.0 * np.cos(2.0 * np.pi * y + phase))[:, None].repeat(32, axis=1)
+    found = measure(wave, "detail").detail.lightness[0]
+    assert found == pytest.approx(ref.detail(wave)["lightness"][0], rel=0.01)
+    alone = 10.0 / math.sqrt(2.0)
+    assert (found == pytest.approx(alone, rel=0.01)) if phase == 0.0 else (found < 0.7 * alone)
+
+
 @pytest.mark.parametrize("size", TWO_SIZES)
 def test_detail_of_an_edge_is_in_every_band_and_of_a_ramp_in_the_widest(size):
     """What two gaussians make of a step of height C differs by C^2 sigma sqrt(2 / pi) (sqrt(5) -
@@ -229,6 +250,22 @@ def test_the_narrowest_edge_is_four_fifths_of_a_pixel(size):
     assert (e.p10, e.p90) == (e.p50, e.p50)
     assert e.p50 * size[0] == pytest.approx(0.8, rel=0.01)
     assert e.share == pytest.approx(1.0 / 57.0)  # one column of cells, of 32 x 57
+
+
+def test_the_widths_of_a_very_tall_picture_are_those_of_its_edges():
+    image = np.zeros((16384, 2, 3), np.uint8)
+    image[:, 1] = 255
+    e = measure(image, "edges").edges
+    assert (e.p10 * 16384, e.p90 * 16384) == pytest.approx((0.8, 0.8), rel=0.006)  # of a bin
+
+
+def test_an_edge_is_as_clear_with_a_region_that_holds_all_of_it():
+    """A rise of 10.0004 L*, between two neighbours of the threshold in the image's 16 bits."""
+    image = np.full((64, 16, 3), 0.36954594, np.float32)
+    image[:, 8:] = 0.46634042
+    everything = np.ones((64, 16), bool)
+    whole, same = measure(image, "edges").edges, measure(image, "edges", region=everything).edges
+    assert whole.share == same.share
 
 
 @pytest.mark.parametrize("size", TWO_SIZES)
@@ -417,6 +454,21 @@ def test_the_difference_between_two_pictures(size):
     assert (d.p95, d.p99) == (0.0, 1.0)
 
 
+def test_a_difference_finer_than_its_levels_is_measured():
+    image, other = np.full((32, 32, 3), 0.5, np.float32), np.full((32, 32, 3), 0.50002, np.float32)
+    other[:, :5] = 0.6
+    region = np.zeros((32, 32), bool)
+    region[:, 5:20] = True
+    for part in (None, region):
+        m = measure(image, against=other, region=part, maps=("against",))
+        away = m.maps["against"] if part is None else m.maps["against"][region]
+        assert m.against.rms == pytest.approx(np.sqrt(np.mean(np.float64(away) ** 2)), rel=1e-5)
+        expected = ref.against(image.astype(np.float64), other.astype(np.float64), part)
+        assert m.against.rms == pytest.approx(expected["rms"], rel=0.05)
+        assert m.against.p99 == pytest.approx(expected["p99"], abs=6e-5)
+        assert m.against.rms > 1e-5
+
+
 @pytest.mark.parametrize("size", TWO_SIZES)
 def test_the_noise_of_two_noisy_pictures(size):
     """Greys are apart in Oklab by the difference of their cube roots."""
@@ -513,6 +565,15 @@ def test_what_has_no_answer_in_a_region_is_not_a_number():
     assert all(np.isnan(m.maps[name]).all() for name in ("hold", "steps", "against"))
     assert sum(t.histogram) == 0 and not m.maps["greys"].any()
     assert np.isnan(m.maps["edges"]).all() and all(np.isnan(b).all() for b in m.maps["detail"])
+    # The reference has no answer there either, and none for a picture without an edge.
+    image = image / 255.0
+    for of in (ref.tone, ref.color, ref.edges, ref.separation):
+        found = of(image, nothing)
+        assert all(np.isnan(v).all() for name, v in found.items() if name != "histogram")
+    assert np.isnan(list(ref.against(image, image[::-1], nothing).values())).all()
+    assert np.isnan(list(ref.separation(image, everything).values())).all()
+    plain = ref.edges(np.full((32, 32, 3), 0.5))
+    assert plain.pop("share") == 0.0 and np.isnan(list(plain.values())).all()
 
 
 def test_separation_finds_where_a_body_is_lost():

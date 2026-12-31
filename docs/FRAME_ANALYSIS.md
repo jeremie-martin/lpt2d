@@ -58,7 +58,9 @@ picture; apply a look first. All measures are of the picture after the look.
 - **Colour** is Oklab (Ottosson, 2020). Chroma is the distance from grey: pure
   red has 0.26, pure blue 0.31. Differences are distances in it: black and white
   are 1 apart.
-- **Percentiles** are of the nearest rank: the value of a pixel that is there.
+- **Percentiles** are of the nearest rank: the value of a pixel that is there, to the
+  step it is counted in: 0.01 L*, 0.0005 of chroma, 0.0001 of a difference, and a
+  64th of an octave of an edge's width, whose middle is given.
 
 ## Measures
 
@@ -72,7 +74,10 @@ picture; apply a look first. All measures are of the picture after the look.
 | `dark` | Share of pixels under L* 5 |
 | `histogram` | Pixels in each unit of L*: 100 counts |
 
-On 8 bits all of these are exact, for each of the 16.8 million colours.
+On 8 bits each of the 16.8 million colours is counted exactly. `mean`, `deviation`
+and the percentiles are of L* rounded to 0.01 pixel by pixel, as is the lightness of
+a film; `dark` and `histogram` are of L* unrounded. So a pixel of L* 4.996 is dark and
+adds 5.00 to the mean, and a steady fade can have a flicker of up to 0.02.
 
 It cannot tell where the light is, nor a dark picture that is meant from one
 that is a mistake. `clipped` counts a saturated colour as it counts white.
@@ -82,7 +87,7 @@ that is a mistake. `clipped` counts a saturated colour as it counts white.
 | Field | Definition |
 |---|---|
 | `chroma`, `chroma_p95` | Mean and 95th percentile of Oklab chroma, to 0.0005 |
-| `hues` | Share of all the chroma in each 10 degrees of Oklab hue, from 0; all 0 in a grey picture |
+| `hues` | Share of all the chroma in each 10 degrees of Oklab hue, from 0. A pixel counts by its chroma to the nearest 0.0005; all 0 if none has any |
 | `colorfulness` | Hasler and Suesstrunk (2003) on 8-bit codes, on their own scale: 15 slightly, 33 moderately, 59 quite, 109 extremely colourful |
 
 It cannot tell a few strong colours from much weak colour by the mean alone:
@@ -95,7 +100,12 @@ RMS contrast by size: `lightness` in L*, `color` over Oklab a and b together.
 `size` is from one crest to the next: 1, 1/2, 1/4 ... of the height, down to 4
 pixels. A band is the difference of two gaussian blurs, the second twice as
 wide, scaled so that a sine wave shows its own RMS contrast in the band of its
-size. The blur a pixel itself makes is taken into account.
+size. The blur a pixel itself makes is taken into account as one of variance 1/12.
+
+Beyond its border the picture is mirrored. A wave as long as the picture is high
+therefore shows its RMS contrast only if a crest or a trough is at the border: with
+its middle there the mirror makes another wave of it, and the widest band has 0.59 of
+the contrast, the next ones 0.83, 0.92 and 0.96.
 
 Neighbouring bands overlap, so their squares do not add up to the variance. A
 hard edge falls slowly from wide bands to fine ones; a long ramp is in the wide
@@ -159,13 +169,15 @@ chance).
 
 A region against its ground. At each pixel along the region's outline, the
 Oklab difference between the mean colours of the two sides, within 0.01 of the
-height. `p10`, `p50`, `p90` along the outline: a low `p10` is an outline that is
+height and at least one pixel. The outline is the pixels of the region with one of
+their four neighbours in the frame outside it. `p10`, `p50`, `p90` along the outline: a low `p10` is an outline that is
 lost somewhere. It needs a `region`. It cannot tell a body that is seen by its
 texture from one that is not seen.
 
 ### against
 
 The Oklab difference between two pictures, pixel by pixel: `rms`, `p95`, `p99`.
+`rms` is of the differences as they are, the percentiles are to 0.0001.
 `noise` is `rms / sqrt(2)`: the noise of each, if the two are one shot rendered
 with two seeds. It says nothing of what both have wrong, and a picture moved by
 one pixel differs along every edge.
