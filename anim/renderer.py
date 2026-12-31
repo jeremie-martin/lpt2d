@@ -253,17 +253,21 @@ def render(
 ) -> None:
     """Render an animation to video or image sequence.
 
+    The first selected timestamp is at or after start, and end is excluded.
+    With a negative stride, step back from the last timestamp at or before start.
+    An explicit frame bypasses this selection.
+
     Consecutive deterministic frames with identical scene, camera, canvas and
     trace settings reuse the traced light. The look is applied on every frame.
     """
     timeline, shot = _resolve_args(timeline, settings)
     width, height = shot.canvas.width, shot.canvas.height
 
-    last = int(end * timeline.fps) if end is not None else timeline.total_frames
-    frames = range(int(start * timeline.fps), min(last, timeline.total_frames), stride)
-    if frame is None and not frames:  # before the output is opened: what is there stays
-        raise ValueError(f"no frame of the timeline lies between start={start} and end={end}")
-    total = len(frames)
+    if frame is None:
+        frames = timeline.frames(start, end, stride)
+        if not frames:  # before the output is opened: what is there stays
+            raise ValueError(f"no frame of the timeline lies between start={start} and end={end}")
+        total = len(frames)
 
     if output.endswith("/") or (Path(output).exists() and Path(output).is_dir()):
         out: FFmpegOutput | PpmOutput = PpmOutput(output, width, height)

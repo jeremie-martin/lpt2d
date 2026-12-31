@@ -9,7 +9,7 @@ from _render import CLI, ROOT
 from PIL import Image
 
 import _lpt2d
-from anim import FFmpegOutput, Shot, save_image
+from anim import FFmpegOutput, Shot, Timeline, save_image
 
 
 @pytest.mark.parametrize("ext", ["json", "png", "ppm", "jpg"])
@@ -107,8 +107,39 @@ def test_png_rejects_invalid_buffer_before_writing(tmp_path, size):
     assert path.read_bytes() == b"good copy"
 
 
+def test_timeline_uses_actual_frame_times():
+    timeline = Timeline(5, 30)
+    for i in range(timeline.total_frames):
+        start, end = timeline.time_at(i), timeline.time_at(i + 1)
+        assert list(timeline.frames(start, end)) == [i]
+        assert Timeline(end, 30).total_frames == i + 1
+    assert list(timeline.frames(0.01, 0.04)) == [1]
+    assert list(timeline.frames(-1, 0.01)) == [0]
+    assert list(timeline.frames(4.91, 6, 2)) == [148]
+    assert list(timeline.frames(0.1, 0.01, -1)) == [3, 2, 1]
+    with pytest.raises(ValueError):
+        timeline.frames(float("nan"))
+
+
+def test_render_selects_only_the_requested_frame(tmp_path):
+    from anim import Canvas, render
+
+    timeline = Timeline(5, 30)
+    shot = Shot.load(ROOT / "scenes" / "prism.json")
+    shot.canvas = Canvas(64, 36)
+    shot.trace.rays = 1000
+    seen = []
+
+    def animate(ctx):
+        seen.append(ctx.frame)
+        return shot.scene
+
+    render(animate, timeline, str(tmp_path), settings=shot, start=4.1, end=timeline.time_at(124))
+    assert seen == [123]
+
+
 def test_animation_matches_independent_frames(tmp_path):
-    from anim import Canvas, Frame, Timeline, render, render_frame
+    from anim import Canvas, Frame, render, render_frame
 
     shot = Shot.load(ROOT / "scenes" / "prism.json")
     shot.canvas = Canvas(160, 90)

@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import math
 import pathlib
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Callable, TypeAlias
@@ -429,7 +430,11 @@ class Timeline:
 
     @property
     def total_frames(self) -> int:
-        return math.ceil(self.duration * self.fps)
+        count = math.ceil(self.duration * self.fps)
+        # A duration from time_at(n) can multiply back to just above n.
+        if count > 0 and self.time_at(count - 1) >= self.duration:
+            count -= 1
+        return count
 
     @property
     def dt(self) -> float:
@@ -437,6 +442,21 @@ class Timeline:
 
     def time_at(self, frame: int) -> float:
         return frame / self.fps
+
+    def frames(self, start: float = 0.0, end: float | None = None, stride: int = 1) -> range:
+        """Frame indices from start (inclusive) to end (exclusive), in seconds."""
+        # Search the timestamps we actually emit. For example, 4.1 * 30
+        # rounds below 123 even though time_at(123) is exactly the given 4.1.
+        if not math.isfinite(start) or (end is not None and not math.isfinite(end)):
+            raise ValueError("start and end must be finite")
+        indices = range(self.total_frames)
+        if stride < 0:
+            first = bisect_right(indices, start, key=self.time_at) - 1
+            stop = bisect_right(indices, end, key=self.time_at) - 1 if end is not None else -1
+        else:
+            first = bisect_left(indices, start, key=self.time_at)
+            stop = bisect_left(indices, end, key=self.time_at) if end is not None else len(indices)
+        return range(first, stop, stride)
 
     def progress_at(self, frame: int) -> float:
         n = self.total_frames
