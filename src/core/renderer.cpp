@@ -457,12 +457,6 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds, std::optio
     upload_lights(scene, bounds, frame.value_or(Canvas{width_, height_}));
 }
 
-void Renderer::relight(const Scene& scene, const Bounds& bounds) {
-    uploaded_ = false;
-    clear_gl_errors();
-    upload_lights(scene, bounds, {width_, height_});
-}
-
 void Renderer::upload_lights(const Scene& scene, const Bounds& bounds, Canvas frame) {
     const GPULighting gpu(scene, bounds, frame, emitters_);
     upload(light_ssbo_, gpu.lights);
@@ -619,26 +613,42 @@ void Renderer::draw_insides(const Insides& insides, const Bounds& bounds, int wi
 }
 
 void Renderer::upload_fills(const Scene& scene, const Bounds& bounds, float intensity) {
-    const auto material = [&](const Shape& shape) -> const Material& {
-        return resolve_material_id(shape_material_id(shape), scene.materials);
-    };
     fills_.upload(scene, [&](const Shape& shape) -> std::optional<Vec3> {
-        const Material& mat = material(shape);
+        const Material& mat = resolve_material_id(shape_material_id(shape), scene.materials);
         const Vec3 fill = mat.color * mat.fill;
         if (!(fill.r > 0.0f || fill.g > 0.0f || fill.b > 0.0f)) return std::nullopt;
         return fill;
     });
+    upload_bodies(scene, intensity);
+    neon_.upload(scene, intensity);
+    check_gl("Renderer: the GPU cannot hold the insides of the shapes");
+    draw_fills(bounds);
+}
+
+void Renderer::upload_bodies(const Scene& scene, float intensity) {
     std::map<const Material*, Vec3> glows;
     bodies_.upload(scene, [&](const Shape& shape) -> std::optional<Vec3> {
-        const Material& mat = material(shape);
+        const Material& mat = resolve_material_id(shape_material_id(shape), scene.materials);
         if (!(mat.emission > 0.0f)) return std::nullopt;
         const auto [found, added] = glows.try_emplace(&mat);
         if (added) found->second = body_glow(mat) * intensity;
         return found->second;
     });
+    body_intensity_ = intensity;
+}
+
+void Renderer::relight(const Scene& scene, const Bounds& bounds, float intensity) {
+    // A resize drops the targets. Neon shares the glowing bodies' texture,
+    // so even removing its last lamp requires a fresh draw.
+    const bool redraw = !inside_format_ || bounds != last_upload_bounds_ || !neon_.empty();
+    const bool rescale = !bodies_.empty() && intensity != body_intensity_;
+    uploaded_ = false;
+    clear_gl_errors();
+    upload_lights(scene, bounds, {width_, height_});
+    if (rescale) upload_bodies(scene, intensity);
     neon_.upload(scene, intensity);
     check_gl("Renderer: the GPU cannot hold the insides of the shapes");
-    draw_fills(bounds);
+    if (redraw || rescale || !neon_.empty()) draw_fills(bounds);
 }
 
 void Renderer::draw_fills(const Bounds& bounds) {

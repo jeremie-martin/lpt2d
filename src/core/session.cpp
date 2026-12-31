@@ -74,9 +74,8 @@ RenderSession::~RenderSession() { close(); }
 namespace {
 
 // What means nothing is refused with what is wrong, not rendered as something else.
-void refuse_faulty(const Scene& scene) {
-    if (const std::string fault = scene_fault(scene); !fault.empty())
-        throw std::invalid_argument("RenderSession: " + fault);
+void refuse_scene_fault(const std::string& fault) {
+    if (!fault.empty()) throw std::invalid_argument("RenderSession: " + fault);
 }
 
 void refuse_faulty(const Look& look) {
@@ -119,7 +118,8 @@ void RenderSession::trace_shot(const Shot& shot, int frame) {
 }
 
 void RenderSession::trace_frame(const Shot& shot, int frame, Update update) {
-    if (update != Update::View) refuse_faulty(shot.scene);
+    if (update == Update::Scene) refuse_scene_fault(scene_fault(shot.scene));
+    if (update == Update::Lighting) refuse_scene_fault(lighting_fault(shot.scene));
     use();
     const Bounds bounds = shot_bounds(shot);
 
@@ -137,11 +137,10 @@ void RenderSession::trace_frame(const Shot& shot, int frame, Update update) {
 
     if (update == Update::View) {
         r.reframe(bounds);
+    } else if (update == Update::Lighting) {
+        r.relight(shot.scene, bounds, trace.intensity);
     } else {
-        if (update == Update::Lighting)
-            r.relight(shot.scene, bounds);
-        else
-            r.upload_scene(shot.scene, bounds, {}, ray_grid(shot.trace.rays));
+        r.upload_scene(shot.scene, bounds, {}, ray_grid(shot.trace.rays));
         r.upload_fills(shot.scene, bounds, trace.intensity);
     }
     r.clear();
@@ -153,7 +152,8 @@ void RenderSession::trace_frame(const Shot& shot, int frame, Update update) {
     impl_->undeveloped = shot.look;
 }
 
-// Inputs to GPUScene. A group can contain both lamps and shapes.
+// These have already passed scene_fault and determine both the traced
+// geometry and the interiors. A group can contain both lamps and shapes.
 static bool same_bodies(const Scene& a, const Scene& b) {
     return a.materials == b.materials && a.shapes == b.shapes &&
            std::equal(a.groups.begin(), a.groups.end(), b.groups.begin(), b.groups.end(),
@@ -222,7 +222,7 @@ Measures RenderSession::measure(const MeasureRequest& request) {
 }
 
 std::vector<uint8_t> RenderSession::region(const Shot& shot, RegionOf kind, const std::string& name) {
-    refuse_faulty(shot.scene);
+    refuse_scene_fault(scene_fault(shot.scene));
     use();
     const Bounds bounds = shot_bounds(shot);
     bool found = false, closed = false;
@@ -257,7 +257,7 @@ RenderProfile RenderSession::profile() {
 }
 
 std::vector<float> RenderSession::trace_paths(const Shot& shot, int rays, int frame) {
-    refuse_faulty(shot.scene);
+    refuse_scene_fault(scene_fault(shot.scene));
     use();
     if (rays <= 0 || rays > 4'000'000)
         throw std::invalid_argument("RenderSession::trace_paths: rays must be between 1 and 4,000,000");

@@ -522,6 +522,8 @@ std::string light_type_name(const Light& light);
 // share outside 0 to 1, a colour outside the gamut, ...), or nothing.
 std::string material_fault(const Material& m);
 std::string light_fault(const Light& light);
+// All lamps, including those in groups, and the sky.
+std::string lighting_fault(const Scene& scene);
 // What is wrong with a look's numbers, or nothing. A renderer refuses such a look, and it is
 // neither loaded nor saved.
 std::string look_fault(const Look& look);

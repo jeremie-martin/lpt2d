@@ -231,6 +231,18 @@ def test_indexed_animation_matches_fresh_uploads():
         check(13)
         frame.camera.width = 6.0
         check(14)
+        # A new canvas with the same world bounds still needs new fills.
+        frame.canvas = _lpt2d.Canvas(224, 160)
+        check(15)
+        frame.trace.intensity = 0
+        check(16)
+        frame.trace.intensity = 1
+        check(17)
+        frame.scene.sky.intensity = -1
+        with pytest.raises(ValueError, match="sky: intensity"):
+            session.render_animation_frame(frame, 18)
+        frame.scene.sky.intensity = 0
+        check(19)
     finally:
         session.close()
 
@@ -267,8 +279,15 @@ def test_relighting_preserves_surface_emitters_and_group_placement():
         group.lights = [PointLight(intensity=-1)]
         with pytest.raises(ValueError, match="intensity"):
             session.render_animation_frame(frame, 4)
+        # Removing the last neon must also remove its contribution from
+        # the texture shared with the emission of the unchanged body.
         group.lights = [lamp]
         check(5)
+        group.lights = []
+        check(6)
+        group.transform = Transform2D(scale=(0, 1))
+        with pytest.raises(ValueError, match="scale"):
+            session.render_animation_frame(frame, 7)
     finally:
         reference.close()
         session.close()

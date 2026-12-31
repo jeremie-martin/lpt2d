@@ -22,6 +22,35 @@ can be summarized in this file.
 - Keep experiment-by-experiment detail only when it remains useful for future
   optimization work.
 
+## Reuse the interiors of an unchanged scene
+
+Animation already compares materials, shapes and every group transform
+before reusing the traced geometry. Use that same comparison for validation
+and display. Check the lamps and sky on each lighting change. Retain the
+fill vertices. Only a change of trace intensity calls for new colours
+on emitting bodies. Redraw if the view or targets changed, or if neon
+was or is present, since it shares the texture of the glowing bodies.
+
+Paired `render_animation_frame` calls against `74343d1` on the RTX 4090.
+Four passes in alternating order, two warm-up frames then 20 timed frames
+per scene, summed per-scene medians in ms. Take the 16 distinct Round
+scenes with active top-level lamps, using frame 37 for the animated
+ones. Each step multiplies their intensities by 1.005. For the trace
+intensity run instead multiply that setting by 0.992. RGB and HDR hashes
+matched for every sequence, including the warm-ups.
+
+| Change | Size | Rays | GCC | Clang |
+|---|---|---:|---:|---:|
+| Lamps | 640×360 | 4096 | 18.58 → 16.55 | 17.96 → 16.30 |
+| Lamps | 1920×1080 | 100k | 97.16 → 94.54 | 95.47 → 91.50 |
+| Trace intensity | 640×360 | 4096 | 19.29 → 17.29 | 18.48 → 16.65 |
+
+As a separate stress test, set every material's fill to 0.2 in Fibres,
+Touching Glass, Pollen, Crossing and Contact. On the 640×360 lamp test
+the sum went from 23.27 to 6.20 ms with GCC and 26.54 to 6.19 ms with
+Clang. Most of that gain comes from two large collections of round
+shapes. Their original materials have little or no fill.
+
 ## Parallel lossless PNG export
 
 The CLI, editor and Python now use standard zlib. Each worker filters

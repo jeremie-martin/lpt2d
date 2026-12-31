@@ -83,6 +83,10 @@ std::string spectrum_fault(const LightSpectrum& s) {
     return {};
 }
 
+std::string named(const char* kind, const std::string& id) {
+    return std::string(kind) + (id.empty() ? "" : " " + id) + ": ";
+}
+
 } // namespace
 
 std::string shape_fault(const Shape& shape) {
@@ -183,11 +187,21 @@ std::string light_fault(const Light& light) {
     }, light);
 }
 
+std::string lighting_fault(const Scene& scene) {
+    std::string why;
+    for_each_light(scene, [&](const Light& light) {
+        if (!why.empty()) return;
+        if (const std::string fault = light_fault(light); !fault.empty())
+            why = named("light", light_id(light)) + fault;
+    });
+    if (!why.empty()) return why;
+    const auto sky = first_of({out_of("intensity", scene.sky.intensity, 0.0f, kMost, ">= 0"),
+                               spectrum_fault(scene.sky.spectrum)});
+    return sky.empty() ? sky : "sky: " + sky;
+}
+
 std::string scene_fault(const Scene& scene) {
     std::string why;
-    const auto named = [](const char* kind, const std::string& id) {
-        return std::string(kind) + (id.empty() ? "" : " " + id) + ": ";
-    };
     for (const auto& [material_id, material] : scene.materials) {
         if (!why.empty()) break;
         if (const std::string fault = material_fault(material); !fault.empty())
@@ -213,17 +227,7 @@ std::string scene_fault(const Scene& scene) {
                 why = named("shape", shape_id(shape)) + "only a closed shape of glass has a surface that is not its material's";
         });
     });
-    for_each_light(scene, [&](const Light& light) {
-        std::visit([&](const auto& value) {
-            if (!why.empty()) return;
-            if (const std::string fault = light_fault(light); !fault.empty()) why = named("light", value.id) + fault;
-        }, light);
-    });
-    if (why.empty())
-        if (const std::string fault = first_of({out_of("intensity", scene.sky.intensity, 0.0f, kMost, ">= 0"),
-                                                spectrum_fault(scene.sky.spectrum)});
-            !fault.empty())
-            why = "sky: " + fault;
+    if (why.empty()) why = lighting_fault(scene);
     for (const Group& group : scene.groups) {
         if (!why.empty()) break;
         const Transform2D& t = group.transform;

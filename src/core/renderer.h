@@ -45,8 +45,9 @@ public:
     // The latter is multiplied by TraceConfig::intensity like the traced light.
     void upload_fills(const Scene& scene, const Bounds& bounds, float intensity);
 
-    // The same bodies and materials, with new lamps or sky.
-    void relight(const Scene& scene, const Bounds& bounds);
+    // After upload_scene and upload_fills, with the same bodies, materials
+    // and group transforms. Lamps, sky, view and intensity can change.
+    void relight(const Scene& scene, const Bounds& bounds, float intensity);
 
     // Same scene, intensity and canvas, with no view-dependent sky.
     void reframe(const Bounds& bounds);
@@ -185,6 +186,7 @@ private:
     // --- Fill pass (shape interiors) ---
     GLuint fill_program_ = 0;
     Insides fills_, bodies_;      // the fills, in colours of the display, and the light of bodies that glow, in any
+    float body_intensity_ = 1.0f; // baked into the glowing bodies' vertex colours
     GLenum inside_format_ = 0;
     struct InsideTarget {         // each resolved into a texture of its own, sampled in postprocess.frag
         GLuint fbo = 0, texture = 0;
@@ -220,6 +222,7 @@ private:
 
     void upload_lights(const Scene& scene, const Bounds& bounds, Canvas frame);
     void set_view(const Bounds& bounds);
+    void upload_bodies(const Scene& scene, float intensity);
     void draw_fills(const Bounds& bounds);
     void clear(double room);
     bool create_framebuffers();
