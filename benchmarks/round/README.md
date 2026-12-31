@@ -135,6 +135,8 @@ Read each shot separately. Lower errors are better.
 - **RMSE** pools squared error across channels, pixels, frames and trials before
   taking the square root. **Tile** reports the worst local RMSE across roughly
   16 × 16 pixel tiles and frames, averaging each tile over trials first.
+  `coarse_rmse` averages each tile's signed error per channel before squaring.
+  This catches noise that moves many nearby pixels together.
 - The [adjacent inputs](adjacent/manifest.json) add frames 36 and 38 around each
   motion shot at frame 37. **RGB Δ** compares signed changes between neighbouring
   frames against the same changes in the reference. Each trial locks the scramble

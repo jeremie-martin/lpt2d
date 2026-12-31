@@ -64,6 +64,19 @@ def test_a_missed_feature_at_the_edge_does_not_disappear_in_the_average():
     assert result["worst_tile_rmse"] == 2
 
 
+def test_coherent_noise_survives_averaging_even_when_pixel_errors_match():
+    ref = np.zeros((1, 16, 32, 3))
+    for period, coarse_rmse in [(1, 0), (16, 1)]:
+        noise = np.ones_like(ref)
+        noise[:, :, (np.arange(32) // period) % 2 == 0] *= -1
+        scores = quality.Errors(ref, ref)
+        scores.add(ref + noise)
+        scores.add(ref - noise)
+        result = scores.report()
+        assert result["rmse"] == result["worst_tile_rmse"] == 1
+        assert result["coarse_rmse"] == coarse_rmse
+
+
 def test_temporal_error_removes_real_motion_and_keeps_flicker():
     ref = np.array([245, 5, 245], dtype=np.uint8)[:, None, None, None]
     ref = np.broadcast_to(ref, (3, 1, 1, 3))
@@ -144,7 +157,7 @@ def test_both_builds_see_the_same_trials_against_independent_references(tmp_path
 
 def test_budget_matching_does_not_extrapolate_or_trade_away_a_local_error():
     def run(ms, rmse, tile):
-        values = {"rmse": rmse, "worst_tile_rmse": tile}
+        values = {"rmse": rmse, "worst_tile_rmse": tile, "coarse_rmse": rmse}
         return {"median_ms": ms, "hdr": values, "rgb": values}
 
     trials = [
@@ -161,5 +174,5 @@ def test_budget_matching_does_not_extrapolate_or_trade_away_a_local_error():
     for t in trials:
         for r in t["runs"]:
             r.update(hdr_change=r["hdr"], rgb_change=r["rgb"])
-    trials[-1]["runs"][1]["rgb_change"] = {"rmse": 5, "worst_tile_rmse": 10}
+    trials[-1]["runs"][1]["rgb_change"] = {"rmse": 2, "worst_tile_rmse": 5, "coarse_rmse": 4}
     assert quality.matches(trials)[1]["fastest_rays_within_error"] is None

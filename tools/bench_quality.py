@@ -37,14 +37,14 @@ def cases(group, names=()):
                 yield row["name"], [row]
 
 
-def tiles(squared):
-    """Mean squared error per tile, including the edges without tiny leftover strips."""
-    _, h, w, _ = squared.shape
+def tiles(values):
+    """Spatial means per channel, including the edges without tiny leftover strips."""
+    _, h, w, _ = values.shape
     y = np.linspace(0, h, max(1, h // 16) + 1, dtype=int)
     x = np.linspace(0, w, max(1, w // 16) + 1, dtype=int)
-    sums = np.add.reduceat(squared.sum(axis=-1), y[:-1], axis=1)
-    sums = np.add.reduceat(sums, x[:-1], axis=2)
-    return sums / (3 * np.outer(np.diff(y), np.diff(x)))
+    sums = np.add.reduceat(values, x[:-1], axis=2)
+    sums = np.add.reduceat(sums, y[:-1], axis=1)
+    return sums / np.outer(np.diff(y), np.diff(x))[..., None]
 
 
 class Errors:
@@ -59,14 +59,17 @@ class Errors:
         self.floor = np.square(np.subtract(a, b, dtype=np.float64)).mean() / 4
         self.total = np.zeros_like(self.target)
         self.patches = 0.0
+        self.coarse = 0.0
         self.mse = []
 
     def add(self, trial):
         error = trial - self.target
         self.total += error
+        # Pool signed errors first to expose noise that moves many pixels together.
+        self.coarse += np.square(tiles(error)).mean()
         square = np.square(error, out=error)
         self.mse.append(float(square.mean()))
-        self.patches = self.patches + tiles(square)
+        self.patches = self.patches + tiles(square).mean(axis=-1)
 
     def report(self):
         n = len(self.mse)
@@ -77,6 +80,7 @@ class Errors:
         variance = max(0.0, (mse - mean_square) * n / (n - 1))
         return {
             "rmse": math.sqrt(mse),
+            "coarse_rmse": math.sqrt(self.coarse / n),
             "worst_tile_rmse": math.sqrt(np.max(self.patches) / n),
             "noise_rms": math.sqrt(variance),
             "reference_rms": math.sqrt(np.square(self.target).mean()),
@@ -131,7 +135,7 @@ def matches(trials):
             if all(
                 run[key][metric] <= base[key][metric]
                 for key in metrics
-                for metric in ("rmse", "worst_tile_rmse")
+                for metric in ("rmse", "worst_tile_rmse", "coarse_rmse")
             )
         ]
         result.append(
