@@ -37,17 +37,27 @@ static uint32_t trace_seed(const TraceConfig& cfg) {
     return value;
 }
 
-// Direction numbers of Sobol dimensions 2 to 5 (Joe & Kuo), 32 each; the
-// first dimension is bit reversal and needs none.
-static std::array<uint32_t, 128> sobol_directions() {
+// Direction numbers of Sobol dimensions 2 to 9 (Joe & Kuo). The first
+// dimension is bit reversal. Each table holds four dimensions side by
+// side so one uvec4 lookup per set bit supplies all four.
+static constexpr auto sobol_directions() {
     struct Dim {
         int degree;
         uint32_t coeffs;
-        uint32_t m[3];
+        uint32_t m[5];
     };
-    constexpr Dim dims[4] = {{1, 0, {1, 0, 0}}, {2, 1, {1, 3, 0}}, {3, 1, {1, 3, 1}}, {3, 2, {1, 1, 1}}};
-    std::array<uint32_t, 128> out{};
-    for (int d = 0; d < 4; ++d) {
+    constexpr Dim dims[] = {
+        {1, 0, {1}},
+        {2, 1, {1, 3}},
+        {3, 1, {1, 3, 1}},
+        {3, 2, {1, 1, 1}},
+        {4, 1, {1, 1, 3, 3}},
+        {4, 4, {1, 3, 5, 13}},
+        {5, 2, {1, 1, 5, 5, 17}},
+        {5, 4, {1, 1, 5, 5, 5}},
+    };
+    std::array<std::array<uint32_t, 128>, 2> out{};
+    for (size_t d = 0; d < std::size(dims); ++d) {
         const int s = dims[d].degree;
         uint32_t m[32];
         for (int k = 0; k < s; ++k)
@@ -59,7 +69,7 @@ static std::array<uint32_t, 128> sobol_directions() {
                     m[k] ^= m[k - i] << i;
         }
         for (int k = 0; k < 32; ++k)
-            out[32 * d + k] = m[k] << (31 - k);
+            out[d / 4][4 * k + d % 4] = m[k] << (31 - k);
     }
     return out;
 }
@@ -310,9 +320,11 @@ GLuint Renderer::trace_program(bool surfaces, bool single_word, Tracer variant) 
     cached = program;
     if (!program) return 0;
 
-    const auto sobol = sobol_directions();
+    static constexpr auto sobol = sobol_directions();
     glUseProgram(program);
-    glUniform1uiv(glGetUniformLocation(program, "uSobol"), 128, sobol.data());
+    glUniform4uiv(glGetUniformLocation(program, "uSobol"), 32, sobol[0].data());
+    if (sampling_ == Sampling::Weighted)
+        glUniform4uiv(glGetUniformLocation(program, "uScatter"), 32, sobol[1].data());
     glUseProgram(0);
     return program;
 }

@@ -39,6 +39,13 @@ half-reflecting mirror returns every ray at half weight. The lower bound
 on `L` limits the extra work on dark surfaces. The usual roulette on paths
 carrying little light still applies.
 
+Both methods draw the light and direction, wavelength, position and first
+event from scrambled Sobol points. Weighted sampling uses four more
+coordinates of each point for the first few scattering decisions, including
+rough facets, diffuse directions and dispersion. It then continues on the
+per-ray pseudorandom stream. This spreads the early paths more evenly
+without changing the angular distribution of a material.
+
 When inspecting `trace_paths`, compare the energy carried by the returned
 segments. A count of paths alone no longer measures reflectance.
 

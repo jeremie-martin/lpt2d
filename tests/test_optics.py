@@ -277,6 +277,26 @@ def test_weighted_repeated_reflections_follow_the_geometric_series(reflectance):
     assert np.dot(flux(s), length(s)) / emitted == pytest.approx(expected, rel=0.01)
 
 
+def test_weighted_diffuse_scattering_stratifies_the_cosine_law():
+    """A plane reflects into a half circle with uniform sine and no preferred side."""
+    floor = {"type": "segment", "a": [-1, 0], "b": [1, 0], "material_id": "wall"}
+    rays = 65536
+    s = paths(
+        {"wall": material("diffuse", reflectance=1.0)},
+        [floor],
+        [beam((0, 1), (0, -1), radius=0.1)],
+        rays=rays,
+        depth=2,
+        sampling="weighted",
+    )
+    outgoing = headings(s[s[:, 1] == 0])
+    assert len(outgoing) == rays
+    assert np.all(outgoing[:, 1] > 0.0)
+    # Each dyadic stratum receives one ray, up to float rounding of its heading.
+    centres = (np.arange(rays) + 0.5) * 2 / rays - 1
+    assert np.max(np.abs(np.sort(outgoing[:, 0]) - centres)) < 1 / rays + 1e-6
+
+
 # What the makers' data sheets give for a few of the glasses a material can be by name: the
 # index at the d line, the Abbe number (index - 1) / (n_F - n_C), and for N-BK7 the index at
 # the mercury h and g lines and the helium r line.
@@ -1103,7 +1123,7 @@ def test_a_splitter_on_glass_keeps_all_the_light_within_it_too(incidence):
 
 # ── Rough surfaces ──────────────────────────────────────────────────────
 def off_a_rough_plate(
-    alpha: float, incidence: float, rays: int, plate: dict | None = None
+    alpha: float, incidence: float, rays: int, plate: dict | None = None, *, sampling="standard"
 ) -> np.ndarray:
     """The angles to the normal, positive on the far side from the source, at which the rays of
     a thin beam leave a rough plate on y = 0 that they meet at `incidence`: the mirror
@@ -1112,7 +1132,7 @@ def off_a_rough_plate(
     shapes = [{"type": "segment", "a": [-50.0, 0.0], "b": [50.0, 0.0], "material_id": "plate"}]
     source = (-math.sin(incidence), math.cos(incidence))
     lamp = beam(source, (-source[0], -source[1]), radius=1e-4)
-    s = paths({"plate": plate}, shapes, [lamp], rays=rays, depth=2)
+    s = paths({"plate": plate}, shapes, [lamp], rays=rays, depth=2, sampling=sampling)
     first = s[s[:, 1] > 0.5 * source[1]]
     assert len(first) == rays
     d = headings(continuing(s, first))
@@ -1136,11 +1156,12 @@ def once_off_ggx(alpha: float, incidence: float, out):
 @pytest.mark.parametrize(
     ("alpha", "incidence", "most"), [(0.05, 0.0, 0.002), (0.15, 0.7, 0.03), (0.3, 1.1, 0.15)]
 )
-def test_a_rough_mirror_spreads_light_as_ggx_facets_do(alpha, incidence, most):
+@pytest.mark.parametrize("sampling", ["standard", "weighted"])
+def test_a_rough_mirror_spreads_light_as_ggx_facets_do(alpha, incidence, most, sampling):
     """The light that leaves after one facet goes where the microfacet model sends it, shadowing
     included; the rest, at most `most` of it here, met another facet and is added to that."""
     rays = 400_000
-    out = off_a_rough_plate(alpha, incidence, rays)
+    out = off_a_rough_plate(alpha, incidence, rays, sampling=sampling)
     edges = np.linspace(-math.pi / 2, math.pi / 2, 181)
     seen = np.histogram(out, edges)[0] / rays
     fine = np.linspace(-math.pi / 2, math.pi / 2, 180 * 64 + 1)[:-1] + math.pi / (2 * 180 * 64)

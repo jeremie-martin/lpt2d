@@ -228,7 +228,10 @@ uniform uint uSeed;       // frame seed
 uniform uint uMaxDepth;
 uniform uint uMaxSegments;
 uniform vec4 uClip;       // world rectangle outside which nothing is recorded: min.xy, max.xy
-uniform uint uSobol[128]; // direction numbers of Sobol dimensions 1 to 4
+uniform uvec4 uSobol[32]; // direction numbers of Sobol dimensions 2 to 5
+#ifdef WEIGHTED_SAMPLING
+uniform uvec4 uScatter[32]; // dimensions 6 to 9
+#endif
 
 const float PI = 3.14159265358979;
 const float TWO_PI = 2.0 * PI;
@@ -274,23 +277,48 @@ uint laine_karras(uint x, uint seed) {
 
 uint owen(uint x, uint seed) { return bitfieldReverse(laine_karras(bitfieldReverse(x), seed)); }
 
-// Five scrambled Sobol coordinates of point `index`: the first in all its 32 bits, three more,
-// and the fifth. The scrambling is Owen's, by seed: another seed is another set of points, as
-// evenly spread.
+#ifdef WEIGHTED_SAMPLING
+vec4 choices;
+int choice;
+#endif
+
+// Use the extra coordinates, in order, for the first few decisions that
+// steer the path. Roulette and facet heights stay on the random stream.
+float scatter_sample() {
+#ifdef WEIGHTED_SAMPLING
+    if (choice < 4)
+        return choices[choice++];
+#endif
+    return rand01();
+}
+
+vec4 scramble(uvec4 x, uint seed) {
+    return vec4(to_unit(owen(x.x, hash_u32(seed))), to_unit(owen(x.y, hash_u32(seed + 1u))),
+                to_unit(owen(x.z, hash_u32(seed + 2u))), to_unit(owen(x.w, hash_u32(seed + 3u))));
+}
+
+// The first coordinate retains all 32 bits for choosing a light and direction.
+// Dimensions 2 to 5 supply wavelength, position, first event and line-space sample.
 vec3 sobol(uint index, uint seed, out uint first, out float fifth) {
-    uvec4 x = uvec4(bitfieldReverse(index), 0u, 0u, 0u);
-    uint x5 = 0u;
+    uvec4 x = uvec4(0u);
+#ifdef WEIGHTED_SAMPLING
+    uvec4 extra = uvec4(0u);
+#endif
     for (uint i = index; i != 0u; i &= i - 1u) {
         int b = findLSB(i);
-        x.y ^= uSobol[b];
-        x.z ^= uSobol[32 + b];
-        x.w ^= uSobol[64 + b];
-        x5 ^= uSobol[96 + b];
+        x ^= uSobol[b];
+#ifdef WEIGHTED_SAMPLING
+        extra ^= uScatter[b];
+#endif
     }
-    fifth = to_unit(owen(x5, hash_u32(seed + 5u)));
-    first = owen(x.x, hash_u32(seed + 1u));
-    return vec3(to_unit(owen(x.y, hash_u32(seed + 2u))), to_unit(owen(x.z, hash_u32(seed + 3u))),
-                to_unit(owen(x.w, hash_u32(seed + 4u))));
+#ifdef WEIGHTED_SAMPLING
+    choices = scramble(extra, seed + 6u);
+    choice = 0;
+#endif
+    first = owen(bitfieldReverse(index), hash_u32(seed + 1u));
+    vec4 samples = scramble(x, seed + 2u);
+    fifth = samples.w;
+    return samples.xyz;
 }
 
 // ── Spectrum ────────────────────────────────────────────────────────────
@@ -347,7 +375,7 @@ vec4 spectral_response(vec4 nm, vec3 c) {
 
 // Lambertian in 2D: density proportional to the cosine about n.
 vec2 cosine_scatter_2d(vec2 n) {
-    float s = 2.0 * rand01() - 1.0;
+    float s = 2.0 * scatter_sample() - 1.0;
     return n * sqrt(1.0 - s * s) + vec2(-n.y, n.x) * s;
 }
 
@@ -1389,7 +1417,7 @@ void main() {
                     rd = dot(rd, up) < 0.0 ? reflect(rd, up) : rd;
                     break;
                 }
-                n = facing_facet(-rd, up, alpha, rand01());
+                n = facing_facet(-rd, up, alpha, scatter_sample());
             } else if (facets == 1) {
                 break;
             }
@@ -1436,7 +1464,7 @@ void main() {
             float pa = dot(weight, max(1.0 - p_reflect - p_transmit - p_diffuse, 0.0)) / total;
             float span = pr + pt + pd + pa;
 #endif
-            float u = (first_event ? u_event : rand01()) * span;
+            float u = (first_event ? u_event : scatter_sample()) * span;
             first_event = false;
 
             if (u < pr) {
@@ -1450,7 +1478,7 @@ void main() {
                 if (share < 1.0 && (eta.x != eta.y || eta.x != eta.z || eta.x != eta.w)) {
                     weight = carried * visibility;
                     total = weight.x + weight.y + weight.z + weight.w;
-                    float pick = rand01() * total;
+                    float pick = scatter_sample() * total;
                     int j = pick < weight.x ? 0 : pick < weight.x + weight.y ? 1 : pick < weight.x + weight.y + weight.z ? 2 : 3;
                     if (!(weight[j] > 0.0))
                         return;
