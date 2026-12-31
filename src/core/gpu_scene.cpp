@@ -273,8 +273,9 @@ GPUScene::GPUScene(const Scene& scene, const Bounds& bounds, Canvas canvas) {
         // primitive represents the contact, including the part of a blended corner.
         const auto rank = [&](const Layer& l) {
             const auto coat = [&](const std::string& edge) {
-                const Material& m = resolve_material_id(surface_id(*l.body, edge), scene.materials);
-                return std::tie(m.emission, m.kind, m.reflectance, m.roughness, m.color, m.emission_spectrum);
+                const Material m = used_fields(resolve_material_id(surface_id(*l.body, edge), scene.materials));
+                return std::tuple(m.emission, m.kind, m.reflectance, m.roughness, m.color,
+                                  m.emission > 0.0f ? m.emission_spectrum : LightSpectrum{});
             };
             const auto* p = l.piece;
             return std::tuple(coat(p ? p->surface_from : unnamed), coat(p ? p->surface_to : unnamed),

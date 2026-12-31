@@ -238,6 +238,11 @@ inline Material mat_emissive(float emission, Material base = mat_absorber(), Lig
     return base;
 }
 
+// A material or a spectrum with the fields its kind does not use at their defaults, as a file has
+// it. The editor keeps those, for when the kind is changed back; they mean nothing.
+LightSpectrum used_fields(const LightSpectrum& spectrum);
+Material used_fields(const Material& material);
+
 using MaterialMap = std::map<std::string, Material>;
 
 inline const Material& resolve_material_id(std::string_view material_id,

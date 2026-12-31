@@ -92,6 +92,31 @@ bool set_glass(Material& m, std::string_view name) {
     return true;
 }
 
+LightSpectrum used_fields(const LightSpectrum& s) {
+    switch (s.type) {
+        case LightSpectrumType::Range: return {.wavelength_min = s.wavelength_min, .wavelength_max = s.wavelength_max};
+        case LightSpectrumType::Color: return light_spectrum_color(s.color);
+        case LightSpectrumType::Blackbody: return light_spectrum_blackbody(s.temperature);
+        case LightSpectrumType::Lines: return light_spectrum_lines(s.lines);
+    }
+    return s;
+}
+
+Material used_fields(const Material& m) {
+    Material used{.kind = m.kind, .color = m.color, .emission = m.emission, .fill = m.fill,
+                  .emission_spectrum = used_fields(m.emission_spectrum)};
+    if (m.kind == MaterialKind::Glass) {
+        used.ior = m.ior;
+        used.dispersion = m.dispersion;
+        used.absorption = m.absorption;
+        used.glass = m.glass;
+    } else if (m.kind != MaterialKind::Absorber) {
+        used.reflectance = m.reflectance;
+    }
+    if (m.kind != MaterialKind::Diffuse && m.kind != MaterialKind::Absorber) used.roughness = m.roughness;
+    return used;
+}
+
 void ensure_scene_entity_ids(Scene& scene) {
     std::set<std::string> used_ids = collect_entity_ids(scene); // the names that are taken, wherever they are
     for_each_shape(scene, [&](Shape& shape) {

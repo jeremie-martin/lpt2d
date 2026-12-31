@@ -73,3 +73,22 @@ TEST(the_smaller_of_two_bodies_is_the_innermost_whatever_its_shape) {
         ASSERT_NEAR(innermost, radius < 1.0f ? 1.6f : 1.4f, 1e-6f);
     }
 }
+
+TEST(what_a_material_does_not_use_does_not_choose_the_coating_of_a_contact) {
+    Material red = mat_diffuse(1.0f), blue = mat_diffuse(1.0f);
+    red.color = {1, 0, 0};
+    blue.color = {0, 0, 1};
+    red.emission_spectrum = light_spectrum_color({0, 1, 0}); // it does not shine
+    const auto shown = [&](float roughness, float temperature) {
+        blue.roughness = roughness;
+        blue.emission_spectrum.temperature = temperature;
+        Scene scene;
+        scene.materials = {{"red", red}, {"blue", blue}};
+        scene.shapes = {Segment{"a", {0, 0}, {1, 1}, "red"}, Segment{"b", {0, 0}, {1, 1}, "blue"}};
+        const GPUScene gpu = packed(scene);
+        const GPUMaterial& first = gpu.materials[gpu.regions[gpu.num_regions].medium & 0x7fffu];
+        return std::vector<float>{first.spectral_c0, first.spectral_c1, first.spectral_c2};
+    };
+    ASSERT_TRUE(shown(0.0f, 6500.0f) == shown(1.0f, 6500.0f));
+    ASSERT_TRUE(shown(0.0f, 6500.0f) == shown(0.0f, 3000.0f));
+}
