@@ -24,6 +24,7 @@ static unsigned char* compress_png(unsigned char* data, int length, int* written
     return buffer;
 }
 #define STBIW_ZLIB_COMPRESS compress_png
+#define STBIW_CRC32(data, size) libdeflate_crc32(0, data, size)
 #endif
 
 // stb goes on writing after an allocation that failed: such a one ends the export instead, and what
