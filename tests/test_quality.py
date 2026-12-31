@@ -65,6 +65,37 @@ def test_a_missed_feature_at_the_edge_does_not_disappear_in_the_average():
     assert result["worst_tile_rmse"] == 2
 
 
+def test_omitting_a_pair_finds_the_new_worst_tile_and_flags_a_fragile_match():
+    blank = np.zeros((1, 16, 32, 3))
+    peak = blank.copy()
+    peak[:, :, :16] = 4
+    other = blank.copy()
+    other[:, :, 16:] = 3
+
+    def run(images, ms):
+        scores = quality.Errors(blank, blank)
+        for image in images:
+            scores.add(image)
+        errors = scores.report()
+        return {"median_ms": ms, "rays_per_frame": 120, "hdr": errors, "rgb": errors}
+
+    base = run([blank + 2.7] * 4, 3)
+    fast = run([peak, other, other, other], 1)
+    robust = run([blank + 2] * 4, 2)
+    omissions = fast["hdr"]["omit_one"]
+    assert omissions[0]["worst_tile_rmse"] == 3
+    assert omissions[1]["worst_tile_rmse"] == pytest.approx(np.sqrt(6))
+    assert omissions[0]["coarse_rmse"] == omissions[0]["rmse"] == pytest.approx(3 / np.sqrt(2))
+    trials = [
+        {"rays": 100, "runs": [base, fast]},
+        {"rays": 200, "runs": [base, robust]},
+    ]
+    matches = quality.matches(trials)
+    assert matches[-1]["fastest_rays_within_error"] == 100
+    assert matches[-1]["fastest_rays_stable"] == 200
+    assert "omitted used 200" in quality.summary({"trials": trials, "matches": matches})
+
+
 def test_coherent_noise_survives_averaging_even_when_pixel_errors_match():
     ref = np.zeros((1, 16, 32, 3))
     for period, coarse_rmse in [(1, 0), (16, 1)]:
@@ -105,6 +136,8 @@ def test_temporal_error_removes_real_motion_and_keeps_flicker():
         "--rays 0",
         "--pilot-rays 0",
         "--rays 1024 --reference-rays 1024",
+        f"--reference-seed {quality.REFERENCE_START - 1}",
+        f"--reference-seed {2**31 - 1}",
         "--vary-seeds",
         f"--group adjacent --vary-seeds --first-seed {quality.REFERENCE_START - 17}",
     ],
@@ -129,6 +162,8 @@ def test_both_builds_see_the_same_trials_against_independent_references(tmp_path
             "4096",
             "--reference-rays",
             "16384",
+            "--reference-seed",
+            str(quality.REFERENCE_START + 20),
             "--seeds",
             "2",
         ]
@@ -148,7 +183,7 @@ def test_both_builds_see_the_same_trials_against_independent_references(tmp_path
         assert ref_a != ref_b
         for i, ref in enumerate((ref_a, ref_b)):
             _, _, independent, _ = quality.render(
-                workers[0], [row], 96, 16384, quality.REFERENCE_START + i, False
+                workers[0], [row], 96, 16384, quality.REFERENCE_START + 20 + i, False
             )
             assert ref == independent
         for key in ("hdr", "rgb"):
@@ -160,6 +195,7 @@ def test_both_builds_see_the_same_trials_against_independent_references(tmp_path
 def test_budget_matching_does_not_extrapolate_or_trade_away_a_local_error():
     def run(ms, rmse, tile):
         values = {"rmse": rmse, "worst_tile_rmse": tile, "coarse_rmse": rmse}
+        values["omit_one"] = [values.copy()] * 2
         return {"median_ms": ms, "rays_per_frame": 120, "hdr": values, "rgb": values}
 
     trials = [
@@ -178,7 +214,7 @@ def test_budget_matching_does_not_extrapolate_or_trade_away_a_local_error():
     for t in trials:
         for r in t["runs"]:
             r.update(hdr_change=r["hdr"], rgb_change=r["rgb"])
-    trials[-1]["runs"][1]["rgb_change"] = {"rmse": 2, "worst_tile_rmse": 5, "coarse_rmse": 4}
+    trials[-1]["runs"][1]["rgb_change"] = dict(trials[-1]["runs"][1]["rgb"], coarse_rmse=4)
     assert quality.matches(trials)[1]["fastest_rays_within_error"] is None
 
 

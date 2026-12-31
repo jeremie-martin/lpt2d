@@ -17,6 +17,7 @@ else:
     import bench_round as suite
 
 REFERENCE_START = 1 << 30
+ERROR_METRICS = ("rmse", "coarse_rmse", "worst_tile_rmse")
 
 
 def cases(group, names=()):
@@ -66,18 +67,18 @@ class Errors:
         self.target = np.add(a, b, dtype=np.float64) * 0.5
         self.floor = np.square(np.subtract(a, b, dtype=np.float64)).mean() / 4
         self.total = np.zeros_like(self.target)
-        self.patches = 0.0
-        self.coarse = 0.0
+        self.patches = []
+        self.coarse = []
         self.mse = []
 
     def add(self, trial):
         error = trial - self.target
         self.total += error
         # Pool signed errors first to expose noise that moves many pixels together.
-        self.coarse += np.square(tiles(error)).mean()
+        self.coarse.append(float(np.square(tiles(error)).mean()))
         square = np.square(error, out=error)
         self.mse.append(float(square.mean()))
-        self.patches = self.patches + tiles(square).mean(axis=-1)
+        self.patches.append(tiles(square).mean(axis=-1))
 
     def report(self):
         n = len(self.mse)
@@ -86,10 +87,23 @@ class Errors:
         mean_square = np.square(mean_error).mean()
         # The common reference cancels in the between-trial sample variance.
         variance = max(0.0, (mse - mean_square) * n / (n - 1))
+        patches = np.sum(self.patches, axis=0)
+        # A match near the crossover may depend on one lucky scramble. Retain
+        # the errors with each paired trial omitted, including a fresh search
+        # for the worst tile. The raw images can still be discarded after add().
+        omitted = [
+            {
+                "rmse": math.sqrt(statistics.mean(self.mse[:i] + self.mse[i + 1 :])),
+                "coarse_rmse": math.sqrt(statistics.mean(self.coarse[:i] + self.coarse[i + 1 :])),
+                "worst_tile_rmse": math.sqrt(np.max(patches - patch) / (n - 1)),
+            }
+            for i, patch in enumerate(self.patches)
+        ]
         return {
             "rmse": math.sqrt(mse),
-            "coarse_rmse": math.sqrt(self.coarse / n),
-            "worst_tile_rmse": math.sqrt(np.max(self.patches) / n),
+            "coarse_rmse": math.sqrt(statistics.mean(self.coarse)),
+            "worst_tile_rmse": math.sqrt(np.max(patches) / n),
+            "omit_one": omitted,
             "noise_rms": math.sqrt(variance),
             "reference_rms": math.sqrt(np.square(self.target).mean()),
             "reference_noise_rms": math.sqrt(self.floor),
@@ -134,24 +148,33 @@ def matches(trials):
     metrics = ["hdr", "rgb"]
     if "rgb_change" in candidates[0][1]:
         metrics.extend(("hdr_change", "rgb_change"))
+
+    def within(a, b):
+        return all(a[m] <= b[m] for m in ERROR_METRICS)
+
     result = []
     for trial in trials:
         base = trial["runs"][0]
         within_time = [n for n, run in candidates if run["median_ms"] <= base["median_ms"]]
-        within_error = [
-            (run["median_ms"], n, run["rays_per_frame"])
-            for n, run in candidates
+        within_error = []
+        stable = []
+        for n, run in candidates:
+            if not all(within(run[key], base[key]) for key in metrics):
+                continue
+            match = (run["median_ms"], n, run["rays_per_frame"])
+            within_error.append(match)
             if all(
-                run[key][metric] <= base[key][metric]
+                within(a, b)
                 for key in metrics
-                for metric in ("rmse", "worst_tile_rmse", "coarse_rmse")
-            )
-        ]
+                for a, b in zip(run[key]["omit_one"], base[key]["omit_one"], strict=True)
+            ):
+                stable.append(match)
         result.append(
             {
                 "baseline_rays": trial["rays"],
                 "most_rays_within_time": max(within_time, default=None),
                 "fastest_rays_within_error": min(within_error)[1] if within_error else None,
+                "fastest_rays_stable": min(stable)[1] if stable else None,
                 "fewest_traced_rays_per_frame_within_error": min(
                     (fresh for _, _, fresh in within_error), default=None
                 ),
@@ -168,7 +191,7 @@ def measure(rows, workers, args, *, plan_row=None):
     stride = len(rows) if args.vary_seeds else 1
     # Keep the reference clips identical when comparing locked and varying seeds.
     refs = [
-        render(workers[0], rows, args.width, args.reference_rays, REFERENCE_START + i, False)
+        render(workers[0], rows, args.width, args.reference_rays, args.reference_seed + i, False)
         for i in range(2)
     ]
     a, b = [entry[0] for entry in refs]
@@ -237,7 +260,7 @@ def compare(args):
         "height": args.width * 9 // 16,
         "rays": args.rays,
         "reference_rays": args.reference_rays,
-        "reference_first_seed": REFERENCE_START,
+        "reference_first_seed": args.reference_seed,
         "first_seed": args.first_seed,
         "seeds": args.seeds,
         "vary_seeds": args.vary_seeds,
@@ -264,10 +287,34 @@ def compare(args):
                     if "rgb_change" in run:
                         line += f" {run['rgb_change']['rmse']:9.3f}"
                     print(line, flush=True)
+            if result["matches"]:
+                print(summary(result), flush=True)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("x") as stream:
         json.dump(report, stream, indent=2, allow_nan=False)
         stream.write("\n")
+
+
+def summary(result):
+    """Compare the fastest quality match with the highest baseline budget."""
+    match = result["matches"][-1]
+    target = match["baseline_rays"]
+    rays = match["fastest_rays_within_error"]
+    if rays is None:
+        return f"  No tested budget matched all errors at {target:,} baseline rays."
+    trials = {trial["rays"]: trial["runs"] for trial in result["trials"]}
+    before, after = trials[target][0], trials[rays][1]
+    stable = match["fastest_rays_stable"]
+    text = (
+        f"  Fastest match for {target:,} baseline rays used a {rays:,} budget, "
+        f"{after['rays_per_frame']:,.0f} fresh rays/frame, "
+        f"{after['median_ms']:.2f} vs {before['median_ms']:.2f} ms."
+    )
+    if stable == rays:
+        return text + " It held with any one seed pair omitted."
+    if stable is None:
+        return text + " All matches were sensitive to seed choice."
+    return text + f" The fastest match that held with any one pair omitted used {stable:,}."
 
 
 def parse_args(argv=None):
@@ -291,6 +338,9 @@ def parse_args(argv=None):
     parser.add_argument("--rays", type=int, nargs="+", default=[131072, 524288, 2097152])
     parser.add_argument("--reference-rays", type=int, default=16777216, help="rays per reference")
     parser.add_argument(
+        "--reference-seed", type=int, default=REFERENCE_START, help="first of two reference seeds"
+    )
+    parser.add_argument(
         "--pilot-rays",
         type=int,
         default=32768,
@@ -313,6 +363,8 @@ def parse_args(argv=None):
         parser.error("Use an even number of trials, at least two")
     if args.vary_seeds and args.group != "adjacent":
         parser.error("--vary-seeds needs --group adjacent")
+    if not REFERENCE_START <= args.reference_seed <= 2**31 - 2:
+        parser.error("Choose two consecutive reference seeds between 2^30 and 2^31 - 1")
     if (
         args.first_seed < 0
         or args.first_seed + args.seeds * (3 if args.vary_seeds else 1) > REFERENCE_START

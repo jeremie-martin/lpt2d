@@ -129,7 +129,9 @@ By default, the first build renders **two independent 16,777,216-ray references*
 per frame. Each method renders six scrambles at each of three ray counts. Use
 `--rays 131072 262144 524288`, `--reference-rays`, `--seeds` and `--first-seed`
 to refine the comparison or confirm it on fresh scrambles. The runner reserves
-frame numbers starting at 2³⁰ for references. It alternates build order, checks
+frame numbers starting at 2³⁰ for references. Use `--reference-seed 1073741826`
+for a fresh pair, or leave the default to compare against the original pair.
+It alternates build order, checks
 the last trial against its warm-up, and times the full Python render through RGB
 download. The extra HDR readback and analysis are outside the timer. Repeated
 shots can keep geometry resident. Use the regular core run for throughput.
@@ -169,8 +171,16 @@ candidate budget within the baseline median time and the fastest tested budget
 matching or improving **all** global and local errors, including changes on clips.
 A separate field, `fewest_traced_rays_per_frame_within_error`, gives the
 smallest actual ray cost meeting the same checks. The fastest choice can differ.
-A missing match is `null`. These are observations on a finite grid. Add budgets
-near a crossover and repeat close calls before drawing conclusions.
+A missing match is `null`. The console summarizes the fastest match against the
+highest baseline budget, including the time for both.
+
+For each trial seed, the runner also drops the corresponding pair of renders
+and recomputes all errors, including which tile is worst. `fastest_rays_stable`
+requires a match on the full sample and on every such subset. The JSON retains
+the individual `omit_one` results in seed order. This checks sensitivity to a
+single trial. The same two references are used throughout. Add budgets near a
+crossover and repeat close calls with fresh trials and references before
+drawing conclusions.
 
 Check `noise_rms` across trials, `channel_drift` and the reference uncertainty
 `reference_noise_rms` (half the RMS difference of the references). Raise the
