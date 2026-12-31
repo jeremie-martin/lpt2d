@@ -309,3 +309,31 @@ TEST(auto_fit_centres_a_lone_point_light_in_a_nonempty_view) {
     ASSERT_TRUE(bounds.max.x > bounds.min.x && bounds.max.y > bounds.min.y);
     ASSERT_EQ((bounds.max + bounds.min) * 0.5f, (Vec2{3, -7}));
 }
+
+// Whatever a transform does to an ellipse it does to each of its points, large or small, and thin or round.
+TEST(an_ellipse_under_a_transform_is_the_ellipse_through_its_points) {
+    const auto expect = [](const Ellipse& e, const Transform2D& t) {
+        const auto after = std::get<Ellipse>(transform_shape(e, t));
+        const double c = std::cos((double)after.rotation), s = std::sin((double)after.rotation);
+        for (int i = 0; i < 16; ++i) {
+            const double u = i * std::numbers::pi / 8.0, ec = std::cos((double)e.rotation), es = std::sin((double)e.rotation);
+            const double x = e.semi_a * std::cos(u), y = e.semi_b * std::sin(u);
+            // About the centre, so that the place takes nothing from the size.
+            const double px = t.scale.x * (ec * x - es * y), py = t.scale.y * (es * x + ec * y);
+            const double tc = std::cos((double)t.rotate), ts = std::sin((double)t.rotate);
+            const double qx = tc * px - ts * py, qy = ts * px + tc * py;
+            const double along = (c * qx + s * qy) / after.semi_a, across = (c * qy - s * qx) / after.semi_b;
+            ASSERT_NEAR((float)std::hypot(along, across), 1.0f, 1e-3f);
+        }
+    };
+    const Ellipse small{"e", {0.5f, 0.0f}, 0.004f, 0.002f, 0.3f, "m"};
+    const auto moved = std::get<Ellipse>(transform_shape(small, {.translate = {1, 0}}));
+    ASSERT_EQ(moved.semi_a, small.semi_a);
+    ASSERT_EQ(moved.semi_b, small.semi_b);
+    ASSERT_NEAR(moved.rotation, small.rotation, 1e-6f);
+    expect(small, {.translate = {1, 0}, .rotate = 0.7f});
+    expect(small, {.translate = {1, 0}, .rotate = 0.7f, .scale = {-2, 2}});
+    expect(small, {.rotate = -0.4f, .scale = {3, 0.5f}});
+    expect({"e", {}, 1.0f, 1.0f, 0.0f, "m"}, {.rotate = 0.2f, .scale = {1, 1e-3f}});
+    expect({"e", {}, 1.0f, 0.5f, 0.0f, "m"}, {.scale = {1, 2}}); // it is a circle
+}

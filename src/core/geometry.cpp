@@ -35,45 +35,26 @@ Vec2 arc_mid_point(const Arc& arc) {
 
 // ─── Ellipse affine transform ─────────────────────────────────────
 
+// The circle of radius 1 under a matrix: the ellipse's own, turned and stretched, after the transform's.
+// Its axes are the matrix's singular values, and the turn of the longer is where the matrix sends the most.
 static Ellipse transform_ellipse_affine(const Ellipse& ellipse, const Transform2D& t) {
     Ellipse out = ellipse;
     out.center = t.apply(ellipse.center);
-
-    const float cr = std::cos(ellipse.rotation);
-    const float sr = std::sin(ellipse.rotation);
-    const float tc = std::cos(t.rotate);
-    const float ts = std::sin(t.rotate);
-
-    const float sx = t.scale.x;
-    const float sy = t.scale.y;
-    const float a = ellipse.semi_a;
-    const float b = ellipse.semi_b;
-    const float b00 = a * (tc * sx * cr - ts * sy * sr);
-    const float b01 = -b * (tc * sx * sr + ts * sy * cr);
-    const float b10 = a * (ts * sx * cr + tc * sy * sr);
-    const float b11 = b * (-ts * sx * sr + tc * sy * cr);
-
-    const float c00 = b00 * b00 + b01 * b01;
-    const float c01 = b00 * b10 + b01 * b11;
-    const float c11 = b10 * b10 + b11 * b11;
-    const float trace = c00 + c11;
-    const float det = c00 * c11 - c01 * c01;
-    const float disc = std::sqrt(std::max(0.0f, trace * trace * 0.25f - det));
-    const float lambda_major = std::max(0.0f, trace * 0.5f + disc);
-    const float lambda_minor = std::max(0.0f, trace * 0.5f - disc);
-
-    out.semi_a = std::max(std::sqrt(lambda_major), 0.01f);
-    out.semi_b = std::max(std::sqrt(lambda_minor), 0.01f);
-
-    Vec2 major_axis{1.0f, 0.0f};
-    if (std::abs(c01) > 1e-6f || std::abs(lambda_major - c00) > 1e-6f) {
-        major_axis = Vec2{c01, lambda_major - c00};
-        if (major_axis.length_sq() < 1e-12f)
-            major_axis = Vec2{lambda_major - c11, c01};
-        if (major_axis.length_sq() > 1e-12f)
-            major_axis = major_axis.normalized();
+    const double sx = t.scale.x, sy = t.scale.y;
+    if (std::abs(sx) == std::abs(sy)) { // the same ellipse elsewhere, to the bit where its size stays
+        const double turned = sx * sy < 0.0 ? -(double)ellipse.rotation : ellipse.rotation;
+        out.semi_a = ellipse.semi_a * std::abs(t.scale.x);
+        out.semi_b = ellipse.semi_b * std::abs(t.scale.x);
+        out.rotation = normalize_angle((float)(turned + t.rotate));
+        return out;
     }
-    out.rotation = normalize_angle(std::atan2(major_axis.y, major_axis.x));
+    const double a = ellipse.semi_a, b = ellipse.semi_b, c = std::cos((double)ellipse.rotation), s = std::sin((double)ellipse.rotation);
+    // Before the transform turns it.
+    const double b00 = a * sx * c, b01 = -b * sx * s, b10 = a * sy * s, b11 = b * sy * c;
+    const double major = 0.5 * (std::hypot(b00 + b11, b10 - b01) + std::hypot(b00 - b11, b10 + b01));
+    out.semi_a = (float)major;
+    out.semi_b = (float)(std::abs(sx * sy) * a * b / major); // the difference of the two would lose a thin one
+    out.rotation = normalize_angle((float)(0.5 * std::atan2(2.0 * (b00 * b10 + b01 * b11), b00 * b00 + b01 * b01 - b10 * b10 - b11 * b11) + t.rotate));
     return out;
 }
 
@@ -206,8 +187,8 @@ Shape transform_shape(const Shape& s, const Transform2D& t) {
             r.sweep = clamp_arc_sweep(a.sweep);
             // Where its first end goes; mirrored, it is the other end that the arc now starts from.
             const bool mirrored = t.scale.x * t.scale.y < 0.0f;
-            const float from = a.angle_start + (mirrored ? r.sweep : 0.0f);
-            const Vec2 d = t.apply_direction({std::cos(from), std::sin(from)});
+            const double from = a.angle_start + (mirrored ? (double)r.sweep : 0.0);
+            const Vec2 d = t.apply_direction({(float)std::cos(from), (float)std::sin(from)});
             r.angle_start = normalize_angle(std::atan2(d.y, d.x));
             return r;
         },
