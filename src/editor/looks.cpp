@@ -46,7 +46,7 @@ std::string look_preset_path(const std::string& name, std::string* error, const 
     return fs::path(directory) / (name + ".json");
 }
 
-bool save_look_preset(const Look& look, const std::string& name, std::string* error, const std::string& directory, bool replace) {
+bool save_look_preset(const Look& look, const std::string& name, std::string* error, const std::string& directory, const Saving& how) {
     const std::string path = look_preset_path(name, error, directory);
     if (path.empty()) return false;
     if (const std::string fault = look_fault(look); !fault.empty()) {
@@ -55,13 +55,11 @@ bool save_look_preset(const Look& look, const std::string& name, std::string* er
     }
     std::error_code ignored;
     fs::create_directories(directory, ignored);
-    SaveMode mode = SaveMode::Create;
-    if (replace && fs::exists(path, ignored)) {
+    if (how.mode == SaveMode::Replace && fs::exists(path, ignored)) {
         if (!fs::is_regular_file(fs::symlink_status(path, ignored)) || !load_look(path)) {
             if (error) *error = "Cannot replace this file. Choose a different preset name.";
             return false;
         }
-        mode = SaveMode::Replace;
     }
-    return write_file(path, [&](std::ostream& out) { out << look_to_json(look); }, error, mode);
+    return write_file(path, [&](std::ostream& out) { out << look_to_json(look); }, error, how);
 }

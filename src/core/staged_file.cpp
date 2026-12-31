@@ -81,11 +81,11 @@ std::error_code replace_file(const fs::path& staged, const fs::path& target, con
 
 } // namespace
 
-StagedFile::StagedFile(const std::string& path, SaveMode mode) : mode_(mode), target_(path) {
+StagedFile::StagedFile(const std::string& path, const Saving& how) : mode_(how.mode), original_(how.over), target_(path) {
     if (path.empty() || path.find('\0') != std::string::npos) throw std::invalid_argument("Invalid output path");
-    if (mode == SaveMode::Replace) {
+    if (mode_ == SaveMode::Replace) {
         if (fs::is_symlink(target_)) target_ = fs::canonical(target_);
-        original_ = file_stamp(target_);
+        if (!original_) original_ = file_stamp(target_);
         if (!original_) {
             if (fs::exists(target_)) throw std::runtime_error("Not a regular file: " + path);
             mode_ = SaveMode::Create;
@@ -116,10 +116,10 @@ std::string StagedFile::publish() {
 }
 
 bool write_file(const std::string& path, const std::function<void(std::ostream&)>& write,
-                std::string* error, SaveMode mode, std::string* published) {
+                std::string* error, const Saving& how, std::string* published) {
     if (error) error->clear();
     try {
-        StagedFile staged(path, mode);
+        StagedFile staged(path, how);
         std::ofstream out(staged.path(), std::ios::binary);
         if (!out) throw std::runtime_error("Cannot open " + path);
         write(out);

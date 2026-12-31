@@ -75,31 +75,25 @@ void frame(App& app) {
     app.selection.prune(app.scene());
     app.visibility.prune(app.scene());
     if (!find_group(app.scene(), app.editing_group)) app.editing_group.clear();
+    // What can be seen of the scene as it is now, which input changes.
     Scene filtered;
-    const Scene* outlined = &app.scene();
-    if (!app.visibility.hidden.empty()) {
-        filtered = visible_scene(app.scene(), Visibility{app.visibility.hidden, std::nullopt});
-        outlined = &filtered;
-    }
+    const auto visible = [&](const Visibility& visibility) -> const Scene& {
+        if (visibility.hidden.empty() && !visibility.solo) return app.scene();
+        return filtered = visible_scene(app.scene(), visibility);
+    };
     if (!app.preview.rendering_final() && !prompting && app.prompt.kind == Prompt::None) {
         if (app.comparison.active()) update_comparison(app);
-        else update_viewport(app, *outlined);
+        else update_viewport(app, visible({app.visibility.hidden, {}}));
     }
     app.selection.prune(app.scene());
     app.doc.settle(ImGui::GetTime(), app.editing());
-    if (!app.shares.empty()) { // measured on another shot than this one: no longer its shares
-        Shot measured = app.shares_of;
-        measured.look = app.doc.shot.look;
-        measured.name = app.doc.shot.name;
-        if (!(measured == app.doc.shot)) app.shares.clear();
-    }
+    if (!app.shares.empty() && !shares_hold(app)) app.shares.clear();
 
     // Render a step of the frame, then draw it under the interface.
-    if (app.visibility.solo) filtered = visible_scene(app.scene(), app.visibility);
-    update_preview(app, app.visibility.solo ? filtered : *outlined);
+    update_preview(app, visible(app.visibility));
 
     draw_live_tile(app);
-    draw_viewport(app, *outlined);
+    draw_viewport(app, visible({app.visibility.hidden, {}}));
     ImGui::Render();
     int width, height;
     glfwGetFramebufferSize(app.window, &width, &height);
@@ -159,15 +153,13 @@ void update_preview(App& app, const Scene& scene) {
     }
     // Also a frame with nothing to trace, complete as soon as it was requested.
     if (app.pending_export.path.empty() || app.preview.rendering_final()) return;
-    const auto [path, mode, confirmed] = std::exchange(app.pending_export, {});
+    const auto [path, how] = std::exchange(app.pending_export, {});
     const auto pixels = app.preview.take_final();
     const Canvas& canvas = app.doc.shot.canvas;
     std::string error;
-    if (mode == SaveMode::Replace && (!confirmed || file_stamp(path) != confirmed))
-        say(app, "Export cancelled: the destination changed on disk. Export again to confirm replacement.", true);
-    else if (built_in_shot(path)) say(app, "Built-in shots are read-only. Choose another destination.", true);
+    if (built_in_shot(path)) say(app, "Built-in shots are read-only. Choose another destination.", true);
     else if (pixels.empty()) say(app, "Export failed: no image", true);
-    else if (!export_png(path, pixels, canvas.width, canvas.height, mode, &error)) say(app, "Export failed: " + error, true);
+    else if (!export_png(path, pixels, canvas.width, canvas.height, how, &error)) say(app, "Export failed: " + error, true);
     else say(app, "Exported " + path);
 }
 

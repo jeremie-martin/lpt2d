@@ -2,6 +2,7 @@
 
 #include <climits>
 #include <cstdlib>
+#include <new>
 #include <ostream>
 
 #ifdef LPT2D_HAS_LIBDEFLATE
@@ -25,17 +26,30 @@ static unsigned char* compress_png(unsigned char* data, int length, int* written
 #define STBIW_ZLIB_COMPRESS compress_png
 #endif
 
+// stb goes on writing after an allocation that failed: such a one ends the export instead, and what
+// was allocated before it is lost.
+static void* allocated(void* memory) {
+    if (!memory) throw std::bad_alloc();
+    return memory;
+}
+#define STBIW_MALLOC(size) allocated(std::malloc(size))
+#define STBIW_REALLOC(memory, size) allocated(std::realloc(memory, size))
+#define STBIW_FREE(memory) std::free(memory)
+
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #define STBI_WRITE_NO_STDIO
 #include "stb_image_write.h"
 
-bool export_png(const std::string& path, std::span<const uint8_t> rgb, int width, int height,
-                SaveMode mode, std::string* error) {
+bool png_fits(int width, int height, size_t bytes) {
     // stb sums absolute signed bytes into an int to choose a filter. Leave
     // space for the filter bytes and compression overhead in its int offsets.
     const int64_t row = 3LL * width;
-    if (width <= 0 || height <= 0 || row > INT_MAX / 128 || row + 1 > INT_MAX / 2 / height ||
-        rgb.size() != size_t(row) * height) {
+    return width > 0 && height > 0 && row <= INT_MAX / 128 && row + 1 <= INT_MAX / 2 / height && bytes == size_t(row) * height;
+}
+
+bool export_png(const std::string& path, std::span<const uint8_t> rgb, int width, int height,
+                const Saving& how, std::string* error) {
+    if (!png_fits(width, height, rgb.size())) {
         if (error) *error = "Invalid RGB dimensions for " + path;
         return false;
     }
@@ -44,7 +58,7 @@ bool export_png(const std::string& path, std::span<const uint8_t> rgb, int width
             static_cast<std::ostream*>(stream)->write(static_cast<const char*>(data), size);
         };
         if (!stbi_write_png_to_func(append, &out, width, height, 3, rgb.data(), width * 3)) out.setstate(std::ios::failbit);
-    }, error, mode);
+    }, error, how);
 }
 
 // Portable float map: rows bottom-up, little-endian.

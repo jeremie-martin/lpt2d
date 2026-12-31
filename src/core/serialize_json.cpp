@@ -824,7 +824,9 @@ std::optional<Shot> parse_shot(std::string_view json_content, std::string* error
 
 } // namespace
 
-bool save_shot_json(const Shot& shot, const std::string& path, std::string* error, SaveMode mode, std::string* published) {
+std::string shot_to_json(const Shot& shot) { return text_of(write_shot(shot)); }
+
+bool save_shot_json(const Shot& shot, const std::string& path, std::string* error, const Saving& how, std::string* published) {
     const auto fail = [&](std::string why) {
         if (error) *error = std::move(why);
         else std::cerr << why << "\n";
@@ -836,10 +838,10 @@ bool save_shot_json(const Shot& shot, const std::string& path, std::string* erro
     if (!validate_scene(shot.scene, &why)) return fail("Invalid scene: " + why);
     if (why = look_fault(shot.look); !why.empty()) return fail("Invalid look: " + why);
     return write_file(path, [&](std::ostream& out) {
-        const std::string text = text_of(write_shot(shot));
+        const std::string text = shot_to_json(shot);
         if (!try_load_shot_json_string(text, &why)) throw std::runtime_error(why);
         out << text;
-    }, error, mode, published);
+    }, error, how, published);
 }
 
 std::optional<Shot> try_load_shot_json_string(std::string_view json_content, std::string* error) {

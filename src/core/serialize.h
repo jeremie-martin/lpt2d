@@ -11,7 +11,10 @@
 // (validate_scene) is not written. Returns true on success; otherwise says why in `error`,
 // or on stderr without one.
 bool save_shot_json(const Shot& shot, const std::string& path, std::string* error = nullptr,
-                    SaveMode mode = SaveMode::Replace, std::string* published = nullptr);
+                    const Saving& how = SaveMode::Replace, std::string* published = nullptr);
+
+// What save_shot_json writes, unchecked.
+std::string shot_to_json(const Shot& shot);
 
 // Try to load a shot from a JSON file in the current authored format.
 std::optional<Shot> try_load_shot_json(const std::string& path, std::string* error = nullptr);

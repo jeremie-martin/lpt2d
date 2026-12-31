@@ -124,10 +124,13 @@ std::optional<Shot> read_shot(const std::string& name_or_path, fs::path& path, s
     return {};
 }
 
-// Whether the file is not the one that was opened or last saved.
+// Whether the file does not say what was opened or last saved. A shot in memory can hold more than a file
+// says, as what a material keeps of another kind: what they are written as is compared.
 bool changed_on_disk(const App& app) {
     std::error_code ec;
-    return fs::exists(app.doc.path, ec) && try_load_shot_json(app.doc.path) != app.doc.last_saved();
+    if (!fs::exists(app.doc.path, ec)) return false;
+    const auto there = try_load_shot_json(app.doc.path);
+    return !there || shot_to_json(*there) != shot_to_json(app.doc.last_saved());
 }
 
 } // namespace
@@ -176,10 +179,10 @@ std::string expand_home(std::string path) {
     return path;
 }
 
-bool save_shot(App& app, SaveMode mode, std::string path) {
+bool save_shot(App& app, Saving how, std::string path) {
     Prompt& prompt = app.prompt;
     std::error_code ec;
-    const bool version = mode == SaveMode::Version;
+    const bool version = how.mode == SaveMode::Version;
     const bool current = path.empty();
     if (current) {
         path = app.doc.path;
@@ -190,19 +193,19 @@ bool save_shot(App& app, SaveMode mode, std::string path) {
             return false;
         }
         // The unsaved question explicitly offers replacement. A plain Ctrl+S still needs consent.
-        if (mode == SaveMode::Create && fs::exists(path, ec)) {
+        if (how.mode == SaveMode::Create && fs::exists(path, ec)) {
             ask(app, Prompt::SaveAs, path);
             prompt.replace = path;
             prompt.confirmed = file_stamp(path);
             prompt.changed_on_disk = changed_on_disk(app);
             return false;
         }
-        if (mode == SaveMode::Replace && prompt.kind == Prompt::Unsaved) {
+        if (how.mode == SaveMode::Replace && prompt.kind == Prompt::Unsaved) {
             if (file_stamp(path) != prompt.confirmed) {
                 prompt.error = "This file changed on disk. Save a new version or cancel.";
                 return false;
             }
-            if (!prompt.confirmed) mode = SaveMode::Create;
+            how = prompt.confirmed ? Saving(SaveMode::Replace, prompt.confirmed) : Saving(SaveMode::Create);
         }
     } else {
         const fs::path absolute = fs::absolute(path, ec);
@@ -214,7 +217,7 @@ bool save_shot(App& app, SaveMode mode, std::string path) {
     }
 
     std::string why;
-    const bool saved = version && current ? app.doc.save_version(&why) : app.doc.save(path, &why, mode);
+    const bool saved = version && current ? app.doc.save_version(&why) : app.doc.save(path, &why, how);
     if (saved) {
         if (app.comparison.path == app.doc.path) end_comparison(app);
         say(app, "Saved " + app.doc.path);
@@ -223,9 +226,9 @@ bool save_shot(App& app, SaveMode mode, std::string path) {
     return saved;
 }
 
-void export_frame(App& app, const std::string& path, SaveMode mode) {
+void export_frame(App& app, const std::string& path, const Saving& how) {
     if (try_render(app, "Export", [&] { app.preview.render_final(app.doc.shot, app.frame); }))
-        app.pending_export = {path, mode, app.prompt.confirmed};
+        app.pending_export = {path, how};
     else
         app.preview.cancel_final();
 }
@@ -265,10 +268,7 @@ void delete_selection(App& app) {
 // The copies follow the pointer until they are put down; abandoning the move abandons them.
 void duplicate_selection(App& app) {
     if (app.selection.empty() || app.pointer.action != Pointer::Idle) return;
-    Shot before = app.doc.shot;
-    app.selection = duplicate_objects(app.scene(), app.selection, {0.0f, 0.0f});
-    start_transform(app, Gesture::Move);
-    if (app.pointer.action == Pointer::Transform) app.pointer.before = std::move(before);
+    start_transform(app, Gesture::Move, [&] { app.selection = duplicate_objects(app.scene(), app.selection, {0.0f, 0.0f}); });
 }
 
 void copy_selection(App& app) {
@@ -411,10 +411,18 @@ FreeView free_view_of(const App& app) {
     return {app.view.visible(), std::max(1, (int)std::lround(app.view.size.x * scale.x)), std::max(1, (int)std::lround(app.view.size.y * scale.y))};
 }
 
+bool shares_hold(const App& app) {
+    Shot measured = app.shares_of;
+    measured.look = app.doc.shot.look;
+    measured.name = app.doc.shot.name;
+    return measured == app.doc.shot && (measured.trace.seed_mode == SeedMode::Deterministic || app.shares_frame == app.frame);
+}
+
 void measure_light_shares(App& app) {
     app.shares.clear();
     if (!try_render(app, "Light measurement", [&] { app.shares = app.preview.light_shares(app.doc.shot, app.frame); })) return;
     app.shares_of = app.doc.shot;
+    app.shares_frame = app.frame;
     if (app.shares.empty()) say(app, "No traced light reaches the frame. Body glow and fill are excluded.");
     else say(app, app.shares[0].source.name() + " gives the frame the largest share of traced light");
 }

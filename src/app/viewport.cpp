@@ -116,10 +116,11 @@ void note_surroundings(App& app) {
                     [&](const ObjectRef& o, const Light&) { consider(o); });
 }
 
-void begin_gesture(App& app, Pointer::Action action, Gesture::Kind kind, Vec2 from) {
+void begin_gesture(App& app, Pointer::Action action, Gesture::Kind kind, Vec2 from, const std::function<void()>& first = {}) {
     const auto box = selection_bounds(app.scene(), app.selection);
     if (!box) return;
     begin_action(app, action);
+    if (first) first();
     app.pointer.gesture = Gesture{kind, app.scene(), (box->min + box->max) * 0.5f, from, false, false, {}};
     note_surroundings(app);
 }
@@ -175,9 +176,9 @@ void transform_keys(App& app) {
 
 } // namespace
 
-void start_transform(App& app, Gesture::Kind kind) {
+void start_transform(App& app, Gesture::Kind kind, const std::function<void()>& first) {
     end_comparison(app);
-    if (app.pointer.action == Pointer::Idle) begin_gesture(app, Pointer::Transform, kind, pointer_world(app));
+    if (app.pointer.action == Pointer::Idle) begin_gesture(app, Pointer::Transform, kind, pointer_world(app), first);
 }
 
 float world_length(const App& app, float pixels) { return pixels * app.dpi / app.view.camera.zoom; }

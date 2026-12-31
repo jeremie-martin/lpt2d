@@ -797,6 +797,7 @@ TEST(a_second_renderer_compiles_nothing) {
     };
     Renderer second;
     const bool ready = second.init();
+    second.upload_scene(editor.app.scene(), frame_bounds(editor.app.doc.shot)); // chooses the tracer
     glCompileShader = compile;
     ASSERT_TRUE(ready);
     ASSERT_EQ(compiled, 0);
@@ -836,4 +837,78 @@ TEST(saving_over_a_file_someone_else_changed_says_so) {
     ASSERT_TRUE(app.prompt.changed_on_disk);
     ASSERT_EQ(try_load_shot_json(path), theirs);
     fs::remove(path);
+}
+
+// What a material keeps for the other kinds is in memory only: a file without it is not another's work.
+TEST(a_file_that_says_the_same_has_not_changed_on_disk) {
+    Editor editor;
+    App& app = editor.app;
+    app.scene().materials["was glass"] = mat_glass(1.7f, 0.0f, 0.5f);
+    app.scene().materials["was glass"].kind = MaterialKind::Diffuse;
+    const auto path = fs::temp_directory_path() / "lpt2d_same.json";
+    REQUIRE_TRUE(app.doc.save(path, nullptr, SaveMode::Replace));
+    app.doc.shot.look.warmth = 1;
+    ASSERT_FALSE(save_shot(app, SaveMode::Create));
+    ASSERT_EQ(app.prompt.replace, path.string());
+    ASSERT_FALSE(app.prompt.changed_on_disk);
+    fs::remove(path);
+}
+
+TEST(a_copy_is_one_step_with_its_move_and_none_when_it_is_given_up) {
+    Editor editor;
+    App& app = editor.app;
+    app.view.size = {600, 800};
+    app.view.fit(frame_bounds(app.doc.shot));
+    app.scene().materials["paint"] = mat_diffuse(1);
+    app.selection.set(add_shape(app.scene(), Circle{{}, {}, 0.3f, "paint"}));
+    const Shot one = app.doc.shot;
+    app.doc.open(one, {});
+    const auto frame = [&](float x, ImGuiKey key = ImGuiKey_None) {
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddMousePosEvent(x, 400);
+        if (key != ImGuiKey_None) io.AddKeyEvent(key, true);
+        ImGui::NewFrame();
+        update_viewport(app, app.scene());
+        app.doc.settle(ImGui::GetTime(), app.editing());
+        ImGui::Render();
+        if (key != ImGuiKey_None) io.AddKeyEvent(key, false);
+    };
+    app.doc.shot.name = "undone"; // a step that can be redone, before and after
+    app.doc.commit();
+    app.doc.undo();
+    frame(300);
+    duplicate_selection(app);
+    ASSERT_EQ(app.scene().shapes.size(), (size_t)2);
+    frame(330);
+    frame(330, ImGuiKey_Escape);
+    ASSERT_EQ(app.doc.shot, one);
+    ASSERT_FALSE(app.doc.can_undo());
+    ASSERT_TRUE(app.doc.can_redo());
+
+    app.selection.set(ObjectRef{ObjectRef::Shape, shape_id(app.scene().shapes[0]), {}});
+    frame(300);
+    duplicate_selection(app);
+    frame(340);
+    frame(340, ImGuiKey_Enter);
+    REQUIRE_TRUE(app.scene().shapes.size() == 2 && app.pointer.action == Pointer::Idle);
+    app.doc.commit();
+    REQUIRE_TRUE(app.doc.undo());
+    ASSERT_EQ(app.doc.shot, one);
+    ASSERT_FALSE(app.doc.can_undo());
+}
+
+TEST(light_shares_hold_for_the_rays_they_were_measured_with) {
+    Editor editor;
+    App& app = editor.app;
+    app.shares_of = app.doc.shot;
+    app.frame = 1;
+    ASSERT_TRUE(shares_hold(app)); // every frame has the same rays
+    app.doc.shot.trace.seed_mode = SeedMode::Decorrelated;
+    ASSERT_FALSE(shares_hold(app));
+    app.shares_of = app.doc.shot;
+    ASSERT_FALSE(shares_hold(app));
+    app.shares_frame = 1;
+    ASSERT_TRUE(shares_hold(app));
+    app.doc.shot.look.warmth = 1; // seen, not traced
+    ASSERT_TRUE(shares_hold(app));
 }

@@ -5,6 +5,7 @@
 #include "test_harness.h"
 
 #include "document.h"
+#include "export.h"
 #include "looks.h"
 #include "manipulate.h"
 #include "objects.h"
@@ -196,6 +197,44 @@ TEST(staging_does_not_publish_over_a_concurrent_writer) {
         std::getline(std::ifstream(target), contents);
         ASSERT_EQ(contents, "other");
     }
+    fs::remove_all(dir);
+}
+
+TEST(a_png_is_refused_from_the_size_its_encoder_cannot_count) {
+    const auto fits = [](int w, int h) { return png_fits(w, h, (size_t)3 * (size_t)w * (size_t)h); };
+    ASSERT_TRUE(fits(5'592'405, 1));
+    ASSERT_FALSE(fits(5'592'406, 1));
+    ASSERT_TRUE(fits(1, 268'435'455));
+    ASSERT_FALSE(fits(1, 268'435'456));
+    ASSERT_TRUE(png_fits(2, 3, 18));
+    ASSERT_FALSE(png_fits(2, 3, 17));
+    ASSERT_FALSE(png_fits(-1, -1, 3));
+}
+
+TEST(only_the_file_whose_replacement_was_agreed_to_is_replaced) {
+    namespace fs = std::filesystem;
+    const fs::path dir = temp_json("lpt2d_agreed_replace");
+    REQUIRE_TRUE(fs::create_directory(dir));
+    const auto target = dir / "picture.png";
+    const auto contents = [&] {
+        std::string line;
+        std::getline(std::ifstream(target), line);
+        return line;
+    };
+    const auto save = [&](const Saving& how) {
+        std::string error;
+        return write_file(target, [](std::ostream& out) { out << "mine"; }, &error, how);
+    };
+    std::ofstream(target) << "seen";
+    const auto agreed = file_stamp(target);
+    std::ofstream(dir / "other") << "theirs"; // comes between the answer and the first byte written
+    fs::rename(dir / "other", target);
+    ASSERT_FALSE(save({SaveMode::Replace, agreed}));
+    ASSERT_EQ(contents(), "theirs");
+    ASSERT_TRUE(save({SaveMode::Replace, file_stamp(target)}));
+    ASSERT_EQ(contents(), "mine");
+    fs::remove(target);
+    ASSERT_FALSE(save({SaveMode::Replace, agreed})); // nor is one put where it was
     fs::remove_all(dir);
 }
 
@@ -1141,7 +1180,7 @@ TEST(look_presets_are_files_in_a_directory) {
     ASSERT_FALSE(save_look_preset(none, "none", &error, dir.string()));
     ASSERT_TRUE(error.find("white must be > 0") != std::string::npos);
     ASSERT_TRUE(save_look_preset(warm, "warm", &error, dir.string()));
-    ASSERT_FALSE(save_look_preset(cold, "warm", &error, dir.string(), false));
+    ASSERT_FALSE(save_look_preset(cold, "warm", &error, dir.string(), SaveMode::Create));
     ASSERT_EQ(load_look(dir / "warm.json"), warm);
     ASSERT_TRUE(save_look_preset(cold, "a cold one", &error, dir.string()));
     ASSERT_TRUE(save_look_preset(cold, "warm", &error, dir.string())); // replaces it

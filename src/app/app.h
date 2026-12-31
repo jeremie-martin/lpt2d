@@ -167,6 +167,7 @@ struct App {
     // Each source's share of traced light in the frame, as last measured, and the shot it was measured on (its look aside).
     std::vector<LightShare> shares;
     Shot shares_of;
+    int shares_frame = 0;            // whose rays they were measured with
     bool add_menu = false;           // open the menu of things to add, at the pointer
     bool context_menu = false;       // open the menu of what can be done here
 
@@ -176,8 +177,7 @@ struct App {
     Prompt prompt;
     struct Export {
         std::string path;
-        SaveMode mode = SaveMode::Create;
-        std::optional<FileStamp> confirmed;
+        Saving how = SaveMode::Create;
     } pending_export;
     bool render_failed = false;
     std::string title;               // the window's, as last set
@@ -214,8 +214,8 @@ void end_comparison(App& app);
 void new_shot(App& app);
 bool open_shot(App& app, const std::string& name_or_path, std::string* error = nullptr);
 // Save from a command or the unsaved question. A missing name leads to the browser.
-bool save_shot(App& app, SaveMode mode, std::string path = {});
-void export_frame(App& app, const std::string& path, SaveMode mode);
+bool save_shot(App& app, Saving how, std::string path = {});
+void export_frame(App& app, const std::string& path, const Saving& how);
 std::string expand_home(std::string path);
 // Run `action` now, or after saving or explicitly discarding unsaved changes.
 void unless_modified(App& app, std::string before, std::function<void()> action);
@@ -245,6 +245,7 @@ void toggle_frame_view(App& app);
 // The world rectangle and raster the preview renders for the free view.
 FreeView free_view_of(const App& app);
 void measure_light_shares(App& app);
+bool shares_hold(const App& app); // whether what was last measured is still true
 void apply_look(App& app, const Look& look, const std::string& name);
 // The material new shapes are given; the library gets a glass if it is empty.
 std::string current_material(App& app);
@@ -272,7 +273,8 @@ bool reference_only();
 // `outlined` is the scene as it is outlined and can be picked: without hidden objects.
 void update_viewport(App& app, const Scene& outlined);
 // Begin moving, rotating or scaling the selection with the pointer, until a click or Enter.
-void start_transform(App& app, Gesture::Kind kind);
+// `first` changes the shot as part of the same step.
+void start_transform(App& app, Gesture::Kind kind, const std::function<void()>& first = {});
 // The object the current tool adds for `points` (world space), in the
 // coordinates of the group being edited, whose transform is `placement`.
 struct Candidate {

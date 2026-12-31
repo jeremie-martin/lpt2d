@@ -43,7 +43,7 @@ public:
     // A personal file name even for a built-in or an untitled shot.
     std::string suggested_path() const;
     // Only an explicitly confirmed replacement may overwrite an existing file.
-    bool save(std::string to, std::string* error = nullptr, SaveMode mode = SaveMode::Create);
+    bool save(std::string to, std::string* error = nullptr, const Saving& how = SaveMode::Create);
     // Write and switch to the next _vNNN.json, keeping the undo history.
     bool save_version(std::string* error = nullptr);
 

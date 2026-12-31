@@ -6,6 +6,7 @@
 // were tuned on the built-in shots; saving a preset adds a file to it.
 
 #include "scene.h"
+#include "staged_file.h"
 
 #include <optional>
 #include <string>
@@ -27,4 +28,4 @@ std::string look_preset_path(const std::string& name, std::string* error, const 
 // Write `look` as the preset `name`, optionally replacing an existing preset. A name is
 // letters, digits, spaces, '-' and '_': it becomes a file name and nothing else.
 bool save_look_preset(const Look& look, const std::string& name, std::string* error = nullptr,
-                      const std::string& directory = looks_directory(), bool replace = true);
+                      const std::string& directory = looks_directory(), const Saving& how = SaveMode::Replace);

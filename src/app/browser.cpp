@@ -232,16 +232,16 @@ bool accept_file(App& app) {
         prompt.error.clear();
         return false;
     }
-    const SaveMode mode = prompt.replace.empty() ? SaveMode::Create : SaveMode::Replace;
-    if (mode == SaveMode::Replace && (!prompt.confirmed || file_stamp(path) != prompt.confirmed)) {
+    const Saving how = prompt.replace.empty() ? Saving(SaveMode::Create) : Saving(SaveMode::Replace, prompt.confirmed);
+    if (how.mode == SaveMode::Replace && (!prompt.confirmed || file_stamp(path) != prompt.confirmed)) {
         prompt.replace.clear();
         prompt.error = "This file changed on disk. Check the destination and try again.";
         return false;
     }
-    if (preset) return save_look_preset(app.doc.shot.look, prompt.text, &prompt.error, looks_directory(), mode == SaveMode::Replace);
+    if (preset) return save_look_preset(app.doc.shot.look, prompt.text, &prompt.error, looks_directory(), how);
     if (exporting) {
-        export_frame(app, path, mode);
+        export_frame(app, path, how);
         return true;
     }
-    return save_shot(app, version ? SaveMode::Version : mode, std::move(path));
+    return save_shot(app, version ? Saving(SaveMode::Version) : how, std::move(path));
 }

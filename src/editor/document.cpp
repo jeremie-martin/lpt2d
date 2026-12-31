@@ -91,15 +91,15 @@ bool Document::save_version(std::string* error) {
     return save(suggested_path(), error, SaveMode::Version);
 }
 
-bool Document::save(std::string to, std::string* error, SaveMode mode) {
+bool Document::save(std::string to, std::string* error, const Saving& how) {
     Shot checked = shot;
     ensure_scene_entity_ids(checked.scene);
     if (built_in_shot(to)) return failed(error, "Built-in shots are read-only. Choose another destination.");
     std::string why, published;
-    if (!save_shot_json(checked, to, &why, mode, &published)) return failed(error, why);
+    if (!save_shot_json(checked, to, &why, how, &published)) return failed(error, why);
 
     shot = std::move(checked); // identical unless an object had no id yet
-    path = mode == SaveMode::Version ? std::move(published) : std::move(to);
+    path = how.mode == SaveMode::Version ? std::move(published) : std::move(to);
     saved_ = shot;
     commit(); // subsequent edits can always undo back to this version
     return true;
