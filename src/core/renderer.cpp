@@ -199,6 +199,10 @@ void Renderer::shutdown() {
         glDeleteTextures(1, &wavelength_lut_);
         wavelength_lut_ = 0;
     }
+    if (wavelength_quantiles_) {
+        glDeleteTextures(1, &wavelength_quantiles_);
+        wavelength_quantiles_ = 0;
+    }
 }
 
 bool Renderer::Target::create(int width, int height, GLenum format) {
@@ -362,6 +366,34 @@ bool Renderer::create_pp_shader() {
     return true;
 }
 
+// A common proposal for full-spectrum lights. The square root tempers the
+// preference for wavelengths with a strong display response. Mix in 5%
+// uniform sampling to cover the tails even under very selective filters.
+static auto wavelength_quantiles() {
+    std::array<double, 401> cdf{};
+    for (int i = 0; i < 400; ++i) {
+        const Vec3 v = wavelength_to_rgb(380.5f + i);
+        const double magnitude = std::sqrt(v.r * v.r + v.g * v.g + v.b * v.b);
+        cdf[i + 1] = cdf[i] + std::sqrt(magnitude);
+    }
+    const double total = cdf.back();
+    for (int i = 0; i <= 400; ++i)
+        cdf[i] = 0.95 * cdf[i] / total + 0.05 * i / 400.0;
+
+    // Store the four quartiles side by side. Two adjacent texels delimit
+    // four equiprobable intervals for a ray, one from each quartile.
+    constexpr int n = 256;
+    std::array<std::array<float, 4>, n + 1> edges{};
+    for (int i = 0; i <= n; ++i) {
+        for (int j = 0; j < 4; ++j) {
+            const double u = (i + j * n) / (4.0 * n);
+            const int k = int(std::lower_bound(cdf.begin() + 1, cdf.end() - 1, u) - cdf.begin()) - 1;
+            edges[i][j] = float(380 + k + (u - cdf[k]) / (cdf[k + 1] - cdf[k]));
+        }
+    }
+    return edges;
+}
+
 void Renderer::create_wavelength_lut() {
     // Colour of each wavelength from 380 to 780 nm in white-normalised XYZ.
     std::vector<float> lut(401 * 3);
@@ -378,6 +410,14 @@ void Renderer::create_wavelength_lut() {
     glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    if (sampling_ == Sampling::Weighted) {
+        static const auto edges = wavelength_quantiles();
+        glGenTextures(1, &wavelength_quantiles_);
+        glBindTexture(GL_TEXTURE_1D, wavelength_quantiles_);
+        glTexImage1D(GL_TEXTURE_1D, 0, GL_RGBA32F, edges.size(), 0, GL_RGBA, GL_FLOAT, edges.data());
+        glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    }
     glBindTexture(GL_TEXTURE_1D, 0);
 }
 
@@ -864,6 +904,12 @@ void Renderer::trace(const TraceConfig& cfg, int64_t rays) {
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_1D, wavelength_lut_);
     glUniform1i(uniform("uSpectrumLUT"), 0);
+    if (sampling_ == Sampling::Weighted) {
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_1D, wavelength_quantiles_);
+        glUniform1i(uniform("uWavelengthQuantiles"), 1);
+        glActiveTexture(GL_TEXTURE0);
+    }
 
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, circle_ssbo_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, segment_ssbo_);

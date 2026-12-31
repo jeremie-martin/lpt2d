@@ -257,6 +257,46 @@ def test_weighted_absorption_preserves_energy_even_for_rare_paths(kind, reflecta
     assert flux(returned).sum() / flux(arriving).sum() == pytest.approx(reflectance, abs=1 / rays)
 
 
+@pytest.mark.parametrize(
+    "spectrum",
+    [
+        {"type": "range", "wavelength_min": 380, "wavelength_max": 780},
+        {"type": "range", "wavelength_min": 590, "wavelength_max": 615},
+        {"type": "color", "color": [0.1, 0.45, 0.85]},
+        {"type": "blackbody", "temperature": 2200.0},
+        {"type": "blackbody", "temperature": 12000.0},
+    ],
+)
+def test_weighted_spectrum_after_a_filter_matches_wavelength_integration(spectrum):
+    """A coloured reflector forces the tracer to use the sampled wavelengths."""
+    lamp = beam((0, 1), (0, -1), radius=0.1) | {"spectrum": spectrum}
+    wall = {"type": "segment", "a": [-1, 0], "b": [1, 0], "material_id": "wall"}
+    colour = [0.82, 0.48, 0.32]
+    rays = 65536
+    s = paths(
+        {"wall": material("mirror", color=colour)},
+        [wall],
+        [lamp],
+        rays=rays,
+        depth=2,
+        sampling="weighted",
+    )
+    reflected = s[s[:, 1] == 0, 4:7].sum(axis=0) / rays
+    rgb = np.array(_lpt2d.wxyz_to_rgb()).reshape(3, 3) @ reflected
+
+    lo, hi = spectrum.get("wavelength_min", 380), spectrum.get("wavelength_max", 780)
+    nm = lo + (hi - lo) * (np.arange(6400) + 0.5) / 6400
+    light = np.array([_lpt2d.wavelength_to_rgb(float(w)) for w in nm])
+    response = np.array([_lpt2d.color_response(colour, float(w)) for w in nm])
+    if "temperature" in spectrum:
+        power = 1.0 / (nm**5 * np.expm1(1.438776877e7 / (nm * spectrum["temperature"])))
+        response *= power / power.mean()
+    if "color" in spectrum:
+        response *= [_lpt2d.color_response(spectrum["color"], float(w)) for w in nm]
+    expected = (response[:, None] * light).mean(axis=0)
+    assert rgb == pytest.approx(expected, abs=1e-4)
+
+
 @pytest.mark.parametrize("reflectance", [0.2, 0.5, 0.8, 1.0])
 def test_weighted_repeated_reflections_follow_the_geometric_series(reflectance):
     """A ray travels half a unit to the first plate, then one per reflection."""
@@ -374,7 +414,8 @@ def test_refraction_follows_snell_with_dispersion(nm, incidence, which):
         [(480.0, 20.0, 1.0), (600.0, 50.0, 3.0)],
     ],
 )
-def test_a_light_of_lines_sends_each_line_by_its_share_as_a_bell_of_its_width(lines):
+@pytest.mark.parametrize("sampling", ["standard", "weighted"])
+def test_a_light_of_lines_sends_each_line_by_its_share_as_a_bell_of_its_width(lines, sampling):
     """The wavelengths of its rays, read off the angle each is refracted to by a glass whose
     index is known at every wavelength."""
     ior, dispersion, incidence = 1.6, 0.05, 0.9
@@ -382,7 +423,7 @@ def test_a_light_of_lines_sends_each_line_by_its_share_as_a_bell_of_its_width(li
     lamp = beam(np.array([0.0, 0.0]) - 0.8 * d, d, radius=0.05)
     lamp["spectrum"] = {"type": "lines", "lines": [list(line) for line in lines]}
     s = paths({"glass": glass(ior, dispersion=dispersion)}, [box(-1.5, -1.0, 1.5, 0.0)], [lamp],
-              rays=60_000, depth=2)  # fmt: skip
+              rays=60_000, depth=2, sampling=sampling)  # fmt: skip
     inside = starting_on(s, lambda x, y: y)
     inside = inside[headings(inside)[:, 1] < 0.0]
     assert len(inside) > 40_000

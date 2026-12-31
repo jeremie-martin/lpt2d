@@ -46,6 +46,15 @@ rough facets, diffuse directions and dispersion. It then continues on the
 per-ray pseudorandom stream. This spreads the early paths more evenly
 without changing the angular distribution of a material.
 
+When a path first needs a spectrum, it carries four wavelengths.
+For a full continuous spectrum the weighted method gives more samples to
+wavelengths that contribute strongly to linear RGB. It draws one sample
+from each quarter of that distribution. Each of the 1,024 equal-probability
+intervals contributes its actual width divided by `400 / 1024` nm, so the
+expected integral is still uniform in wavelength. This correction comes
+before the source spectrum and the material response. Spectral lines and
+shorter ranges keep their original sampling laws.
+
 When inspecting `trace_paths`, compare the energy carried by the returned
 segments. A count of paths alone no longer measures reflectance.
 

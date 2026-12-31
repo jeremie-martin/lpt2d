@@ -201,6 +201,9 @@ layout(std430, binding = 3) writeonly buffer OutputBuf { LineSeg output_segs[]; 
 layout(std430, binding = 4) buffer Traced { uint traced_segments; }; // how many are in output_segs
 
 uniform sampler1D uSpectrumLUT; // colour of each wavelength, 380..780 nm in 1 nm steps
+#ifdef WEIGHTED_SAMPLING
+uniform sampler1D uWavelengthQuantiles;
+#endif
 
 uniform uint uNumCircles;
 // The common packed layout has a single segment run and no ellipses.
@@ -1265,8 +1268,7 @@ void main() {
         rd = rotate_2d(lt.dir, theta);
     }
 
-    // Four wavelengths, evenly spaced over the light's range from a random
-    // start, and what the light emits at each.
+    // Four wavelengths and what the light emits at each.
     vec3 light_coeffs = vec3(lt.spectral_c0, lt.spectral_c1, lt.spectral_c2);
     vec2 range = vec2(lt.wavelength_min, lt.wavelength_max);
     vec4 evenly = fract(u_wavelength + vec4(0.0, 0.25, 0.5, 0.75));
@@ -1276,6 +1278,19 @@ void main() {
         // Lines are drawn in proportion to what they emit, so each wavelength drawn counts the same.
         for (int j = 0; j < 4; j++)
             sampled[j] = line_wavelength(lt.lines_first, lt.lines_count, evenly[j]);
+#ifdef WEIGHTED_SAMPLING
+    } else if (range.x == 380.0 && range.y == 780.0) {
+        // One quantile per quartile. Correct by the actual width of the
+        // sampled interval relative to a uniform interval, so even the
+        // finite resolution of the table leaves the spectrum unchanged.
+        float n = float(textureSize(uWavelengthQuantiles, 0) - 1);
+        float key = u_wavelength * n;
+        int i = int(key);
+        vec4 a = texelFetch(uWavelengthQuantiles, i, 0);
+        vec4 width = texelFetch(uWavelengthQuantiles, i + 1, 0) - a;
+        sampled = a + fract(key) * width;
+        emission *= width * (4.0 * n / 400.0);
+#endif
     }
     if (lt.spectrum_type == 1u) {
         emission *= spectral_response(sampled, light_coeffs);

@@ -190,6 +190,7 @@ private:
 
     // Wavelength LUT texture
     GLuint wavelength_lut_ = 0;
+    GLuint wavelength_quantiles_ = 0;
 
     // The segments the tracer wrote, and how many
     GLuint output_ssbo_ = 0;
