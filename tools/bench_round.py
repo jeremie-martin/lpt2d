@@ -64,6 +64,8 @@ def worker(binary, width, rays):
 
     # Load this binary explicitly even with an editable installation.
     spec = importlib.util.spec_from_file_location("_lpt2d", binary)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Cannot load the native extension from {binary}")
     lib = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(lib)
     height = width * 9 // 16
@@ -158,6 +160,7 @@ def compare(args):
         "rays": args.rays,
         "group": args.group,
         "repeat": args.repeat,
+        "order": "manifest per pass",
         "manifest": digest((SUITE / "manifest.json").read_bytes()),
         "builds": [{"path": str(path), "sha256": digest(path.read_bytes())} for path in binaries],
         "results": {},
@@ -201,20 +204,21 @@ def compare(args):
                     result.setdefault("delta", {})[key] = delta(before, after, key)
             return [x[0] for x in values]
 
+        # Warm the shaders once, then render the sequence in order on every
+        # pass. Repeating one frame would hide rebuilds when geometry moves.
         for row in rows:
-            name = row["name"]
             pair(row)
-            result = report["results"][name]
-            for i in range(args.repeat):
+        for i in range(args.repeat):
+            for row in rows:
+                result = report["results"][row["name"]]
                 result["samples"].append(pair(row, i % 2 == 0))
+
+        for name, result in report["results"].items():
             a, b = map(statistics.median, zip(*result["samples"], strict=True))
             result["median_ms"] = [a, b]
             print(f"{name:20} {a:9.2f} {b:9.2f} ms  {100 * (b / a - 1):+6.1f}%", flush=True)
 
-        # Revisit each motion state after other states occupied the same session.
-        for row in rows:
-            if row["group"] == "motion":
-                pair(row)
+        # Revisit the opening frames in a different order of scene changes.
         for row in rows:
             if row["group"] == "motion" and row["frame"] == 0:
                 pair(row)

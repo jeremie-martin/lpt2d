@@ -44,8 +44,8 @@ python tools/bench_round.py build/before build --out build/check.json
 The runner loads each binary directly in its own process. It checks all shots at
 960 × 540 and 500,000 rays by default. Each process keeps one render session.
 The runner compares RGB and the light before the look (HDR) byte for byte
-on every warm-up, timed frame and motion revisit. It replays all nine motion
-frames and then the three opening frames.
+on every warm-up, timed frame and motion revisit. Each pass follows manifest order.
+The runner revisits the three opening motion frames together at the end.
 
 ### Reading a difference
 
@@ -81,7 +81,11 @@ python tools/bench.py --round core --size 1920x1080 --rays 1000000 \
 ```
 
 The paired run overrides only canvas size and ray budget. It warms each shot
-once and alternates which build runs first. An even repeat count balances
+once and alternates which build runs first. Each timed pass cycles through
+the shots in manifest order so that changes of geometry pay for a fresh ray
+index. Consecutive frames with identical packed primitives can reuse it,
+as in Venetian. Older reports without an `order` field timed consecutive
+copies of each shot. An even repeat count balances
 order. Wall time covers the Python render call through pixel readback. Input
 parsing, the separate light readback and hashing are outside the timer.
 Compare per-shot medians and repeat noisy cases. A positive change means more
@@ -92,7 +96,8 @@ then candidate, regardless of execution order. `samples` and `median_ms` are in
 milliseconds. The RGB and HDR hash histories include the initial warm-up and any
 revisits. Build-specific reports belong under `build/`.
 
-The profiler uses the installed extension. It keeps the fastest frame and
+The profiler uses the installed extension. It repeats one shot at a time,
+so a resident index stays warm. It keeps the fastest frame and
 measures the GPU stages in a separate synchronized session. Their sum can
 differ from full-frame time. Use `--counts` for segments and deposits,
 `--measures` for image analysis, or `--against` with a previous profiler
