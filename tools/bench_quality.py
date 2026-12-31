@@ -32,7 +32,7 @@ def snapshot(path, frame=0):
     """Pin a local shot before either build loads it, just as for Round."""
     return {
         "name": path.stem,
-        "group": "clip",
+        "group": "local",
         "file": str(path.resolve()),
         "frame": frame,
         "sha256": suite.digest(path.read_bytes()),
@@ -55,14 +55,21 @@ def cases(group, names=()):
             if [r["frame"] for r in rows] != [0, 36, 37, 38]:
                 raise ValueError(f"Incomplete or duplicate frames in {name}")
             yield Case(name, rows[1:], rows[0])
+    elif names:
+        catalog = {row["name"]: row for row in suite.shots()}
+        seen = set()
+        for item in names:
+            path = Path(item)
+            row = snapshot(path) if path.suffix.lower() == ".json" else catalog.get(item)
+            if row is None:
+                raise ValueError(f"Unknown Round shot {item!r}. Use a name or a .json file")
+            if row["name"] in seen:
+                raise ValueError(f"Duplicate shot name {row['name']!r} in the same report")
+            seen.add(row["name"])
+            yield Case(row["name"], [row])
     else:
-        rows = suite.shots("all" if names else group)
-        missing = set(names) - {row["name"] for row in rows}
-        if missing:
-            raise ValueError(f"Unknown shots {sorted(missing)}")
-        for row in rows:
-            if not names or row["name"] in names:
-                yield Case(row["name"], [row])
+        for row in suite.shots(group):
+            yield Case(row["name"], [row])
 
 
 def authored_budgets(rows):
@@ -436,7 +443,9 @@ def parse_args(argv=None):
     )
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--group", choices=("all", *suite.GROUPS, "adjacent"), default="core")
-    group.add_argument("--shot", nargs="+", default=(), help="one or more Round shots")
+    group.add_argument(
+        "--shot", nargs="+", default=(), help="Round shot names or local .json files"
+    )
     group.add_argument(
         "--clip", nargs="+", type=Path, help="a short sequence of local shot JSON files in order"
     )

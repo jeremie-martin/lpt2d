@@ -153,6 +153,15 @@ python tools/bench_quality.py build --sampling weighted --rgb-noise 2 --rays 100
 python tools/bench_quality.py build --sampling planned --clip f074.json f075.json f076.json --calibrate-on f000.json --out build/turn.json
 ```
 
+For your own stills, pass `--shot` a list of saved shots. You can mix Round
+names and local files. Give each still a distinct filename stem, since that
+identifies it in the report. The runner checks each file's digest on every
+load. For example, this compares two stills at their own ray budgets.
+
+```sh
+python tools/bench_quality.py build --sampling weighted --authored --shot bowl my-shot.json --out build/pair.json
+```
+
 To check your own animation, pass a short window of shot JSON files in
 playback order to `--clip`. The report records their names and digests.
 Use `--calibrate-on` to keep the same planning or budget frame across

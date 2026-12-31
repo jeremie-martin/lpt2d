@@ -60,6 +60,25 @@ def test_authored_curve_preserves_per_scene_budgets(tmp_path):
         quality.authored_budgets([clips["lighthouse"].rows[0], clips["open_cup"].rows[0]])
 
 
+def test_local_stills_are_pinned_separately_and_cannot_replace_a_round_result(tmp_path):
+    a, b = adjacent()["two_lamps"].rows[:2]
+    path = tmp_path / "my shot.json"
+    path.write_bytes(bench_round.shot_bytes(a))
+    cases = list(quality.cases("core", [str(path), "bowl"]))
+    assert [s.name for s in cases] == ["my shot", "bowl"]
+    first, second = [case.rows[0] for case in cases]
+    assert first["sha256"] == a["sha256"]
+    assert second["group"] == "core"
+    path.write_bytes(bench_round.shot_bytes(b))
+    with pytest.raises(ValueError, match="Changed input"):
+        bench_round.shot_bytes(first)
+    duplicate = path.rename(tmp_path / "bowl.json")
+    with pytest.raises(ValueError, match="Duplicate shot"):
+        list(quality.cases("core", ["bowl", str(duplicate)]))
+    with pytest.raises(ValueError, match="Unknown Round shot"):
+        list(quality.cases("core", ["missing"]))
+
+
 def test_authored_references_and_budgets_are_local_to_the_case(tmp_path):
     a, b = adjacent()["scroll_blue"].rows[:2]
     for row in (a, b):

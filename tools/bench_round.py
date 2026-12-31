@@ -136,9 +136,9 @@ def worker(binary, width, sampling):
             light = session.read_light()
             read = time.perf_counter_ns()
             buffers.update(rgb=image.pixels, hdr=light.tobytes())
-            # Local animation frames can deliberately fade to black. Every
+            # Local shots can deliberately be black, including during a fade. Every
             # shot in the fixed Round corpus is known to have visible light.
-            local = row.get("group") == "clip"
+            local = row.get("group") == "local"
             if (
                 (image.total_rays != rays and not (local and image.total_rays == 0))
                 or len(buffers["rgb"]) != width * height * 3
