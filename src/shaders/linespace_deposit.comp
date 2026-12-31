@@ -91,14 +91,18 @@ void add(int o, int k, int r, int a, int b, vec3 w) {
     uint slot = (uLevelBase[8 * o + k] + uint(((r >> k) * cols + a) * (2 * L + 1) + D + L)) * 3u;
     // One random number rounds the three channels: each stays exact on average.
     uvec3 units = uvec3(floor(w * uScale + rand()));
-    for (int c = 0; c < 3; c++) {
-        uint v = units[c];
-        if (v == 0u)
-            continue;
-        uint before = o == 0 ? atomicAdd(slots0[slot + uint(c)], v) : atomicAdd(slots1[slot + uint(c)], v);
-        if (before + v < before)
-            atomicAdd(overflow_count, 1u);
+    // Select the buffer once and issue all three adds before using their
+    // results. The host only needs to know whether any channel wrapped.
+    uvec3 before = uvec3(0);
+    if (o == 0) {
+        for (uint c = 0u; c < 3u; ++c)
+            if (units[c] != 0u) before[c] = atomicAdd(slots0[slot + c], units[c]);
+    } else {
+        for (uint c = 0u; c < 3u; ++c)
+            if (units[c] != 0u) before[c] = atomicAdd(slots1[slot + c], units[c]);
     }
+    if (any(lessThan(before + units, before)))
+        atomicAdd(overflow_count, 1u);
 }
 
 // What a ray of the hierarchy puts in each of its rows, once gathered, is its
@@ -278,10 +282,9 @@ void draw(float ya, float yb, vec3 w) {
             r = resume;
             continue;
         }
-        // Largest aligned block that starts at r and fits before rb.
-        int k = r == 0 ? seg_kmax : min(seg_kmax, findLSB(r));
-        while (r + (1 << k) > rb)
-            k--;
+        // The lowest set bit gives the alignment, capped by setting the
+        // longest block's bit (also handles r == 0). Fit the rows left.
+        int k = min(findLSB(r | (1 << seg_kmax)), findMSB(rb - r));
         if (seg_focused)
             k = level_near(k, r);
         float p = share(float(r), float(r + (1 << k)));
