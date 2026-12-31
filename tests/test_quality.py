@@ -108,6 +108,73 @@ def test_authored_references_and_budgets_are_local_to_the_case(tmp_path):
     assert record["trials"][-1]["runs"][0]["traced_rays"] == [[1024, 1024]] * 2
 
 
+def test_screen_spends_the_fraction_only_on_the_candidate(tmp_path, capsys):
+    source = next(s for s in bench_round.shots() if s["name"] == "bowl")
+    data = json.loads(bench_round.shot_bytes(source))
+    data["trace"]["rays"] = 8192
+    shot = tmp_path / "test.json"
+    shot.write_text(json.dumps(data))
+    out = tmp_path / "report.json"
+    binary = Path(_lpt2d.__file__)
+    args = quality.parse_args(
+        [
+            str(binary.parent),
+            "--width",
+            "96",
+            "--screen",
+            "0.5",
+            "--sampling",
+            "weighted",
+            "--shot",
+            str(shot),
+            "--out",
+            str(out),
+        ]
+    )
+    quality.compare(args)
+    assert "Preliminary screen" in capsys.readouterr().out
+    report = json.loads(out.read_bytes())
+    assert report["screen"] == 0.5 and report["seeds"] == 2
+    result = report["results"]["test"]
+    assert result["reference_rays"] == 8192
+    assert len(result["trials"]) == 1
+    trial = result["trials"][0]
+    assert trial["rays"] == result["matches"][0]["baseline_rays"] == 8192
+    assert trial["candidate_rays"] == 4096
+    row = quality.snapshot(shot)
+    with bench_round.renderers([binary, binary], 96, methods=["standard", "weighted"]) as workers:
+        for i, rays in enumerate((8192, 4096)):
+            run = trial["runs"][i]
+            assert run["traced_rays"] == [[rays], [rays]]
+            _, _, hashes, _ = quality.render(workers[i], [row], 96, rays, 1, False)
+            assert run["last_seed_hashes"] == hashes
+            assert hashes not in result["references"]
+    # A match must report the candidate budget even when the baseline
+    # never ran at that count.
+    before, after = trial["runs"]
+    after.update(hdr=before["hdr"], rgb=before["rgb"])
+    result["matches"] = quality.matches([trial])
+    assert result["matches"][0]["fastest_rays_checked"] == 4096
+    assert "4,096 rays against 8,192" in quality.summary(result)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["0"],
+        ["-1"],
+        ["1.01"],
+        ["nan"],
+        ["0.5", "--authored"],
+        ["0.5", "--rgb-noise", "2"],
+        ["0.5", "--reference-rays", "100"],
+    ],
+)
+def test_screen_rejects_bad_fractions_and_conflicting_budgets(tmp_path, extra):
+    with pytest.raises(SystemExit):
+        quality.parse_args(["build", "--screen", *extra, "--out", str(tmp_path / "r.json")])
+
+
 def test_constant_shift_has_bias_without_noise_even_across_black():
     reference = np.zeros((1, 21, 33, 3), dtype=np.float32)
     scores = quality.Errors(reference, reference)

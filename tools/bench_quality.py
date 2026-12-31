@@ -72,18 +72,22 @@ def cases(group, names=()):
             yield Case(row["name"], [row])
 
 
-def authored_budgets(rows):
-    """Keep the original frame as the highest point on each curve."""
+def authored_rays(rows):
     counts = set()
     for row in rows:
         trace = json.loads(suite.shot_bytes(row)).get("trace")
         rays = trace.get("rays") if isinstance(trace, dict) else None
-        if type(rays) is not int or rays < 1:
-            raise ValueError(f"{row['name']} needs a positive trace.rays for --authored")
+        if type(rays) is not int or not 1 <= rays <= 2**32:
+            raise ValueError(f"{row['name']} needs a stored trace.rays from 1 to 2^32")
         counts.add(rays)
     if len(counts) != 1:
         raise ValueError("A clip with varying ray counts needs explicit --rays")
-    target = counts.pop()
+    return counts.pop()
+
+
+def authored_budgets(rows):
+    """Keep the original frame as the highest point on each curve."""
+    target = authored_rays(rows)
     if target > 2**29:
         raise ValueError("The authored budget needs room for an eightfold reference")
     budgets = sorted({max(1, round(target * f / 8)) for f in (2, 4, 5, 6, 7, 8)})
@@ -213,9 +217,13 @@ def within_each(candidate, base, metrics, field):
     )
 
 
+def candidate_rays(trial):
+    return trial.get("candidate_rays", trial["rays"])
+
+
 def matches(trials):
     """Match measured budgets only. Never extrapolate when curves do not overlap."""
-    candidates = [(t["rays"], t["runs"][1]) for t in trials]
+    candidates = [(candidate_rays(t), t["runs"][1]) for t in trials]
     metrics = ["hdr", "rgb"]
     if "rgb_change" in candidates[0][1]:
         metrics.extend(("hdr_change", "rgb_change"))
@@ -255,9 +263,15 @@ def measure(rows, workers, args, *, plan_row=None):
     def sample(worker, rays, seed, **kwargs):
         return render(worker, rows, args.width, rays, seed, args.vary_seeds, **kwargs)
 
-    budgets, reference = (
-        authored_budgets(rows) if args.authored else (args.rays, args.reference_rays)
-    )
+    if args.screen is not None:
+        # Only the candidate spends a fraction of the original rays. Independent
+        # full-budget renders give a cheaper, noisier common reference.
+        target = authored_rays(rows)
+        budgets, reference = [target], target
+    elif args.authored:
+        budgets, reference = authored_budgets(rows)
+    else:
+        budgets, reference = args.rays, args.reference_rays
     # Reference streams never overlap the trials, even with a different seed per frame.
     stride = len(rows) if args.vary_seeds else 1
     # Keep the reference clips identical when comparing locked and varying seeds.
@@ -281,7 +295,13 @@ def measure(rows, workers, args, *, plan_row=None):
     for rays in budgets:
         # Replay the last seed. Warming with the first would give it free cached light.
         last_seed = args.first_seed + (args.seeds - 1) * stride
-        warmed = [sample(p, rays, last_seed, warmup=True)[2] for p in workers]
+        counts_per_run = [rays] * len(workers)
+        if args.screen is not None:
+            counts_per_run[1] = max(1, round(rays * args.screen))
+        warmed = [
+            sample(p, n, last_seed, warmup=True)[2]
+            for p, n in zip(workers, counts_per_run, strict=True)
+        ]
         errors = [{k: Errors(a[k], b[k]) for k in a} for _ in workers]
         times = [[] for _ in workers]
         counts = [[] for _ in workers]
@@ -289,9 +309,10 @@ def measure(rows, workers, args, *, plan_row=None):
             seed = args.first_seed + j * stride
             order = range(len(workers))
             for i in reversed(order) if j % 2 else order:
-                images, ms, hashes, traced = sample(workers[i], rays, seed)
+                n = counts_per_run[i]
+                images, ms, hashes, traced = sample(workers[i], n, seed)
                 if seed == last_seed and hashes != warmed[i]:
-                    raise RuntimeError(f"Unstable replay of {rows[0]['name']} at {rays} rays")
+                    raise RuntimeError(f"Unstable replay of {rows[0]['name']} at {n} rays")
                 times[i].append(ms)
                 counts[i].append(traced)
                 for key, values in images.items():
@@ -319,7 +340,10 @@ def measure(rows, workers, args, *, plan_row=None):
                     **{k: v.report() for k, v in errors[i].items()},
                 }
             )
-        trials.append({"rays": rays, "runs": runs})
+        trial = {"rays": rays, "runs": runs}
+        if args.screen is not None:
+            trial["candidate_rays"] = counts_per_run[1]
+        trials.append(trial)
     return {
         "inputs": [{k: row[k] for k in ("name", "frame", "sha256")} for row in rows],
         "reference_rays": reference,
@@ -334,7 +358,12 @@ def measure(rows, workers, args, *, plan_row=None):
 def compare(args):
     paths = [args.baseline]
     methods = ["standard"]
-    if args.candidate or args.sampling != "standard" or args.rgb_noise is not None:
+    if (
+        args.candidate
+        or args.sampling != "standard"
+        or args.rgb_noise is not None
+        or args.screen is not None
+    ):
         paths.append(args.candidate or args.baseline)
         methods.append(args.sampling)
     binaries = [suite.extension(p) for p in paths]
@@ -347,6 +376,7 @@ def compare(args):
         "width": args.width,
         "height": args.width * 9 // 16,
         "authored": args.authored,
+        "screen": args.screen,
         "rays": args.rays,
         "rgb_noise": args.rgb_noise,
         "reference_rays": args.reference_rays,
@@ -360,6 +390,10 @@ def compare(args):
         ],
         "results": {},
     }
+    if args.screen is not None:
+        print(
+            "Preliminary screen. Each reference uses the original budget. Confirm with --authored."
+        )
     heading = f"{'case':20} {'budget':>10} {'build':>9} {'rays/frame':>10} {'ms':>9} {'HDR RMS':>11} {'RGB RMS':>9} {'tile':>9}"
     print(heading + (f" {'RGB Δ':>9}" if args.group == "adjacent" or args.clip else ""))
     with suite.renderers(binaries, args.width, methods=methods) as workers:
@@ -371,8 +405,9 @@ def compare(args):
                 for i, run in enumerate(t["runs"]):
                     label = "candidate" if i else "baseline"
                     rgb = run["rgb"]
+                    n = candidate_rays(t) if i else t["rays"]
                     line = (
-                        f"{name:20} {t['rays']:10} {label:>9} {run['rays_per_frame']:10.0f} {run['median_ms']:9.3f} "
+                        f"{name:20} {n:10} {label:>9} {run['rays_per_frame']:10.0f} {run['median_ms']:9.3f} "
                         f"{run['hdr']['rmse']:11.4g} {rgb['rmse']:9.3f} {rgb['worst_tile_rmse']:9.3f}"
                     )
                     if "rgb_change" in run:
@@ -402,8 +437,9 @@ def summary(result):
     rays = checked or match["fastest_rays_within_error"]
     if rays is None:
         return f"  No tested budget matched all errors at {target:,} baseline rays."
-    trials = {trial["rays"]: trial["runs"] for trial in result["trials"]}
-    before, after = trials[target][0], trials[rays][1]
+    trials = result["trials"]
+    before = trials[-1]["runs"][0]
+    after = next(t["runs"][1] for t in trials if candidate_rays(t) == rays)
     decision = "Passed all checks" if checked else "Only matched the pooled errors"
     text = (
         f"  {decision} at {rays:,} rays against {target:,} baseline rays. "
@@ -461,6 +497,12 @@ def parse_args(argv=None):
     budget.add_argument(
         "--authored", action="store_true", help="test 1/4 to all of each shot's ray budget"
     )
+    budget.add_argument(
+        "--screen",
+        type=float,
+        metavar="FRACTION",
+        help="quick comparison of the candidate at this fraction against the original budget",
+    )
     budget.add_argument("--rays", type=int, nargs="+", help="increasing budgets for all shots")
     parser.add_argument(
         "--rgb-noise",
@@ -479,14 +521,21 @@ def parse_args(argv=None):
         default=32768,
         help="rays per pilot per source for planned sampling",
     )
-    parser.add_argument("--seeds", type=int, default=6, help="even number of paired trials")
+    parser.add_argument(
+        "--seeds", type=int, help="even number of paired trials (6, or 2 for --screen)"
+    )
     parser.add_argument("--first-seed", type=int, default=0, help="first trial frame seed")
     parser.add_argument("--vary-seeds", action="store_true", help="change seed within each clip")
     parser.add_argument("--out", type=Path, required=True, help="new JSON report path")
     args = parser.parse_args(argv)
     if args.width % 16 or args.width < 1:
         parser.error("Use a positive width divisible by 16")
-    if args.authored:
+    if args.screen is not None:
+        if not 0 < args.screen <= 1:
+            parser.error("Use a ray fraction in (0, 1] for --screen")
+        if args.rgb_noise is not None or args.reference_rays is not None:
+            parser.error("--screen sets both budgets and the reference count from each shot")
+    elif args.authored:
         if args.reference_rays is not None:
             parser.error("--authored selects the reference ray count for each shot")
     else:
@@ -506,6 +555,8 @@ def parse_args(argv=None):
         parser.error("Use 0 < pilot rays <= 2^32")
     if args.rgb_noise is not None and not 0 < args.rgb_noise < math.inf:
         parser.error("Use a positive finite RGB noise target")
+    if args.seeds is None:
+        args.seeds = 2 if args.screen is not None else 6
     if args.seeds < 2 or args.seeds % 2:
         parser.error("Use an even number of trials, at least two")
     if args.clip and len(args.clip) < 2:

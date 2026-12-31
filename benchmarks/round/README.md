@@ -118,6 +118,24 @@ python tools/bench_quality.py build --sampling planned --group adjacent --author
 python tools/bench_quality.py build --sampling weighted --group core --authored --seeds 8 --out build/stills.json
 ```
 
+For a quick first pass, `--screen 0.5` tests one question on each scene.
+Can the candidate use half the stored rays while the baseline uses all of
+them? Any fraction greater than zero and at most one works. Probe time
+and rays are extra for a plan. The default screen uses two trial pairs,
+two independent standard references at the original budget and one
+warm-up per method. That costs eight renders per frame. The smaller
+reference and trial count can hide or exaggerate a close difference.
+Confirm results on fresh seeds with the full curves.
+
+```sh
+python tools/bench_quality.py build --sampling weighted --screen 0.5 --shot bowl lotus --out build/screen.json
+python tools/bench_quality.py build --sampling weighted --authored --seeds 8 --first-seed 100 --reference-seed 1073741926 --shot bowl lotus --out build/confirm.json
+```
+
+In a screen, `trials[0].rays` is the baseline count and
+`trials[0].candidate_rays` is the tested count. The other modes use a
+common count at each point on the curve.
+
 `--authored` tries 25%, 50%, 62.5%, 75%, 87.5% and 100% of the stored rays.
 Each reference gets at least eight times the original budget, rounded up
 to a power of two. Read `reference_rays` and `trials` **inside each result**
