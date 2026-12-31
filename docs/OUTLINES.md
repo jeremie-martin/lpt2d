@@ -254,16 +254,24 @@ absolute slope in the bin. An ellipse fits in the disk of its longer
 semi-axis. Each primitive goes into every intercept bin its padded interval
 touches. Extra candidates cost time but cannot create a hit on their own.
 
-The CPU counts entries and fills compact lists in original order, one row of
-slopes at a time. Each orientation has 32 × 128 cells, or 64 × 256 from
-512 primitives. Each cell has four offsets into the lists in circle, segment,
+For each slope interval the CPU records where each primitive enters and
+leaves the sequence of intercept bins. A running count for each kind gives
+the list lengths. The CPU fills the lists in original traversal order.
+Each cell has four offsets into the lists in circle, segment,
 conic, ellipse order. The next offset ends the previous list. A final cell
 lists everything for origins so distant that cancellation in the intercept
 could exceed the padding.
 
-The uploaded index is capped at 8 MiB. The renderer uses the direct search
-below 32 or above 8,192 primitives, for unsuitable coordinate ranges, when
-the index would exceed its budget, or if the indexed shader fails to compile.
+The standard grid has 32 × 128 cells per orientation, or 64 × 256 from
+512 primitives, with an 8 MiB budget. Render sessions tracing at least
+500,000 rays try twice as many slopes and intercepts with a 24 MiB budget.
+The shorter lists can repay the extra preparation over many bounces.
+The editor preview uses the standard grid to limit preparation time.
+
+If the finer grid exceeds its budget or its bins are too narrow for the
+rounding allowance, the renderer tries the standard grid. It uses direct
+search below 32 or above 8,192 primitives, if neither grid fits, or if
+the indexed shader fails to compile.
 That search tests short outlines directly. At 32 pieces of a kind it splits
 the outline into runs of eight and tests their bounding circles first.
 Both layouts share one buffer binding.

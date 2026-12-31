@@ -9,8 +9,7 @@ namespace {
 // The tracer needs all forward crossings, even those beyond the first hit.
 // Index whole lines. A line is y = mx + b, swapping axes on steep lines so
 // |m| <= 1. Each cell in (m,b) lists candidates in original traversal order.
-constexpr int kKinds = 4;                     // circle, segment, conic, ellipse
-constexpr size_t kMaxWords = 2 * 1024 * 1024; // 8 MiB including the directory
+constexpr int kKinds = 4; // circle, segment, conic, ellipse
 
 // A control triangle or a disk (three equal points and a radius).
 struct Hull {
@@ -40,18 +39,11 @@ struct Span {
     uint32_t piece;
 };
 
-} // namespace
-
-std::vector<uint32_t> GPUScene::ray_index() const {
-    const size_t count = circles.size() + segments.size() + conics.size() + ellipses.size();
-    // Tiny scenes favour direct traversal. Bound construction work on very large inputs.
-    if (count < 32 || count > 8192)
-        return {};
-    const int slopes = count >= 512 ? 64 : 32;
+std::vector<uint32_t> build_index(const GPUScene& scene, size_t count, int slopes, size_t max_words) {
     const int bins = 4 * slopes;
     const int cells = 2 * slopes * bins;
 
-    auto hulls = enclosures(*this, count);
+    auto hulls = enclosures(scene, count);
     Bounds bounds{hulls.front().points[0], hulls.front().points[0]};
     for (const Hull& h : hulls) {
         for (Vec2 p : h.points) {
@@ -89,11 +81,11 @@ std::vector<uint32_t> GPUScene::ray_index() const {
                                std::bit_cast<uint32_t>(8 * extent)};
     const size_t header = data.size();
     const int directory = kKinds * (cells + 1) + 1;
-    data.reserve(std::min(kMaxWords, size_t(directory) * 5 + count * slopes * 8));
+    data.reserve(std::min(max_words, size_t(directory) * 5 + count * slopes * 8));
     data.resize(header + directory);
     std::vector<Span> spans;
     spans.reserve(count);
-    const size_t sizes[] = {circles.size(), segments.size(), conics.size(), ellipses.size()};
+    const size_t sizes[] = {scene.circles.size(), scene.segments.size(), scene.conics.size(), scene.ellipses.size()};
     for (int row = 0; row < 2 * slopes; ++row) {
         if (row == slopes)
             for (Hull& h : hulls)
@@ -118,18 +110,24 @@ std::vector<uint32_t> GPUScene::ray_index() const {
                 const int hi = bin(std::max({high(a), high(b), high(c)}) + margin);
                 const int first = start + kind + lo * kKinds, last = start + kind + hi * kKinds;
                 spans.push_back({first, last, i});
-                for (int j = first; j <= last; j += kKinds)
-                    ++data[header + j];
+                // Record just the changes in the number of pieces covering each
+                // bin. Unsigned subtraction and the scan below cancel modulo 2^32.
+                ++data[header + first];
+                if (hi + 1 < bins)
+                    --data[header + last + kKinds];
             }
         }
-        // Prefix sums give each list its own write cursor. Fill backwards so
-        // the cursors end up pointing at the first entries.
+        // Scan the four kinds independently for list lengths and accumulate
+        // those lengths into end offsets. Filling backwards leaves start offsets.
+        uint32_t active[kKinds] = {};
         auto total = static_cast<uint32_t>(data.size() - header);
         for (int j = start; j < start + bins * kKinds; ++j) {
-            total += data[header + j];
+            auto& length = active[j % kKinds];
+            length += data[header + j];
+            total += length;
             data[header + j] = total;
         }
-        if (header + total + count > kMaxWords)
+        if (header + total + count > max_words)
             return {};
         data.resize(header + total);
         for (auto it = spans.rbegin(); it != spans.rend(); ++it)
@@ -146,4 +144,21 @@ std::vector<uint32_t> GPUScene::ray_index() const {
     }
     data[cursor] = static_cast<uint32_t>(data.size() - header);
     return data;
+}
+
+} // namespace
+
+std::vector<uint32_t> GPUScene::ray_index(RayGrid grid) const {
+    const size_t count = circles.size() + segments.size() + conics.size() + ellipses.size();
+    if (count < 32 || count > 8192)
+        return {};
+    const int slopes = count >= 512 ? 64 : 32;
+    constexpr size_t words = 8 * 1024 * 1024 / sizeof(uint32_t);
+    // If finer bins exceed the memory or precision budget, try the standard
+    // grid before falling back to direct traversal.
+    if (grid == RayGrid::Fine) {
+        auto index = build_index(*this, count, 2 * slopes, 3 * words);
+        if (!index.empty()) return index;
+    }
+    return build_index(*this, count, slopes, words);
 }

@@ -141,7 +141,7 @@ void RenderSession::trace_frame(const Shot& shot, int frame, Update update) {
         if (update == Update::Lighting)
             r.relight(shot.scene, bounds);
         else
-            r.upload_scene(shot.scene, bounds);
+            r.upload_scene(shot.scene, bounds, {}, ray_grid(shot.trace.rays));
         r.upload_fills(shot.scene, bounds, trace.intensity);
     }
     r.clear();
@@ -164,7 +164,7 @@ static bool same_bodies(const Scene& a, const Scene& b) {
 
 RenderResult RenderSession::render_animation_frame(Shot shot, int frame) {
     Update update = Update::Scene;
-    if (impl_ && impl_->previous) {
+    if (impl_ && impl_->previous && ray_grid(impl_->previous->trace.rays) == ray_grid(shot.trace.rays)) {
         const Shot& prev = *impl_->previous;
         if (prev.canvas == shot.canvas && prev.scene == shot.scene) {
             if (shot.trace.seed_mode == SeedMode::Deterministic &&
@@ -266,7 +266,7 @@ std::vector<float> RenderSession::trace_paths(const Shot& shot, int rays, int fr
     const Bounds bounds = shot_bounds(shot);
     auto& r = impl_->renderer;
     impl_->invalidate();
-    r.upload_scene(shot.scene, bounds, shot.canvas);
+    r.upload_scene(shot.scene, bounds, shot.canvas, ray_grid(rays));
     r.clear();
     std::vector<float> segments;
     if (r.num_lights() == 0)

@@ -2,6 +2,7 @@
 
 import json
 from collections import Counter
+from contextlib import closing
 
 import pytest
 
@@ -98,3 +99,16 @@ def test_hdr_difference_preserves_small_changes_before_display_rounding():
     stats = round_suite.delta(before.tobytes(), after.tobytes(), "hdr")
     assert stats["changed_fraction"] == 1
     assert stats["max_abs"] == np.finfo(np.float32).eps
+
+
+def test_animation_crossing_the_ray_grid_threshold_matches_independent_frames():
+    row = next(row for row in round_suite.shots("core") if row["name"] == "pollen")
+    size = (160, 90)
+    with closing(_lpt2d.RenderSession(*size)) as session:
+        for rays in (16_384, 500_000, 16_384):
+            shot = round_suite.load_shot(_lpt2d, row, size, rays)
+            frame = session.render_animation_frame(shot, 0)
+            light = session.read_light().tobytes()
+            with closing(_lpt2d.RenderSession(*size)) as fresh:
+                assert frame.pixels == fresh.render_shot(shot, 0).pixels
+                assert light == fresh.read_light().tobytes()

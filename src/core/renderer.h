@@ -38,7 +38,8 @@ public:
 
     // Upload scene geometry, lights, and viewport transform to GPU
     // Undrawn paths need the shot's frame for the sky, independent of the allocated raster.
-    void upload_scene(const Scene& scene, const Bounds& bounds, std::optional<Canvas> frame = {});
+    void upload_scene(const Scene& scene, const Bounds& bounds, std::optional<Canvas> frame = {},
+                      RayGrid grid = RayGrid::Standard);
 
     // Render fills, plus the light seen in glowing bodies and neon lamps.
     // The latter is multiplied by TraceConfig::intensity like the traced light.
@@ -147,6 +148,7 @@ private:
     enum class Tracer { General, SingleRun, SingleRunWithConics, Indexed, Count };
     std::optional<GLuint> trace_programs_[2][static_cast<size_t>(Tracer::Count)] = {};
     std::vector<SurfaceEmitter> emitters_;
+    RayGrid indexed_grid_ = RayGrid::Standard;
     std::optional<GPUPrimitives> indexed_; // exact contents of the four resident primitive buffers when indexed
     GLuint trace_program_ = 0;
 

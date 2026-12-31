@@ -119,7 +119,7 @@ TEST(a_light_has_its_share_of_the_rays_however_weak_and_in_any_order) {
 
 // At the boundary of two slope bins either bin may be chosen by rounding.
 // Every line through a vertex or tangent to a disk must find that primitive.
-TEST(ray_index_covers_both_ends_of_every_slope_interval) {
+static void check_ray_index(RayGrid grid) {
     GPUScene gpu(Scene{});
     for (int i = 0; i < 10; ++i) {
         const float x = 5.0f + i, y = 2.0f - i;
@@ -128,9 +128,10 @@ TEST(ray_index_covers_both_ends_of_every_slope_interval) {
         gpu.conics.push_back({{x, y}, {x + 2, y + 1}, {x, y + 1}, 0.7f, 0});
         gpu.ellipses.push_back({{x, y}, 4, 25, 1, 0, 0, 0});
     }
-    const auto data = gpu.ray_index();
+    const auto data = gpu.ray_index(grid);
     REQUIRE_TRUE(data.size() > 6);
     const int slopes = data[0], bins = data[1];
+    ASSERT_EQ(slopes, grid == RayGrid::Fine ? 64 : 32);
     const float cx = std::bit_cast<float>(data[2]), cy = std::bit_cast<float>(data[3]);
     const float scale = std::bit_cast<float>(data[4]);
     const auto words = std::span(data).subspan(6);
@@ -174,6 +175,19 @@ TEST(ray_index_covers_both_ends_of_every_slope_interval) {
             }
         }
     }
+}
+
+TEST(ray_index_covers_both_ends_of_every_slope_interval) {
+    check_ray_index(RayGrid::Standard);
+    check_ray_index(RayGrid::Fine);
+}
+
+TEST(a_fine_grid_falls_back_to_standard_when_roundoff_exceeds_its_bin_width) {
+    GPUScene gpu(Scene{});
+    gpu.circles.resize(32, GPUCircle{{75, 0}, 1, 0});
+    const auto standard = gpu.ray_index();
+    REQUIRE_TRUE(!standard.empty());
+    ASSERT_TRUE(standard == gpu.ray_index(RayGrid::Fine));
 }
 
 TEST(ray_index_falls_back_when_the_lists_would_exceed_the_budget) {

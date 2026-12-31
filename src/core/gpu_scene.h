@@ -130,11 +130,17 @@ struct SurfaceEmitter {
     float at_start, at_end;
 };
 
+// A finer grid shortens the lists at each bounce but costs more to build and upload.
+enum class RayGrid { Standard, Fine };
+constexpr RayGrid ray_grid(int64_t rays) {
+    return rays >= 500'000 ? RayGrid::Fine : RayGrid::Standard;
+}
+
 // Geometry and materials for trace.comp, independent of the lamps and view.
 struct GPUScene : GPUPrimitives {
     explicit GPUScene(const Scene& scene);
     // IndexBuf for trace.comp, empty when the original traversal is preferable.
-    std::vector<uint32_t> ray_index() const;
+    std::vector<uint32_t> ray_index(RayGrid grid = RayGrid::Standard) const;
 
     std::vector<GPURun> runs;
     std::vector<SurfaceEmitter> emitters;

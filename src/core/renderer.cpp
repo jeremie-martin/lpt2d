@@ -404,7 +404,7 @@ static void upload(GLuint& ssbo, const std::vector<T>& data) {
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
 }
 
-void Renderer::upload_scene(const Scene& scene, const Bounds& bounds, std::optional<Canvas> frame) {
+void Renderer::upload_scene(const Scene& scene, const Bounds& bounds, std::optional<Canvas> frame, RayGrid grid) {
     uploaded_ = false; // until all of it is there
     clear_gl_errors();
     GPUScene gpu(scene);
@@ -417,9 +417,9 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds, std::optio
 
     // A light, camera or material edit can leave all indexed primitives
     // unchanged. Only reuse a completed upload, and always refresh shading.
-    const bool reuse = indexed_ && indexed_->same_primitives(gpu);
+    const bool reuse = indexed_ && indexed_grid_ == grid && indexed_->same_primitives(gpu);
     if (!reuse) indexed_.reset();
-    auto index = reuse ? std::vector<uint32_t>{} : gpu.ray_index();
+    auto index = reuse ? std::vector<uint32_t>{} : gpu.ray_index(grid);
     Tracer variant = Tracer::General;
     if (num_ellipses_ == 0 && num_segment_runs_ == 1)
         variant = num_runs_ == 1 ? Tracer::SingleRun : Tracer::SingleRunWithConics;
@@ -446,7 +446,10 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds, std::optio
     upload(region_ssbo_, gpu.regions);
     check_gl("Renderer: the GPU cannot hold the scene");
 
-    if (!index.empty()) indexed_.emplace(std::move(gpu));
+    if (!index.empty()) {
+        indexed_.emplace(std::move(gpu));
+        indexed_grid_ = grid;
+    }
     emitters_ = std::move(gpu.emitters);
     upload_lights(scene, bounds, frame.value_or(Canvas{width_, height_}));
 }
