@@ -374,7 +374,7 @@ Shape read_shape(const Json& json, const std::map<std::string, Material>& materi
         Arc arc{id, {}, 0.1f, 0.0f, TWO_PI, material_id};
                 arc.center = read_vec2(require_key(json, "center", context), std::string(context) + ".center");
                 arc.radius = read_required_float(json, "radius", context);
-                arc.angle_start = normalize_angle(read_required_float(json, "angle_start", context));
+                arc.angle_start = read_required_float(json, "angle_start", context);
                 arc.sweep = read_required_float(json, "sweep", context);
         return arc;
     }

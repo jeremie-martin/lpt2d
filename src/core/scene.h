@@ -19,8 +19,6 @@
 
 inline constexpr float PI = 3.14159265358979f;
 inline constexpr float TWO_PI = 2.0f * PI;
-inline constexpr float INTERSECT_EPS = 1e-5f;
-inline constexpr float SCATTER_EPS = 1e-4f;
 
 // --- Math ---
 
@@ -310,7 +308,7 @@ struct Arc {
     std::string id;
     Vec2 center;
     float radius;
-    float angle_start = 0.0f; // radians [0, 2π)
+    float angle_start = 0.0f; // radians
     float sweep = TWO_PI;     // radians [0, 2π], CCW from angle_start
     std::string material_id;
     bool operator==(const Arc&) const = default;

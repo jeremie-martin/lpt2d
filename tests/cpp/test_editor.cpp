@@ -597,14 +597,15 @@ TEST(arc_end_handles_move_one_end_and_leave_the_other) {
     Scene scene = scene_with(Arc{{}, {0, 0}, 1.0f, 0.5f, 1.0f, "glass"}, &ref);
     const std::vector<Handle> handles = handles_of(scene, {{ref}}, 0.1f);
     const auto arc = [&] { return std::get<Arc>(scene.shapes[0]); };
-    const Vec2 end = arc_end_point(arc());
+    const auto far_end = [&] { return arc_point(arc(), arc().angle_start + arc().sweep); };
+    const Vec2 end = far_end();
 
     // The start is the third handle (after the centre and the radius).
     REQUIRE_TRUE(handles[2].kind == Handle::Angle && handles[2].index == 0);
     drag_handle(scene, handles[2], {1.0f, 0.0f});
     ASSERT_NEAR(arc().angle_start, 0.0f, 1e-5f);
-    ASSERT_NEAR(arc_end_point(arc()).x, end.x, 1e-5f);
-    ASSERT_NEAR(arc_end_point(arc()).y, end.y, 1e-5f);
+    ASSERT_NEAR(far_end().x, end.x, 1e-5f);
+    ASSERT_NEAR(far_end().y, end.y, 1e-5f);
 }
 
 TEST(align_snaps_to_the_nearest_edge_or_centre_within_reach) {

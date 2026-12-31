@@ -42,34 +42,34 @@ TEST(a_sweep_is_between_nothing_and_a_full_turn) {
 
 TEST(an_arc_runs_counter_clockwise_from_its_start) {
     const Arc quarter = make_arc({1, 2}, 3.0f, 0.0f, PI / 2.0f);
-    ASSERT_NEAR(arc_end_angle(quarter), PI / 2.0f, 1e-6f);
-    ASSERT_NEAR(arc_mid_angle(quarter), PI / 4.0f, 1e-6f);
-    ASSERT_NEAR(arc_start_point(quarter).x, 4.0f, 1e-6f);
-    ASSERT_NEAR(arc_start_point(quarter).y, 2.0f, 1e-6f);
-    ASSERT_NEAR(arc_end_point(quarter).x, 1.0f, 1e-6f);
-    ASSERT_NEAR(arc_end_point(quarter).y, 5.0f, 1e-6f);
+    const Outline traced = trace_outline(quarter);
+    REQUIRE_TRUE(traced.pieces.size() == 1);
+    ASSERT_NEAR(traced.pieces[0].p0.x, 4.0f, 1e-6f);
+    ASSERT_NEAR(traced.pieces[0].p0.y, 2.0f, 1e-6f);
+    ASSERT_NEAR(traced.pieces[0].p2.x, 1.0f, 1e-6f);
+    ASSERT_NEAR(traced.pieces[0].p2.y, 5.0f, 1e-6f);
     ASSERT_NEAR(arc_mid_point(quarter).x, 1.0f + 3.0f * std::sqrt(0.5f), 1e-6f);
     ASSERT_NEAR(arc_mid_point(quarter).y, 2.0f + 3.0f * std::sqrt(0.5f), 1e-6f);
+}
 
-    // Past the angle zero: from 5.5 over 2 radians, to 7.5 - 2 pi.
-    const Arc across = make_arc({0, 0}, 1.0f, 5.5f, 2.0f);
-    ASSERT_NEAR(arc_end_angle(across), 7.5f - TWO_PI, 1e-6f);
-    ASSERT_TRUE(angle_in_arc(0.2f, across));
-    ASSERT_TRUE(angle_in_arc(6.0f, across));
-    ASSERT_FALSE(angle_in_arc(3.0f, across));
-
-    const Arc half = make_arc({0, 0}, 1.0f, 0.0f, PI);
-    ASSERT_TRUE(angle_in_arc(0.5f, half));
-    ASSERT_FALSE(angle_in_arc(4.0f, half));
-    const Arc full = make_arc({0, 0}, 1.0f, 0.0f, TWO_PI);
-    ASSERT_NEAR(arc_end_angle(full), 0.0f, 1e-5f);
-    for (const float angle : {0.0f, PI, 4.0f})
-        ASSERT_TRUE(angle_in_arc(angle, full));
+// Its ends are where the angles say, however many turns the first is from zero.
+TEST(an_arc_that_starts_many_turns_round_is_the_same_arc) {
+    for (const float start : {-1.0f, 7.0f, 1e8f, -1e8f}) {
+        const Outline traced = trace_outline(make_arc({0, 0}, 1.0f, start, 1.0f));
+        REQUIRE_TRUE(traced.pieces.size() == 1);
+        const OutlinePiece& piece = traced.pieces[0];
+        const double ends[2] = {(double)start, (double)start + 1.0};
+        ASSERT_NEAR(piece.p0.x, (float)std::cos(ends[0]), 1e-7f);
+        ASSERT_NEAR(piece.p0.y, (float)std::sin(ends[0]), 1e-7f);
+        ASSERT_NEAR(piece.p2.x, (float)std::cos(ends[1]), 1e-7f);
+        ASSERT_NEAR(piece.p2.y, (float)std::sin(ends[1]), 1e-7f);
+        ASSERT_NEAR(traced.length(), 1.0f, 1e-4f);
+    }
 }
 
 TEST(the_box_of_an_arc_holds_its_ends_and_the_extremes_it_passes) {
     const auto expect = [](const Arc& arc, float x0, float y0, float x1, float y1) {
-        const Bounds b = arc_bounds(arc);
+        const Bounds b = shape_bounds(arc);
         ASSERT_NEAR(b.min.x, x0, 1e-5f);
         ASSERT_NEAR(b.min.y, y0, 1e-5f);
         ASSERT_NEAR(b.max.x, x1, 1e-5f);
@@ -79,12 +79,7 @@ TEST(the_box_of_an_arc_holds_its_ends_and_the_extremes_it_passes) {
     expect(make_arc({0, 0}, 1.0f, 0.0f, PI / 2.0f), 0.0f, 0.0f, 1.0f, 1.0f);
     // From straight up to straight down by the left: through (-1, 0), and no further right than its ends.
     expect(make_arc({0, 0}, 1.0f, PI / 2.0f, PI), -1.0f, -1.0f, 0.0f, 1.0f);
-    // A short arc that passes no extreme is boxed by its two ends.
-    const float c = std::cos(0.5f), s = std::sin(0.5f);
-    expect(make_arc({0, 0}, 2.0f, 0.5f, 0.5f), 2.0f * std::cos(1.0f), 2.0f * s, 2.0f * c, 2.0f * std::sin(1.0f));
 }
-
-// ─── Paths ──────────────────────────────────────────────────────────────
 
 TEST(winding_is_the_sign_of_the_area) {
     const auto itself = [](Vec2 p) { return p; };

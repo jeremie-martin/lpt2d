@@ -10,14 +10,9 @@
 
 float normalize_angle(float angle);
 float clamp_arc_sweep(float sweep);
-float arc_end_angle(const Arc& arc);
-float arc_mid_angle(const Arc& arc);
-Vec2 arc_point(const Arc& arc, float angle);
-Vec2 arc_start_point(const Arc& arc);
-Vec2 arc_end_point(const Arc& arc);
+// The point at an angle from +x, which is a double so that a small step from a large one is not lost.
+Vec2 arc_point(const Arc& arc, double angle);
 Vec2 arc_mid_point(const Arc& arc);
-bool angle_in_arc(float angle, const Arc& arc);
-Bounds arc_bounds(const Arc& arc);
 
 // ─── Primitive bounds ─────────────────────────────────────────────
 

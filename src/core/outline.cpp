@@ -148,24 +148,21 @@ Outline path_outline(const Path& path) {
 
 Outline arc_outline(const Arc& arc) {
     Outline out;
-    const float sweep = clamp_arc_sweep(arc.sweep);
-    if (!(arc.radius > 0.0f) || !(sweep > 0.0f))
+    const double sweep = clamp_arc_sweep(arc.sweep);
+    if (!(arc.radius > 0.0f) || !(sweep > 0.0))
         return out;
     // In pieces of a quarter turn at most: the weight of a half turn would be zero.
-    const int count = std::max(1, (int)std::ceil(sweep / (0.5f * PI) - 1e-4f));
-    const float step = sweep / (float)count;
-    const auto on_circle = [&](float angle, float r) {
-        return arc.center + Vec2{std::cos(angle), std::sin(angle)} * r;
-    };
+    const int count = std::max(1, (int)std::ceil(sweep / (0.5 * std::numbers::pi) - 1e-4));
+    const double step = sweep / count, w = std::cos(0.5 * step);
     std::vector<Vec2> ends(count + 1);
     for (int i = 0; i <= count; ++i)
-        ends[i] = on_circle(arc.angle_start + step * (float)i, arc.radius);
-    if (sweep >= TWO_PI)
+        ends[i] = arc_point(arc, arc.angle_start + step * i);
+    if (arc.sweep >= TWO_PI)
         ends[count] = ends[0]; // a full turn ends on the very point it starts from
-    const float w = std::cos(0.5f * step);
+    Arc corners = arc; // where the tangents at the ends of the pieces meet
+    corners.radius = (float)(arc.radius / w);
     for (int i = 0; i < count; ++i)
-        out.pieces.push_back({ends[i], on_circle(arc.angle_start + step * ((float)i + 0.5f), arc.radius / w),
-                              ends[i + 1], w});
+        out.pieces.push_back({ends[i], arc_point(corners, arc.angle_start + step * (i + 0.5)), ends[i + 1], (float)w});
     return out;
 }
 

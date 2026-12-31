@@ -82,8 +82,8 @@ void add_shape_handles(std::vector<Handle>& out, const ObjectRef& ref, const Sha
         [&](const Arc& a) {
             put(Handle::Point, 0, a.center);
             put(Handle::Radius, 0, arc_mid_point(a));
-            put(Handle::Angle, 0, arc_start_point(a));
-            put(Handle::Angle, 1, arc_end_point(a));
+            put(Handle::Angle, 0, arc_point(a, a.angle_start));
+            put(Handle::Angle, 1, arc_point(a, (double)a.angle_start + clamp_arc_sweep(a.sweep)));
         },
         [&](const Ellipse& e) {
             put(Handle::Point, 0, e.center);
@@ -134,10 +134,10 @@ void drag_shape_handle(Shape& shape, const Handle& h, Vec2 p) {
                 if (sweep >= TWO_PI) {
                     a.angle_start = angle; // a full turn has one end; it goes where it is put
                 } else if (h.index == 0) {
-                    a.sweep = clamp_arc_sweep(normalize_angle(a.angle_start + sweep - angle)); // the other end stays
+                    a.sweep = clamp_arc_sweep(normalize_angle(normalize_angle(a.angle_start) + sweep - angle)); // the other end stays
                     a.angle_start = angle;
                 } else {
-                    a.sweep = clamp_arc_sweep(normalize_angle(angle - a.angle_start));
+                    a.sweep = clamp_arc_sweep(normalize_angle(angle - normalize_angle(a.angle_start)));
                 }
             }
         },

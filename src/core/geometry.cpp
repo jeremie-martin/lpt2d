@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <optional>
 #include <utility>
 #include <variant>
@@ -13,72 +14,23 @@
 // ─── Arc geometry helpers ─────────────────────────────────────────
 
 float normalize_angle(float angle) {
-    angle = std::fmod(angle, TWO_PI);
-    if (angle < 0.0f) angle += TWO_PI;
-    return angle;
+    constexpr double turn = 2.0 * std::numbers::pi;
+    double within = std::fmod((double)angle, turn);
+    if (within < 0.0) within += turn;
+    const auto rounded = (float)within;
+    return rounded < TWO_PI ? rounded : 0.0f;
 }
 
 float clamp_arc_sweep(float sweep) {
     return std::clamp(sweep, 0.0f, TWO_PI);
 }
 
-float arc_end_angle(const Arc& arc) {
-    return normalize_angle(arc.angle_start + clamp_arc_sweep(arc.sweep));
-}
-
-float arc_mid_angle(const Arc& arc) {
-    return normalize_angle(arc.angle_start + 0.5f * clamp_arc_sweep(arc.sweep));
-}
-
-Vec2 arc_point(const Arc& arc, float angle) {
-    return arc.center + Vec2{arc.radius * std::cos(angle), arc.radius * std::sin(angle)};
-}
-
-Vec2 arc_start_point(const Arc& arc) {
-    return arc_point(arc, arc.angle_start);
-}
-
-Vec2 arc_end_point(const Arc& arc) {
-    return arc_point(arc, arc_end_angle(arc));
+Vec2 arc_point(const Arc& arc, double angle) {
+    return {(float)(arc.center.x + arc.radius * std::cos(angle)), (float)(arc.center.y + arc.radius * std::sin(angle))};
 }
 
 Vec2 arc_mid_point(const Arc& arc) {
-    return arc_point(arc, arc_mid_angle(arc));
-}
-
-bool angle_in_arc(float angle, const Arc& arc) {
-    float sweep = clamp_arc_sweep(arc.sweep);
-    if (sweep >= TWO_PI - INTERSECT_EPS)
-        return true;
-    float delta = normalize_angle(angle - arc.angle_start);
-    return delta <= sweep + INTERSECT_EPS;
-}
-
-Bounds arc_bounds(const Arc& arc) {
-    if (clamp_arc_sweep(arc.sweep) >= TWO_PI - INTERSECT_EPS) {
-        return {arc.center - Vec2{arc.radius, arc.radius},
-                arc.center + Vec2{arc.radius, arc.radius}};
-    }
-
-    float inf = std::numeric_limits<float>::max();
-    Vec2 lo{inf, inf}, hi{-inf, -inf};
-    auto expand = [&](Vec2 p) {
-        lo.x = std::min(lo.x, p.x);
-        lo.y = std::min(lo.y, p.y);
-        hi.x = std::max(hi.x, p.x);
-        hi.y = std::max(hi.y, p.y);
-    };
-
-    expand(arc_start_point(arc));
-    expand(arc_end_point(arc));
-
-    constexpr float cardinals[] = {0.0f, 0.5f * PI, PI, 1.5f * PI};
-    for (float angle : cardinals) {
-        if (angle_in_arc(angle, arc))
-            expand(arc_point(arc, angle));
-    }
-
-    return {lo, hi};
+    return arc_point(arc, arc.angle_start + 0.5 * clamp_arc_sweep(arc.sweep));
 }
 
 // ─── Ellipse affine transform ─────────────────────────────────────
@@ -139,7 +91,7 @@ Bounds shape_bounds(const Shape& s) {
                                   {std::max(seg.a.x, seg.b.x), std::max(seg.a.y, seg.b.y)},
                               };
                           },
-                          [](const Arc& arc) { return arc_bounds(arc); },
+                          [](const Arc& arc) { return trace_outline(arc).bounds(); },
                           [](const Ellipse& e) {
                               float cr = std::cos(e.rotation), sr = std::sin(e.rotation);
                               float hx = std::sqrt(e.semi_a * e.semi_a * cr * cr + e.semi_b * e.semi_b * sr * sr);
