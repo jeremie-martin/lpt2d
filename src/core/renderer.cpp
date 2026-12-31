@@ -957,25 +957,34 @@ void Renderer::read_pixels(std::vector<uint8_t>& out_rgb, const Look& look, floa
 
 void Renderer::read_light(std::vector<float>& out_rgb) {
     flush_linespace();
-    const size_t pixels = (size_t)width_ * (size_t)height_;
-    std::vector<float> raw(pixels * 3);
+    if (width_ <= 0 || height_ <= 0) {
+        out_rgb.clear();
+        return;
+    }
+    // Whole rows keep the conversion order unchanged. The accumulation
+    // buffer and the output both start at the top of the image.
+    constexpr size_t kScratchBytes = 8 * 1024 * 1024;
+    const size_t stride = static_cast<size_t>(width_) * 3;
+    const int block = std::clamp(static_cast<int>(kScratchBytes / (stride * sizeof(float))), 1, height_);
+    std::vector<float> raw(stride * block);
+    out_rgb.resize(stride * height_);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glReadPixels(0, 0, width_, height_, GL_RGB, GL_FLOAT, raw.data());
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
     const float per_ray = this->per_ray();
     const float* m = wxyz_to_rgb_matrix();
-    out_rgb.resize(pixels * 3);
-    for (int y = 0; y < height_; ++y) {
-        // The accumulation buffer holds the image's top row first (the display stage and the
-        // readback of its pixels each turn it over).
-        const float* src = raw.data() + (size_t)y * (size_t)width_ * 3;
-        float* dst = out_rgb.data() + (size_t)y * (size_t)width_ * 3;
-        for (int x = 0; x < width_; ++x, src += 3, dst += 3)
-            for (int c = 0; c < 3; ++c)
-                dst[c] = (m[3 * c] * src[0] + m[3 * c + 1] * src[1] + m[3 * c + 2] * src[2]) * per_ray;
+    for (int first = 0; first < height_; first += block) {
+        const int rows = std::min(block, height_ - first);
+        glReadPixels(0, first, width_, rows, GL_RGB, GL_FLOAT, raw.data());
+        for (int y = 0; y < rows; ++y) {
+            const float* src = raw.data() + static_cast<size_t>(y) * stride;
+            float* dst = out_rgb.data() + static_cast<size_t>(first + y) * stride;
+            for (int x = 0; x < width_; ++x, src += 3, dst += 3)
+                for (int c = 0; c < 3; ++c)
+                    dst[c] = (m[3 * c] * src[0] + m[3 * c + 1] * src[1] + m[3 * c + 2] * src[2]) * per_ray;
+        }
     }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    check_gl("Renderer: could not read the accumulated light");
 }
 
 Measures Renderer::measure(const MeasureRequest& request) {

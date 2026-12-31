@@ -22,6 +22,38 @@ can be summarized in this file.
 - Keep experiment-by-experiment detail only when it remains useful for future
   optimization work.
 
+## Bounded HDR readback
+
+Round now times `read_light()` separately, after the frame call. A
+full-size floating-point scratch image cost 94.9 MiB at 3840 × 2160.
+Reading whole rows up to 8 MiB at a time keeps the same per-row colour
+conversion and reduces temporary storage. The returned array still
+holds all RGB floats. With GCC Release on the RTX 4090, sums of per-shot
+median readback times fell from 246 to 212 ms across all 23 shots at
+1080p (50k rays, eight passes), and from 479 to 375 ms on the 12 core
+shots at 4K (50k, six passes). At 1080p, Clang on NVIDIA saved 13.5%
+on all shots and GCC on Intel RPL-S saved 17.0% on core (four passes).
+Ordinary rendering through RGB readback takes the same path as before.
+
+RGB and HDR matched within each paired run. In-place conversion and
+some other ways to arrange the buffers let the compiler round the
+matrix products differently. Check both compilers and include widths
+that leave a remainder in a vectorized loop.
+
+## Band lists and segment order
+
+Counts from 100k rays at 4K on NVIDIA illustrate the spread. After
+clipping, Pollen and Paper averaged about two of 41 bands per segment.
+Bowl averaged 21. A sparse set of relevant pairs still left most
+workgroups with at least one active segment in some scenes. Compacting
+indices in each workgroup helped short segments but hurt long paths.
+Building separate lists with a second dispatch, including variants
+that combined allocations per group, cost more than the range check
+already in the shader. Storing transformed geometry for later bands
+also added traffic. Keep the range written by band zero. Any future
+alternative should include the cost of building its lists and check
+both short and long paths.
+
 ## Gather in workgroup memory
 
 Paired `572517b` with `6f5ef68`, GCC Release. NVIDIA runs used an RTX
