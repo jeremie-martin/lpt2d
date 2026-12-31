@@ -156,3 +156,31 @@ def test_animation_matches_independent_frames(tmp_path):
         expected = render_frame(animate, timeline, settings=shot, frame=i * 2)
         with Image.open(path) as image:
             assert image.tobytes() == expected.pixels
+
+
+@pytest.mark.parametrize("fail_at", [1, 3])
+def test_video_writer_failure_preserves_previous_movie(tmp_path, monkeypatch, fail_at):
+    from anim import Canvas, Frame, Scene, render
+
+    path = tmp_path / "movie.mp4"
+    path.write_bytes(b"previous")
+    written = 0
+    write = FFmpegOutput.write_frame
+
+    def failing_write(out, pixels):
+        nonlocal written
+        written += 1
+        if written == fail_at:
+            raise OSError("pipe failed")
+        write(out, pixels)
+
+    monkeypatch.setattr(FFmpegOutput, "write_frame", failing_write)
+    with pytest.raises(OSError, match="pipe failed"):
+        render(
+            lambda _: Frame(Scene()),
+            Timeline(1, 3),
+            str(path),
+            settings=Shot(canvas=Canvas(16, 16)),
+        )
+    assert written == fail_at
+    assert path.read_bytes() == b"previous"

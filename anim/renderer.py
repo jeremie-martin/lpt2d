@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 import warnings
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing
 from io import BytesIO
 from pathlib import Path
@@ -259,6 +260,8 @@ def render(
 
     Consecutive deterministic frames with identical scene, camera, canvas and
     trace settings reuse the traced light. The look is applied on every frame.
+    For movies the previous frame can be on its way to FFmpeg while the next
+    renders. The callback and GPU work stay on the calling thread.
     """
     timeline, shot = _resolve_args(timeline, settings)
     width, height = shot.canvas.width, shot.canvas.height
@@ -274,14 +277,23 @@ def render(
     else:
         out = FFmpegOutput(output, width, height, timeline.fps, codec, crf)
 
+    # Only the pipe write runs off-thread. The callback and GL session stay
+    # on the caller's thread. Drain the writer before closing or publishing.
+    pending: Future[None] | None = None
+
     def _render_frame(i: int) -> float:
-        """Render frame i, write it out, and return how many seconds it took."""
+        nonlocal pending
         cpp_shot = _resolve_frame_shot(shot, animate(timeline.context_at(i)), camera)
         result = session.render_animation_frame(cpp_shot, i)
-        out.write_frame(result.pixels)
+        if frame is None and isinstance(out, FFmpegOutput):
+            if pending is not None:
+                pending.result()  # propagate errors and bound the queue to one frame
+            pending = writer.submit(out.write_frame, result.pixels)
+        else:
+            out.write_frame(result.pixels)
         return result.time_ms / 1000
 
-    with out, closing(RenderSession(width, height)) as session:
+    with out, closing(RenderSession(width, height)) as session, ThreadPoolExecutor(1) as writer:
         if frame is not None:
             sys.stderr.write(_header(shot, f"frame {frame}", output) + "\n")
             seconds = _render_frame(frame)
@@ -302,6 +314,8 @@ def render(
                     f"  ETA {_fmt_time(eta)}"
                 )
                 sys.stderr.flush()
+            if pending is not None:
+                pending.result()
             sys.stderr.write("\n")
     if frame is None:
         total_elapsed = time.monotonic() - wall_start
