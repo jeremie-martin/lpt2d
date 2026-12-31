@@ -135,6 +135,9 @@ def test_temporal_error_removes_real_motion_and_keeps_flicker():
         "--rays 100 100",
         "--rays 0",
         "--pilot-rays 0",
+        "--rgb-noise -1",
+        "--rgb-noise nan",
+        "--rgb-noise inf",
         "--rays 1024 --reference-rays 1024",
         f"--reference-seed {quality.REFERENCE_START - 1}",
         f"--reference-seed {2**31 - 1}",
@@ -255,3 +258,47 @@ def test_planned_sampling_pays_for_calibration_and_cold_start_on_each_clip(tmp_p
     assert after["traced_rays"] == [expected] * 2
     assert after["rays_per_frame"] == (sum(expected) + plan["pilot_rays"]) / 3
     assert after["median_ms"] == pytest.approx((np.mean(after["frame_ms"]) + plan["pilot_ms"] / 3))
+
+
+@pytest.mark.parametrize("sampling", ["standard", "planned"])
+def test_noise_forecast_is_measured_and_charged_at_its_own_budget(tmp_path, sampling):
+    row = next(r for r in bench_round.shots() if r["name"] == "bowl")
+    binary = Path(_lpt2d.__file__)
+    args = quality.parse_args(
+        [
+            "build",
+            "--width",
+            "96",
+            "--rgb-noise",
+            "100",
+            "--sampling",
+            sampling,
+            "--rays",
+            "131072",
+            "--reference-rays",
+            "262144",
+            "--seeds",
+            "2",
+            "--out",
+            str(tmp_path / "r.json"),
+        ]
+    )
+    with bench_round.renderers([binary, binary], 96, methods=["standard", sampling]) as workers:
+        report = quality.measure([row], workers, args)
+    forecast = report["estimate"]
+    plan = report["plan"]
+    assert forecast["input"] == row["sha256"]
+    assert forecast["rays"] == 65536
+    assert forecast["predicted_noise"] == forecast["pilot_noise"]
+    assert forecast["pilot_rays"] == 131072
+    assert [t["rays"] for t in report["trials"]] == [65536, 131072]
+    for trial in report["trials"]:
+        before, after = trial["runs"]
+        probes = [plan] if plan else []
+        if trial["rays"] == forecast["rays"]:
+            probes.append(forecast)
+        assert before["rays_per_frame"] == trial["rays"]
+        assert after["rays_per_frame"] == trial["rays"] + sum(p["pilot_rays"] for p in probes)
+        assert after["median_ms"] == pytest.approx(
+            np.mean(after["frame_ms"]) + sum(p["pilot_ms"] for p in probes)
+        )

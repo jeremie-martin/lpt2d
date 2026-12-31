@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 from contextlib import ExitStack, contextmanager
+from functools import partial
 from pathlib import Path
 
 SUITE = Path(__file__).resolve().parents[1] / "benchmarks" / "round"
@@ -60,6 +61,26 @@ def extension(build):
     return found[0].resolve()
 
 
+def calibration(run, fields, name):
+    """Keep setup warm-up separate. The measured decision must be repeatable."""
+    samples = []
+    decision = None
+    for _ in range(4):
+        start = time.perf_counter_ns()
+        result = run()
+        samples.append((time.perf_counter_ns() - start) / 1e6)
+        values = {key: getattr(result, key) for key in fields}
+        if decision is not None and decision != values:
+            raise RuntimeError(f"Unstable calibration for {name}")
+        decision = values
+    return result, {
+        **decision,
+        "warmup_ms": samples[0],
+        "pilot_samples_ms": samples[1:],
+        "pilot_ms": statistics.median(samples[1:]),
+    }
+
+
 def worker(binary, width, sampling):
     import numpy as np
 
@@ -88,27 +109,20 @@ def worker(binary, width, sampling):
             if "plan" in request:
                 if session is not None:
                     session.close()
-                # As for rendering, keep shader warm-up separate. The plan
-                # itself must be reproducible when made in a new GL context.
-                samples = []
-                allocation = None
-                for _ in range(4):
-                    start = time.perf_counter_ns()
-                    plan = lib.plan_sampling(shot, **request["plan"])
-                    samples.append((time.perf_counter_ns() - start) / 1e6)
-                    current = (plan.lamps, plan.shares, plan.pilot_rays)
-                    if allocation is not None and current != allocation:
-                        raise RuntimeError(f"Unstable sampling plan for {row['name']}")
-                    allocation = current
+                plan, reply = calibration(
+                    partial(lib.plan_sampling, shot, **request["plan"]),
+                    ("lamps", "shares", "pilot_rays"),
+                    row["name"],
+                )
                 session = lib.RenderSession(width, height, sampling=plan)
-                reply = {
-                    "warmup_ms": samples[0],
-                    "pilot_samples_ms": samples[1:],
-                    "pilot_ms": statistics.median(samples[1:]),
-                    "pilot_rays": plan.pilot_rays,
-                    "lamps": plan.lamps,
-                    "shares": plan.shares,
-                }
+                print(json.dumps(reply), flush=True)
+                continue
+            if "estimate" in request:
+                _, reply = calibration(
+                    partial(session.estimate_rays, shot, **request["estimate"]),
+                    ("rays", "pilot_rays", "pilot_noise", "predicted_noise"),
+                    row["name"],
+                )
                 print(json.dumps(reply), flush=True)
                 continue
             frame = row["frame"]

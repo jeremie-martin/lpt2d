@@ -118,6 +118,7 @@ python tools/bench_quality.py build/before build --out build/quality.json
 python tools/bench_quality.py build/before build --group adjacent --out build/clips.json
 python tools/bench_quality.py build --sampling weighted --out build/weighted.json
 python tools/bench_quality.py build --sampling planned --group adjacent --out build/planned.json
+python tools/bench_quality.py build --sampling weighted --rgb-noise 2 --rays 10000000 --reference-rays 134217728 --out build/forecast.json
 ```
 
 With `--sampling weighted`, compare standard and weighted sampling in one
@@ -148,6 +149,15 @@ and **ms** charge each independent still or clip for one full calibration.
 The JSON retains the raw `traced_rays` and `frame_ms` per frame and trial.
 For long sequences, also time the whole export. Three frames can be too
 short to recover the calibration cost.
+
+With `--rgb-noise`, the candidate also [estimates a ray count](../../docs/SEED_MODE.md#estimating-a-ray-budget)
+on the first shot of each case, capped at the largest requested budget.
+Both methods render at this count as well. The candidate pays for its two
+extra probes at this budget, even if it coincides with a requested count.
+The runner checks that repeated estimates agree and charges the median time
+after warm-up. It prints the forecast alongside `noise_rms` measured across
+the independent trials. On a clip this measurement pools all frames.
+An accurate noise forecast alone does not establish a quality match.
 
 Read each shot separately. Lower errors are better.
 

@@ -195,13 +195,20 @@ def measure(rows, workers, args, *, plan_row=None):
         for i in range(2)
     ]
     a, b = [entry[0] for entry in refs]
-    plan = None
+    plan = estimate = None
+    source = plan_row or rows[0]
+    budgets = args.rays
     if args.sampling == "planned":
-        source = plan_row or rows[0]
         plan = suite.response(workers[1], source, args.rays[-1], plan={"rays": args.pilot_rays})
         plan["input"] = source["sha256"]
+    if args.rgb_noise is not None:
+        estimate = suite.response(
+            workers[1], source, args.rays[-1], estimate={"rgb_noise": args.rgb_noise}
+        )
+        estimate["input"] = source["sha256"]
+        budgets = sorted(set(budgets) | {estimate["rays"]})
     trials = []
-    for rays in args.rays:
+    for rays in budgets:
         # Replay the last seed. Warming with the first would give it free cached light.
         last_seed = args.first_seed + (args.seeds - 1) * stride
         warmed = [sample(p, rays, last_seed, warmup=True)[2] for p in workers]
@@ -223,8 +230,13 @@ def measure(rows, workers, args, *, plan_row=None):
         runs = []
         for i, series in enumerate(times):
             # Charge a whole calibration to *each* independent render of this still or clip.
-            setup_ms = plan["pilot_ms"] if i and plan else 0
-            setup_rays = plan["pilot_rays"] if i and plan else 0
+            probes = []
+            if i and plan:
+                probes.append(plan)
+            if i and estimate and rays == estimate["rays"]:
+                probes.append(estimate)
+            setup_ms = sum(p["pilot_ms"] for p in probes)
+            setup_rays = sum(p["pilot_rays"] for p in probes)
             runs.append(
                 {
                     "median_ms": statistics.median((sum(t) + setup_ms) / len(rows) for t in series),
@@ -242,6 +254,7 @@ def measure(rows, workers, args, *, plan_row=None):
         "inputs": [{k: row[k] for k in ("name", "frame", "sha256")} for row in rows],
         "references": [r[2] for r in refs],
         "plan": plan,
+        "estimate": estimate,
         "trials": trials,
         "matches": matches(trials) if len(workers) > 1 else [],
     }
@@ -250,7 +263,7 @@ def measure(rows, workers, args, *, plan_row=None):
 def compare(args):
     paths = [args.baseline]
     methods = ["standard"]
-    if args.candidate or args.sampling != "standard":
+    if args.candidate or args.sampling != "standard" or args.rgb_noise is not None:
         paths.append(args.candidate or args.baseline)
         methods.append(args.sampling)
     binaries = [suite.extension(p) for p in paths]
@@ -259,6 +272,7 @@ def compare(args):
         "width": args.width,
         "height": args.width * 9 // 16,
         "rays": args.rays,
+        "rgb_noise": args.rgb_noise,
         "reference_rays": args.reference_rays,
         "reference_first_seed": args.reference_seed,
         "first_seed": args.first_seed,
@@ -287,6 +301,14 @@ def compare(args):
                     if "rgb_change" in run:
                         line += f" {run['rgb_change']['rmse']:9.3f}"
                     print(line, flush=True)
+                    estimate = result["estimate"]
+                    if i and estimate and t["rays"] == estimate["rays"]:
+                        print(
+                            f"  RGB noise target {args.rgb_noise:g}, "
+                            f"predicted {estimate['predicted_noise']:.3f}, "
+                            f"measured {rgb['noise_rms']:.3f} codes.",
+                            flush=True,
+                        )
             if result["matches"]:
                 print(summary(result), flush=True)
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -336,6 +358,11 @@ def parse_args(argv=None):
         "--width", type=int, default=960, help="16:9 canvas width, a multiple of 16"
     )
     parser.add_argument("--rays", type=int, nargs="+", default=[131072, 524288, 2097152])
+    parser.add_argument(
+        "--rgb-noise",
+        type=float,
+        help="also test the candidate's estimated budget for this RMS noise in RGB8 codes",
+    )
     parser.add_argument("--reference-rays", type=int, default=16777216, help="rays per reference")
     parser.add_argument(
         "--reference-seed", type=int, default=REFERENCE_START, help="first of two reference seeds"
@@ -357,6 +384,8 @@ def parse_args(argv=None):
         parser.error("Use 0 < rays < reference rays <= 2^32")
     if not 0 < args.pilot_rays <= 2**32:
         parser.error("Use 0 < pilot rays <= 2^32")
+    if args.rgb_noise is not None and not 0 < args.rgb_noise < math.inf:
+        parser.error("Use a positive finite RGB noise target")
     if args.rays != sorted(set(args.rays)):
         parser.error("Use distinct ray budgets in increasing order")
     if args.seeds < 2 or args.seeds % 2:
