@@ -257,9 +257,8 @@ bool validate_scene(const Scene& scene, std::string* error) {
 std::string framing_fault(const Camera2D& camera, const Canvas& canvas) {
     if (canvas.width < 1) return "canvas.width must be positive";
     if (canvas.height < 1) return "canvas.height must be positive";
-    if (camera.bounds || camera.width) {
-        if (std::string fault = view_fault(camera.resolve(canvas.aspect(), {})); !fault.empty()) return "camera " + fault;
-    }
+    if (const auto view = camera.resolve(canvas.aspect()))
+        if (std::string fault = view_fault(*view); !fault.empty()) return "camera " + fault;
     return {};
 }
 

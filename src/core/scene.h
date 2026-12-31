@@ -632,8 +632,8 @@ struct Camera2D {
     std::optional<Vec2> center;     // center point (requires width)
     std::optional<float> width;     // world width (height derived from aspect)
 
-    // Resolve to concrete bounds. Uses fallback (e.g. scene bounds) if unset.
-    Bounds resolve(float aspect, const Bounds& fallback) const;
+    // The framing it gives, if it gives one: else the camera follows the scene (camera_bounds in geometry.h).
+    std::optional<Bounds> resolve(float aspect) const;
     bool empty() const { return !bounds && !center && !width; }
 
     bool operator==(const Camera2D&) const = default;

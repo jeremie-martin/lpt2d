@@ -122,7 +122,5 @@ std::optional<Bounds> object_bounds(const Scene& scene, const ObjectRef& ref);
 std::optional<Bounds> selection_bounds(const Scene& scene, const Selection& selection);
 // Bounding box of everything in the scene; a unit box around the origin if it is empty.
 Bounds scene_bounds(const Scene& scene);
-// The bounds a shot's camera resolves to, as the renderer is given them.
-Bounds camera_bounds(const Shot& shot);
-// The world rectangle the rendered frame covers: those bounds fitted to the canvas.
+// The world rectangle the rendered frame covers: its camera_bounds fitted to the canvas.
 Bounds frame_bounds(const Shot& shot);

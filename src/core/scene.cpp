@@ -357,15 +357,15 @@ void add_box_walls(Scene& scene, float half_w, float half_h, std::string_view ma
 
 // --- Shot types ---
 
-Bounds Camera2D::resolve(float aspect, const Bounds& fallback) const {
-    if (bounds) return *bounds;
+std::optional<Bounds> Camera2D::resolve(float aspect) const {
+    if (bounds) return bounds;
     if (width) {
         Vec2 c = center.value_or(Vec2{0, 0});
         float hw = *width / 2.0f;
         float hh = hw / aspect;
-        return {{c.x - hw, c.y - hh}, {c.x + hw, c.y + hh}};
+        return Bounds{{c.x - hw, c.y - hh}, {c.x + hw, c.y + hh}};
     }
-    return fallback;
+    return std::nullopt;
 }
 
 TraceConfig TraceDefaults::to_trace_config(int frame) const {

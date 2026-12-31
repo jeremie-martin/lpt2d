@@ -85,7 +85,7 @@ void refuse_faulty(const Look& look) {
 Bounds shot_bounds(const Shot& shot) {
     if (auto why = framing_fault(shot.camera, shot.canvas); !why.empty())
         throw std::invalid_argument("RenderSession: " + why);
-    const Bounds view = shot.camera.resolve(shot.canvas.aspect(), compute_bounds(shot.scene));
+    const Bounds view = camera_bounds(shot);
     if (auto why = view_fault(view); !why.empty())
         throw std::invalid_argument("RenderSession: what the image shows " + why);
     return view;

@@ -162,6 +162,11 @@ Bounds compute_bounds(const Scene& scene, float padding) {
     return {lo - Vec2{pad, pad}, hi + Vec2{pad, pad}};
 }
 
+Bounds camera_bounds(const Shot& shot) {
+    const auto framed = shot.camera.resolve(shot.canvas.aspect());
+    return framed ? *framed : compute_bounds(shot.scene);
+}
+
 // ─── Transform helpers ───────────────────────────────────────────
 
 Shape transform_shape(const Shape& s, const Transform2D& t) {

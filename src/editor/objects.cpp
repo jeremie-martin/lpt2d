@@ -322,11 +322,6 @@ Bounds scene_bounds(const Scene& scene) {
     return all.value_or(Bounds{{-1, -1}, {1, 1}});
 }
 
-Bounds camera_bounds(const Shot& shot) {
-    // The fallback is the renderer's own (RenderSession::render_shot), so that the frame is the one it renders.
-    return shot.camera.resolve(shot.canvas.aspect(), compute_bounds(shot.scene));
-}
-
 Bounds frame_bounds(const Shot& shot) {
     const Bounds camera = camera_bounds(shot);
     const ViewportXform fit = viewport_xform(camera, shot.canvas.width, shot.canvas.height);
