@@ -29,6 +29,74 @@ changing the distribution of paths. Report error in linear light and after
 the look. Check peak local errors, signed patch averages and changes between
 frames before calling a smaller budget a match.
 
+### Predicting a fixed noise target
+
+The [budget estimator](docs/SEED_MODE.md) at `0e15faa` used two 65,536-ray
+RGB8 renders. At 960 × 540 and a 10M ceiling, each sampler met a two-code
+RMS target on 95 of 96 development shots and all 96 held-out shots. For
+these sets we excluded Round and animations, ordered the other local
+snapshots by a hash of the source path and skipped duplicate scenes.
+We measured channel variance across eight fresh scrambles on each shot.
+The targets below are global standard deviations over the displayed image.
+Only comparison to high-ray references can establish a quality match.
+
+| Held-out shots | Target | Met | Mean rays incl. probes | Mean ms incl. probes | Same sampler at 10M |
+|---|---:|---:|---:|---:|---:|
+| Standard | 2 | 96/96 | 2.25M | 25.4 | 101.6 |
+| Weighted | 2 | 96/96 | 1.85M | 23.5 | 113.5 |
+| Standard | 1 | 79/96 | 7.09M | 73.2 | 102.8 |
+| Weighted | 1 | 84/96 | 6.07M | 69.6 | 112.6 |
+
+All misses at one code hit the ray ceiling. Timing covers calibration and
+one production render through RGB download in a warm session on the RTX
+4090. Allow more for a new session. The median absolute relative forecast
+error on the held-out set ranged from 2.2% to 3.8%.
+
+### Measuring and reusing light layers
+
+The initial [sampling plan](docs/SEED_MODE.md#sampling-plans) allocated the
+frame's rays once, using frame 0, and let unchanged emitters keep their
+light. On all six local Round animation sequences we tested frames 87–90
+at 1920 × 1080 against standard sampling at 10M rays. Each case used two
+independent 134,217,728-ray references per frame and eight trial seeds,
+then twelve fresh seeds and new references. Each seed was held across
+the four frames. The same four clips matched all twelve pooled errors at
+half the fresh rays or less in both runs. These are the repeat results on
+the RTX 4090, charging one calibration per four-frame window.
+
+| Clip | Budget | Fresh rays/frame | Standard → planned ms/frame | Largest relative error change |
+|---|---:|---:|---:|---:|
+| Open Cup | 4.9M | 4.95M | 184 → 127 | −5.0% |
+| Two Lamps, Whole Bowl | 4.9M | 4.93M | 48 → 43 | −5.1% |
+| Tesserae | 7.5M | 1.94M | 220 → 73 | −0.4% |
+| Scroll Blue | 2.4M | 1.13M | 49 → 28 | −0.4% |
+| Counterweight | 10M | 10.07M | 230 → 277 | −6.2% |
+| Venetian | 10M | 7.34M | 118 → 102 | +4.2% |
+
+Venetian missed on the worst local change in HDR. Counterweight moves
+geometry and lost time. The two close calls warrant a larger budget.
+For another run use `tools/bench_quality.py build/before build --sampling
+planned --clip f087.json f088.json f089.json f090.json --calibrate-on
+f000.json --width 1920 --rays 2400000 4900000 7500000 10000000
+--reference-rays 134217728 --reference-seed 1073741924 --first-seed
+135000 --seeds 12 --out build/window.json` with paths to local snapshots.
+
+Continuous playback at `86b2455` used two passes in opposite orders over
+150 preloaded shots, including calibration, session setup, rendering and
+RGB readback. This excludes file I/O and encoding. RGB hashes agreed
+between passes and with spot checks rendered individually. On Tesserae,
+at a 10M budget, the first frame paid for the paths. All 149 subsequent
+frames reused them. The mean fell from 219.35 to 4.23 ms and 68,414 new
+rays per frame. The timing includes the first frame.
+
+On Scroll Blue, a moving lamp required 1.39M new rays per frame on average
+at a 4.9M budget. Mean time fell from 49.3 to 10.1 ms. With eight independent
+trials and two fresh references per frame as above, all 150 frames improved
+on all six spatial errors. Of 149 transitions, 144 improved on all six
+motion errors. During slow movement some signed tile averages changed
+less accurately. At the first transition the RMS error in the RGB tile
+means rose from 0.037 to 0.048 codes. Check quiet frames individually.
+
 ### Weighted paths and stratified chords
 
 The opt-in [weighted sampler](docs/SEED_MODE.md#sampling-method) spends more
