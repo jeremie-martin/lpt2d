@@ -86,14 +86,17 @@ the shots in manifest order so that changes of geometry pay for a fresh ray
 index. Consecutive frames with identical packed primitives can reuse it,
 as in Venetian. Older reports without an `order` field timed consecutive
 copies of each shot. An even repeat count balances
-order. Wall time covers the Python render call through pixel readback. Input
-parsing, the separate light readback and hashing are outside the timer.
+order. The printed time covers the Python render call through RGB readback.
+Round also times the subsequent `read_light()` call separately. Input parsing,
+conversion to Python bytes and hashing are outside both timers.
 Compare per-shot medians and repeat noisy cases. A positive change means more
 time. Timing changes never trigger a fidelity failure.
 
 Reports identify the manifest and binaries by digest. Each pair lists baseline
-then candidate, regardless of execution order. `samples` and `median_ms` are in
-milliseconds. The RGB and HDR hash histories include the initial warm-up and any
+then candidate, regardless of execution order. For each shot, `samples` and
+`median_ms` cover the frame call. `read_light_samples` and
+`read_light_median_ms` cover HDR readback. Both use milliseconds and exclude
+the warm-up. The RGB and HDR hash histories include the initial warm-up and any
 revisits. Build-specific reports belong under `build/`.
 
 The profiler uses the installed extension. It repeats one shot at a time,

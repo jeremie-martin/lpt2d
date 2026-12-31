@@ -84,19 +84,26 @@ def worker(binary, width, rays):
             shot = load_shot(lib, row, (width, height), rays)
             start = time.perf_counter_ns()
             image = session.render_shot(shot, row["frame"])
-            elapsed = (time.perf_counter_ns() - start) / 1e6
+            rendered = time.perf_counter_ns()
             light = session.read_light()
+            read = time.perf_counter_ns()
+            buffers.update(rgb=image.pixels, hdr=light.tobytes())
             if (
                 image.total_rays != rays
-                or len(image.pixels) != width * height * 3
+                or len(buffers["rgb"]) != width * height * 3
                 or light.shape != (height, width, 3)
                 or light.dtype != np.float32
                 or not np.isfinite(light).all()
                 or not light.any()
             ):
                 raise RuntimeError(f"Invalid frame {row['name']}, rays={image.total_rays}")
-            buffers.update(rgb=image.pixels, hdr=light.tobytes())
-            print(json.dumps([elapsed, digest(buffers["rgb"]), digest(buffers["hdr"])]), flush=True)
+            reply = {
+                "frame_ms": (rendered - start) / 1e6,
+                "read_light_ms": (read - rendered) / 1e6,
+                "rgb": digest(buffers["rgb"]),
+                "hdr": digest(buffers["hdr"]),
+            }
+            print(json.dumps(reply), flush=True)
             del image, light
     finally:
         session.close()
@@ -193,16 +200,18 @@ def compare(args):
                 values.append(json.loads(reply))
             if reverse:
                 values.reverse()
-            result = report["results"].setdefault(name, {"samples": [], "rgb": [], "hdr": []})
-            for key, index in (("rgb", 1), ("hdr", 2)):
-                a, b = (v[index] for v in values)
+            result = report["results"].setdefault(
+                name, {"samples": [], "read_light_samples": [], "rgb": [], "hdr": []}
+            )
+            for key in ("rgb", "hdr"):
+                a, b = (v[key] for v in values)
                 result[key].append([a, b])
                 # Fetch only the first differing pair per buffer, outside the timer.
                 if a != b and key not in result.get("delta", {}):
                     pixels = report["width"] * report["height"]
                     before, after = (read_buffer(p, key, pixels) for p in workers)
                     result.setdefault("delta", {})[key] = delta(before, after, key)
-            return [x[0] for x in values]
+            return [v["frame_ms"] for v in values], [v["read_light_ms"] for v in values]
 
         # Warm the shaders once, then render the sequence in order on every
         # pass. Repeating one frame would hide rebuilds when geometry moves.
@@ -211,11 +220,17 @@ def compare(args):
         for i in range(args.repeat):
             for row in rows:
                 result = report["results"][row["name"]]
-                result["samples"].append(pair(row, i % 2 == 0))
+                frame, read_light = pair(row, i % 2 == 0)
+                result["samples"].append(frame)
+                result["read_light_samples"].append(read_light)
 
         for name, result in report["results"].items():
             a, b = map(statistics.median, zip(*result["samples"], strict=True))
             result["median_ms"] = [a, b]
+            result["read_light_median_ms"] = [
+                statistics.median(times)
+                for times in zip(*result["read_light_samples"], strict=True)
+            ]
             print(f"{name:20} {a:9.2f} {b:9.2f} ms  {100 * (b / a - 1):+6.1f}%", flush=True)
 
         # Revisit the opening frames in a different order of scene changes.
