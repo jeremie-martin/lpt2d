@@ -22,8 +22,9 @@
 //
 // Deposits are 32-bit fixed point with random rounding; the hierarchy is
 // resolved every 16 million rays at the latest, and the fixed-point step is
-// sized so that a slot does not overflow before then unless lights are far
-// brighter than usual. Overflow is detected and reported.
+// sized so that a slot holds what as many rays bring that all run along one line.
+// Rays that go along it again and again, between two mirrors, can still wrap one.
+// That is found out, and the image has then to be made again with more room.
 //
 // Requires a current GL 4.3 context with GLEW initialised.
 
@@ -31,6 +32,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 // What a frame's time goes to. Measuring it means waiting for the GPU after each step, which
 // costs a little; counting segments and deposits also slows the deposits themselves, so the
@@ -42,6 +44,12 @@ struct RenderProfile {
     long long segments = 0, deposits = 0;                     // with Profiling::Counts
     long long bytes = 0;                                      // of GPU memory held by line space
 };
+
+// A piece of a ray as the tracer records it, in floats: start x and y, end x and y, colour at the start
+// (3) and at the end (3), how far behind its start the ray meets its neighbours, and the ray's number
+// (trace.comp, "Output").
+constexpr int kSegmentFloats = 12;
+std::string segment_define(); // the same for a shader
 
 class LineSpace {
 public:
@@ -61,20 +69,20 @@ public:
     bool init(int width, int height, Profiling profiling = Profiling::Off, int lmax = 16);
     void shutdown();
 
-    // True when the hierarchy has to be resolved before depositing `rays`
-    // more rays traced at `intensity`.
-    bool must_resolve_before(int64_t rays, float intensity) const;
+    // True when the hierarchy has to be resolved before depositing `rays` more rays.
+    bool must_resolve_before(int64_t rays) const;
     // Deposit the segments the tracer wrote: `segments` holds LineSeg records
     // and `traced_count` their number.
-    void deposit(GLuint segments, GLuint traced_count, size_t capacity, const View& view, float intensity, int64_t rays);
+    void deposit(GLuint segments, GLuint traced_count, size_t capacity, const View& view, int64_t rays);
     bool pending() const { return pending_rays_ > 0; }
     // Gather everything deposited, add it to `target_fbo` and empty the
     // hierarchy.
     void resolve(GLuint target_fbo);
-    void discard();
-
-    // Slots that wrapped around since init: non-zero means lost light.
-    uint32_t overflows() const;
+    // Empty it for a new image. `room` is how many times the usual a slot is to hold, at the cost
+    // of as much coarser a step.
+    void discard(double room = 1.0);
+    // Whether a slot wrapped around since then: the image lacks light.
+    bool overflowed() const { return overflowed_; }
     RenderProfile profile() const {
         return {trace_ms_, deposit_ms_, resolve_ms_, segments_counted_, puts_counted_, bytes_};
     }
@@ -89,12 +97,10 @@ private:
     long long words_[2] = {0, 0}; // 32-bit words in each orientation's slot buffer
     long long bytes_ = 0;
     int64_t pending_rays_ = 0;
-    float intensity_ = 0.0f;
-    float scale_ = 1.0f;
+    float scale_ = 1.0f; // units per unit of weight
     uint32_t seed_ = 1;
     long long band_cells_ = 0; // start cells deposited in one pass, chosen for the GPU
-    double headroom_ = 1.0; // grows when a slot overflows
-    uint32_t overflows_seen_ = 0;
+    bool overflowed_ = false;
     bool profile_ = false; // Profiling::Times or Counts
     bool counting_ = false;
     double trace_ms_ = 0.0, deposit_ms_ = 0.0, resolve_ms_ = 0.0;

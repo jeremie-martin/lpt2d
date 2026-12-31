@@ -54,26 +54,28 @@ public:
     // the view, which is what read_segments is for.
     void set_clip_to_view(bool clip) { clip_to_view_ = clip; }
 
-    // Trace cfg.batch_size * num_dispatches rays into the segment buffer
-    // without drawing them.
-    void trace(const TraceConfig& cfg, int num_dispatches = 1);
+    // The most rays one dispatch traces: as many as leave room for all the pieces their paths can
+    // have, within a budget and what the GPU takes. Of a depth no ray fits in it throws.
+    int64_t most_rays(int depth) const;
 
-    // The segments of the most recent trace, ten floats each: start x, y,
-    // end x, y, colour at the start (3) and at the end (3). Colour is in
+    // How many segment records one piece of a ray's path can take in the uploaded scene: four where
+    // a medium absorbs wavelengths differently (each is recorded on its own there), otherwise one.
+    int records_per_piece() const { return records_per_piece_; }
+
+    // Trace `rays` more rays, at most that many, into the segment buffer without drawing them.
+    // cfg.batch_size says nothing here.
+    void trace(const TraceConfig& cfg, int64_t rays);
+
+    // Append the segments of the most recent trace, kSegmentFloats each (linespace.h). Colour is in
     // white-normalised XYZ and scaled so that each ray leaves its light
     // carrying the light's colour, which is (1, 1, 1) for the full spectrum.
     void read_segments(std::vector<float>& out);
 
-    // Trace one batch of rays and accumulate its segments.
-    void trace_and_draw(const TraceConfig& cfg);
-
-    // Trace N batches, then accumulate their segments together.
-    void trace_and_draw_multi(const TraceConfig& cfg, int num_dispatches);
-
-    // How many segment records one piece of a ray's path can take in the
-    // uploaded scene: four where a medium absorbs wavelengths differently
-    // (each is recorded on its own there), otherwise one.
-    int records_per_piece() const { return records_per_piece_; }
+    // Trace `rays` more rays and accumulate their segments.
+    void trace_and_draw(const TraceConfig& cfg, int64_t rays);
+    // Take in what has been traced. False if light was lost in it, where more met than could be added
+    // up: the image is then empty again, with more room, and is to be traced from its first ray.
+    bool settle();
 
     // Wait for the GPU to finish everything submitted so far. Throws if the
     // GPU reset the context meanwhile, in which case the frame is lost.
@@ -104,8 +106,8 @@ public:
     int num_lights() const { return num_lights_; }
     int64_t total_rays() const { return total_rays_; }
 
-    // What turns an accumulated value into light: light is per ray traced and per world unit,
-    // so it does not depend on the ray count, the image size or the zoom.
+    // What turns an accumulated value into light: each ray's part of the lights' power, per world unit,
+    // so that light does not depend on the ray count, the image size or the zoom.
     float per_ray() const;
 
 private:
@@ -125,7 +127,10 @@ private:
     int width_ = 0, height_ = 0;
     bool clip_to_view_ = false;
     int records_per_piece_ = 1;
-    double total_power_ = 0.0; // of the uploaded lights
+    double total_power_ = 0.0; // of the uploaded lights, at TraceConfig::intensity 1
+    float intensity_ = 1.0f;
+    bool uploaded_ = false;    // all of a scene
+    double room_ = 1.0;        // LineSpace::discard
     size_t last_trace_capacity_ = 0;
 
     // Float accumulation FBO
@@ -167,7 +172,6 @@ private:
     GLuint traced_count_buffer_ = 0;
     size_t max_output_segments_ = 0;
 
-    uint32_t batch_counter_ = 0;
     int64_t total_rays_ = 0;
     int64_t last_trace_rays_ = 0;
 
@@ -208,6 +212,7 @@ private:
         GLint zones, grade, curve, shadow_tone, highlight_tone, style, style_gain;
     } pp_loc_{};
 
+    void clear(double room);
     bool create_framebuffers();
     void delete_framebuffers();
     bool create_inside_buffers(GLenum format);
@@ -215,13 +220,11 @@ private:
     GLuint trace_program(bool surfaces, Tracer variant);
     bool create_fill_shader();
     bool create_pp_shader();
-    void draw_trace_output(GLuint output_ssbo, GLuint traced_count, size_t capacity, int64_t rays, float intensity);
     // Traced segments are accumulated in line space (linespace.h): deposited as they are
     // traced, and resolved into the accumulation buffer before anything reads it.
     bool hold(int width, int height);
     void flush_linespace();
     std::unique_ptr<LineSpace> linespace_;
     Profiling profiling_ = Profiling::Off;
-    float last_trace_intensity_ = 1.0f;
     void create_wavelength_lut();
 };

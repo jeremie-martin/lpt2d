@@ -115,6 +115,52 @@ def test_absorption_fades_along_the_path():
     assert profile[column(1.1)] / before == pytest.approx(math.exp(-absorption * 1.8), rel=0.03)
 
 
+def test_the_rays_of_a_thin_beam_do_not_all_fade_at_the_same_places():
+    """A beam from one point, whose rays all have the same ends, fades as exp(-absorption * distance)."""
+    absorption = 2.0
+    slab = {"type": "path", "closed": True, "material_id": "slab",
+            "vertices": [[-1.15, -0.3], [1.1, -0.3], [1.1, 0.3], [-1.15, 0.3]]}  # fmt: skip
+    material_ = {"slab": material("glass", ior=1.0, absorption=absorption)}
+    images = []
+    for y in (0.0, -0.0):  # the same place, and so the same light to the byte
+        laser = beam(y, radius=0.0)
+        images.append(light(shot(material_, [slab], [laser], rays=20_000)))
+    np.testing.assert_array_equal(*images)
+    profile = images[0][:, :, 1].sum(axis=0)
+    x = np.arange(column(-1.05), column(1.05))
+    fall = profile[x] / profile[x[0]]
+    np.testing.assert_allclose(fall, np.exp(-absorption * 2.4 / W * (x - x[0])), atol=0.02)
+
+
+def test_the_strength_of_a_light_is_only_a_factor():
+    """The rays and how they are drawn are the same whatever the lights' power, which cannot overflow them."""
+
+    def shine(intensity):
+        return light(shot({}, [], [beam(radius=0.0)], 200_000, intensity=intensity))
+
+    one = shine(1.0)
+    np.testing.assert_allclose(shine(1e6), 1e6 * one, rtol=1e-5)
+
+
+def test_a_frame_that_overflowed_is_traced_again_and_leaves_the_next_alone():
+    """A beam between two mirrors runs along one line hundreds of times: more than a slot holds at first."""
+    mirrors = [{"type": "segment", "a": [x, -0.3], "b": [x, 0.3], "material_id": "mirror"} for x in (-1.15, 1.1)]
+    laser = beam(radius=0.0)
+    rays, depth = 2_000_000, 200
+
+    def between(rays, depth):
+        return shot({"mirror": material("mirror")}, mirrors, [laser], rays, depth=depth)
+
+    session = _lpt2d.RenderSession(W, H)
+    session.render_shot(between(rays, depth))
+    image = np.array(session.read_light())
+    few = light(between(2_000, depth))  # as many times fewer, which no slot is too small for
+    assert image.sum() == pytest.approx(few.sum(), rel=1e-3)
+    # One session, whatever it drew before, gives what a new one does.
+    session.render_shot(prism_shot(rays=50_000))
+    np.testing.assert_array_equal(session.read_light(), light(prism_shot(rays=50_000)))
+
+
 def test_refraction_does_not_depend_on_the_primitive():
     """A glass disc outlined by curves focuses a beam as a circle does."""
     glass = {"glass": material("glass", ior=1.5)}

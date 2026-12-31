@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstring>
 #include <iostream>
+#include <numbers>
 #include <string>
 
 namespace {
@@ -14,9 +15,9 @@ namespace {
 // Border kept around the image so that light just outside still reaches the
 // pixels at its edge.
 constexpr int kMargin = 2;
-// Largest colour expected of a ray at unit intensity: the wavelength table's
-// peak with headroom. Brighter light can overflow a slot, which is detected.
-constexpr float kColourBound = 8.0f;
+// Largest colour of a ray, which sets out with 1 on average over the spectrum: the wavelength
+// table's peak with headroom.
+constexpr double kColourBound = 8.0;
 // Rays deposited between resolves. Resolving is the fixed cost, so this
 // covers a typical frame.
 constexpr int64_t kFlushRays = 16'000'000;
@@ -33,7 +34,7 @@ long long band_cells() {
 }
 
 GLuint build_compute(const char* define, const char* body, const char* label) {
-    std::string src = "#version 430 core\n";
+    std::string src = "#version 430 core\n" + segment_define();
     if (define) {
         src += "#define ";
         src += define;
@@ -69,6 +70,8 @@ double now_ms() {
 
 } // namespace
 
+std::string segment_define() { return "#define SEGMENT_FLOATS " + std::to_string(kSegmentFloats) + "\n"; }
+
 LineSpace::~LineSpace() { shutdown(); }
 
 bool LineSpace::init(int width, int height, Profiling profiling, int lmax) {
@@ -88,8 +91,6 @@ bool LineSpace::init(int width, int height, Profiling profiling, int lmax) {
     trace_ms_ = deposit_ms_ = resolve_ms_ = 0.0;
     segments_counted_ = puts_counted_ = 0;
     seed_ = 1;
-    headroom_ = 1.0;
-    overflows_seen_ = 0;
     const int gw = width + 2 * kMargin, gh = height + 2 * kMargin;
     const auto whole = [lmax](int n) { return (n + lmax - 1) / lmax * lmax; };
     rows_[0] = whole(gh);
@@ -137,6 +138,7 @@ bool LineSpace::init(int width, int height, Profiling profiling, int lmax) {
         return false;
     }
     clear_slots();
+    discard();
 
     image_ = make_float_texture(gw, gh);
     glGenVertexArrays(1, &vao_);
@@ -198,34 +200,26 @@ void LineSpace::clear_slots() {
     glUseProgram(0);
 }
 
-void LineSpace::discard() {
-    if (pending_rays_ > 0)
+void LineSpace::discard(double room) {
+    if (pending_rays_ > 0) {
         clear_slots();
-    pending_rays_ = 0;
-    seed_ = 1; // a frame traced again is rounded the same way
-}
-
-uint32_t LineSpace::overflows() const {
-    uint32_t count = 0;
-    glBindBuffer(GL_SHADER_STORAGE_BUFFER, stats_);
-    glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof(count), &count);
-    glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
-    return count;
-}
-
-bool LineSpace::must_resolve_before(int64_t rays, float intensity) const {
-    return pending_rays_ > 0 && (pending_rays_ + rays > kFlushRays || intensity != intensity_);
-}
-
-void LineSpace::deposit(GLuint segments, GLuint traced_count, size_t capacity, const View& view, float intensity,
-                        int64_t rays) {
-    if (pending_rays_ == 0) {
-        // Sized so that every ray of a flush could cross one slot at full brightness.
-        intensity_ = intensity;
-        const double worst = static_cast<double>(std::max(rays, kFlushRays)) * kColourBound * 1.4143 *
-                             std::max(intensity, 1e-6f) * headroom_;
-        scale_ = static_cast<float>(4294967295.0 / worst);
+        const uint32_t none = 0;
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, stats_);
+        glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof none, &none);
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
     }
+    pending_rays_ = 0;
+    // A frame traced again is rounded the same way, whatever was drawn before it.
+    seed_ = 1;
+    overflowed_ = false;
+    // Every ray of a flush can cross one slot at full brightness, along the diagonal.
+    scale_ = static_cast<float>(4294967295.0 / (static_cast<double>(kFlushRays) * kColourBound * std::numbers::sqrt2 * room));
+}
+
+bool LineSpace::must_resolve_before(int64_t rays) const { return pending_rays_ > 0 && pending_rays_ + rays > kFlushRays; }
+
+void LineSpace::deposit(GLuint segments, GLuint traced_count, size_t capacity, const View& view,
+                        int64_t rays) {
     pending_rays_ += rays;
 
     double t0 = 0.0;
@@ -356,13 +350,16 @@ void LineSpace::resolve(GLuint target_fbo) {
 
     clear_slots();
     pending_rays_ = 0;
-    // Rays that cross one slot several times, or colours above the bound, can
-    // still wrap a slot. Say so, and leave more room from now on.
-    if (const uint32_t count = overflows(); count != overflows_seen_) {
-        std::cerr << "LineSpace: " << count - overflows_seen_ << " deposits overflowed; some light was lost\n";
-        overflows_seen_ = count;
-        headroom_ *= 4.0;
+    // Rays that cross one slot several times, or colours above the bound, can still wrap it.
+    uint32_t wrapped = 0;
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, stats_);
+    glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof wrapped, &wrapped);
+    if (wrapped != 0) {
+        overflowed_ = true;
+        wrapped = 0;
+        glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof wrapped, &wrapped);
     }
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
     if (profile_) {
         glFinish();
         resolve_ms_ += now_ms() - t0;

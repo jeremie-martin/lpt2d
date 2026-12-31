@@ -785,19 +785,7 @@ void bind_model(nb::module_& m) {
         .def_rw("intensity", &TraceDefaults::intensity)
         .def_prop_rw("seed_mode",
             [](const TraceDefaults& t) { return seed_mode_to_string(t.seed_mode); },
-            [](TraceDefaults& t, nb::object obj) { t.seed_mode = parse_seed_mode_arg(obj); })
-        .def("to_trace_config", &TraceDefaults::to_trace_config, "frame"_a = 0);
-
-    // ── TraceConfig (runtime) ────────────────────────────────────
-    nb::class_<TraceConfig>(m, "TraceConfig")
-        .def(nb::init<>())
-        .def_rw("batch_size", &TraceConfig::batch_size)
-        .def_rw("depth", &TraceConfig::depth)
-        .def_rw("intensity", &TraceConfig::intensity)
-        .def_prop_rw("seed_mode",
-            [](const TraceConfig& cfg) { return seed_mode_to_string(cfg.seed_mode); },
-            [](TraceConfig& cfg, nb::object obj) { cfg.seed_mode = parse_seed_mode_arg(obj); })
-        .def_rw("frame", &TraceConfig::frame);
+            [](TraceDefaults& t, nb::object obj) { t.seed_mode = parse_seed_mode_arg(obj); });
 
     // ── Shot ─────────────────────────────────────────────────────
     nb::class_<PyShot>(m, "Shot", nb::type_slots(shot_slots))

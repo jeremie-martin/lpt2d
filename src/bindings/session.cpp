@@ -53,10 +53,6 @@ void bind_session(nb::module_& m) {
         .def("render_animation_frame", [](RenderSession& s, const PyShot& shot, int frame) {
             return s.render_animation_frame(shot_of(shot), frame);
         }, "shot"_a, "frame"_a)
-        .def("render_frame", [](RenderSession& s, const PyScene& scene, const Bounds& bounds, const TraceConfig& trace_cfg,
-                                const Look& look, int64_t total_rays) {
-            return s.render_frame(scene_of(scene), bounds, trace_cfg, look, total_rays);
-        }, "scene"_a, "bounds"_a, "trace_cfg"_a, "look"_a, "total_rays"_a)
         .def("postprocess", &RenderSession::postprocess, "look"_a)
         .def("measure", &measure_frame, "what"_a, "maps"_a = nb::tuple(), "region"_a = nb::none(), "against"_a = nb::none())
         .def("region", [](RenderSession& s, const PyShot& given, const std::optional<std::string>& shape,
@@ -80,9 +76,9 @@ void bind_session(nb::module_& m) {
             return nb::ndarray<nb::numpy, float, nb::ndim<3>>(light->data(), 3, shape, owner);
         })
         .def("trace_paths", [](RenderSession& s, const PyShot& shot, int rays, int frame) {
-            // Owned by the returned array: float32, shape (segments, 12).
+            // Owned by the returned array: float32, shape (segments, kSegmentFloats).
             auto* segments = new std::vector<float>(s.trace_paths(shot_of(shot), rays, frame));
-            const size_t shape[2] = {segments->size() / 12, 12};
+            const size_t shape[2] = {segments->size() / kSegmentFloats, kSegmentFloats};
             nb::capsule owner(segments, [](void* p) noexcept { delete static_cast<std::vector<float>*>(p); });
             return nb::ndarray<nb::numpy, float, nb::ndim<2>>(segments->data(), 2, shape, owner);
         }, "shot"_a, "rays"_a, "frame"_a = 0)

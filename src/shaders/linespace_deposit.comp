@@ -36,7 +36,7 @@ layout(local_size_x = 64) in; // GROUP
 // p0.xy, p1.xy, colour at p0, colour at p1, how far behind p0 the ray meets
 // its neighbours, and its number (see trace.comp)
 struct LineSeg {
-    float v[12];
+    float v[SEGMENT_FLOATS];
 };
 
 layout(std430, binding = 3) readonly buffer OutputBuf { LineSeg segs[]; };
@@ -299,9 +299,12 @@ void main() {
     vec2 w0 = vec2(s.v[0], s.v[1]), w1 = vec2(s.v[2], s.v[3]);
     vec3 c0 = max(vec3(s.v[4], s.v[5], s.v[6]), 0.0), c1 = max(vec3(s.v[7], s.v[8], s.v[9]), 0.0);
     float behind = s.v[10] / distance(w0, w1); // in lengths of the segment
-    // Seeded by the segment itself, not by where the tracer happened to store it.
+    // Seeded by the segment itself, not by where the tracer happened to store it, and by the number of
+    // its ray, as every ray of a beam from one point has the same ends. Minus zero is zero.
     uvec4 bits = floatBitsToUint(vec4(w0, w1));
-    rng = (bits.x * 2654435761u ^ bits.y * 2246822519u ^ bits.z * 3266489917u ^ bits.w * 668265263u) + uSeed;
+    bits *= uvec4(notEqual(bits, uvec4(0x80000000u)));
+    rng = (bits.x * 2654435761u ^ bits.y * 2246822519u ^ bits.z * 3266489917u ^ bits.w * 668265263u ^
+           floatBitsToUint(s.v[11]) * 374761393u) + uSeed;
 
     // Framebuffer pixel coordinates (y up), plus the border.
     vec2 p0 = (w0 - uBoundsMin) * uViewScale + uViewOffset;

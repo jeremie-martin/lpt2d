@@ -13,53 +13,27 @@
 #include <string>
 #include <utility>
 
-namespace {
-
-constexpr int64_t kTraceLineSegBytes = 40;
-constexpr int64_t kTraceOutputBudgetBytes = 512ll * 1024ll * 1024ll;
-
-// Batches traced and accumulated per GPU submission. Each submission is
-// waited for, so this bounds how long one runs: the kernel cancels work that
-// holds the GPU for too long (20 s on Intel), which used to return an empty
-// frame without an error. The count never depends on timing, so a frame is
-// split the same way on every run.
-int batches_per_submission(const TraceConfig& cfg, int records) {
-    constexpr int kMaxBatches = 16;
-    const int64_t batch = std::max<int64_t>(1, cfg.batch_size);
-    const int64_t depth = std::max<int64_t>(1, cfg.depth) * records;
-    const int64_t fit = std::max<int64_t>(1, kTraceOutputBudgetBytes / (batch * depth * kTraceLineSegBytes));
-    return static_cast<int>(std::min<int64_t>(kMaxBatches, fit));
-}
-
-}  // namespace
-
-int trace_dispatch_limit(const TraceConfig& cfg, const Renderer& renderer) {
-    const int64_t per_ray = std::max<int64_t>(1, cfg.depth) * renderer.records_per_piece() * kTraceLineSegBytes;
-    return static_cast<int>(std::min<int64_t>(std::max<int64_t>(1, kTraceOutputBudgetBytes / per_ray), 1 << 30));
-}
-
 FrameTrace::FrameTrace(Renderer& renderer, const TraceConfig& cfg, int64_t total_rays)
-    : renderer_(&renderer), cfg_(cfg) {
-    cfg_.batch_size = std::min(std::max(1, cfg.batch_size), trace_dispatch_limit(cfg, renderer));
-    per_submission_ = batches_per_submission(cfg_, renderer.records_per_piece());
-    remaining_ = renderer.num_lights() > 0 ? std::max<int64_t>(0, total_rays) : 0; // nothing to trace without a light
+    : renderer_(&renderer), cfg_(cfg), total_(renderer.num_lights() > 0 ? total_rays : 0), remaining_(total_) {
+    // Batches traced and accumulated per GPU submission. Each submission is
+    // waited for, so this bounds how long one runs: the kernel cancels work that
+    // holds the GPU for too long (20 s on Intel), which used to return an empty
+    // frame without an error. The count never depends on timing, so a frame is
+    // split the same way on every run.
+    constexpr int64_t kMaxBatches = 16;
+    const int64_t most = renderer.most_rays(cfg.depth);
+    batch_ = std::min<int64_t>(cfg.batch_size, most);
+    per_submission_ = batch_ * std::min(kMaxBatches, most / batch_);
 }
 
 void FrameTrace::step() {
     if (done())
         return;
-    const int64_t full_batches = remaining_ / cfg_.batch_size;
-    if (full_batches > 0) {
-        const int n = (int)std::min<int64_t>(per_submission_, full_batches);
-        renderer_->trace_and_draw_multi(cfg_, n);
-        remaining_ -= (int64_t)n * cfg_.batch_size;
-    } else {
-        TraceConfig tail = cfg_;
-        tail.batch_size = (int)remaining_;
-        renderer_->trace_and_draw(tail);
-        remaining_ = 0;
-    }
+    const int64_t rays = remaining_ < batch_ ? remaining_ : std::min(per_submission_, remaining_ - remaining_ % batch_);
+    renderer_->trace_and_draw(cfg_, rays);
     renderer_->finish();
+    remaining_ -= rays;
+    if (remaining_ == 0 && !renderer_->settle()) remaining_ = total_; // once more, with more room
 }
 
 struct RenderSession::Impl {
@@ -111,7 +85,10 @@ void refuse_faulty(const Look& look) {
 Bounds shot_bounds(const Shot& shot) {
     if (auto why = framing_fault(shot.camera, shot.canvas); !why.empty())
         throw std::invalid_argument("RenderSession: " + why);
-    return shot.camera.resolve(shot.canvas.aspect(), compute_bounds(shot.scene));
+    const Bounds view = shot.camera.resolve(shot.canvas.aspect(), compute_bounds(shot.scene));
+    if (auto why = view_fault(view); !why.empty())
+        throw std::invalid_argument("RenderSession: what the image shows " + why);
+    return view;
 }
 
 void refuse_faulty(const TraceConfig& trace, int64_t rays) {
@@ -131,17 +108,32 @@ RenderSession& RenderSession::operator=(RenderSession&& other) noexcept {
 }
 
 RenderResult RenderSession::render_shot(const Shot& shot, int frame) {
+    refuse_faulty(shot.scene);
     use();
     const Bounds bounds = shot_bounds(shot);
+
+    refuse_faulty(shot.look);
+    const TraceConfig trace = shot.trace.to_trace_config(frame);
+    refuse_faulty(trace, shot.trace.rays);
 
     // Resize if canvas dimensions changed
     if (shot.canvas.width != impl_->width || shot.canvas.height != impl_->height)
         resize(shot.canvas.width, shot.canvas.height);
 
-    TraceConfig tcfg = shot.trace.to_trace_config(frame);
-    int64_t total_rays = shot.trace.rays;
+    const auto t0 = std::chrono::steady_clock::now();
+    auto& r = impl_->renderer;
+    impl_->invalidate();
 
-    return render_frame(shot.scene, bounds, tcfg, shot.look, total_rays);
+    r.upload_scene(shot.scene, bounds);
+    r.upload_fills(shot.scene, bounds, trace.intensity);
+    r.clear();
+
+    for (FrameTrace steps(r, trace, shot.trace.rays); !steps.done();)
+        steps.step();
+
+    RenderResult result = develop_result(shot.look, t0);
+    impl_->has_current_frame = true;
+    return result;
 }
 
 RenderResult RenderSession::render_animation_frame(Shot shot, int frame) {
@@ -155,30 +147,6 @@ RenderResult RenderSession::render_animation_frame(Shot shot, int frame) {
 
     auto result = render_shot(shot, frame);
     if (deterministic) impl_->previous = std::move(shot);
-    return result;
-}
-
-RenderResult RenderSession::render_frame(const Scene& scene, const Bounds& bounds,
-                                          const TraceConfig& trace_cfg, const Look& look,
-                                          int64_t total_rays) {
-    refuse_faulty(scene);
-    refuse_faulty(look);
-    refuse_faulty(trace_cfg, total_rays);
-    use();
-
-    auto t0 = std::chrono::steady_clock::now();
-    auto& r = impl_->renderer;
-    impl_->invalidate();
-
-    r.upload_scene(scene, bounds);
-    r.upload_fills(scene, bounds, trace_cfg.intensity);
-    r.clear();
-
-    for (FrameTrace frame(r, trace_cfg, total_rays); !frame.done();)
-        frame.step();
-
-    RenderResult result = develop_result(look, t0);
-    impl_->has_current_frame = true;
     return result;
 }
 
@@ -254,8 +222,7 @@ std::vector<float> RenderSession::trace_paths(const Shot& shot, int rays, int fr
     use();
     if (rays <= 0 || rays > 4'000'000)
         throw std::invalid_argument("RenderSession::trace_paths: rays must be between 1 and 4,000,000");
-    TraceConfig cfg = shot.trace.to_trace_config(frame);
-    cfg.batch_size = rays;
+    const TraceConfig cfg = shot.trace.to_trace_config(frame);
     refuse_faulty(cfg, rays);
     const Bounds bounds = shot_bounds(shot);
     auto& r = impl_->renderer;
@@ -267,8 +234,10 @@ std::vector<float> RenderSession::trace_paths(const Shot& shot, int rays, int fr
         return segments;
     r.set_clip_to_view(false);
     try {
-        r.trace(cfg);
-        r.read_segments(segments);
+        for (int64_t left = rays; left > 0; left = rays - r.total_rays()) {
+            r.trace(cfg, std::min(left, r.most_rays(cfg.depth)));
+            r.read_segments(segments);
+        }
     } catch (...) {
         r.set_clip_to_view(true);
         throw;

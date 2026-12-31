@@ -140,16 +140,14 @@ void Preview::update(const Shot& shot, const Scene& scene, int frame, const Prev
 
 void Preview::trace_step(bool first) {
     const int64_t wanted = (int64_t)(rays_per_ms_ * (first ? kFirstStepMs : kStepMs));
-    TraceConfig step = trace_;
-    const int64_t limit = std::min<int64_t>(trace_dispatch_limit(trace_, renderer_), target_rays_ - rays());
-    step.batch_size = (int)std::min(limit, std::max<int64_t>(500, wanted));
+    const int64_t step = std::min({renderer_.most_rays(trace_.depth), target_rays_ - rays(), std::max<int64_t>(500, wanted)});
     const double t0 = now_seconds();
-    renderer_.trace_and_draw(step);
+    renderer_.trace_and_draw(trace_, step);
     renderer_.finish();
     step_ms_ = (now_seconds() - t0) * 1e3;
     trace_seconds_ += step_ms_ * 1e-3;
     // Follow the measured speed, half way at a time: it changes with the scene and the view.
-    rays_per_ms_ = 0.5 * rays_per_ms_ + 0.5 * step.batch_size / std::max(step_ms_, 0.05);
+    rays_per_ms_ = 0.5 * rays_per_ms_ + 0.5 * (double)step / std::max(step_ms_, 0.05);
 }
 
 float Preview::frame_height() const {
@@ -159,6 +157,7 @@ float Preview::frame_height() const {
 
 void Preview::refresh() {
     const double t0 = now_seconds();
+    if (!renderer_.settle()) return; // the image starts again; what is shown stays until then
     shown_look_ = look_;
     shown_frame_height_ = frame_height();
     shown_rays_ = rays();

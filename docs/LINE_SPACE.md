@@ -39,8 +39,11 @@ pixel. `exact_light` in `tests/_render.py` computes that image from
    that buffer.
 
 Slots are 32-bit fixed point. The hierarchy is gathered once per frame, or every
-16 million rays if a frame has more. A gather is reported on stderr if any slot
-overflowed, and later frames get more headroom.
+16 million rays if a frame has more. What a ray deposits is its colour, the same
+however strong the lights are: their power multiplies the image. If a slot
+overflowed all the same, where rays run along one line again and again, the frame
+is traced once more with a step four times as coarse; the next frame starts from
+the usual step, so what was rendered before it changes nothing.
 
 ## What A Deposit Is
 

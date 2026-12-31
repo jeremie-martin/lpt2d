@@ -21,7 +21,7 @@ struct RenderResult {
     int width = 0;
     int height = 0;
     int64_t total_rays = 0;
-    double time_ms = 0.0; // wall-clock milliseconds for render_frame
+    double time_ms = 0.0; // wall-clock milliseconds of the frame, without setting up its size
 };
 
 // The GPU submissions a frame's rays are traced and accumulated in.
@@ -40,13 +40,9 @@ public:
 private:
     Renderer* renderer_;
     TraceConfig cfg_;
-    int per_submission_ = 1;
-    int64_t remaining_ = 0;
+    int64_t total_, remaining_;
+    int64_t batch_ = 1, per_submission_ = 1;
 };
-
-// The most rays one trace dispatch may carry at `cfg.depth` so that the
-// segments they can produce fit the trace output budget.
-int trace_dispatch_limit(const TraceConfig& cfg, const Renderer& renderer);
 
 class RenderSession {
 public:
@@ -67,11 +63,6 @@ public:
 
     // Keep an owned snapshot so in-place edits between animation frames are visible.
     RenderResult render_animation_frame(Shot shot, int frame);
-
-    // Render with pre-resolved parameters (for animation loops).
-    RenderResult render_frame(const Scene& scene, const Bounds& bounds,
-                              const TraceConfig& trace_cfg, const Look& look,
-                              int64_t total_rays);
 
     // Apply another look to the most recently traced frame, without tracing it again.
     RenderResult postprocess(const Look& look);
@@ -95,8 +86,9 @@ public:
     RenderProfile profile();
 
     // Trace `rays` rays of a shot and return the straight pieces of their
-    // paths without drawing anything: ten floats each (start x, y, end x, y,
-    // colour at the start, colour at the end), in no particular order. Paths
+    // paths without drawing anything: kSegmentFloats each (linespace.h: start,
+    // end, colour at each, how far behind the start the ray meets its neighbours, the ray's number),
+    // in no particular order. Paths
     // are followed well beyond the camera's view. Colour is white-normalised
     // XYZ per ray: a ray of a full-spectrum light sets out as (1, 1, 1). This
     // is the tracer on its own, for checking it against optics.

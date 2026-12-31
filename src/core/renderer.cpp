@@ -65,9 +65,9 @@ static std::array<uint32_t, 128> sobol_directions() {
     return out;
 }
 
-// Traced segment record: p0, p1, colour at p0, colour at p1 (see trace.comp).
-static constexpr size_t kLineSegFloats = 12; // LineSeg in trace.comp
-static constexpr size_t kLineSegBytes = kLineSegFloats * sizeof(float);
+constexpr size_t kSegmentBytes = kSegmentFloats * sizeof(float);
+constexpr int64_t kSegmentBudget = 640'000'000; // bytes: what the segments of one dispatch may take
+constexpr int64_t kGroupRays = 64;             // local_size_x in trace.comp
 
 // ─── Renderer implementation ─────────────────────────────────────────
 
@@ -297,6 +297,7 @@ GLuint Renderer::trace_program(bool surfaces, Tracer variant) {
     if (cached) return *cached; // also remember a failed specialization
 
     std::string source = "#version 430 core\n";
+    source += segment_define();
     source += surfaces ? "#define SURFACES true\n" : "#define SURFACES false\n";
     if (variant != Tracer::General) source += "#define SINGLE_SEGMENT_RUN\n";
     if (variant == Tracer::SingleRun) source += "#define NO_CONICS\n";
@@ -370,18 +371,19 @@ void Renderer::create_wavelength_lut() {
 }
 
 float Renderer::per_ray() const {
-    const float scale = viewport_scale_ > 0.0f ? viewport_scale_ : 1.0f;
-    return total_rays_ > 0 ? scale / (float)total_rays_ : 0.0f;
+    return total_rays_ > 0 ? (float)(total_power_ * intensity_ * viewport_scale_ / (double)total_rays_) : 0.0f;
 }
 
-void Renderer::clear() {
+void Renderer::clear() { clear(1.0); }
+
+void Renderer::clear(double room) {
+    room_ = room;
     if (linespace_)
-        linespace_->discard();
+        linespace_->discard(room);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     glClear(GL_COLOR_BUFFER_BIT);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    batch_counter_ = 0;
     total_rays_ = 0;
     last_trace_rays_ = 0;
 }
@@ -389,6 +391,8 @@ void Renderer::clear() {
 // ─── Scene upload ────────────────────────────────────────────────────
 
 void Renderer::upload_scene(const Scene& scene, const Bounds& bounds, std::optional<Canvas> frame) {
+    uploaded_ = false; // until all of it is there
+    clear_gl_errors();
     const GPUScene gpu(scene, bounds, frame.value_or(Canvas{width_, height_}));
     num_circles_ = (int)gpu.circles.size();
     num_ellipses_ = (int)gpu.ellipses.size();
@@ -428,8 +432,10 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds, std::optio
     upload(spectral_lines_ssbo_, gpu.spectral_lines);
     upload(material_ssbo_, gpu.materials);
     upload(region_ssbo_, gpu.regions);
+    check_gl("Renderer: the GPU cannot hold the scene");
 
     update_viewport(bounds);
+    uploaded_ = true;
 }
 
 // ─── Viewport update ────────────────────────────────────────────────
@@ -589,6 +595,7 @@ void Renderer::upload_fills(const Scene& scene, const Bounds& bounds, float inte
         return found->second;
     });
     neon_.upload(scene, intensity);
+    check_gl("Renderer: the GPU cannot hold the insides of the shapes");
     redraw_fills(bounds);
 }
 
@@ -652,56 +659,60 @@ std::vector<uint8_t> Renderer::region(const Scene& scene, const Bounds& bounds, 
 
 // ─── GPU trace + draw ────────────────────────────────────────────────
 
-void Renderer::trace_and_draw(const TraceConfig& cfg) {
-    trace_and_draw_multi(cfg, 1);
+int64_t Renderer::most_rays(int depth) const {
+    GLint64 block = 0;
+    GLint groups = 0;
+    glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &block);
+    glGetIntegeri_v(GL_MAX_COMPUTE_WORK_GROUP_COUNT, 0, &groups);
+    const int64_t segments = std::min<int64_t>(block, kSegmentBudget) / (int64_t)kSegmentBytes;
+    const int64_t rays = std::min(segments / ((int64_t)depth * records_per_piece_), groups * kGroupRays);
+    if (rays < 1) throw std::invalid_argument("Renderer: the path of one ray of that depth is more than is traced at once");
+    return rays;
 }
 
-void Renderer::trace_and_draw_multi(const TraceConfig& cfg, int num_dispatches) {
-    trace(cfg, num_dispatches);
-    draw_trace_output(output_ssbo_, traced_count_buffer_, last_trace_capacity_, last_trace_rays_, cfg.intensity);
+void Renderer::trace_and_draw(const TraceConfig& cfg, int64_t rays) {
+    trace(cfg, rays);
+    if (!linespace_)
+        throw std::runtime_error("Renderer: this GPU cannot hold an image of " + std::to_string(width_) + " x " +
+                                 std::to_string(height_) + " in line space");
+    if (linespace_->must_resolve_before(rays))
+        linespace_->resolve(fbo_);
+    const LineSpace::View view{last_upload_bounds_.min.x, last_upload_bounds_.min.y, viewport_scale_,
+                               viewport_offset_x_, viewport_offset_y_};
+    linespace_->deposit(output_ssbo_, traced_count_buffer_, last_trace_capacity_, view, rays);
 }
 
 void Renderer::read_segments(std::vector<float>& out) {
-    out.clear();
-    if (!output_ssbo_ || !traced_count_buffer_ || last_trace_rays_ <= 0)
-        return;
+    if (last_trace_rays_ <= 0) return;
     finish();
     uint32_t traced = 0;
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, traced_count_buffer_);
     glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof(traced), &traced);
-    const size_t count = std::min<size_t>(traced, last_trace_capacity_);
-    out.resize(count * kLineSegFloats);
+    const size_t count = std::min<size_t>(traced, last_trace_capacity_), before = out.size();
+    out.resize(before + count * kSegmentFloats);
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, output_ssbo_);
     if (count > 0)
-        glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, (GLsizeiptr)(count * kLineSegBytes), out.data());
+        glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, (GLsizeiptr)(count * kSegmentBytes), out.data() + before);
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
-    const float power = (float)(last_trace_intensity_ * total_power_);
-    const float scale = power > 0.0f ? 1.0f / power : 0.0f;
-    for (size_t i = 0; i < count; ++i) {
-        float* v = &out[i * kLineSegFloats];
-        for (int k = 4; k < 10; ++k)
-            v[k] *= scale;
-    }
 }
 
-void Renderer::trace(const TraceConfig& cfg, int num_dispatches) {
-    const size_t rays = (size_t)cfg.batch_size * (size_t)num_dispatches;
-    const size_t max_segs = rays * (size_t)cfg.depth * (size_t)records_per_piece_;
+void Renderer::trace(const TraceConfig& cfg, int64_t rays) {
+    if (!uploaded_) throw std::logic_error("Renderer: no scene has been uploaded");
+    if (rays < 1 || rays > most_rays(cfg.depth)) throw std::logic_error("Renderer: that many rays are not traced at once");
+    if (!std::isfinite((float)(total_power_ * cfg.intensity)))
+        throw std::invalid_argument("Renderer: the lights are too bright together");
+    const size_t max_segs = (size_t)rays * (size_t)cfg.depth * (size_t)records_per_piece_;
+    clear_gl_errors();
 
     // Reallocate output SSBO if needed
     if (max_segs > max_output_segments_) {
-        max_output_segments_ = max_segs;
+        max_output_segments_ = 0; // what was there is gone, whether or not there is room for what is to come
         if (!output_ssbo_) glGenBuffers(1, &output_ssbo_);
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, output_ssbo_);
-        while (glGetError() != GL_NO_ERROR) {
-        } // so that the check below sees only this allocation
-        glBufferData(GL_SHADER_STORAGE_BUFFER, max_segs * kLineSegBytes, nullptr, GL_DYNAMIC_COPY);
-        GLenum err = glGetError();
+        glBufferData(GL_SHADER_STORAGE_BUFFER, (GLsizeiptr)(max_segs * kSegmentBytes), nullptr, GL_DYNAMIC_COPY);
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
-        if (err == GL_OUT_OF_MEMORY)
-            throw std::runtime_error("Renderer: trace output buffer allocation exceeded available GPU memory");
-        if (err != GL_NO_ERROR)
-            throw std::runtime_error("Renderer: trace output buffer allocation failed");
+        check_gl("Renderer: the GPU cannot hold the paths of the rays");
+        max_output_segments_ = max_segs;
     }
 
     // The tracer counts the segments it writes, from none.
@@ -720,7 +731,7 @@ void Renderer::trace(const TraceConfig& cfg, int num_dispatches) {
     // far larger than the view so that the segments can be drawn from other
     // cameras.
     const Bounds& view = last_upload_bounds_;
-    const float scale = viewport_scale_ > 0.0f ? viewport_scale_ : 1.0f;
+    const float scale = viewport_scale_;
     float clip[4];
     if (clip_to_view_) {
         constexpr float kBorderPx = 4.0f;
@@ -749,7 +760,6 @@ void Renderer::trace(const TraceConfig& cfg, int num_dispatches) {
     glUniform1ui(uniform("uRayBase"), (GLuint)(total_rays_ & 0xFFFFFFFFll));
     glUniform1ui(uniform("uSeed"), trace_seed(cfg));
     glUniform1ui(uniform("uMaxDepth"), cfg.depth);
-    glUniform1f(uniform("uPower"), (float)(cfg.intensity * total_power_));
     glUniform1ui(uniform("uMaxSegments"), (GLuint)max_segs);
     glUniform4fv(uniform("uClip"), 1, clip);
 
@@ -770,15 +780,16 @@ void Renderer::trace(const TraceConfig& cfg, int num_dispatches) {
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, region_ssbo_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 14, spectral_lines_ssbo_);
 
-    glDispatchCompute((GLuint)((rays + 63u) / 64u), 1, 1);
-    batch_counter_ += (uint32_t)num_dispatches;
-    last_trace_rays_ = (int64_t)rays;
-    total_rays_ += last_trace_rays_;
+    last_trace_rays_ = 0;
+    glDispatchCompute((GLuint)((rays + kGroupRays - 1) / kGroupRays), 1, 1);
+    check_gl("Renderer: the GPU did not trace"); // before the rays are counted
+    last_trace_rays_ = rays;
+    total_rays_ += rays;
+    intensity_ = cfg.intensity;
 
     // What was traced is read next, by the deposit or by read_segments, and the count is set back.
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
 
-    last_trace_intensity_ = cfg.intensity;
     last_trace_capacity_ = max_segs;
 }
 
@@ -793,28 +804,24 @@ void Renderer::flush_linespace() {
         linespace_->resolve(fbo_);
 }
 
-void Renderer::draw_trace_output(GLuint output_ssbo, GLuint traced_count, size_t capacity, int64_t rays,
-                                 float intensity) {
-    if (output_ssbo == 0 || traced_count == 0)
-        return;
-
-    if (!linespace_)
-        throw std::runtime_error("Renderer: this GPU cannot hold an image of " + std::to_string(width_) + " x " +
-                                 std::to_string(height_) + " in line space");
-    if (linespace_->must_resolve_before(rays, intensity))
-        linespace_->resolve(fbo_);
-    const LineSpace::View view{last_upload_bounds_.min.x, last_upload_bounds_.min.y, viewport_scale_,
-                               viewport_offset_x_, viewport_offset_y_};
-    linespace_->deposit(output_ssbo, traced_count, capacity, view, intensity, rays);
+bool Renderer::settle() {
+    flush_linespace();
+    if (!linespace_ || !linespace_->overflowed()) return true;
+    // With this much room a unit of light is one step of the slots' numbers at most: there is no more to gain.
+    if (room_ > 1e4) throw std::runtime_error("Renderer: too much light in one place to add up");
+    clear(4.0 * room_);
+    return false;
 }
 
 // ─── The display stage ───────────────────────────────────────────────
 
 void Renderer::update_display(const Look& look, float frame_height) {
     flush_linespace();
+    clear_gl_errors();
     glUseProgram(pp_program_);
     // What has accumulated in a pixel grows with the rays traced and falls with the pixels per
-    // world unit (a smaller pixel catches less of a ray). per_ray() takes both out.
+    // world unit (a smaller pixel catches less of a ray). per_ray() takes both out, and gives each
+    // ray its part of the lights' power.
     float to_light[9];
     for (int i = 0; i < 9; ++i) to_light[i] = wxyz_to_rgb_matrix()[i] * per_ray();
     glUniformMatrix3fv(pp_loc_.to_light, 1, GL_TRUE, to_light); // row-major here, column-major in GL

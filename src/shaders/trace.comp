@@ -60,7 +60,10 @@
 //   an open one, in proportion to the cosine of the angle to the normal.
 //
 // Colour is written in white-normalised CIE XYZ (see spectrum.cpp): every
-// channel is non-negative and equal-energy white is (1, 1, 1).
+// channel is non-negative and equal-energy white is (1, 1, 1). It is that of a
+// ray and not of its light: every ray sets out with as much as any other, and how
+// much that is, the power of the lights over the number of rays, is for who
+// draws them to say (Renderer::per_ray).
 //
 // Sampling: the first decisions of a ray (which light and its direction,
 // wavelengths, where on the light, first surface event) come from an
@@ -177,7 +180,7 @@ layout(std430, binding = 14) readonly buffer LineBuf { vec4 spectral_lines[]; };
 // ray meets its neighbours (negative: ahead; ALONE: nowhere, or it has none);
 // and the ray's number in [0, 1).
 struct LineSeg {
-    float v[12]; // p0.xy, p1.xy, c0.xyz, c1.xyz, behind, number
+    float v[SEGMENT_FLOATS]; // p0.xy, p1.xy, c0.xyz, c1.xyz, behind, number
 };
 
 layout(std430, binding = 3) writeonly buffer OutputBuf { LineSeg output_segs[]; };
@@ -209,7 +212,6 @@ uniform uint uRayCount;   // rays in this dispatch
 uniform uint uRayBase;    // the first one's number in the frame
 uniform uint uSeed;       // frame seed
 uniform uint uMaxDepth;
-uniform float uPower;     // of all the lights: what every ray sets out with
 uniform uint uMaxSegments;
 uniform vec4 uClip;       // world rectangle outside which nothing is recorded: min.xy, max.xy
 uniform uint uSobol[128]; // direction numbers of Sobol dimensions 1 to 4
@@ -825,7 +827,7 @@ void record(vec2 p0, vec2 p1, vec3 c0, vec3 c1) {
         return;
     vec2 a = t0 > 0.0 ? p0 + d * t0 : p0, b = t1 < 1.0 ? p0 + d * t1 : p1; // an end that is not clipped is itself
     float back = abs(behind) < ALONE && t0 > 0.0 ? behind + t0 * length(d) : behind;
-    output_segs[idx].v = float[12](a.x, a.y, b.x, b.y, ca.x, ca.y, ca.z, cb.x, cb.y, cb.z, back, ray_number);
+    output_segs[idx].v = float[SEGMENT_FLOATS](a.x, a.y, b.x, b.y, ca.x, ca.y, ca.z, cb.x, cb.y, cb.z, back, ray_number);
 }
 
 // A piece of a ray's path, a to b being what each slot carries at its ends.
@@ -1220,7 +1222,6 @@ void main() {
     // How much each slot matters to the image; averages 1 over the visible range.
     vec4 visibility = vec3(1.0 / 3.0) * colour;
     float share = 0.25; // 1 / number of slots still travelling
-    float power = uPower;
 
     float emitted = dot(carried, visibility) * share;
     // A point is where its rays meet; those of a beam meet nowhere, but are
@@ -1251,13 +1252,13 @@ void main() {
 
         if (h.t >= 1e29) {
             float far = exit_distance(ro, rd);
-            record_piece(ro, ro + rd * far, colour, carried, carried * exp(-sigma * far), share * power, apart);
+            record_piece(ro, ro + rd * far, colour, carried, carried * exp(-sigma * far), share, apart);
             return;
         }
 
         precise vec2 point = h.point; // one value, for the end of this piece and the start of the next
         vec4 arriving = carried * exp(-sigma * h.t);
-        record_piece(ro, point, colour, carried, arriving, share * power, apart);
+        record_piece(ro, point, colour, carried, arriving, share, apart);
         carried = arriving;
 
         // Russian roulette on what the ray still carries.

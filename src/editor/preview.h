@@ -17,7 +17,7 @@
 // its own pixels (but for the glow of light beyond the view's own edges).
 //
 // `render_final` renders the frame once more in exactly the submissions of
-// RenderSession::render_frame; its pixels are those of the CLI, bit for bit.
+// RenderSession::render_shot; its pixels are those of the CLI, bit for bit.
 //
 // Needs a current GL 4.3 context; has no window of its own.
 
