@@ -77,6 +77,17 @@ def test_movie_is_published_only_after_success(tmp_path):
     assert list(tmp_path.iterdir()) == [path]
 
 
+@pytest.mark.parametrize(("start", "end"), [(0.1, 0.1), (0.101, 0.102), (0.5, 0.2), (2.0, None)])
+def test_a_film_of_no_frame_is_refused_and_leaves_the_last_one(tmp_path, start, end):
+    from anim import Frame, Scene, render
+
+    path = tmp_path / "movie.mp4"
+    path.write_bytes(b"previous")
+    with pytest.raises(ValueError, match="no frame"):
+        render(lambda _: Frame(Scene()), 1.0, str(path), start=start, end=end)
+    assert path.read_bytes() == b"previous"
+
+
 def test_png_preserves_rgb_rows(tmp_path):
     path = tmp_path / "odd.PNG"
     pixels = bytes(range(255))

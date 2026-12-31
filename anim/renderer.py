@@ -259,6 +259,12 @@ def render(
     timeline, shot = _resolve_args(timeline, settings)
     width, height = shot.canvas.width, shot.canvas.height
 
+    last = int(end * timeline.fps) if end is not None else timeline.total_frames
+    frames = range(int(start * timeline.fps), min(last, timeline.total_frames), stride)
+    if frame is None and not frames:  # before the output is opened: what is there stays
+        raise ValueError(f"no frame of the timeline lies between start={start} and end={end}")
+    total = len(frames)
+
     if output.endswith("/") or (Path(output).exists() and Path(output).is_dir()):
         out: FFmpegOutput | PpmOutput = PpmOutput(output, width, height)
     else:
@@ -277,12 +283,6 @@ def render(
             seconds = _render_frame(frame)
             sys.stderr.write(f"rendered: t={timeline.time_at(frame):.2f}s  {_fmt_time(seconds)}\n")
         else:
-            start_frame = int(start * timeline.fps)
-            end_frame = int(end * timeline.fps) if end is not None else timeline.total_frames
-            end_frame = min(end_frame, timeline.total_frames)
-            frames = range(start_frame, end_frame, stride)
-            total = len(frames)
-
             sys.stderr.write(_header(shot, f"{total} frames @ {timeline.fps}fps", output) + "\n")
             wall_start = time.monotonic()
             for idx, i in enumerate(frames):
@@ -301,7 +301,7 @@ def render(
             sys.stderr.write("\n")
     if frame is None:
         total_elapsed = time.monotonic() - wall_start
-        avg = total_elapsed / total if total else 0
+        avg = total_elapsed / total
         sys.stderr.write(
             f"done: {total} frames in {_fmt_time(total_elapsed)}"
             f" (avg {_fmt_time(avg)}/frame),"
