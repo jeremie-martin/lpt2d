@@ -31,8 +31,11 @@ pixel. `exact_light` in `tests/_render.py` computes that image from
    hands its weight to its two half-length rays, until single rows remain. This
    is the downward pass of Holographic Radiance Cascades (Freeman, Sannikov,
    Margel, arXiv:2505.02041) in the transposed form of Reciprocal HRC (O. Reed,
-   2026), with nothing in the way of the rays. It runs in place in the slot
-   buffer and its cost depends on the image size only.
+   2026), with nothing in the way of the rays. The intermediate levels run in
+   place in the slot buffer. The pixel pass combines the level-1 deposits
+   with the weights from level 2 directly, in the same order. This saves
+   writing and rereading a full level at the cost of recomputing neighbours.
+   Gather cost depends on the image size only.
 3. **Add**. The single-row rays are lines one pixel wide. They are written to
    an image and added to the accumulation buffer (`linespace_resolve.frag`).
    Everything after that (normalisation, the look, the measures) works on
@@ -162,6 +165,12 @@ twin_prisms at 40 000 rays.
 - GPU memory: about 600 MB at 1920x1080 and 2.4 GB at 3840x2160, in one buffer
   per orientation. A session that cannot allocate them raises; the GUI says
   so and waits for a smaller canvas.
+- With eight bands or more the first band records each clipped segment's
+  first and last band in one word. Subsequent bands scan these words and
+  skip misses before loading segment data. The original overlap test still
+  runs on survivors. Band numbers also seed random rounding and stay the
+  same. The index grows with batch capacity, up to 53.4 MB for a 640 MB
+  segment buffer, and is reused until the canvas is released.
 - Time is in the deposits: at 1080p, tracing, depositing and the gather take
   0.45 s, 1.1 s and 0.08 s on prism, and 1.4 s, 3.5 s and 0.09 s on mirrors,
   where 97 million pieces of ray make 2.5 billion deposits.

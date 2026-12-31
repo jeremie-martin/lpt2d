@@ -17,10 +17,11 @@ uniform uint uCapacity; // segments the tracer's buffer can hold
 #define GROUP 64u  // invocations per work group of the deposit pass
 #define WIDE 1024u // most work groups along x; longer dispatches wrap into y
 
+layout(std430, binding = 12) buffer Groups { uint groups[3]; uint ranges[]; };
+
 #ifdef PASS_COUNT
 
 layout(local_size_x = 1) in;
-layout(std430, binding = 12) writeonly buffer Groups { uint groups[3]; };
 
 void main() {
     uint n = (min(traced_segments, uCapacity) + GROUP - 1u) / GROUP;
@@ -69,6 +70,7 @@ uniform uint uSeed;
 // has in each orientation, a multiple of the longest block, and uBand the band being written.
 uniform ivec2 uBandRows;
 uniform int uBand;
+uniform bool uIndexBands;
 
 int band_from, band_to; // the rows being written, in the orientation of the segment
 
@@ -298,6 +300,17 @@ void main() {
     uint id = gl_GlobalInvocationID.y * (WIDE * GROUP) + gl_GlobalInvocationID.x;
     if (id >= min(traced_segments, uCapacity))
         return;
+    // Band zero records the inclusive range once. Reject misses before loading
+    // the segment again. Each band is at least 16 rows, so its index fits in 16 bits.
+    if (uIndexBands) {
+        if (uBand == 0) {
+            ranges[id] = 0xffffu; // empty if clipped away
+        } else {
+            uint bounds = ranges[id];
+            if (uint(uBand) < (bounds & 0xffffu) || uint(uBand) > (bounds >> 16))
+                return;
+        }
+    }
     LineSeg s = segs[id];
     vec2 w0 = vec2(s.v[0], s.v[1]), w1 = vec2(s.v[2], s.v[3]);
     vec3 c0 = max(vec3(s.v[4], s.v[5], s.v[6]), 0.0), c1 = max(vec3(s.v[7], s.v[8], s.v[9]), 0.0);
@@ -335,6 +348,11 @@ void main() {
     band_from = uBand * uBandRows[o];
     band_to = band_from + uBandRows[o];
     float y_kept0 = p0.y + kept.x * dy, y_kept1 = p0.y + kept.y * dy;
+    if (uIndexBands && uBand == 0) {
+        vec2 ends = vec2(min(y_kept0, y_kept1), max(y_kept0, y_kept1));
+        uvec2 bands = uvec2(clamp(ends, 0.0, float(uRows[o]))) / uint(uBandRows[o]);
+        ranges[id] = bands.x | (bands.y << 16);
+    }
     if (max(y_kept0, y_kept1) < float(band_from) || min(y_kept0, y_kept1) >= float(band_to))
         return;
 #ifdef COUNT

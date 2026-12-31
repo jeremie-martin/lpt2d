@@ -252,3 +252,20 @@ def test_relighting_preserves_surface_emitters_and_group_placement():
     finally:
         reference.close()
         session.close()
+
+
+def test_banded_frames_rebuild_segment_ranges_when_the_batch_changes():
+    """Revisit a lamp after a larger batch, including rays clipped away by the view."""
+    size = (1729, 977)
+    inside = make_shot(lights=[PointLight(position=[0.6, -0.3])], size=size, rays=4096).to_cpp()
+    outside = make_shot(lights=[PointLight(position=[-2.0, 0.1])], size=size, rays=65537).to_cpp()
+    session = _lpt2d.RenderSession(*size)
+    try:
+        session.render_shot(inside)
+        reference = np.array(session.read_light())
+        session.render_shot(outside)
+        assert np.asarray(session.read_light()).sum() > 0
+        session.render_shot(inside)
+        np.testing.assert_array_equal(session.read_light(), reference)
+    finally:
+        session.close()

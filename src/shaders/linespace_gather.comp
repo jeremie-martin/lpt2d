@@ -23,11 +23,8 @@ uint slot(uint base, int L, int D, int j, int x) {
 
 vec3 weight(uint s) { return uintBitsToFloat(uvec3(slots[s], slots[s + 1u], slots[s + 2u])); }
 
-#ifdef PASS_LEVEL
+#if defined(PASS_LEVEL) || defined(PASS_PIXELS)
 
-layout(local_size_x = 64) in;
-
-uniform int uLevel;       // level this pass finishes
 uniform uint uBase;       // its first slot
 uniform uint uParentBase; // first slot of level 2 * uLevel
 uniform int uTop;         // the parent level is the top: still fixed point
@@ -39,13 +36,9 @@ vec3 parent(int P, int D, int j, int x) {
     return uTop == 1 ? vec3(slots[s], slots[s + 1u], slots[s + 2u]) : weight(s);
 }
 
-void main() {
-    // One invocation per ray: x runs over (column, offset) pairs, y over block rows.
-    int c = uLevel, P = 2 * c, span = 2 * c + 1;
-    int t = int(gl_GlobalInvocationID.x), i = int(gl_GlobalInvocationID.y);
-    if (t >= uCols * span)
-        return;
-    int x = t / span, a = t - x * span - c;
+// Total for one block, in the same order whether stored or used immediately.
+vec3 gather(int c, int i, int x, int a) {
+    int P = 2 * c;
     uint s = slot(uBase, c, a, i, x);
     vec3 g = vec3(slots[s], slots[s + 1u], slots[s + 2u]);
     for (int bend = -1; bend <= 1; bend++) {
@@ -56,6 +49,25 @@ void main() {
         int start = (i & 1) == 0 ? x : x - (D - a);
         g += (bend == 0 ? 1.0 : 0.5) * parent(P, D, i / 2, start);
     }
+    return g;
+}
+
+#endif
+
+#ifdef PASS_LEVEL
+
+uniform int uLevel; // level this pass finishes
+layout(local_size_x = 64) in;
+
+void main() {
+    // One invocation per ray: x runs over (column, offset) pairs, y over block rows.
+    int c = uLevel, span = 2 * c + 1;
+    int t = int(gl_GlobalInvocationID.x), i = int(gl_GlobalInvocationID.y);
+    if (t >= uCols * span)
+        return;
+    int x = t / span, a = t - x * span - c;
+    uint s = slot(uBase, c, a, i, x);
+    vec3 g = gather(c, i, x, a);
     uvec3 bits = floatBitsToUint(g);
     slots[s] = bits.x;
     slots[s + 1u] = bits.y;
@@ -66,19 +78,21 @@ void main() {
 
 #ifdef PASS_PIXELS
 
+// Read level 2 and the level-1 deposits directly. Recomputing a neighbour
+// costs less than writing the entire bottom level back to the slot buffer.
 // A level-1 ray of offset D covers half of the cell it starts in and half of
 // the cell D columns over.
-layout(local_size_x = 8, local_size_y = 8) in;
+layout(local_size_x = 32, local_size_y = 4) in;
 
 layout(binding = 0, rgba32f) uniform image2D ioImage;
-uniform uint uBase; // first slot of level 1
+
 uniform int uOrient;
 uniform int uRows;
 
 vec3 level1(int D, int i, int x) {
     if (x < 0 || x >= uCols)
         return vec3(0.0);
-    return weight(slot(uBase, 1, D, i, x));
+    return gather(1, i, x, D);
 }
 
 void main() {

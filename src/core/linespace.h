@@ -95,6 +95,7 @@ private:
     int rows_[2] = {0, 0}, cols_[2] = {0, 0};
     long long words_[2] = {0, 0}; // 32-bit words in each orientation's slot buffer
     long long bytes_ = 0;
+    size_t range_capacity_ = 0;
     int64_t pending_rays_ = 0;
     float scale_ = 1.0f; // units per unit of weight
     uint32_t seed_ = 1;

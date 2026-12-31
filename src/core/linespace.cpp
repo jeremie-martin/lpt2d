@@ -170,6 +170,7 @@ void LineSpace::release() {
     slots_[0] = slots_[1] = stats_ = groups_ = image_ = vao_ = 0;
     pending_rays_ = 0;
     bytes_ = 0;
+    range_capacity_ = 0;
 }
 
 void LineSpace::shutdown() {
@@ -224,6 +225,28 @@ void LineSpace::deposit(GLuint segments, GLuint traced_count, size_t capacity, c
         trace_ms_ += now_ms() - t0;
         t0 = now_ms();
     }
+    // Once for each band of rows (linespace_deposit.comp): as many rows as keep the slots of
+    // a band within what the GPU reaches at once.
+    int band_rows[2], bands = 1;
+    for (int o = 0; o < 2; o++) {
+        // Bands of one size, a multiple of the longest block.
+        const long long cells = static_cast<long long>(rows_[o]) * cols_[o];
+        const int count = static_cast<int>((cells + band_cells_ - 1) / band_cells_);
+        band_rows[o] = (rows_[o] / count + kLongest - 1) / kLongest * kLongest;
+        band_rows[o] = std::max(band_rows[o], kLongest);
+        bands = std::max(bands, (rows_[o] + band_rows[o] - 1) / band_rows[o]);
+    }
+    // With many bands it pays to cache one word per segment after the dispatch command.
+    const bool index_bands = bands >= 8;
+    if (index_bands && capacity > range_capacity_) {
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, groups_);
+        glBufferData(GL_SHADER_STORAGE_BUFFER, static_cast<GLsizeiptr>((3 + capacity) * sizeof(uint32_t)),
+                     nullptr, GL_DYNAMIC_COPY);
+        check_gl("LineSpace: the GPU cannot hold the segment band ranges");
+        bytes_ += static_cast<long long>(capacity - range_capacity_) * 4;
+        range_capacity_ = capacity;
+    }
+
     // Dispatch over the segments traced, not over the buffer's capacity.
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, traced_count);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 12, groups_);
@@ -254,21 +277,13 @@ void LineSpace::deposit(GLuint segments, GLuint traced_count, size_t capacity, c
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 13, slots_[1]);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 11, stats_);
     glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, groups_);
-    // Once for each band of rows (linespace_deposit.comp): as many rows as keep the slots of
-    // a band within what the GPU reaches at once.
-    int band_rows[2], bands = 1;
-    for (int o = 0; o < 2; o++) {
-        // Bands of one size, a multiple of the longest block.
-        const long long cells = static_cast<long long>(rows_[o]) * cols_[o];
-        const int count = static_cast<int>((cells + band_cells_ - 1) / band_cells_);
-        band_rows[o] = (rows_[o] / count + kLongest - 1) / kLongest * kLongest;
-        band_rows[o] = std::max(band_rows[o], kLongest);
-        bands = std::max(bands, (rows_[o] + band_rows[o] - 1) / band_rows[o]);
-    }
+    glUniform1i(loc(deposit_, "uIndexBands"), index_bands);
     glUniform2i(loc(deposit_, "uBandRows"), band_rows[0], band_rows[1]);
     for (int band = 0; band < bands; band++) {
         glUniform1i(loc(deposit_, "uBand"), band);
         glDispatchComputeIndirect(0);
+        if (index_bands && band == 0)
+            glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT); // later bands read the ranges
     }
     glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, 0);
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT); // the counts are read back
@@ -307,7 +322,7 @@ void LineSpace::resolve(GLuint target_fbo) {
         // From the top down, each level adds what the level above hands it.
         glUseProgram(level_);
         glUniform1i(loc(level_, "uCols"), cols);
-        for (int c = kLongest / 2; c >= 1; c /= 2) {
+        for (int c = kLongest / 2; c >= 2; c /= 2) {
             glUniform1i(loc(level_, "uLevel"), c);
             glUniform1ui(loc(level_, "uBase"), level_base(c));
             glUniform1ui(loc(level_, "uParentBase"), level_base(2 * c));
@@ -319,9 +334,11 @@ void LineSpace::resolve(GLuint target_fbo) {
         glUseProgram(pixels_);
         glUniform1i(loc(pixels_, "uCols"), cols);
         glUniform1ui(loc(pixels_, "uBase"), level_base(1));
+        glUniform1ui(loc(pixels_, "uParentBase"), level_base(2));
+        glUniform1i(loc(pixels_, "uTop"), kLongest == 2);
         glUniform1i(loc(pixels_, "uOrient"), o);
         glUniform1i(loc(pixels_, "uRows"), rows_[o]);
-        glDispatchCompute(groups(cols, 8), groups(rows, 8), 1);
+        glDispatchCompute(groups(cols, 32), groups(rows, 4), 1);
         glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
     }
 
