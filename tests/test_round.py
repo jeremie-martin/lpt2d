@@ -58,11 +58,18 @@ def test_round_light_and_pixels_survive_scene_changes():
 def test_comparison_checks_each_buffer_and_both_builds():
     stable = [("a", "a"), ("a", "a")]
     assert round_suite.differences({"shot": {"rgb": stable, "hdr": stable}}) == []
-    result = {"rgb": [("a", "a"), ("a", "b")], "hdr": [("x", "y"), ("x", "y")]}
+    result = {
+        "rgb": [("a", "a"), ("a", "b")],
+        "hdr": [("x", "y"), ("x", "y")],
+        "delta": {
+            "rgb": {"changed_fraction": 0.5, "mean_abs": 1, "max_abs": 3},
+            "hdr": {"changed_fraction": 1, "mean_abs": 0.1, "max_abs": 0.2},
+        },
+    }
     assert round_suite.differences({"shot": result}) == [
-        "shot/rgb differs between builds",
+        "shot/rgb differs between builds — 50.000% pixels changed, mean absolute difference 1, max 3",
         "shot/rgb changed within candidate",
-        "shot/hdr differs between builds",
+        "shot/hdr differs between builds — 100.000% pixels changed, mean absolute difference 0.1, max 0.2",
     ]
 
 
@@ -70,3 +77,24 @@ def test_changed_input_fails_before_rendering():
     row = round_suite.shots("core")[0]
     with pytest.raises(ValueError, match="Changed input"):
         round_suite.shot_bytes({**row, "sha256": "0" * 64})
+
+
+def test_rgb_difference_counts_pixels_once_and_subtracts_without_byte_wrap():
+    before = bytes([255, 0, 0, 100, 100, 100])
+    after = bytes([0, 3, 0, 100, 100, 100])
+    assert round_suite.delta(before, after, "rgb") == {
+        "changed_fraction": 0.5,
+        "mean_abs": 43.0,
+        "max_abs": 255.0,
+    }
+
+
+def test_hdr_difference_preserves_small_changes_before_display_rounding():
+    import numpy as np
+
+    before = np.ones(3, dtype=np.float32)
+    after = before.copy()
+    after[0] += np.finfo(np.float32).eps
+    stats = round_suite.delta(before.tobytes(), after.tobytes(), "hdr")
+    assert stats["changed_fraction"] == 1
+    assert stats["max_abs"] == np.finfo(np.float32).eps

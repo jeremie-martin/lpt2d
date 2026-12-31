@@ -11,11 +11,12 @@ can be summarized in this file.
 
 ## Current Guidance
 
-- Measure speed with `RenderResult.time_ms`, and fidelity on the light before the
-  look (`RenderSession.read_light`) against the same rays drawn at four times the
-  resolution, as `tests/test_light_transport.py` does.
-- Treat fidelity-preserving behavior as non-negotiable; speedups that rely on
-  reduced precision or altered light transport are not acceptable defaults.
+- Use [Round](benchmarks/round/README.md) to time paired builds and identify
+  changes in light and pixels. Expect identical output for speed-only changes.
+- Judge accuracy against an independent reference. For example, compare
+  accumulation with the exact integral of the same traced segments in
+  `tests/test_light_transport.py`. When a correction changes the output,
+  record what changed and the evidence that it is more faithful.
 - Historically, the productive wins have come from reducing real pipeline cost
   rather than from shader micro-tweaks the GPU compiler already handles well.
 - Keep experiment-by-experiment detail only when it remains useful for future

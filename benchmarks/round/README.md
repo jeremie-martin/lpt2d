@@ -43,17 +43,29 @@ python tools/bench_round.py build/before build --out build/check.json
 
 The runner loads each binary directly in its own process. It checks all shots at
 960 × 540 and 500,000 rays by default. Each process keeps one render session.
-Every warm-up, timed frame and motion revisit must match byte for byte in the
-8-bit RGB image and the float32 light before the look. The runner replays all
-nine motion frames and then the three opening frames.
+The runner compares RGB and the light before the look (HDR) byte for byte
+on every warm-up, timed frame and motion revisit. It replays all nine motion
+frames and then the three opening frames.
 
-A mismatch returns a failing exit status. Inspect `failures` in the JSON report
-to distinguish an A/B difference from instability within one build. For an
-intentional image change, investigate the first differing buffer and justify
-the change with an independent check such as [the optics tests](../../tests/test_optics.py)
-or [randomized ray tracing](../../tools/stress.py). Exact agreement alone cannot
-establish physical accuracy. Maintain a separate comparison for each compiler.
-GCC and Clang can produce different bytes even at the same revision.
+### Reading a difference
+
+For a speed-only change, expect identical output. An accuracy fix can change
+pixels. Explain what should change and why, then check it against a formula,
+a reference image or a focused test. For instance, a more accurate glass model
+should bring the measured angles closer to Snell’s law. The [optics tests](../../tests/test_optics.py)
+and [randomized ray checks](../../tools/stress.py) provide independent references.
+
+Use the same command either way. A difference returns a nonzero status and
+leaves the report for inspection. For each changed buffer, `delta` describes
+the first differing pair. It records the fraction of pixels with any changed
+channel and the mean and maximum absolute channel differences. RGB uses
+0–255 values. HDR uses linear light units. These numbers describe the size
+of the change. They cannot tell you which image is more accurate.
+
+- If only RGB changes, check the look and display conversion first.
+- If HDR changes, check light transport and accumulation even if RGB agrees.
+- If a build changes when replaying the same input, investigate reproducibility
+  separately. The report lists these failures independently of A/B differences.
 
 ## Performance
 

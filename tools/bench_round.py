@@ -69,8 +69,16 @@ def worker(binary, width, rays):
     height = width * 9 // 16
     session = lib.RenderSession(width, height)
     try:
+        # Retain just the last pair of buffers for on-demand comparison.
+        buffers = {}
         for line in sys.stdin:
-            row = json.loads(line)
+            request = json.loads(line)
+            if isinstance(request, str):
+                sys.stdout.buffer.write(buffers[request])
+                sys.stdout.buffer.flush()
+                continue
+            buffers.clear()
+            row = request
             shot = load_shot(lib, row, (width, height), rays)
             start = time.perf_counter_ns()
             image = session.render_shot(shot, row["frame"])
@@ -85,10 +93,40 @@ def worker(binary, width, rays):
                 or not light.any()
             ):
                 raise RuntimeError(f"Invalid frame {row['name']}, rays={image.total_rays}")
-            print(json.dumps([elapsed, digest(image.pixels), digest(light.tobytes())]), flush=True)
+            buffers.update(rgb=image.pixels, hdr=light.tobytes())
+            print(json.dumps([elapsed, digest(buffers["rgb"]), digest(buffers["hdr"])]), flush=True)
             del image, light
     finally:
         session.close()
+
+
+def delta(before, after, key):
+    """Absolute per-channel errors and the fraction of pixels with any numeric change."""
+    import numpy as np
+
+    dtype = np.uint8 if key == "rgb" else np.float32
+    a, b = (np.frombuffer(data, dtype).reshape(-1, 3) for data in (before, after))
+    error = np.subtract(a, b, dtype=np.float64)
+    np.abs(error, out=error)
+    return {
+        "changed_fraction": float(np.any(error, axis=1).mean()),
+        "mean_abs": float(error.mean()),
+        "max_abs": float(error.max()),
+    }
+
+
+def request(worker, value):
+    worker.stdin.write((json.dumps(value) + "\n").encode())
+    worker.stdin.flush()
+
+
+def read_buffer(worker, key, pixels):
+    request(worker, key)
+    size = pixels * 3 * (1 if key == "rgb" else 4)
+    data = worker.stdout.read(size)
+    if len(data) != size:
+        raise RuntimeError(f"Incomplete {key} buffer")
+    return data
 
 
 def differences(results):
@@ -98,7 +136,11 @@ def differences(results):
         for key in ("rgb", "hdr"):
             pairs = result[key]
             if any(a != b for a, b in pairs):
-                failures.append(f"{name}/{key} differs between builds")
+                stats = result["delta"][key]
+                failures.append(
+                    f"{name}/{key} differs between builds — {stats['changed_fraction']:.3%} pixels changed, "
+                    f"mean absolute difference {stats['mean_abs']:.5g}, max {stats['max_abs']:.5g}"
+                )
             for i, label in enumerate(("baseline", "candidate")):
                 if any(pair[i] != pairs[0][i] for pair in pairs):
                     failures.append(f"{name}/{key} changed within {label}")
@@ -133,9 +175,7 @@ def compare(args):
                 str(args.width),
                 str(args.rays),
             ]
-            proc = subprocess.Popen(
-                command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
-            )
+            proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
             stack.enter_context(proc)
             workers.append(proc)
 
@@ -143,7 +183,7 @@ def compare(args):
             name = row["name"]
             values = []
             for p in workers[::-1] if reverse else workers:
-                print(json.dumps(row), file=p.stdin, flush=True)
+                request(p, row)
                 reply = p.stdout.readline()
                 if not reply:
                     raise RuntimeError(f"Worker exited on {name}")
@@ -152,7 +192,13 @@ def compare(args):
                 values.reverse()
             result = report["results"].setdefault(name, {"samples": [], "rgb": [], "hdr": []})
             for key, index in (("rgb", 1), ("hdr", 2)):
-                result[key].append([v[index] for v in values])
+                a, b = (v[index] for v in values)
+                result[key].append([a, b])
+                # Fetch only the first differing pair per buffer, outside the timer.
+                if a != b and key not in result.get("delta", {}):
+                    pixels = report["width"] * report["height"]
+                    before, after = (read_buffer(p, key, pixels) for p in workers)
+                    result.setdefault("delta", {})[key] = delta(before, after, key)
             return [x[0] for x in values]
 
         for row in rows:

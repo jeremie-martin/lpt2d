@@ -50,8 +50,10 @@ python tools/stress.py --scenes 200 --seed 1
 ```
 
 Use [Round](benchmarks/round/README.md) for renderer changes. The ordinary Python
-suite checks replay. Compare baseline and candidate builds with the same compiler
-for exact RGB and HDR agreement. Use the larger core run for performance claims.
+suite checks replay. Compare builds with the same compiler. Expect exact RGB
+and HDR agreement for speed-only work. For a deliberate change, explain the
+intended effect and check it against an independent reference. Use the larger
+core run for performance claims.
 
 ```bash
 python tools/bench_round.py build/before build --out build/check.json
