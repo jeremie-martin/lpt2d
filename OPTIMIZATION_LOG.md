@@ -22,6 +22,56 @@ can be summarized in this file.
 - Keep experiment-by-experiment detail only when it remains useful for future
   optimization work.
 
+## Glass region masks in the tracer
+
+Compared with `0ca4292` on an RTX 4090, driver 620.73.04, GCC Release.
+Times sum per-shot median Python frame calls including RGB readback,
+with one warm-up and alternating build order per pass.
+
+| Round | Size | Rays | Passes | Before | After | Time saved |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| All 23 | 960 × 540 | 500k | 6 | 578.1 ms | 388.2 ms | 32.8% |
+| All 23 | 1920 × 1080 | 100k | 6 | 253.4 ms | 213.8 ms | 15.6% |
+| Core 12 | 1920 × 1080 | 10M | 6 | 5829 ms | 3820 ms | 34.5% |
+| All 23 | 3840 × 2160 | 1M | 4 | 1978 ms | 1597 ms | 19.3% |
+| Selected 5 | 3840 × 2160 | 10M | 4 | 3460 ms | 2652 ms | 23.4% |
+
+The selected five were Bowl, Cloudbank, Lotus, Pollen and Paper.
+A separate synchronized profile at 960 × 540 and 600k rays covered
+the core shots except Bowl and Cloudbank, plus Spiral, Contact and
+Counterweight 37. The sum of median trace times over four measured
+passes fell from 400 to 222 ms. Deposition stayed at 107–108 ms.
+
+Every core shot improved at 10M rays. The median shot saved 33.7%,
+ranging from 5.4% on Bowl to 48.0% on Paper. The nine motion shots
+together took 13.0% less at 1080p and 100k rays and 17.0% less at
+4K and 1M rays. Bowl was essentially unchanged at 4K and 1M rays.
+
+A search used to clear and scan a dynamically indexed array sized for
+1,024 regions. In 21 of the 23 Round shots, the entire set of enclosing
+glass regions fits in a single 32-bit word. Select that shader when the
+scene is uploaded. The shader cache distinguishes the two layouts,
+including when a session moves back and forth between them.
+
+For Pollen (386 regions), Contact (964) and other scenes above 32,
+a summary mask identifies the nonempty words. Clearing the summary
+starts the next search with an empty set. A toggle in an unmarked word
+starts from zero. Two lowest-set-bit operations locate the innermost
+region. Every forward crossing and every layer at a contact still
+participates. The generic shader also handles smaller scenes if a
+specialization fails to compile.
+
+All paired HDR and RGB buffers matched. Clang on NVIDIA at 960 × 540
+and GCC on Intel at 640 × 360 also matched all 23 shots at 500k rays.
+The 2,851-shot audit matched. The independent optics stress check
+passed on seeds 1–200 at 4,000 rays each, checking 1,019,131 turns.
+The nested-glass test covers 32, 33, 65, 993 and 1,024 regions.
+
+A separate experiment converting the HDR readback in place removed a
+temporary image, but changed floating-point rounding in the returned HDR
+data even when RGB matched. The arrangement of fused multiply-add
+instructions differed in the generated CPU code. Keep the existing conversion.
+
 ## Shorter intersection lists and compact single-row deposits
 
 Paired against `9bb3b0c` on an RTX 4090, driver 620.73.04, GCC Release.
