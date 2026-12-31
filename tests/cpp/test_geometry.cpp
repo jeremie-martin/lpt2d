@@ -8,6 +8,7 @@
 #include "scene.h"
 
 #include <cmath>
+#include <numbers>
 #include <vector>
 
 namespace {
@@ -184,7 +185,7 @@ TEST(a_cut_gone_along_twice_is_no_part_of_an_outline) {
     ASSERT_NEAR(outline.length(), 16.0f + 8.0f, 1e-5f);
     const Contours points = outline.flatten(1);
     REQUIRE_TRUE(points.size() == 2);
-    ASSERT_NEAR(contours_area(points), 16.0f - 4.0f, 1e-5f);
+    ASSERT_NEAR((float)outline.area(), 16.0f - 4.0f, 1e-5f);
     ASSERT_TRUE(contours_contain(points, {0.5f, 0.4f}) && contours_contain(points, {3.5f, 2.0f}));
     ASSERT_TRUE(!contours_contain(points, {2.0f, 2.1f}));
 }
@@ -215,15 +216,29 @@ TEST(holes_that_share_a_corner_stay_holes) {
                 for (size_t i = 0; i < contour.size(); ++i) ASSERT_TRUE(contour[i].p2 == contour[(i + 1) % 4].p0);
             }
             const Contours points = outline.flatten(1);
-            ASSERT_NEAR(contours_area(points), 98.0f, 1e-4f);
+            ASSERT_NEAR((float)outline.area(), 98.0f, 1e-4f);
             ASSERT_TRUE(contours_contain(points, {3.0f * x, 2.0f}) && !contours_contain(points, {1.5f * x, 1.4f}));
         }
 }
 
 // Far from the origin the area is the same.
 TEST(an_area_does_not_depend_on_where_it_is) {
-    const Contours square{{{8000.0f, 8000.0f}, {8000.125f, 8000.0f}, {8000.125f, 8000.125f}, {8000.0f, 8000.125f}}};
-    ASSERT_NEAR(contours_area(square), 0.015625f, 1e-7f);
+    const Path square{"square", {{{8000.0f, 8000.0f}}, {{8000.125f, 8000.0f}}, {{8000.125f, 8000.125f}}, {{8000.0f, 8000.125f}}}, "m", true};
+    ASSERT_NEAR((float)trace_outline(square).area(), 0.015625f, 1e-7f);
+}
+
+// Of arcs of a circle and of an ellipse, wide and narrow, and of a stadium with a round hole.
+TEST(the_area_of_an_outline_is_exact) {
+    for (const int sides : {3, 4, 7, 100, 3000}) {
+        Path round{"round", {}, "m", true};
+        for (int i = 0; i < sides; ++i) {
+            const double a = 2.0 * std::numbers::pi * i / sides, r = 1.0 / std::cos(std::numbers::pi / sides);
+            round.vertices.push_back({{(float)(r * std::cos(a)), (float)(r * std::sin(a))}, 0.0f, true});
+        }
+        ASSERT_NEAR((float)(trace_outline(round).area() / std::numbers::pi), 1.0f, 1e-6f);
+        const Traced stretched = trace_shape(round, {.translate = {5, 0}, .rotate = 0.3f, .scale = {3.0f, -0.5f}});
+        ASSERT_NEAR((float)(traced_area(stretched) / std::numbers::pi), 1.5f, 1e-5f);
+    }
 }
 
 // What goes out and back along the same edges is not there: it neither takes room nor leaves the scene without any.

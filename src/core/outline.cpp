@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <variant>
 
 namespace {
@@ -113,7 +114,6 @@ Outline path_outline(const Path& path) {
     Outline out;
     if (path.vertices.size() < 2) return out;
     out.closed = path.closed && path.vertices.size() >= 3;
-    const bool reverse = out.closed && signed_area2(path.vertices, [](const PathVertex& p) { return p.at; }) <= 0.0;
     const PathContours boundary(path);
     for (const auto& contour : boundary.contours) {
         std::vector<PathVertex> v;
@@ -219,6 +219,26 @@ float Outline::length() const {
     return sum;
 }
 
+double Outline::area() const {
+    if (!closed || pieces.empty()) return 0.0;
+    // From the first point: far from the origin the products of coordinates are much larger than the area.
+    const Vec2 o = pieces[0].p0;
+    const auto twice = [](Vec2 a, Vec2 b, Vec2 c) { // the area of a triangle, positive counter-clockwise
+        return ((double)b.x - a.x) * ((double)c.y - a.y) - ((double)c.x - a.x) * ((double)b.y - a.y);
+    };
+    double sum = 0.0;
+    for (const OutlinePiece& p : pieces) {
+        sum += twice(o, p.p0, p.p2);
+        if (p.straight()) continue;
+        // An affine map makes the arc one of a circle, of half angle acos(w), and keeps the share of the
+        // triangle of its three points that lies between it and its chord: two thirds, of a parabola.
+        const double w = std::min((double)p.w, 1.0), half = std::acos(w), sine = std::sin(half);
+        const double share = half > 0.01 ? (half - sine * w) * w / (sine * sine * sine) : 2.0 / 3.0 - 2.0 / 15.0 * half * half;
+        sum += share * twice(p.p0, p.p1, p.p2);
+    }
+    return 0.5 * sum;
+}
+
 std::vector<std::span<const OutlinePiece>> Outline::contours() const {
     std::vector<std::span<const OutlinePiece>> all;
     if (!closed) {
@@ -322,6 +342,14 @@ Bounds traced_bounds(const Traced& traced) {
     return std::visit(overloaded{
         [](const Outline& outline) { return outline.bounds(); },
         [](const auto& round) { return shape_bounds(round); },
+    }, traced);
+}
+
+double traced_area(const Traced& traced) {
+    return std::visit(overloaded{
+        [](const Circle& c) { return std::numbers::pi * c.radius * c.radius; },
+        [](const Ellipse& e) { return std::numbers::pi * e.semi_a * e.semi_b; },
+        [](const Outline& outline) { return outline.area(); },
     }, traced);
 }
 

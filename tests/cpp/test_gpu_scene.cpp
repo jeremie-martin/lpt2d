@@ -58,3 +58,18 @@ TEST(a_mirror_on_a_circle_touches_it_wherever_it_is_and_however_short) {
             ASSERT_NEAR(all, TWO_PI, 1e-3f); // each part of the circle once
         }
 }
+
+TEST(the_smaller_of_two_bodies_is_the_innermost_whatever_its_shape) {
+    // The unit circle as a path, and circles just within and just around it.
+    Path round{.id = "path", .vertices = {}, .material_id = "path", .closed = true};
+    for (const Vec2 v : {Vec2{-1, -1}, Vec2{1, -1}, Vec2{1, 1}, Vec2{-1, 1}}) round.vertices.push_back({v, 0.0f, true});
+    for (const float radius : {0.99998f, 1.00002f}) {
+        Scene scene;
+        scene.materials = {{"path", mat_glass(1.4f)}, {"circle", mat_glass(1.6f)}};
+        scene.shapes = {round, circle("circle", radius, "circle")};
+        const GPUScene gpu = packed(scene);
+        REQUIRE_TRUE(gpu.num_regions == 2);
+        const float innermost = gpu.materials[gpu.regions[0].medium & 0x7fffu].cauchy_a;
+        ASSERT_NEAR(innermost, radius < 1.0f ? 1.6f : 1.4f, 1e-6f);
+    }
+}

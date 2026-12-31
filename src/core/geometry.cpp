@@ -347,12 +347,6 @@ bool contours_contain(const std::vector<std::vector<Vec2>>& contours, Vec2 p) {
     return inside;
 }
 
-float contours_area(const std::vector<std::vector<Vec2>>& contours) {
-    double twice = 0.0;
-    for (const std::vector<Vec2>& points : contours) twice += signed_area2(points, [](Vec2 p) { return p; });
-    return (float)(0.5 * std::abs(twice));
-}
-
 // ─── Perimeter ───────────────────────────────────────────────────
 
 float shape_perimeter(const Shape& s) {

@@ -232,7 +232,8 @@ ObjectRef selectable(const ObjectRef& object, const std::string& editing_group) 
 
 ObjectRef pick_member(const Scene& scene, Vec2 p, float reach, const std::string& editing_group) {
     ObjectRef near, around;
-    float near_distance = reach, around_area = std::numeric_limits<float>::max();
+    float near_distance = reach;
+    double around_area = std::numeric_limits<double>::max();
     for_each_placed(scene,
         [&](const ObjectRef& object, const Traced& shape) {
             if (!editing_group.empty() && object.group != editing_group) return;
@@ -242,7 +243,7 @@ ObjectRef pick_member(const Scene& scene, Vec2 p, float reach, const std::string
                 near = object;
             }
             if (encloses(curve, p))
-                if (const float area = contours_area(curve.contours); area < around_area) {
+                if (const double area = traced_area(shape); area < around_area) {
                     around_area = area;
                     around = object;
                 }

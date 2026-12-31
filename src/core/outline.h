@@ -58,6 +58,8 @@ struct Outline {
     bool closed = false;
 
     float length() const;
+    // What a closed outline encloses, its holes left out: exactly, but for the rounding of its points.
+    double area() const;
     // Its pieces by contour, each contour ending where it starts; all of them, for an open outline.
     std::vector<std::span<const OutlinePiece>> contours() const;
     // Points along each contour, `per_curve` to a conic arc; the first of a closed one is not repeated.
@@ -88,3 +90,5 @@ using Traced = std::variant<Circle, Ellipse, Outline>;
 Traced trace_shape(const Shape& shape, const Transform2D& placed = {});
 
 Bounds traced_bounds(const Traced& traced);
+// What it encloses; nothing, for one that is open.
+double traced_area(const Traced& traced);

@@ -149,6 +149,8 @@ GPUScene::GPUScene(const Scene& scene, const Bounds& bounds, Canvas canvas) {
         if (material.kind == MaterialKind::Glass && !closed) return;
         bodies.push_back({&shape, &material, material_of(id), closed, uses_emissive_material(shape, scene.materials)});
         traced.push_back(trace_shape(shape, placed));
+        // Before contacts cut and join it: what touches a body does not change its size.
+        if (closed) bodies.back().area = static_cast<float>(traced_area(traced.back()));
     };
     for (const Shape& shape : scene.shapes) add_body(shape, {});
     for (const Group& group : scene.groups)
@@ -164,13 +166,7 @@ GPUScene::GPUScene(const Scene& scene, const Bounds& bounds, Canvas canvas) {
     {
         std::vector<uint32_t> order;
         for (uint32_t i = 0; i < bodies.size(); ++i) {
-            if (!bodies[i].closed) continue;
-            bodies[i].area = std::visit(overloaded{
-                [](const Circle& c) { return PI * c.radius * c.radius; },
-                [](const Ellipse& e) { return PI * e.semi_a * e.semi_b; },
-                [](const Outline& outline) { return contours_area(outline.flatten(64)); },
-            }, traced[i]);
-            if (bodies[i].material->kind == MaterialKind::Glass) order.push_back(i);
+            if (bodies[i].closed && bodies[i].material->kind == MaterialKind::Glass) order.push_back(i);
         }
         if (order.size() > kMaxRegions)
             throw std::runtime_error("Renderer: a scene can hold at most 1024 separate bodies of glass");
