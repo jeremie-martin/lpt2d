@@ -55,6 +55,12 @@ expected integral is still uniform in wavelength. This correction comes
 before the source spectrum and the material response. Spectral lines and
 shorter ranges keep their original sampling laws.
 
+When glass absorbs wavelengths differently, weighted sampling draws
+their combined light in [one packet](LINE_SPACE.md#absorption). A tenth
+Sobol coordinate, scrambled per bounce, chooses how the light fades
+between the two endpoint colours. The path continues with the full
+transmitted spectrum. This choice only affects drawing.
+
 When inspecting `trace_paths`, compare the energy carried by the returned
 segments. A count of paths alone no longer measures reflectance.
 

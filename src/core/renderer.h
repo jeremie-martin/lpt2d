@@ -2,8 +2,10 @@
 
 #include <GL/glew.h>
 #include <stddef.h>
+#include <compare>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -39,8 +41,9 @@ public:
 
     // Upload scene geometry, lights, and viewport transform to GPU
     // Undrawn paths need the shot's frame for the sky, independent of the allocated raster.
+    enum class Output { Image, Paths };
     void upload_scene(const Scene& scene, const Bounds& bounds, std::optional<Canvas> frame = {},
-                      RayGrid grid = RayGrid::Standard);
+                      RayGrid grid = RayGrid::Standard, Output output = Output::Image);
 
     // Render fills, plus the light seen in glowing bodies and neon lamps.
     // The latter is multiplied by TraceConfig::intensity like the traced light.
@@ -55,28 +58,15 @@ public:
     void reframe(const Bounds& bounds);
     const Bounds& view() const { return last_upload_bounds_; }
 
-    // Record only what the uploaded view shows (plus a small border), so
-    // that off-screen light costs nothing. Off, paths are recorded well beyond
-    // the view, which is what read_segments is for.
-    void set_clip_to_view(bool clip) { clip_to_view_ = clip; }
-
     // The most rays one dispatch traces: as many as leave room for all the pieces their paths can
     // have, within a budget and what the GPU takes. Of a depth no ray fits in it throws.
     int64_t most_rays(int depth) const;
 
-    // How many segment records one piece of a ray's path can take in the uploaded scene: four where
-    // a medium absorbs wavelengths differently (each is recorded on its own there), otherwise one.
+    // At most four records if wavelengths are drawn separately, one with packets.
     int records_per_piece() const { return records_per_piece_; }
 
-    // Trace `rays` more rays, at most that many, into the segment buffer without drawing them.
-    // cfg.batch_size says nothing here.
-    void trace(const TraceConfig& cfg, int64_t rays);
-
-    // Append the segments of the most recent trace, kSegmentFloats each (linespace.h). Colour is in
-    // white-normalised XYZ and scaled so that each ray leaves its light
-    // carrying the light's colour, which is (1, 1, 1) for the full spectrum.
-    void read_segments(std::vector<float>& out);
-    // Collect all batches of a fresh set of paths, without drawing them.
+    // With Output::Paths, collect every batch without drawing. Each record
+    // holds kSegmentFloats (linespace.h). Colour is in white-normalised XYZ.
     void append_paths(const TraceConfig& cfg, int64_t rays, std::vector<float>& out);
 
     // Trace `rays` more rays and accumulate their segments.
@@ -138,7 +128,7 @@ private:
     void draw_insides(const Insides& insides, const Bounds& bounds, int width, int height);
 
     int width_ = 0, height_ = 0;
-    bool clip_to_view_ = false;
+    SegmentFormat segment_format_ = SegmentFormat::Exponential;
     int records_per_piece_ = 1;
     double total_power_ = 0.0; // of the uploaded lights, at TraceConfig::intensity 1
     float intensity_ = 1.0f;
@@ -161,9 +151,15 @@ private:
     GLuint readback_ = 0; // top row first, allocated on the first RGB read
 
     // --- GPU tracing ---
-    // Tracer layouts, each with and without contacts and surface overrides.
-    enum class Tracer { General, SingleRun, SingleRunWithConics, Indexed, Count };
-    std::optional<GLuint> trace_programs_[2][2][static_cast<size_t>(Tracer::Count)] = {};
+    // Tracer layouts by segment format, surface overrides and region mask.
+    enum class Tracer { General, SingleRun, SingleRunWithConics, Indexed };
+    struct TraceKey {
+        SegmentFormat format;
+        Tracer variant;
+        bool surfaces, single_word;
+        auto operator<=>(const TraceKey&) const = default;
+    };
+    std::map<TraceKey, GLuint> trace_programs_;
     std::vector<SurfaceEmitter> emitters_;
     RayGrid indexed_grid_ = RayGrid::Standard;
     std::optional<GPUPrimitives> indexed_; // exact contents of the four resident primitive buffers when indexed
@@ -195,7 +191,7 @@ private:
     // The segments the tracer wrote, and how many
     GLuint output_ssbo_ = 0;
     GLuint traced_count_buffer_ = 0;
-    size_t max_output_segments_ = 0;
+    size_t output_bytes_ = 0;
 
     int64_t total_rays_ = 0;
     int64_t last_trace_rays_ = 0;
@@ -243,6 +239,8 @@ private:
     void upload_bodies(const Scene& scene, float intensity);
     void draw_fills(const Bounds& bounds);
     void clear(double room);
+    void trace(const TraceConfig& cfg, int64_t rays);
+    void read_segments(std::vector<float>& out);
     bool create_framebuffers();
     void delete_framebuffers();
     bool create_inside_buffers(GLenum format);

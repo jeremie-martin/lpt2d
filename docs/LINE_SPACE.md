@@ -21,12 +21,9 @@ pixel. `exact_light` in `tests/_render.py` computes that image from
    hierarchies: one for lines closer to vertical, one for lines closer to
    horizontal. A block's ends are not on columns, so it is drawn as one of the
    rays around it, at random, such that their mean is the block (see below).
-   A block gives all its rows one colour, so a segment that fades along its length (absorption) is not drawn
-   as a fade: it is drawn at its full colour in eight equal shares, each of
-   which stops at a random point, placed so that the share still going at any
-   distance is the exponential on average. That is exact in the mean, leaves
-   no steps that line up from ray to ray, and costs a few stretches however
-   strong the absorption.
+   A block gives all its rows one colour. For [absorption](#absorption)
+   we divide the segment into stretches of constant colour, with random
+   boundaries chosen to reproduce the fall in light on average.
 2. **Gather** (`linespace_gather.comp`). From the longest rays down, every ray
    hands its weight to its two half-length rays, until single rows remain. This
    is the downward pass of Holographic Radiance Cascades (Freeman, Sannikov,
@@ -60,6 +57,54 @@ at least once every 16 million rays. A ray deposits its colour, with light
 power applied to the image afterwards. A ray can still cross the same slot
 many times. If a sum overflows, the renderer traces the frame again with a
 step four times as coarse. The next frame starts from the usual step.
+
+### Absorption
+
+The tracer clips a piece once and keeps its optical depth, the product of
+the absorption coefficient and the length in the medium. Inferring this
+from the ratio of the endpoint colours used to draw too much light in
+dense glass when transmission rounded to zero. A single exponential takes
+ten floats including geometry. Its eight equal shares stop at stratified
+positions so that the expected fraction still going at distance `t` along
+the piece is `exp(-depth * t)`, with `t` between zero and one.
+
+Wavelengths travelling together can fade at different rates. Standard
+sampling draws them separately. In scenes with selective absorption,
+weighted sampling draws one 15-float packet per piece. It keeps both
+endpoint colours and chooses an optical depth for each XYZ channel.
+For one channel let wavelength `i` contribute `A_i` at the start and
+`B_i = A_i exp(-d_i)` at the end. Write `A` and `B` for their sums.
+Draw `d_i` in proportion to `A_i - B_i` and use
+
+```
+B + (A - B) (exp(-d_i t) - exp(-d_i)) / (1 - exp(-d_i)).
+```
+
+In expectation the second term sums the remaining losses of all four
+wavelengths. A channel with no loss stays constant. The same quantile
+selects the three depths. It has its own scrambled Sobol coordinate and
+never feeds back into the path.
+
+To share boundaries across channels, take the slowest selected depth
+`b` and set `u = exp(-b t)`. Each channel's loss has density
+`M u^(a-1)` on `[exp(-b), 1]`, where `a = d_i/b >= 1` and
+`M = (A-B) a / (1-exp(-d_i))`. The draw accumulates these contributions
+from the end of the piece, sampling the unit interval with a randomly
+shifted grid. If the fraction of samples below `v = exp(-b)` is `f`,
+add `min(A, B/v) (f-v)` to the base colour `B` for positive `v`.
+This has mean zero and keeps the base nonnegative. At a common rate it
+recovers the usual equal shares.
+
+The peak density `M` bounds variation. Balancing a squared integration
+error proportional to `|M|²/n²` against work proportional to `n` suggests
+`n = ceil(8 max(1, |M|²/|A|²)^(1/3))` using the three-channel vectors.
+This is a work estimate. The mean is independent of the subdivision count.
+The floor on the spectral response bounds the ratio of depths by
+`1 - log(1e-6) < 15`, hence `M <= 15 A` per channel.
+
+`trace_paths()` retains the separate 12-float records with both endpoint
+colours. For transmission below the float range use the analytic slab
+test in `tests/test_light_transport.py` as the reference.
 
 ### Adding three channels in one word
 
@@ -230,7 +275,7 @@ twin_prisms at 40 000 rays.
   first and last band in one word. Subsequent bands scan these words and
   skip misses before loading segment data. The original overlap test still
   runs on survivors. Band numbers also seed random rounding and stay the
-  same. The index grows with batch capacity, up to 53.4 MB for a 640 MB
+  same. The index grows with batch capacity, up to 64 MB for a 640 MB
   segment buffer, and is reused until the canvas is released.
 - In the original Iris Xe measurements with three full words updated
   separately, at 1080p tracing, depositing and the gather took

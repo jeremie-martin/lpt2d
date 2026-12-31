@@ -96,6 +96,33 @@ def test_combined_light_matches_the_exact_integral_of_its_own_paths():
     assert drawn[inner].sum() == pytest.approx(exact[inner].sum(), rel=0.002)
 
 
+@pytest.mark.parametrize("planned", [False, True])
+def test_drawing_and_inspecting_paths_across_changes_of_glass(planned):
+    plain = pair().to_cpp()
+    tinted = pair().to_cpp()
+    tinted.scene.materials["lens"] = glass(absorption=1.5, color=(1.0, 0.1, 0.01))
+    sampling = plan_sampling(tinted, rays=4096) if planned else "weighted"
+
+    def inspect(session):
+        pieces = session.trace_paths(tinted, 4096)
+        assert pieces.shape[1] == 12
+        # A single exponential per record, with several records for a
+        # path through tinted glass, even when drawn as one packet.
+        fades = pieces[pieces[:, 7:10].sum(axis=1) < pieces[:, 4:7].sum(axis=1)]
+        assert len(np.unique(fades[:, :4], axis=0)) < len(fades)
+        return pieces[np.lexsort(pieces.T)]
+
+    with closing(RenderSession(128, 96, sampling=sampling)) as session:
+        original = inspect(session)
+        for shot in [plain, tinted, plain, tinted]:
+            expected = light(shot, sampling=sampling)
+            session.render_animation_frame(shot, 0)
+            np.testing.assert_array_equal(session.read_light(), expected)
+        np.testing.assert_array_equal(inspect(session), original)
+        session.render_shot(tinted)
+        np.testing.assert_array_equal(session.read_light(), expected)
+
+
 def test_animation_reuses_only_unchanged_sources_and_matches_random_access():
     shot = pair().to_cpp()
     plan = plan_sampling(shot, rays=2048)

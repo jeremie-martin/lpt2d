@@ -55,7 +55,13 @@ struct RenderProfile {
 // (3) and at the end (3), how far behind its start the ray meets its neighbours, and the ray's number
 // (trace.comp, "Output").
 constexpr int kSegmentFloats = 12;
-std::string segment_defines(Sampling sampling);
+// For drawing, an exponential needs a single optical depth in place
+// of the end colour. A packet needs the end colour and three depths.
+enum class SegmentFormat { Exponential = 10, Paths = kSegmentFloats, Packet = 15 };
+constexpr size_t segment_bytes(SegmentFormat format) {
+    return static_cast<size_t>(format) * sizeof(float);
+}
+std::string segment_defines(Sampling sampling, SegmentFormat format);
 
 class LineSpace {
 public:
@@ -78,7 +84,8 @@ public:
     bool must_resolve_before(int64_t rays) const;
     // Deposit the segments the tracer wrote: `segments` holds LineSeg records
     // and `traced_count` their number.
-    void deposit(GLuint segments, GLuint traced_count, size_t capacity, const View& view, int64_t rays);
+    void deposit(GLuint segments, GLuint traced_count, size_t capacity, SegmentFormat format,
+                 const View& view, int64_t rays);
     bool pending() const { return pending_rays_ > 0; }
     // Gather everything deposited, add it to `target_fbo` and empty the
     // hierarchy.
@@ -94,6 +101,8 @@ public:
 
 private:
     const Sampling sampling_;
+    std::string shader_header(SegmentFormat format) const;
+    GLuint build_deposit(SegmentFormat format) const;
     bool build_programs(bool counting);
     void release(); // everything but the programs
     void clear_slots(bool initialize = false);
@@ -117,7 +126,7 @@ private:
     double trace_ms_ = 0.0, deposit_ms_ = 0.0, resolve_ms_ = 0.0;
     long long segments_counted_ = 0, puts_counted_ = 0;
 
-    GLuint deposit_ = 0, count_ = 0, gather_ = 0, clear_ = 0, resolve_ = 0;
+    GLuint deposit_ = 0, packet_deposit_ = 0, count_ = 0, gather_ = 0, clear_ = 0, resolve_ = 0;
     GLuint slots_[2] = {0, 0}; // one buffer per orientation, which keeps each under the GPU's limit
     GLuint stats_ = 0, groups_ = 0;
     GLuint image_ = 0;

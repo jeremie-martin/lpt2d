@@ -189,12 +189,13 @@ layout(std430, binding = 14) readonly buffer LineBuf { vec4 spectral_lines[]; };
 
 // ── Output ──────────────────────────────────────────────────────────────
 
-// A piece of a ray: colour c0 at p0 and c1 at p1, fading exponentially in
-// between (they differ only inside absorbing media); how far behind p0 the
-// ray meets its neighbours (negative: ahead; ALONE: nowhere, or it has none);
-// and the ray's number in [0, 1).
+// Each record holds p0.xy, p1.xy and c0.xyz, then either one optical
+// depth (a single exponential), c1.xyz (path inspection), or c1.xyz and
+// three optical depths (a packet). The final two floats are how far behind
+// p0 the ray meets its neighbours (negative: ahead; ALONE: nowhere), and
+// its number in [0, 1).
 struct LineSeg {
-    float v[SEGMENT_FLOATS]; // p0.xy, p1.xy, c0.xyz, c1.xyz, behind, number
+    float v[SEGMENT_FLOATS];
 };
 
 layout(std430, binding = 3) writeonly buffer OutputBuf { LineSeg output_segs[]; };
@@ -234,6 +235,10 @@ uniform vec4 uClip;       // world rectangle outside which nothing is recorded: 
 uniform uvec4 uSobol[32]; // direction numbers of Sobol dimensions 2 to 5
 #ifdef WEIGHTED_SAMPLING
 uniform uvec4 uScatter[32]; // dimensions 6 to 9
+#endif
+#ifdef SPECTRAL_PACKET
+uniform uint uAbsorption[32]; // dimension 10
+uint absorption_coordinate;
 #endif
 
 const float PI = 3.14159265358979;
@@ -304,12 +309,18 @@ vec4 scramble(uvec4 x, uint seed) {
 // Dimensions 2 to 5 supply wavelength, position, first event and line-space sample.
 vec3 sobol(uint index, uint seed, out uint first, out float fifth) {
     uvec4 x = uvec4(0u);
+#ifdef SPECTRAL_PACKET
+    absorption_coordinate = 0u;
+#endif
 #ifdef WEIGHTED_SAMPLING
     uvec4 extra = uvec4(0u);
 #endif
     for (uint i = index; i != 0u; i &= i - 1u) {
         int b = findLSB(i);
         x ^= uSobol[b];
+#ifdef SPECTRAL_PACKET
+        absorption_coordinate ^= uAbsorption[b];
+#endif
 #ifdef WEIGHTED_SAMPLING
         extra ^= uScatter[b];
 #endif
@@ -896,8 +907,26 @@ float refracted_curvature(float curvature, float bend, float cos_i, float cos_t,
 float ray_number;
 float behind; // how far behind the start of the piece the ray meets its neighbours, or ALONE
 
-// Record the part of p0..p1 inside the clip rectangle.
-void record(vec2 p0, vec2 p1, vec3 c0, vec3 c1) {
+void record(vec2 a, vec2 b, float back, vec3 ca, vec3 cb, vec3 tau) {
+    if (max(ca.x, max(ca.y, ca.z)) <= 0.0)
+        return;
+    uint idx = atomicAdd(traced_segments, 1u);
+    if (idx >= uMaxSegments)
+        return;
+#ifdef SPECTRAL_PACKET
+    output_segs[idx].v = float[SEGMENT_FLOATS](a.x, a.y, b.x, b.y, ca.x, ca.y, ca.z, cb.x, cb.y, cb.z,
+                                               tau.x, tau.y, tau.z, back, ray_number);
+#elif defined(PATH_RECORDS)
+    output_segs[idx].v = float[SEGMENT_FLOATS](a.x, a.y, b.x, b.y, ca.x, ca.y, ca.z, cb.x, cb.y, cb.z, back, ray_number);
+#else
+    output_segs[idx].v = float[SEGMENT_FLOATS](a.x, a.y, b.x, b.y, ca.x, ca.y, ca.z, tau.x, back, ray_number);
+#endif
+}
+
+// Each slot carries start[i] and finish[i] at the two ends of the piece.
+// Keep only the part inside the clip rectangle.
+void record_piece(vec2 p0, vec2 p1, mat4x3 colour, vec4 start, vec4 finish, float scale,
+                  vec4 sigma, float distance_in_medium, uint depth) {
     vec2 d = p1 - p0;
     float t0 = 0.0, t1 = 1.0;
     for (int axis = 0; axis < 2; axis++) {
@@ -913,35 +942,41 @@ void record(vec2 p0, vec2 p1, vec3 c0, vec3 c1) {
     }
     if (!(t0 < t1))
         return;
-    vec3 ca = c0, cb = c1;
-    if ((t0 > 0.0 || t1 < 1.0) && c0 != c1) {
-        // Exponential in between, as the consumers interpolate it.
-        vec3 ratio = max(c1, vec3(1e-30)) / max(c0, vec3(1e-30));
-        ca = c0 * pow(ratio, vec3(t0));
-        cb = c0 * pow(ratio, vec3(t1));
-    }
-    if (max(ca.x, max(ca.y, ca.z)) <= 0.0)
-        return;
-    uint idx = atomicAdd(traced_segments, 1u);
-    if (idx >= uMaxSegments)
-        return;
     vec2 a = t0 > 0.0 ? p0 + d * t0 : p0, b = t1 < 1.0 ? p0 + d * t1 : p1; // an end that is not clipped is itself
     float back = abs(behind) < ALONE && t0 > 0.0 ? behind + t0 * length(d) : behind;
-    output_segs[idx].v = float[SEGMENT_FLOATS](a.x, a.y, b.x, b.y, ca.x, ca.y, ca.z, cb.x, cb.y, cb.z, back, ray_number);
-}
 
-// A piece of a ray's path, a to b being what each slot carries at its ends.
-// One record holds an exponential fade per colour channel, which is exact
-// for one wavelength or for slots that fade alike; slots that the medium
-// absorbs differently are recorded one by one.
-void record_piece(vec2 p0, vec2 p1, mat4x3 colour, vec4 a, vec4 b, float scale, bool apart) {
-    if (!apart) {
-        record(p0, p1, (colour * a) * scale, (colour * b) * scale);
+    // Keep optical depth itself: reconstructing it from the two ends fails
+    // when the transmitted light falls below the range of a float.
+    vec4 tau = min(sigma * distance_in_medium, vec4(1e30));
+    if (t1 < 1.0) finish = start * exp(-tau * t1);
+    if (t0 > 0.0) start *= exp(-tau * t0);
+    tau *= t1 - t0;
+#ifdef SPECTRAL_PACKET
+    vec3 selected = vec3(tau.x);
+    if (tau != vec4(tau.x)) {
+        // Both endpoints are exact. To draw the fall between them, choose
+        // one exponential per channel in proportion to the light it loses.
+        // Use the same quantile for XYZ. Nothing here steers the path.
+        float u = to_unit(owen(absorption_coordinate, hash_u32(hash_u32(uSeed) + 10u + depth)));
+        vec4 loss = max(start - finish, vec4(0.0));
+        vec3 c0 = colour[0] * loss.x;
+        vec3 c1 = c0 + colour[1] * loss.y;
+        vec3 c2 = c1 + colour[2] * loss.z;
+        vec3 pick = u * (c2 + colour[3] * loss.w);
+        selected = mix(mix(vec3(tau.w), vec3(tau.z), lessThan(pick, c2)),
+                       mix(vec3(tau.y), vec3(tau.x), lessThan(pick, c0)), lessThan(pick, c1));
+    }
+    record(a, b, back, (colour * start) * scale, (colour * finish) * scale, selected);
+#else
+    // Standard sampling and path inspection retain each distinct fade.
+    if (sigma == vec4(sigma.x)) {
+        record(a, b, back, (colour * start) * scale, (colour * finish) * scale, vec3(tau.x));
         return;
     }
     for (int i = 0; i < 4; i++)
-        if (a[i] > 0.0)
-            record(p0, p1, colour[i] * (a[i] * scale), colour[i] * (b[i] * scale));
+        if (start[i] > 0.0)
+            record(a, b, back, colour[i] * (start[i] * scale), colour[i] * (finish[i] * scale), vec3(tau[i]));
+#endif
 }
 
 // Distance along the ray to where it leaves the clip rectangle, from inside
@@ -1355,17 +1390,18 @@ void main() {
             vec3 mc = vec3(m.spectral_c0, m.spectral_c1, m.spectral_c2);
             sigma = m.absorption * (1.0 - log(max(spectral_response(lambda, mc), 1e-6)));
         }
-        bool apart = sigma.x != sigma.y || sigma.x != sigma.z || sigma.x != sigma.w;
-
         if (h.t >= 1e29) {
             float far = exit_distance(ro, rd);
-            record_piece(ro, ro + rd * far, colour, carried, carried * exp(-sigma * far), share, apart);
+            // These bits also seed the deposit. Keep the same rounding
+            // when the compiler specialises the output record.
+            vec2 escape = fma(rd, vec2(far), ro);
+            record_piece(ro, escape, colour, carried, carried * exp(-sigma * far), share, sigma, far, depth);
             return;
         }
 
         precise vec2 point = h.point; // one value, for the end of this piece and the start of the next
         vec4 arriving = carried * exp(-sigma * h.t);
-        record_piece(ro, point, colour, carried, arriving, share, apart);
+        record_piece(ro, point, colour, carried, arriving, share, sigma, h.t, depth);
         carried = arriving;
 
         // Russian roulette on what the ray still carries.

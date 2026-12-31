@@ -55,7 +55,6 @@ void Preview::restart(const Shot& shot, const Scene& scene, int frame, const std
             renderer_.shutdown();
             throw std::runtime_error("Preview: the renderer could not be set up (OpenGL 4.3 is required)");
         }
-        renderer_.set_clip_to_view(true);
         ready_ = true;
     }
     // A size the GPU cannot hold is refused once, and then from memory: asking again is an

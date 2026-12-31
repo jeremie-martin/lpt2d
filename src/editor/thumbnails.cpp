@@ -47,7 +47,6 @@ bool Thumbnails::render_one() {
         // the preview keeps all its rays.
         if (!renderer_.width()) {
             if (!renderer_.init()) throw std::runtime_error("Cannot initialise thumbnails");
-            renderer_.set_clip_to_view(true);
         }
         const double scale = 224.0 / std::max(canvas.width, canvas.height);
         tile.width = std::max(1, (int)std::round(canvas.width * scale));

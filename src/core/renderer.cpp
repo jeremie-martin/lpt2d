@@ -37,27 +37,18 @@ static uint32_t trace_seed(const TraceConfig& cfg) {
     return value;
 }
 
-// Direction numbers of Sobol dimensions 2 to 9 (Joe & Kuo). The first
-// dimension is bit reversal. Each table holds four dimensions side by
-// side so one uvec4 lookup per set bit supplies all four.
-static constexpr auto sobol_directions() {
-    struct Dim {
-        int degree;
-        uint32_t coeffs;
-        uint32_t m[5];
-    };
-    constexpr Dim dims[] = {
-        {1, 0, {1}},
-        {2, 1, {1, 3}},
-        {3, 1, {1, 3, 1}},
-        {3, 2, {1, 1, 1}},
-        {4, 1, {1, 1, 3, 3}},
-        {4, 4, {1, 3, 5, 13}},
-        {5, 2, {1, 1, 5, 5, 17}},
-        {5, 4, {1, 1, 5, 5, 5}},
-    };
-    std::array<std::array<uint32_t, 128>, 2> out{};
-    for (size_t d = 0; d < std::size(dims); ++d) {
+// Direction numbers of Sobol dimensions 2 to 10 (Joe & Kuo). The first
+// dimension is bit reversal. Interleave each set for one lookup per set bit.
+struct SobolDimension {
+    int degree;
+    uint32_t coeffs;
+    uint32_t m[5];
+};
+
+template<size_t N>
+static constexpr auto sobol_directions(const SobolDimension (&dims)[N]) {
+    std::array<uint32_t, 32 * N> out{};
+    for (size_t d = 0; d < N; ++d) {
         const int s = dims[d].degree;
         uint32_t m[32];
         for (int k = 0; k < s; ++k)
@@ -69,12 +60,11 @@ static constexpr auto sobol_directions() {
                     m[k] ^= m[k - i] << i;
         }
         for (int k = 0; k < 32; ++k)
-            out[d / 4][4 * k + d % 4] = m[k] << (31 - k);
+            out[N * k + d] = m[k] << (31 - k);
     }
     return out;
 }
 
-constexpr size_t kSegmentBytes = kSegmentFloats * sizeof(float);
 constexpr int64_t kSegmentBudget = 640'000'000; // bytes: what the segments of one dispatch may take
 constexpr int64_t kGroupRays = 64;             // local_size_x in trace.comp
 
@@ -163,12 +153,8 @@ void Renderer::shutdown() {
     auto del_prog = [](GLuint& p) {
         if (p) { glDeleteProgram(p); p = 0; }
     };
-    for (auto& surfaces : trace_programs_)
-        for (auto& variants : surfaces)
-            for (auto& program : variants) {
-                if (program) del_prog(*program);
-                program.reset();
-            }
+    for (auto& [key, program] : trace_programs_) del_prog(program);
+    trace_programs_.clear();
     trace_program_ = 0;
     del_prog(fill_program_);
     del_prog(pp_program_);
@@ -188,6 +174,7 @@ void Renderer::shutdown() {
     del_buf(light_shares_ssbo_);
     del_buf(spectral_lines_ssbo_);
     del_buf(output_ssbo_);
+    output_bytes_ = 0;
     del_buf(traced_count_buffer_);
 
     auto del_vao = [](GLuint& v) {
@@ -302,11 +289,11 @@ void Renderer::delete_inside_buffers() {
 }
 
 GLuint Renderer::trace_program(bool surfaces, bool single_word, Tracer variant) {
-    auto& cached = trace_programs_[surfaces][single_word][static_cast<size_t>(variant)];
-    if (cached) return *cached; // also remember a failed specialization
+    const TraceKey key{segment_format_, variant, surfaces, single_word};
+    if (auto it = trace_programs_.find(key); it != trace_programs_.end()) return it->second;
 
     std::string source = "#version 430 core\n";
-    source += segment_defines(sampling_);
+    source += segment_defines(sampling_, segment_format_);
     source += surfaces ? "#define SURFACES true\n" : "#define SURFACES false\n";
     if (single_word) source += "#define SINGLE_REGION_WORD\n";
     if (variant == Tracer::Indexed) source += "#define RAY_INDEX\n";
@@ -321,14 +308,23 @@ GLuint Renderer::trace_program(bool surfaces, bool single_word, Tracer variant) 
     source += "#line 1\n";
     source += trace_comp;
     const GLuint program = build_gl_program({{GL_COMPUTE_SHADER, source}}, "trace.comp");
-    cached = program;
+    trace_programs_.emplace(key, program); // also remember a failed specialization
     if (!program) return 0;
 
-    static constexpr auto sobol = sobol_directions();
+    static constexpr auto primary = sobol_directions({
+        {1, 0, {1}}, {2, 1, {1, 3}}, {3, 1, {1, 3, 1}}, {3, 2, {1, 1, 1}},
+    });
+    static constexpr auto scatter = sobol_directions({
+        {4, 1, {1, 1, 3, 3}}, {4, 4, {1, 3, 5, 13}},
+        {5, 2, {1, 1, 5, 5, 17}}, {5, 4, {1, 1, 5, 5, 5}},
+    });
+    static constexpr auto absorption = sobol_directions({{5, 7, {1, 1, 7, 11, 19}}});
     glUseProgram(program);
-    glUniform4uiv(glGetUniformLocation(program, "uSobol"), 32, sobol[0].data());
+    glUniform4uiv(glGetUniformLocation(program, "uSobol"), 32, primary.data());
     if (sampling_ == Sampling::Weighted)
-        glUniform4uiv(glGetUniformLocation(program, "uScatter"), 32, sobol[1].data());
+        glUniform4uiv(glGetUniformLocation(program, "uScatter"), 32, scatter.data());
+    if (segment_format_ == SegmentFormat::Packet)
+        glUniform1uiv(glGetUniformLocation(program, "uAbsorption"), 32, absorption.data());
     glUseProgram(0);
     return program;
 }
@@ -450,7 +446,8 @@ static void upload(GLuint& ssbo, const std::vector<T>& data) {
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
 }
 
-void Renderer::upload_scene(const Scene& scene, const Bounds& bounds, std::optional<Canvas> frame, RayGrid grid) {
+void Renderer::upload_scene(const Scene& scene, const Bounds& bounds, std::optional<Canvas> frame,
+                            RayGrid grid, Output output) {
     uploaded_ = false; // until all of it is there
     clear_gl_errors();
     GPUScene gpu(scene);
@@ -459,7 +456,14 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds, std::optio
     num_runs_ = (int)gpu.runs.size();
     num_segment_runs_ = gpu.num_segment_runs;
     num_regions_ = gpu.num_regions;
+    segment_format_ = SegmentFormat::Exponential;
     records_per_piece_ = gpu.records_per_piece;
+    if (output == Output::Paths) {
+        segment_format_ = SegmentFormat::Paths;
+    } else if (sampling_ == Sampling::Weighted && gpu.records_per_piece > 1) {
+        segment_format_ = SegmentFormat::Packet;
+        records_per_piece_ = 1;
+    }
 
     // A light, camera or material edit can leave all indexed primitives
     // unchanged. Only reuse a completed upload, and always refresh shading.
@@ -794,13 +798,14 @@ int64_t Renderer::most_rays(int depth) const {
     GLint groups = 0;
     glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &block);
     glGetIntegeri_v(GL_MAX_COMPUTE_WORK_GROUP_COUNT, 0, &groups);
-    const int64_t segments = std::min<int64_t>(block, kSegmentBudget) / (int64_t)kSegmentBytes;
+    const int64_t segments = std::min<int64_t>(block, kSegmentBudget) / (int64_t)segment_bytes(segment_format_);
     const int64_t rays = std::min(segments / ((int64_t)depth * records_per_piece_), groups * kGroupRays);
     if (rays < 1) throw std::invalid_argument("Renderer: the path of one ray of that depth is more than is traced at once");
     return rays;
 }
 
 void Renderer::trace_and_draw(const TraceConfig& cfg, int64_t rays) {
+    if (segment_format_ == SegmentFormat::Paths) throw std::logic_error("Renderer: the scene was uploaded for path inspection");
     trace(cfg, rays);
     if (!linespace_)
         throw std::runtime_error("Renderer: this GPU cannot hold an image of " + std::to_string(width_) + " x " +
@@ -809,7 +814,7 @@ void Renderer::trace_and_draw(const TraceConfig& cfg, int64_t rays) {
         linespace_->resolve(light_.fbo);
     const LineSpace::View view{last_upload_bounds_.min.x, last_upload_bounds_.min.y, viewport_scale_,
                                viewport_offset_x_, viewport_offset_y_};
-    linespace_->deposit(output_ssbo_, traced_count_buffer_, last_trace_capacity_, view, rays);
+    linespace_->deposit(output_ssbo_, traced_count_buffer_, last_trace_capacity_, segment_format_, view, rays);
 }
 
 void Renderer::read_segments(std::vector<float>& out) {
@@ -822,11 +827,13 @@ void Renderer::read_segments(std::vector<float>& out) {
     out.resize(before + count * kSegmentFloats);
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, output_ssbo_);
     if (count > 0)
-        glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, (GLsizeiptr)(count * kSegmentBytes), out.data() + before);
+        glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, (GLsizeiptr)(count * segment_bytes(segment_format_)),
+                           out.data() + before);
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
 }
 
 void Renderer::append_paths(const TraceConfig& cfg, int64_t rays, std::vector<float>& out) {
+    if (segment_format_ != SegmentFormat::Paths) throw std::logic_error("Renderer: the scene was uploaded for drawing");
     clear();
     while (total_rays_ < rays) {
         trace(cfg, std::min(rays - total_rays_, most_rays(cfg.depth)));
@@ -842,15 +849,16 @@ void Renderer::trace(const TraceConfig& cfg, int64_t rays) {
     const size_t max_segs = (size_t)rays * (size_t)cfg.depth * (size_t)records_per_piece_;
     clear_gl_errors();
 
-    // Reallocate output SSBO if needed
-    if (max_segs > max_output_segments_) {
-        max_output_segments_ = 0; // what was there is gone, whether or not there is room for what is to come
+    // Record sizes can change between shots.
+    const size_t bytes = max_segs * segment_bytes(segment_format_);
+    if (bytes > output_bytes_) {
+        output_bytes_ = 0; // what was there is gone, whether or not there is room for what is to come
         if (!output_ssbo_) glGenBuffers(1, &output_ssbo_);
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, output_ssbo_);
-        glBufferData(GL_SHADER_STORAGE_BUFFER, (GLsizeiptr)(max_segs * kSegmentBytes), nullptr, GL_DYNAMIC_COPY);
+        glBufferData(GL_SHADER_STORAGE_BUFFER, (GLsizeiptr)bytes, nullptr, GL_DYNAMIC_COPY);
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
         check_gl("Renderer: the GPU cannot hold the paths of the rays");
-        max_output_segments_ = max_segs;
+        output_bytes_ = bytes;
     }
 
     // The tracer counts the segments it writes, from none.
@@ -871,7 +879,7 @@ void Renderer::trace(const TraceConfig& cfg, int64_t rays) {
     const Bounds& view = last_upload_bounds_;
     const float scale = viewport_scale_;
     float clip[4];
-    if (clip_to_view_) {
+    if (segment_format_ != SegmentFormat::Paths) {
         constexpr float kBorderPx = 4.0f;
         clip[0] = view.min.x + (-kBorderPx - viewport_offset_x_) / scale;
         clip[1] = view.min.y + (-kBorderPx - viewport_offset_y_) / scale;

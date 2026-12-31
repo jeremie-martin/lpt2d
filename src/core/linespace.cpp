@@ -60,9 +60,11 @@ Sampling parse_sampling(std::string_view name) {
     throw std::invalid_argument("sampling must be 'standard' or 'weighted'");
 }
 
-std::string segment_defines(Sampling sampling) {
-    std::string source = "#define SEGMENT_FLOATS " + std::to_string(kSegmentFloats) + "\n";
+std::string segment_defines(Sampling sampling, SegmentFormat format) {
+    std::string source = "#define SEGMENT_FLOATS " + std::to_string(static_cast<int>(format)) + "\n";
     if (sampling == Sampling::Weighted) source += "#define WEIGHTED_SAMPLING\n";
+    if (format == SegmentFormat::Paths) source += "#define PATH_RECORDS\n";
+    if (format == SegmentFormat::Packet) source += "#define SPECTRAL_PACKET\n";
     return source;
 }
 
@@ -148,22 +150,34 @@ bool LineSpace::init(int width, int height, Profiling profiling) {
     return true;
 }
 
+std::string LineSpace::shader_header(SegmentFormat format) const {
+    return "#version 430 core\n" + segment_defines(sampling_, format) +
+           "#define LEVELS " + std::to_string(kLevels) + "\n" +
+           "#define TILE_WIDTH " + std::to_string(kTileWidth) + "\n" +
+           "#define TILE_HEIGHT " + std::to_string(kLongest / 2) + "\n";
+}
+
+GLuint LineSpace::build_deposit(SegmentFormat format) const {
+    // Counting is a shared counter written by every deposit, which slows them: not what is timed.
+    std::string source = shader_header(format);
+    if (counting_) source += "#define COUNT\n";
+    source += linespace_slots_glsl;
+    source += linespace_deposit_comp;
+    return build_gl_program({{GL_COMPUTE_SHADER, source}}, "linespace_deposit.comp");
+}
+
 // Compiling them takes a fifth of a second, which would be felt at each change of the image's size.
 bool LineSpace::build_programs(bool counting) {
     if (deposit_ && counting == counting_)
         return true;
     shutdown();
-    const std::string header = "#version 430 core\n" + segment_defines(sampling_) +
-                               "#define LEVELS " + std::to_string(kLevels) + "\n" +
-                               "#define TILE_WIDTH " + std::to_string(kTileWidth) + "\n" +
-                               "#define TILE_HEIGHT " + std::to_string(kLongest / 2) + "\n";
+    const std::string header = shader_header(SegmentFormat::Exponential);
     const auto compute = [&](const char* define, const std::string& body, const char* label) {
         return build_gl_program({{GL_COMPUTE_SHADER, header + define + body}}, label);
     };
-    // Counting is a shared counter written by every deposit, which slows them: not what is timed.
     counting_ = counting;
     const std::string slots = linespace_slots_glsl;
-    deposit_ = compute(counting ? "#define COUNT\n" : "", slots + linespace_deposit_comp, "linespace_deposit.comp");
+    deposit_ = build_deposit(SegmentFormat::Exponential);
     count_ = compute("#define PASS_COUNT\n", linespace_deposit_comp, "linespace_deposit.comp (count)");
     gather_ = compute("", slots + linespace_gather_comp, "linespace_gather.comp");
     clear_ = compute("#define PASS_CLEAR\n", linespace_gather_comp, "linespace_gather.comp (clear)");
@@ -187,10 +201,10 @@ void LineSpace::release() {
 
 void LineSpace::shutdown() {
     release();
-    for (GLuint p : {deposit_, count_, gather_, clear_, resolve_})
+    for (GLuint p : {deposit_, packet_deposit_, count_, gather_, clear_, resolve_})
         if (p)
             glDeleteProgram(p);
-    deposit_ = count_ = gather_ = clear_ = resolve_ = 0;
+    deposit_ = packet_deposit_ = count_ = gather_ = clear_ = resolve_ = 0;
 }
 
 void LineSpace::clear_slots(bool initialize) {
@@ -228,8 +242,13 @@ void LineSpace::discard(double room) {
 
 bool LineSpace::must_resolve_before(int64_t rays) const { return pending_rays_ > 0 && pending_rays_ + rays > kFlushRays; }
 
-void LineSpace::deposit(GLuint segments, GLuint traced_count, size_t capacity, const View& view,
-                        int64_t rays) {
+void LineSpace::deposit(GLuint segments, GLuint traced_count, size_t capacity, SegmentFormat format,
+                        const View& view, int64_t rays) {
+    GLuint& program = format == SegmentFormat::Packet ? packet_deposit_ : deposit_;
+    if (!program) {
+        program = build_deposit(format);
+        if (!program) throw std::runtime_error("LineSpace: the deposit shader did not compile");
+    }
     pending_rays_ += rays;
 
     double t0 = 0.0;
@@ -269,28 +288,28 @@ void LineSpace::deposit(GLuint segments, GLuint traced_count, size_t capacity, c
     glDispatchCompute(1, 1, 1);
     glMemoryBarrier(GL_COMMAND_BARRIER_BIT);
 
-    glUseProgram(deposit_);
-    glUniform1ui(loc(deposit_, "uCapacity"), static_cast<GLuint>(capacity));
-    glUniform2f(loc(deposit_, "uResolution"), static_cast<float>(width_), static_cast<float>(height_));
-    glUniform2f(loc(deposit_, "uBoundsMin"), view.bounds_min_x, view.bounds_min_y);
-    glUniform2f(loc(deposit_, "uViewScale"), view.scale, view.scale);
-    glUniform2f(loc(deposit_, "uViewOffset"), view.offset_x, view.offset_y);
-    glUniform1f(loc(deposit_, "uMargin"), static_cast<float>(kMargin));
-    glUniform2i(loc(deposit_, "uRows"), rows_[0], rows_[1]);
-    glUniform2i(loc(deposit_, "uCols"), cols_[0], cols_[1]);
-    glUniform2uiv(loc(deposit_, "uSlotCount"), 1, slot_count_);
-    glUniform1uiv(loc(deposit_, "uLevelBase"), 2 * kLevels, level_base_);
-    glUniform1f(loc(deposit_, "uScale"), scale_);
-    glUniform1ui(loc(deposit_, "uSeed"), seed_++ * 0x9E3779B9u);
+    glUseProgram(program);
+    glUniform1ui(loc(program, "uCapacity"), static_cast<GLuint>(capacity));
+    glUniform2f(loc(program, "uResolution"), static_cast<float>(width_), static_cast<float>(height_));
+    glUniform2f(loc(program, "uBoundsMin"), view.bounds_min_x, view.bounds_min_y);
+    glUniform2f(loc(program, "uViewScale"), view.scale, view.scale);
+    glUniform2f(loc(program, "uViewOffset"), view.offset_x, view.offset_y);
+    glUniform1f(loc(program, "uMargin"), static_cast<float>(kMargin));
+    glUniform2i(loc(program, "uRows"), rows_[0], rows_[1]);
+    glUniform2i(loc(program, "uCols"), cols_[0], cols_[1]);
+    glUniform2uiv(loc(program, "uSlotCount"), 1, slot_count_);
+    glUniform1uiv(loc(program, "uLevelBase"), 2 * kLevels, level_base_);
+    glUniform1f(loc(program, "uScale"), scale_);
+    glUniform1ui(loc(program, "uSeed"), seed_++ * 0x9E3779B9u);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, segments);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 10, slots_[0]);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 13, slots_[1]);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 11, stats_);
     glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, groups_);
-    glUniform1i(loc(deposit_, "uIndexBands"), index_bands);
-    glUniform2i(loc(deposit_, "uBandRows"), band_rows[0], band_rows[1]);
+    glUniform1i(loc(program, "uIndexBands"), index_bands);
+    glUniform2i(loc(program, "uBandRows"), band_rows[0], band_rows[1]);
     for (int band = 0; band < bands; band++) {
-        glUniform1i(loc(deposit_, "uBand"), band);
+        glUniform1i(loc(program, "uBand"), band);
         glDispatchComputeIndirect(0);
         if (index_bands && band == 0)
             glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT); // later bands read the ranges

@@ -29,6 +29,48 @@ changing the distribution of paths. Report error in linear light and after
 the look. Check peak local errors, signed patch averages and changes between
 frames before calling a smaller budget a match.
 
+### Drawing an absorbing path once
+
+The [absorption integral](docs/LINE_SPACE.md#absorption) needs the optical
+depth even when the transmitted light rounds to zero. Inferring it from
+the endpoint colours made dense glass too bright. Keep the optical depth
+for both samplers. A single exponential takes 40 bytes. In weighted mode
+all four wavelengths can travel together in a 60-byte record even when
+they fade differently. Sample the shape of the fall, keeping both endpoints
+and all subsequent transport. Path inspection still returns the individual
+exponentials. Smaller records also change where batches end and therefore
+some rounding noise.
+
+Against `566eb58` on an RTX 4090, GCC Release, 10M rays. Each entry is
+the geometric mean of paired time or RMS error ratios, shown as a percent
+change. Compare each sampler to its own previous version. Time through
+RGB readback in a warm session. The HDR download is separate.
+
+| Size | Cases | Standard time | Weighted time | Weighted HDR error | Weighted RGB error |
+|---|---:|---:|---:|---:|---:|
+| 1280 × 720 | 19 | −4.7% | −28.6% | <0.1% | −0.5% |
+| 1920 × 1080 | 19 | −4.4% | −31.6% | −0.1% | −0.5% |
+| 3840 × 2160 | 11 | −3.7% | −34.5% | −0.2% | −0.5% |
+
+The 1080p run used Round core and seven motion sequences, frames 36–38,
+with eight trials and a new scramble on each frame. Comparing consecutive
+frame differences gave −0.7% RGB error for weighted sampling. The other
+sizes used single frames and six trials. The target was the average of
+two independent 100,663,296-ray standard images from the previous build.
+That measures agreement, including the previous build's errors.
+
+For accuracy, integrate the Beer–Lambert law over each pixel, as in
+`tests/test_light_transport.py`. A separate sweep of 144 slabs varied
+the spectrum, colour, density and clipping. The largest absolute error
+in column power averaged over four 262,144-ray renders fell from 4.77
+to below 0.0008 in weighted mode. In a separate audit of standard mode
+at 320 × 180 and 16,384 rays, all 340 scenes without absorption matched
+exactly. Among 2,511 scenes with absorbing materials, 0.013% of RGB
+channel values changed. The largest change was 67 codes in Chalk. In
+an 18 × 18 patch inside its dense glass at 1080p, integrating the traced
+wavelengths in double precision gave mean linear RGB 0.1882. Standard
+sampling went from 0.3171 to 0.1881 across eight fresh trials.
+
 ### Predicting a fixed noise target
 
 The [budget estimator](docs/SEED_MODE.md) at `0e15faa` used two 65,536-ray

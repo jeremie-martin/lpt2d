@@ -409,7 +409,8 @@ def test_the_image_of_a_light_in_a_mirror_has_no_pattern_either(sampling):
     assert math.sqrt(max(float((error[0][cone] * error[1][cone]).mean()), 0.0)) < 2e-3
 
 
-def test_coloured_glass_filters_white_light_exactly():
+@pytest.mark.parametrize("sampling", ["standard", "weighted"])
+def test_coloured_glass_filters_white_light_exactly(sampling):
     """White light in coloured glass is every wavelength fading at its own rate.
 
     Over a distance of 1 / absorption light falls to 1/e and white light
@@ -434,7 +435,7 @@ def test_coloured_glass_filters_white_light_exactly():
         rays=2_000_000,
         depth=3,
     )
-    row = light(sh)[H // 2 - 8 : H // 2 + 8].mean(axis=0)
+    row = light(sh, sampling=sampling)[H // 2 - 8 : H // 2 + 8].mean(axis=0)
     wavelengths = np.arange(380.5, 780.0, 1.0)
     rgb = np.array([_lpt2d.wavelength_to_rgb(float(nm)) for nm in wavelengths])
     white = row[column(-0.9) : column(-0.7)].mean(axis=0)
@@ -445,3 +446,50 @@ def test_coloured_glass_filters_white_light_exactly():
         assert measured[:2] == pytest.approx(
             expected[:2], rel=0.01
         )  # red and green; blue is all but gone
+
+
+@pytest.mark.parametrize("sampling", ["standard", "weighted"])
+@pytest.mark.parametrize(
+    "colour, absorption, left, right",
+    [
+        ([1.0, 0.1, 0.01], 1.5, -1.0, 1.0),
+        ([0.02, 0.01, 1.0], 0.3, -0.5, 0.5),  # both ends outside the view
+        ([0.02, 0.01, 1.0], 100.0, -1.0, -0.25),  # transmitted light underflows
+        ([0.5, 0.5, 0.5], 2000.0, -1.0, 1.0),  # one common rate
+    ],
+)
+def test_absorbing_slab_by_column(sampling, colour, absorption, left, right):
+    """Integrate each of four spectral lines over every pixel, including across interfaces."""
+    width, height = 321, 80
+    dx = (right - left) / width
+    half = height * dx / 2
+    wavelengths = (455.0, 505.0, 560.0, 630.0)
+    laser = beam(radius=0.01)
+    laser["spectrum"] = {"type": "lines", "lines": [[nm, 0.0, 1.0] for nm in wavelengths]}
+    glass = material("glass", ior=1.0, absorption=absorption, color=colour)
+    slab = {"type": "path", "material_id": "glass", "closed": True,
+            "vertices": [[-0.8, -0.4], [0.8, -0.4], [0.8, 0.4], [-0.8, 0.4]]}  # fmt: skip
+    sh = json_shot(
+        {"glass": glass},
+        [slab],
+        [laser],
+        bounds=(left, -half, right, half),
+        size=(width, height),
+        rays=262_144,
+        depth=4,
+        intensity=1.0,
+    )
+    # A column collects the whole beam. Convert length per unit area to
+    # the average transmitted power between its two edges.
+    measured = light(sh, sampling=sampling).sum(axis=0) * dx
+    edges = np.linspace(left, right, width + 1)
+    into = np.clip(edges + 0.8, 0.0, 1.6)
+    before = np.diff(np.minimum(edges, -0.8))
+    after = np.diff(np.maximum(edges, 0.8))
+    expected = np.zeros_like(measured)
+    for nm in wavelengths:
+        rate = absorption * (1.0 - math.log(max(_lpt2d.color_response(colour, nm), 1e-6)))
+        inside = np.exp(-rate * into[:-1]) * -np.expm1(-rate * np.diff(into)) / rate
+        energy = before + inside + after * math.exp(-rate * 1.6)
+        expected += energy[:, None] * _lpt2d.wavelength_to_rgb(nm)
+    np.testing.assert_allclose(measured, expected / (len(wavelengths) * dx), atol=0.002)

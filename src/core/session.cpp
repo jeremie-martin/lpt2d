@@ -73,7 +73,6 @@ RenderSession::RenderSession(int width, int height, Profiling profiling, Samplin
 
     if (!impl_->renderer.init())
         throw std::runtime_error("RenderSession: the renderer could not be set up: OpenGL 4.3 is required");
-    impl_->renderer.set_clip_to_view(true);
     impl_->renderer.set_profiling(profiling);
     impl_->renderer.resize(width, height);
 }
@@ -358,19 +357,12 @@ std::vector<float> RenderSession::trace_paths(const Shot& shot, int rays, int fr
     const Bounds bounds = shot_bounds(shot);
     auto& r = impl_->renderer;
     impl_->invalidate();
-    r.upload_scene(shot.scene, bounds, shot.canvas, ray_grid(rays));
+    r.upload_scene(shot.scene, bounds, shot.canvas, ray_grid(rays), Renderer::Output::Paths);
     std::vector<float> segments;
     if (r.num_lights() == 0)
         return segments;
-    r.set_clip_to_view(false);
-    try {
-        if (!impl_->layers || !impl_->layers->paths(r, shot, cfg, rays, segments))
-            r.append_paths(cfg, rays, segments);
-    } catch (...) {
-        r.set_clip_to_view(true);
-        throw;
-    }
-    r.set_clip_to_view(true);
+    if (!impl_->layers || !impl_->layers->paths(r, shot, cfg, rays, segments))
+        r.append_paths(cfg, rays, segments);
     return segments;
 }
 
