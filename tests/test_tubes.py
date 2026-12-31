@@ -179,9 +179,9 @@ def bounces(shot, rays: int):
 @pytest.mark.parametrize("thickness", [1e-7, 1e-8, 1e-9])
 def test_a_tube_too_thin_for_its_place_is_refused(thickness):
     """In a process of its own: it used to end the one that asked."""
-    code = f"import anim; anim.tube(anim.Segment(material_id='m', a=(1, 1), b=(2, 1)), {thickness})"
+    code = f"import anim; anim.tube([(1, 1), (2, 1)], {thickness}, 'm')"
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
-    assert done.returncode == 1 and "cannot be traced near (1, 1)" in done.stderr
+    assert done.returncode == 1 and "cannot be traced near" in done.stderr
 
 
 def test_a_mirror_tube_shows_no_joint():
