@@ -101,16 +101,20 @@ void main() {
 
 // Zero every slot. The driver's own buffer clear runs on the CPU and took
 // most of the gather's time.
-#define CHUNK 64u // words per invocation
 layout(local_size_x = 64) in;
 
-uniform uint uWords; // words in the buffer
-uniform uint uWidth; // invocations per dispatch row
+uniform uint uWords;
 
 void main() {
-    uint first = (gl_GlobalInvocationID.y * uWidth + gl_GlobalInvocationID.x) * CHUNK;
-    for (uint i = first; i < min(first + CHUNK, uWords); i++)
+    // Neighbouring invocations write neighbouring words on every pass.
+    uint width = gl_NumWorkGroups.x * gl_WorkGroupSize.x;
+    uint stride = width * gl_NumWorkGroups.y;
+    uint i = gl_GlobalInvocationID.y * width + gl_GlobalInvocationID.x;
+    while (i < uWords) {
         slots[i] = 0u;
+        if (uWords - i <= stride) break; // avoid wrapping on a large buffer
+        i += stride;
+    }
 }
 
 #endif

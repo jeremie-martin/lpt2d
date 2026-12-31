@@ -51,3 +51,20 @@ def test_a_frame_renders_the_same_twice():
     first, second = light(scene_shot("crystal_field", rays=100_000, size=SIZES[0]), frames=(0, 0))
     assert first.sum() > 0.0
     assert np.array_equal(first, second)
+
+
+def test_each_frame_starts_with_empty_slots():
+    """Both orientations span several dispatch rows with a partial last row."""
+    from contextlib import closing
+
+    import _lpt2d
+
+    size = (641, 359)
+    first = scene_shot("prism", rays=20_000, size=size)
+    second = scene_shot("lens", rays=20_000, size=size)
+    with closing(_lpt2d.RenderSession(*size)) as session:
+        session.render_shot(first)
+        before = session.read_light()
+        session.render_shot(second)
+        session.render_shot(first)
+        np.testing.assert_array_equal(session.read_light(), before)

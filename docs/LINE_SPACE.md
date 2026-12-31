@@ -239,6 +239,9 @@ Measured on the Iris Xe; see `OPTIMIZATION_LOG.md` for the numbers.
   low-discrepancy number tripled the noise next to a lamp.
 - The buffer is cleared in a compute pass. `glClearBufferData` runs on the CPU
   in Mesa and took 240 ms for 600 MB, three times the rest of the gather.
+  Neighbouring GPU threads clear consecutive words. Each thread advances by
+  the number of threads in the dispatch until it reaches the end of the buffer.
+  The two orientations can have different lengths and partial final rows.
 - Finer hierarchies buy little: in a NumPy model, columns at half a pixel halve
   the single-line error for four times the memory, and running rays between
   row centres instead of row boundaries gains 0.6 dB.

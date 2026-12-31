@@ -183,15 +183,13 @@ void LineSpace::shutdown() {
 void LineSpace::clear_slots() {
     // In a compute pass: glClearBufferData runs on the CPU in Mesa and took
     // 240 ms for 600 MB, against a few milliseconds for the gather itself.
-    constexpr long long kChunk = 64, kGroup = 64, kWidth = 1 << 15; // words, invocations, invocations per row
+    // Aim for 64 words per invocation. The shader takes its stride from the dispatch.
+    constexpr int kGroups = 512, kWordsPerRow = kGroups * 64 * 64;
     glUseProgram(clear_);
-    glUniform1ui(loc(clear_, "uWidth"), static_cast<GLuint>(kWidth));
     for (int o = 0; o < 2; o++) {
-        const long long invocations = (words_[o] + kChunk - 1) / kChunk;
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 10, slots_[o]);
         glUniform1ui(loc(clear_, "uWords"), static_cast<GLuint>(words_[o]));
-        glDispatchCompute(static_cast<GLuint>(kWidth / kGroup),
-                          static_cast<GLuint>((invocations + kWidth - 1) / kWidth), 1);
+        glDispatchCompute(kGroups, static_cast<GLuint>((words_[o] + kWordsPerRow - 1) / kWordsPerRow), 1);
     }
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
     glUseProgram(0);
