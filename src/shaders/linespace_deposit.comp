@@ -55,13 +55,12 @@ uniform vec2 uBoundsMin;
 uniform vec2 uViewScale;
 uniform vec2 uViewOffset;
 uniform float uMargin;    // pixels of border kept around the image
-uniform int uLmax;        // top level, a power of two
 uniform ivec2 uRows;      // per orientation: rows along the rays
 uniform ivec2 uCols;      // per orientation: columns across
-// First slot of level 1 << k of orientation o, at [8 * o + k]. For k > 0 it holds
+// First slot of level 1 << k of orientation o, at [LEVELS * o + k]. For k > 0 it holds
 // rows / L rows of cols columns of 2L + 1 offsets; keeping the offsets of one
 // start cell together is what makes deposits fast.
-uniform uint uLevelBase[16];
+uniform uint uLevelBase[2 * LEVELS];
 uniform float uScale;     // fixed-point units per unit of weight
 uniform uint uSeed;
 // The slots are far more memory than the GPU reaches at once, and a segment's blocks lie all
@@ -107,7 +106,7 @@ void add(int o, int k, int r, int a, int b, vec3 w) {
     int L = 1 << k, cols = uCols[o];
     a = clamp(a, 0, cols - 1);
     int D = clamp(clamp(b, 0, cols - 1) - a, -L, L); // within L already, but for float error
-    uint slot = (uLevelBase[8 * o + k] + uint(((r >> k) * cols + a) * (2 * L + 1) + D + L)) * 3u;
+    uint slot = (uLevelBase[LEVELS * o + k] + uint(((r >> k) * cols + a) * (2 * L + 1) + D + L)) * 3u;
     add_weight(o, slot, w);
 }
 
@@ -138,7 +137,7 @@ void put_row(int o, int r, float xs, float xe, vec3 w) {
 // The segment being drawn, in the orientation it is stored in: x(y) = seg_x0 + seg_slope * (y - seg_y0).
 int seg_o;
 float seg_x0, seg_y0, seg_slope;
-int seg_kmax;
+const int KMAX = LEVELS - 1;
 // Its ray meets its neighbours at row seg_focus of its line (which may be before, on or
 // after the segment), and has a number in [0, 1) among them.
 bool seg_focused;
@@ -280,7 +279,7 @@ void draw(float ya, float yb, vec3 w) {
     int stop = rb, resume = rb;
     float reach = seg_focused ? seg_number * FULL : 0.0;
     if (reach > 0.5) {
-        int longest = 1 << seg_kmax;
+        int longest = 1 << KMAX;
         stop = clamp(int(ceil((seg_focus - reach) / float(longest))) * longest, ra, rb);
         resume = clamp(int(floor((seg_focus + reach) / float(longest))) * longest, stop, rb);
     }
@@ -293,7 +292,7 @@ void draw(float ya, float yb, vec3 w) {
         }
         // The lowest set bit gives the alignment, capped by setting the
         // longest block's bit (also handles r == 0). Fit the rows left.
-        int k = min(findLSB(r | (1 << seg_kmax)), findMSB(rb - r));
+        int k = min(findLSB(r | (1 << KMAX)), findMSB(rb - r));
         if (seg_focused)
             k = level_near(k, r);
         float p = share(float(r), float(r + (1 << k)));
@@ -379,7 +378,6 @@ void main() {
     // What is drawn for the segment as a whole is drawn by now, the same in every band; what
     // each block draws is its band's own.
     rng += uint(uBand) * 0x9E3779B9u;
-    seg_kmax = findMSB(uLmax);
     // Light a row the segment crosses whole receives per unit of its colour:
     // its length within the row, times the line's cross-section. A block's
     // deposit is handed to each of its rows, so it is this and not a total.

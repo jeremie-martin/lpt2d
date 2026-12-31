@@ -31,10 +31,10 @@ pixel. `exact_light` in `tests/_render.py` computes that image from
    hands its weight to its two half-length rays, until single rows remain. This
    is the downward pass of Holographic Radiance Cascades (Freeman, Sannikov,
    Margel, arXiv:2505.02041) in the transposed form of Reciprocal HRC (O. Reed,
-   2026), with nothing in the way of the rays. The intermediate levels run in
-   place in the slot buffer. The pixel pass combines the level-1 deposits
-   with the weights from level 2 directly, in the same order. This saves
-   writing and rereading a full level at the cost of recomputing neighbours.
+   2026), with nothing in the way of the rays. Each workgroup gathers
+   32 columns by 8 rows of pixels. It reads the fixed-point deposits and
+   keeps the intermediate sums in shared memory. The groups overlap in
+   what they read, and each writes its own pixels once per orientation.
    A single-row deposit rounds the sum of its end columns to an integer.
    Its start and end are the floor and ceiling of half that sum. This
    leaves only offsets 0 and 1 to store at level 1. Offset −1 still
@@ -44,6 +44,15 @@ pixel. `exact_light` in `tests/_render.py` computes that image from
    an image and added to the accumulation buffer (`linespace_resolve.frag`).
    Everything after that (normalisation, the look, the measures) works on
    that buffer.
+
+Eight consecutive rows starting on a multiple of eight all use the same
+16-row parent block. Across columns, a pixel reads level-1 rays starting
+up to one column away. A half of length `c` starts at most `c` columns
+from its parent. So a margin of `c` columns at level `c` needs at most
+`2c` columns at level `2c`. This includes the steepest diagonals.
+At each level, the workgroup reads the parents in the original order,
+waits until everyone has finished reading, then reuses that space for
+the children. The largest level in shared memory holds 816 RGB triples.
 
 Slots are 32-bit fixed point. The hierarchy is gathered once per frame, or every
 16 million rays if a frame has more. What a ray deposits is its colour, the same
@@ -219,7 +228,9 @@ Measured on the Iris Xe; see `OPTIMIZATION_LOG.md` for the numbers.
   order: 32 rows take 1.7 times as long, 8 rows 1.2 times), and storing the
   offsets of one start cell next to each other beats storing one offset per
   plane.
-- Grouping every level of an image tile together was about five times slower.
+- In the global slot buffers, storing all levels of an image tile
+  together was about five times slower. The tiled gather leaves that
+  storage in level order.
   Ordering start cells by column instead of by row was 0 to 30% slower.
 - Lines are not widened. An earlier version widened them towards the three
   pixels of the quads it was then scored against, and ended segments on whole

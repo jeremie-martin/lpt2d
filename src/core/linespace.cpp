@@ -15,7 +15,7 @@ namespace {
 // Border kept around the image so that light just outside still reaches the
 // pixels at its edge.
 constexpr int kMargin = 2;
-constexpr int kLongest = 16; // rows of the longest ray of the hierarchy, a power of two
+constexpr int kTileWidth = 32; // columns gathered together
 // Largest colour of a ray, which sets out with 1 on average over the spectrum: the wavelength
 // table's peak with headroom.
 constexpr double kColourBound = 8.0;
@@ -34,17 +34,6 @@ long long band_cells() {
     return nvidia ? 200'000 : 1'500'000;
 }
 
-GLuint build_compute(const char* define, const char* body, const char* label) {
-    std::string src = "#version 430 core\n" + segment_define();
-    if (define) {
-        src += "#define ";
-        src += define;
-        src += " 1\n";
-    }
-    src += body;
-    return build_gl_program({{GL_COMPUTE_SHADER, src}}, label);
-}
-
 GLint loc(GLuint program, const char* name) { return glGetUniformLocation(program, name); }
 
 GLuint make_float_texture(int width, int height) {
@@ -55,15 +44,6 @@ GLuint make_float_texture(int width, int height) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     return tex;
-}
-
-// Rows of rays an orientation holds below level `level`, or in total.
-long long lines_below(int rows, int level) {
-    // A one-row deposit has offset 0 or 1. Longer blocks use all offsets.
-    long long lines = level > 1 ? 2LL * rows : 0;
-    for (int l = 2; l < level; l *= 2)
-        lines += static_cast<long long>(2 * l + 1) * (rows / l);
-    return lines;
 }
 
 double now_ms() {
@@ -100,7 +80,15 @@ bool LineSpace::init(int width, int height, Profiling profiling) {
     GLint64 limit = 0;
     glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &limit);
     for (int o = 0; o < 2; o++) {
-        words_[o] = lines_below(rows_[o], 2 * kLongest) * cols_[o] * 3;
+        long long slots = 0;
+        for (int k = 0; k < kLevels; k++) {
+            level_base_[kLevels * o + k] = static_cast<GLuint>(slots);
+            const int length = 1 << k;
+            // Single rows keep only offsets 0 and 1. Longer blocks use every offset.
+            const int offsets = length == 1 ? 2 : 2 * length + 1;
+            slots += static_cast<long long>(rows_[o] / length) * cols_[o] * offsets;
+        }
+        words_[o] = slots * 3;
         if (words_[o] * word_bytes > limit || words_[o] > 0xFFFFFFFFLL) {
             std::cerr << "LineSpace: " << words_[o] * word_bytes << " bytes of slots exceed the GPU's buffer limit\n";
             shutdown();
@@ -149,15 +137,21 @@ bool LineSpace::build_programs(bool counting) {
     if (deposit_ && counting == counting_)
         return true;
     shutdown();
+    const std::string header = "#version 430 core\n" + segment_define() +
+                               "#define LEVELS " + std::to_string(kLevels) + "\n" +
+                               "#define TILE_WIDTH " + std::to_string(kTileWidth) + "\n" +
+                               "#define TILE_HEIGHT " + std::to_string(kLongest / 2) + "\n";
+    const auto compute = [&](const char* define, const char* body, const char* label) {
+        return build_gl_program({{GL_COMPUTE_SHADER, header + define + body}}, label);
+    };
     // Counting is a shared counter written by every deposit, which slows them: not what is timed.
     counting_ = counting;
-    deposit_ = build_compute(counting ? "COUNT" : nullptr, linespace_deposit_comp, "linespace_deposit.comp");
-    count_ = build_compute("PASS_COUNT", linespace_deposit_comp, "linespace_deposit.comp (count)");
-    level_ = build_compute("PASS_LEVEL", linespace_gather_comp, "linespace_gather.comp (level)");
-    pixels_ = build_compute("PASS_PIXELS", linespace_gather_comp, "linespace_gather.comp (pixels)");
-    clear_ = build_compute("PASS_CLEAR", linespace_gather_comp, "linespace_gather.comp (clear)");
+    deposit_ = compute(counting ? "#define COUNT\n" : "", linespace_deposit_comp, "linespace_deposit.comp");
+    count_ = compute("#define PASS_COUNT\n", linespace_deposit_comp, "linespace_deposit.comp (count)");
+    gather_ = compute("", linespace_gather_comp, "linespace_gather.comp");
+    clear_ = compute("#define PASS_CLEAR\n", linespace_gather_comp, "linespace_gather.comp (clear)");
     resolve_ = build_gl_program({{GL_VERTEX_SHADER, postprocess_vert}, {GL_FRAGMENT_SHADER, linespace_resolve_frag}}, "linespace_resolve");
-    return deposit_ && count_ && level_ && pixels_ && clear_ && resolve_;
+    return deposit_ && count_ && gather_ && clear_ && resolve_;
 }
 
 void LineSpace::release() {
@@ -176,10 +170,10 @@ void LineSpace::release() {
 
 void LineSpace::shutdown() {
     release();
-    for (GLuint p : {deposit_, count_, level_, pixels_, clear_, resolve_})
+    for (GLuint p : {deposit_, count_, gather_, clear_, resolve_})
         if (p)
             glDeleteProgram(p);
-    deposit_ = count_ = level_ = pixels_ = clear_ = resolve_ = 0;
+    deposit_ = count_ = gather_ = clear_ = resolve_ = 0;
 }
 
 void LineSpace::clear_slots() {
@@ -263,14 +257,9 @@ void LineSpace::deposit(GLuint segments, GLuint traced_count, size_t capacity, c
     glUniform2f(loc(deposit_, "uViewScale"), view.scale, view.scale);
     glUniform2f(loc(deposit_, "uViewOffset"), view.offset_x, view.offset_y);
     glUniform1f(loc(deposit_, "uMargin"), static_cast<float>(kMargin));
-    glUniform1i(loc(deposit_, "uLmax"), kLongest);
     glUniform2i(loc(deposit_, "uRows"), rows_[0], rows_[1]);
     glUniform2i(loc(deposit_, "uCols"), cols_[0], cols_[1]);
-    GLuint level_base[16] = {};
-    for (int o = 0; o < 2; o++)
-        for (int k = 0; (1 << k) <= kLongest; k++)
-            level_base[8 * o + k] = static_cast<GLuint>(lines_below(rows_[o], 1 << k) * cols_[o]);
-    glUniform1uiv(loc(deposit_, "uLevelBase"), 16, level_base);
+    glUniform1uiv(loc(deposit_, "uLevelBase"), 2 * kLevels, level_base_);
     glUniform1f(loc(deposit_, "uScale"), scale_);
     glUniform1ui(loc(deposit_, "uSeed"), seed_++ * 0x9E3779B9u);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, segments);
@@ -314,32 +303,14 @@ void LineSpace::resolve(GLuint target_fbo) {
     const double t0 = profile_ ? now_ms() : 0.0;
     glBindImageTexture(0, image_, 0, GL_FALSE, 0, GL_READ_WRITE, GL_RGBA32F);
 
+    glUseProgram(gather_);
     for (int o = 0; o < 2; o++) {
-        const int rows = rows_[o], cols = cols_[o];
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 10, slots_[o]);
-        const auto level_base = [&](int level) {
-            return static_cast<GLuint>(lines_below(rows, level) * cols);
-        };
-        // From the top down, each level adds what the level above hands it.
-        glUseProgram(level_);
-        glUniform1i(loc(level_, "uCols"), cols);
-        for (int c = kLongest / 2; c >= 2; c /= 2) {
-            glUniform1i(loc(level_, "uLevel"), c);
-            glUniform1ui(loc(level_, "uBase"), level_base(c));
-            glUniform1ui(loc(level_, "uParentBase"), level_base(2 * c));
-            glUniform1i(loc(level_, "uTop"), c == kLongest / 2);
-            glDispatchCompute(groups(static_cast<long long>(cols) * (2 * c + 1), 64), rows / c, 1);
-            glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
-        }
-
-        glUseProgram(pixels_);
-        glUniform1i(loc(pixels_, "uCols"), cols);
-        glUniform1ui(loc(pixels_, "uParentBase"), level_base(2));
-        glUniform1i(loc(pixels_, "uTop"), kLongest == 2);
-        glUniform1i(loc(pixels_, "uOrient"), o);
-        glUniform1i(loc(pixels_, "uRows"), rows_[o]);
-        glDispatchCompute(groups(cols, 32), groups(rows, 4), 1);
-        glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
+        glUniform1i(loc(gather_, "uCols"), cols_[o]);
+        glUniform1i(loc(gather_, "uOrient"), o);
+        glUniform1uiv(loc(gather_, "uLevelBase"), kLevels, level_base_ + o * kLevels);
+        glDispatchCompute(groups(cols_[o], kTileWidth), rows_[o] / (kLongest / 2), 1);
+        glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT);
     }
 
     glBindFramebuffer(GL_FRAMEBUFFER, target_fbo);

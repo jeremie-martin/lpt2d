@@ -1,122 +1,12 @@
 // Line-space accumulation, step 2: turn deposits into pixels.
 //
-// The transpose of the HRC merge with nothing in the way: each ray of level
-// 2c hands its weight to its two half-length rays of level c, down to single
-// rows. Cost depends on the image size only, not on how much was deposited.
-//
-// It runs in place. A slot holds its fixed-point deposit until its level's
-// pass, which replaces it by the ray's total weight as float bits; the next
-// level down reads those. The host clears the slots afterwards.
-//
-// The host prepends "#version 430 core" and PASS_LEVEL, PASS_PIXELS or
-// PASS_CLEAR.
-
-layout(std430, binding = 10) buffer Slots { uint slots[]; };
-
-uniform int uCols; // columns across the rays
-
-// Slot of the ray of level L and offset D that starts in block row j, column
-// x; `base` is the level's first slot. Layout: see linespace_deposit.comp.
-uint slot(uint base, int L, int D, int j, int x) {
-    return (base + uint((j * uCols + x) * (2 * L + 1) + D + L)) * 3u;
-}
-
-vec3 weight(uint s) { return uintBitsToFloat(uvec3(slots[s], slots[s + 1u], slots[s + 2u])); }
-
-#if defined(PASS_LEVEL) || defined(PASS_PIXELS)
-
-uniform uint uParentBase; // first slot of level 2 * uLevel
-uniform int uTop;         // the parent level is the top: still fixed point
-
-vec3 parent(int P, int D, int j, int x) {
-    if (x < 0 || x >= uCols)
-        return vec3(0.0);
-    uint s = slot(uParentBase, P, D, j, x);
-    return uTop == 1 ? vec3(slots[s], slots[s + 1u], slots[s + 2u]) : weight(s);
-}
-
-// Total for one block, in the same order whether stored or used immediately.
-vec3 gather(int c, int i, int x, int a, vec3 g) {
-    int P = 2 * c;
-    for (int bend = -1; bend <= 1; bend++) {
-        int D = 2 * a + bend; // parent offset: its halves are floor(D / 2) and ceil(D / 2)
-        if (abs(D) > P)
-            continue;
-        // First halves start where the parent does, second halves D - a columns on.
-        int start = (i & 1) == 0 ? x : x - (D - a);
-        g += (bend == 0 ? 1.0 : 0.5) * parent(P, D, i / 2, start);
-    }
-    return g;
-}
-
-#endif
-
-#ifdef PASS_LEVEL
-
-uniform uint uBase; // first slot of uLevel
-uniform int uLevel; // level this pass finishes
-layout(local_size_x = 64) in;
-
-void main() {
-    // One invocation per ray: x runs over (column, offset) pairs, y over block rows.
-    int c = uLevel, span = 2 * c + 1;
-    int t = int(gl_GlobalInvocationID.x), i = int(gl_GlobalInvocationID.y);
-    if (t >= uCols * span)
-        return;
-    int x = t / span, a = t - x * span - c;
-    uint s = slot(uBase, c, a, i, x);
-    vec3 g = gather(c, i, x, a, vec3(slots[s], slots[s + 1u], slots[s + 2u]));
-    uvec3 bits = floatBitsToUint(g);
-    slots[s] = bits.x;
-    slots[s + 1u] = bits.y;
-    slots[s + 2u] = bits.z;
-}
-
-#endif
-
-#ifdef PASS_PIXELS
-
-// Read level 2 and the level-1 deposits directly. Recomputing a neighbour
-// costs less than writing the entire bottom level back to the slot buffer.
-// A level-1 ray of offset D covers half of the cell it starts in and half of
-// the cell D columns over.
-layout(local_size_x = 32, local_size_y = 4) in;
-
-layout(binding = 0, rgba32f) uniform image2D ioImage;
-
-uniform int uOrient;
-uniform int uRows;
-
-vec3 level1(int D, int i, int x) {
-    if (x < 0 || x >= uCols)
-        return vec3(0.0);
-    // Offset -1 inherits light from level 2 but has no direct deposits.
-    vec3 deposit = vec3(0.0);
-    if (D >= 0) {
-        uint s = uint((i * uCols + x) * 2 + D) * 3u;
-        deposit = vec3(slots[s], slots[s + 1u], slots[s + 2u]);
-    }
-    return gather(1, i, x, D, deposit);
-}
-
-void main() {
-    int x = int(gl_GlobalInvocationID.x), i = int(gl_GlobalInvocationID.y);
-    ivec2 size = imageSize(ioImage);
-    ivec2 at = uOrient == 0 ? ivec2(x, i) : ivec2(i, x);
-    if (x >= uCols || i >= uRows || at.x >= size.x || at.y >= size.y)
-        return;
-    vec3 v = vec3(0.0);
-    for (int D = -1; D <= 1; D++)
-        v += 0.5 * (level1(D, i, x) + level1(D, i, x - D));
-    if (uOrient == 1)
-        v += imageLoad(ioImage, at).rgb;
-    imageStore(ioImage, at, vec4(v, 1.0));
-}
-
-#endif
+// Each ray of length 2c hands its weight to its two halves of length c.
+// Gather all the way down to pixels in a workgroup. The slot buffer holds
+// only the original fixed-point deposits and stays read-only until cleared.
 
 #ifdef PASS_CLEAR
 
+layout(std430, binding = 10) writeonly buffer Slots { uint slots[]; };
 // Zero every slot. The driver's own buffer clear runs on the CPU and took
 // most of the gather's time.
 layout(local_size_x = 64) in;
@@ -133,6 +23,104 @@ void main() {
         if (uWords - i <= stride) break; // avoid wrapping on a large buffer
         i += stride;
     }
+}
+
+#else
+
+layout(local_size_x = TILE_WIDTH, local_size_y = TILE_HEIGHT) in;
+layout(std430, binding = 10) readonly buffer Slots { uint slots[]; };
+layout(binding = 0, rgba32f) uniform image2D ioImage;
+
+uniform int uOrient;
+uniform int uCols;
+uniform uint uLevelBase[LEVELS];
+
+// One 32 by 8 tile of pixels. The two orientations use the same coordinates
+// until the result is written. Each row group lies in one block of 16 rows.
+const int W = TILE_WIDTH, H = TILE_HEIGHT;
+const int THREADS = W * H;
+
+// Level c needs c columns of neighbours on each side. A pixel reads one
+// column over at level 1. A half of length c starts at most c columns from
+// its parent, so twice the margin suffices at the next level up.
+// (W + 2c) * (H / c) * (2c + 1) totals, at most 816 at levels 1 and 8.
+const int CAPACITY = (W + 2) * H * 3;
+const int PER_THREAD = (CAPACITY + THREADS - 1) / THREADS;
+shared vec3 tile[CAPACITY];
+
+int address(int c, int i, int x, int a) {
+    return (i * (W + 2 * c) + x + c) * (2 * c + 1) + a + c;
+}
+
+// A one-row ray of offset -1 inherits light but has no direct deposits.
+vec3 deposit(int c, int i, int x, int a) {
+    if (x < 0 || x >= uCols || (c == 1 && a < 0))
+        return vec3(0.0);
+    int cell = i * uCols + x;
+    uint s = uLevelBase[findMSB(c)] + uint(c == 1 ? cell * 2 + a : cell * (2 * c + 1) + a + c);
+    s *= 3u;
+    return vec3(slots[s], slots[s + 1u], slots[s + 2u]);
+}
+
+void gather(int c, ivec2 origin) {
+    int width = W + 2 * c, span = 2 * c + 1;
+    int count = width * span * (H / c);
+    vec3 totals[PER_THREAD];
+    for (int j = 0; j < PER_THREAD; j++) {
+        int id = j * THREADS + int(gl_LocalInvocationIndex);
+        if (id >= count)
+            continue;
+        int cell = id / span;
+        int x = cell % width - c, i = cell / width, a = id % span - c;
+        int column = origin.x + x, row = origin.y / c + i;
+        vec3 g = vec3(0.0);
+        if (column >= 0 && column < uCols) {
+            g = deposit(c, row, column, a);
+            for (int bend = -1; bend <= 1; bend++) {
+                int D = 2 * a + bend; // the halves have offsets floor(D / 2) and ceil(D / 2)
+                if (abs(D) > 2 * c)
+                    continue;
+                // The first half starts with the parent, the second D - a columns on.
+                int start = (row & 1) == 0 ? x : x - (D - a);
+                vec3 parent = c == H ? deposit(2 * c, row / 2, origin.x + start, D)
+                                     : tile[address(2 * c, i / 2, start, D)];
+                g += (bend == 0 ? 1.0 : 0.5) * parent;
+            }
+        }
+        totals[j] = g;
+    }
+    // Finish reading the parents before reusing their space. All invocations
+    // participate, including those outside the image on a partial tile.
+    barrier();
+    for (int j = 0; j < PER_THREAD; j++) {
+        int id = j * THREADS + int(gl_LocalInvocationIndex);
+        if (id < count)
+            tile[id] = totals[j];
+    }
+    barrier();
+}
+
+void main() {
+    ivec2 origin = ivec2(gl_WorkGroupID.xy) * ivec2(W, H);
+    // Keep spans and offsets constant at each call site.
+    gather(8, origin);
+    gather(4, origin);
+    gather(2, origin);
+    gather(1, origin);
+
+    int x = int(gl_LocalInvocationID.x), i = int(gl_LocalInvocationID.y);
+    ivec2 at = origin + ivec2(x, i);
+    if (uOrient == 1)
+        at = at.yx;
+    if (any(greaterThanEqual(at, imageSize(ioImage))))
+        return;
+    // Each one-row ray gives half to each of its ends.
+    vec3 v = vec3(0.0);
+    for (int D = -1; D <= 1; D++)
+        v += 0.5 * (tile[address(1, i, x, D)] + tile[address(1, i, x - D, D)]);
+    if (uOrient == 1)
+        v += imageLoad(ioImage, at).rgb;
+    imageStore(ioImage, at, vec4(v, 1.0));
 }
 
 #endif

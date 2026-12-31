@@ -265,6 +265,22 @@ def test_line_space_draws_the_exact_image_of_its_rays(scene, least):
     assert psnr(drawn, exact) >= least
 
 
+@pytest.mark.parametrize("width, height", [(213, 173), (173, 213)])
+@pytest.mark.parametrize("slope", [-1, 1])
+def test_diagonal_beam_crosses_gather_tiles_without_seams(width, height, slope):
+    """A diagonal half a pixel off the grid corners passes through equal halves
+    of adjacent pixels. It needs the furthest neighbour at every level. Check
+    each pixel, including those in partial tiles at the edge of the image."""
+    projector = beam(radius=0)
+    projector.update(position=[-6, 6.5 if slope > 0 else height - 6.5], direction=[1, slope])
+    lamp = json_shot(
+        {}, [], [projector], bounds=(0, 0, width, height), size=(width, height), depth=1, rays=8192
+    )
+    # All rays follow the same path and carry the same wavelength.
+    exact = exact_light(lamp, rays=1)
+    assert np.abs(light(lamp) - exact).max() < 0.01 * exact.max()
+
+
 def test_an_image_deposited_in_bands_holds_the_light_of_its_rays():
     """An image of more than a million and a half pixels is deposited a band of rows at a time
     (docs/LINE_SPACE.md, Cost): each piece of a ray in the bands it crosses, nothing of it left

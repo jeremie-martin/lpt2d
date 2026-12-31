@@ -91,6 +91,10 @@ private:
     void release(); // everything but the programs
     void clear_slots();
 
+    static constexpr int kLevels = 5; // lengths 1 to 16, see linespace_gather.comp
+    static constexpr int kLongest = 1 << (kLevels - 1);
+    GLuint level_base_[2 * kLevels] = {}; // first slot of each level, by orientation
+
     int width_ = 0, height_ = 0;
     int rows_[2] = {0, 0}, cols_[2] = {0, 0};
     long long words_[2] = {0, 0}; // 32-bit words in each orientation's slot buffer
@@ -106,7 +110,7 @@ private:
     double trace_ms_ = 0.0, deposit_ms_ = 0.0, resolve_ms_ = 0.0;
     long long segments_counted_ = 0, puts_counted_ = 0;
 
-    GLuint deposit_ = 0, count_ = 0, level_ = 0, pixels_ = 0, clear_ = 0, resolve_ = 0;
+    GLuint deposit_ = 0, count_ = 0, gather_ = 0, clear_ = 0, resolve_ = 0;
     GLuint slots_[2] = {0, 0}; // one buffer per orientation, which keeps each under the GPU's limit
     GLuint stats_ = 0, groups_ = 0;
     GLuint image_ = 0;
