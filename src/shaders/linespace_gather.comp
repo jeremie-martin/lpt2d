@@ -25,7 +25,6 @@ vec3 weight(uint s) { return uintBitsToFloat(uvec3(slots[s], slots[s + 1u], slot
 
 #if defined(PASS_LEVEL) || defined(PASS_PIXELS)
 
-uniform uint uBase;       // its first slot
 uniform uint uParentBase; // first slot of level 2 * uLevel
 uniform int uTop;         // the parent level is the top: still fixed point
 
@@ -37,10 +36,8 @@ vec3 parent(int P, int D, int j, int x) {
 }
 
 // Total for one block, in the same order whether stored or used immediately.
-vec3 gather(int c, int i, int x, int a) {
+vec3 gather(int c, int i, int x, int a, vec3 g) {
     int P = 2 * c;
-    uint s = slot(uBase, c, a, i, x);
-    vec3 g = vec3(slots[s], slots[s + 1u], slots[s + 2u]);
     for (int bend = -1; bend <= 1; bend++) {
         int D = 2 * a + bend; // parent offset: its halves are floor(D / 2) and ceil(D / 2)
         if (abs(D) > P)
@@ -56,6 +53,7 @@ vec3 gather(int c, int i, int x, int a) {
 
 #ifdef PASS_LEVEL
 
+uniform uint uBase; // first slot of uLevel
 uniform int uLevel; // level this pass finishes
 layout(local_size_x = 64) in;
 
@@ -67,7 +65,7 @@ void main() {
         return;
     int x = t / span, a = t - x * span - c;
     uint s = slot(uBase, c, a, i, x);
-    vec3 g = gather(c, i, x, a);
+    vec3 g = gather(c, i, x, a, vec3(slots[s], slots[s + 1u], slots[s + 2u]));
     uvec3 bits = floatBitsToUint(g);
     slots[s] = bits.x;
     slots[s + 1u] = bits.y;
@@ -92,7 +90,13 @@ uniform int uRows;
 vec3 level1(int D, int i, int x) {
     if (x < 0 || x >= uCols)
         return vec3(0.0);
-    return gather(1, i, x, D);
+    // Offset -1 inherits light from level 2 but has no direct deposits.
+    vec3 deposit = vec3(0.0);
+    if (D >= 0) {
+        uint s = uint((i * uCols + x) * 2 + D) * 3u;
+        deposit = vec3(slots[s], slots[s + 1u], slots[s + 2u]);
+    }
+    return gather(1, i, x, D, deposit);
 }
 
 void main() {

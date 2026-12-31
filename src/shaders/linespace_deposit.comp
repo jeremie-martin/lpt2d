@@ -58,7 +58,7 @@ uniform float uMargin;    // pixels of border kept around the image
 uniform int uLmax;        // top level, a power of two
 uniform ivec2 uRows;      // per orientation: rows along the rays
 uniform ivec2 uCols;      // per orientation: columns across
-// First slot of level 1 << k of orientation o, at [8 * o + k]. A level holds
+// First slot of level 1 << k of orientation o, at [8 * o + k]. For k > 0 it holds
 // rows / L rows of cols columns of 2L + 1 offsets; keeping the offsets of one
 // start cell together is what makes deposits fast.
 uniform uint uLevelBase[16];
@@ -81,16 +81,10 @@ float rand() {
     return float((w >> 22u) ^ w) * (1.0 / 4294967296.0);
 }
 
-// Add weight w to the ray of level 1 << k that starts in row r, column a,
-// and ends in column b.
-void add(int o, int k, int r, int a, int b, vec3 w) {
-    int L = 1 << k, cols = uCols[o];
+void add_weight(int o, uint slot, vec3 w) {
 #ifdef COUNT
     atomicAdd(put_count, 1u);
 #endif
-    a = clamp(a, 0, cols - 1);
-    int D = clamp(clamp(b, 0, cols - 1) - a, -L, L); // within L already, but for float error
-    uint slot = (uLevelBase[8 * o + k] + uint(((r >> k) * cols + a) * (2 * L + 1) + D + L)) * 3u;
     // One random number rounds the three channels: each stays exact on average.
     uvec3 units = uvec3(floor(w * uScale + rand()));
     // Select the buffer once and issue all three adds before using their
@@ -105,6 +99,16 @@ void add(int o, int k, int r, int a, int b, vec3 w) {
     }
     if (any(lessThan(before + units, before)))
         atomicAdd(overflow_count, 1u);
+}
+
+// Add weight w to the ray of level 1 << k that starts in row r, column a,
+// and ends in column b.
+void add(int o, int k, int r, int a, int b, vec3 w) {
+    int L = 1 << k, cols = uCols[o];
+    a = clamp(a, 0, cols - 1);
+    int D = clamp(clamp(b, 0, cols - 1) - a, -L, L); // within L already, but for float error
+    uint slot = (uLevelBase[8 * o + k] + uint(((r >> k) * cols + a) * (2 * L + 1) + D + L)) * 3u;
+    add_weight(o, slot, w);
 }
 
 // What a ray of the hierarchy puts in each of its rows, once gathered, is its
@@ -125,7 +129,10 @@ void put_row(int o, int r, float xs, float xe, vec3 w) {
     if (r < band_from || r >= band_to)
         return;
     int sum = int(floor(xs + xe + rand()));
-    add(o, 0, r, sum >> 1, sum - (sum >> 1), w);
+    // The ends are floor(sum/2) and ceil(sum/2). Store only offsets
+    // 0 and 1, so their clamped sum is the slot within this row.
+    int cols = uCols[o];
+    add_weight(o, uint(2 * r * cols + clamp(sum, 0, 2 * cols - 2)) * 3u, w);
 }
 
 // The segment being drawn, in the orientation it is stored in: x(y) = seg_x0 + seg_slope * (y - seg_y0).

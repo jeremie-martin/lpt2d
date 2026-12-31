@@ -59,8 +59,9 @@ GLuint make_float_texture(int width, int height) {
 
 // Rows of rays an orientation holds below level `level`, or in total.
 long long lines_below(int rows, int level) {
-    long long lines = 0;
-    for (int l = 1; l < level; l *= 2)
+    // A one-row deposit has offset 0 or 1. Longer blocks use all offsets.
+    long long lines = level > 1 ? 2LL * rows : 0;
+    for (int l = 2; l < level; l *= 2)
         lines += static_cast<long long>(2 * l + 1) * (rows / l);
     return lines;
 }
@@ -333,7 +334,6 @@ void LineSpace::resolve(GLuint target_fbo) {
 
         glUseProgram(pixels_);
         glUniform1i(loc(pixels_, "uCols"), cols);
-        glUniform1ui(loc(pixels_, "uBase"), level_base(1));
         glUniform1ui(loc(pixels_, "uParentBase"), level_base(2));
         glUniform1i(loc(pixels_, "uTop"), kLongest == 2);
         glUniform1i(loc(pixels_, "uOrient"), o);

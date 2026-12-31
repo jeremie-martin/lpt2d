@@ -35,6 +35,10 @@ pixel. `exact_light` in `tests/_render.py` computes that image from
    place in the slot buffer. The pixel pass combines the level-1 deposits
    with the weights from level 2 directly, in the same order. This saves
    writing and rereading a full level at the cost of recomputing neighbours.
+   A single-row deposit rounds the sum of its end columns to an integer.
+   Its start and end are the floor and ceiling of half that sum. This
+   leaves only offsets 0 and 1 to store at level 1. Offset −1 still
+   receives its full contribution from level 2 during the gather.
    Gather cost depends on the image size only.
 3. **Add**. The single-row rays are lines one pixel wide. They are written to
    an image and added to the accumulation buffer (`linespace_resolve.frag`).
@@ -162,9 +166,10 @@ twin_prisms at 40 000 rays.
 
 ## Cost
 
-- GPU memory: about 600 MB at 1920x1080 and 2.4 GB at 3840x2160, in one buffer
-  per orientation. A session that cannot allocate them raises; the GUI says
-  so and waits for a smaller canvas.
+- The two slot buffers and intermediate image occupy 584 MB at 1920×1080
+  and 2.33 GB at 3840×2160. The buffers have one orientation each. If
+  allocation fails, the session raises an error and the GUI waits for
+  a smaller canvas.
 - With eight bands or more the first band records each clipped segment's
   first and last band in one word. Subsequent bands scan these words and
   skip misses before loading segment data. The original overlap test still
@@ -174,7 +179,7 @@ twin_prisms at 40 000 rays.
 - Time is in the deposits: at 1080p, tracing, depositing and the gather take
   0.45 s, 1.1 s and 0.08 s on prism, and 1.4 s, 3.5 s and 0.09 s on mirrors,
   where 97 million pieces of ray make 2.5 billion deposits.
-- What a deposit costs is its cache miss: the slots are 600 MB and a ray's
+- What a deposit costs is its cache miss: the slots span hundreds of MB and a ray's
   blocks are far apart in them. Writing one channel instead of three saves
   under a tenth. So the tracer goes through the rays of a batch in an order
   that keeps neighbours together (`ray_of` in `trace.comp`): what they write
