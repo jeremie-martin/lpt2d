@@ -22,6 +22,38 @@ can be summarized in this file.
 - Keep experiment-by-experiment detail only when it remains useful for future
   optimization work.
 
+## Prepare contacts from the geometry alone
+
+Prepare each circle or ellipse once, without the names and materials.
+Search the original arcs and whole rounds separately, checking the same
+conservative reach on both axes. Once any rounds following arcs have
+become outlines, at least two outlines are needed to join endpoints or
+cut shared stretches. Sweep the original endpoints in stable x order.
+For a given join, each shape can contribute all copies of just one of
+its points. Before solving for the parameter of an endpoint on a curve,
+reject points outside the padded control box.
+
+Against `50f63fa`, sum of per-scene median microseconds for
+`find_contacts` alone on the i9-14900K. Six alternating runs per
+scene, copying each input before the timer.
+
+| Inputs | GCC | Clang |
+|---|---:|---:|
+| Round, 23 shots | 1866 → 428 | 1969 → 405 |
+| 62 other geometry-heavy shots | 6776 → 3155 | 6794 → 3001 |
+
+The single outline in Spiral accounts for about 0.8 ms of the Round
+saving. An earlier prototype that skipped just the cases without pairs
+saved 1% on the 62 other shots. Both endpoint and round searches matter.
+
+Compare each compiler with itself. For 2,851 authored shots and 36,000
+generated scenes per compiler, contact order, orientation and membership
+matched exactly, as did the coordinates, surfaces and parameters of all
+resulting pieces. The generated inputs included repeated corners, narrow
+gaps, overlapping arcs and nearly coincident ellipses across scales.
+These timings cover scene preparation only. A change of lamps or look
+already skips this work.
+
 ## Store one vertex per point on a fill contour
 
 Use native triangle fans for both the shape interiors and the masks used

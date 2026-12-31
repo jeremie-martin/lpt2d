@@ -289,6 +289,34 @@ TEST(ends_are_joined_between_shapes_and_not_within_one) {
     ASSERT_TRUE(b.pieces[0].p0 == a.pieces[0].p0 || b.pieces[0].p0 == a.pieces[1].p2);
 }
 
+TEST(all_copies_of_one_corner_join_without_closing_a_nearby_slit) {
+    const Vec2 p{3e-7f, 0}, q{6e-7f, 0};
+    // Both paths store their shared corner twice. Only one distinct
+    // point of the second path may join the first path's corner.
+    std::vector<Traced> shapes{
+        trace_outline(Path{"left", {{{-1, 1}}, {{0, 0}}, {{-1, -1}}}, "m", false}),
+        trace_outline(Path{"right", {{{1, 1}}, {p}, {{1, -1}}, {q}, {{1, 0}}}, "m", false}),
+    };
+    ASSERT_TRUE(find_contacts(shapes).empty());
+    const auto& pieces = std::get<Outline>(shapes[1]).pieces;
+    REQUIRE_TRUE(pieces.size() == 4);
+    ASSERT_TRUE(pieces[0].p2 == Vec2() && pieces[1].p0 == Vec2());
+    ASSERT_TRUE(pieces[2].p2 == q && pieces[3].p0 == q);
+}
+
+TEST(a_shorter_edge_can_share_a_stretch_just_outside_the_longer_edges_box) {
+    // At this scale 3e-6 is within the rounding of the longer edge.
+    std::vector<Traced> shapes{
+        trace_outline(Segment{"long", {0, 0}, {4, 0}, "m"}),
+        trace_outline(Segment{"short", {3, 3e-6f}, {1, 3e-6f}, "m"}),
+    };
+    const auto contacts = find_contacts(shapes);
+    REQUIRE_TRUE(contacts.size() == 1 && contacts.front().size() == 2);
+    const auto& shared = contacts.front();
+    ASSERT_TRUE(shared[0].shape == 0 && shared[0].piece == 1 && !shared[0].reversed);
+    ASSERT_TRUE(shared[1].shape == 1 && shared[1].piece == 0 && shared[1].reversed);
+}
+
 TEST(a_tube_follows_its_line_or_says_why_not) {
     const Circle line{"ring", {1.0f, 2.0f}, 0.5f, "glass"};
     const std::optional<Path> ring = tube(line, 0.2f);
