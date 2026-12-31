@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -172,6 +174,14 @@ def bounces(shot, rays: int):
     s = by_ray(paths(shot, rays))
     first = np.flatnonzero((s[:-1, 11] == s[1:, 11]) & (np.r_[-1.0, s[:-2, 11]] != s[:-1, 11]))
     return s[first], s[first + 1]
+
+
+@pytest.mark.parametrize("thickness", [1e-7, 1e-8, 1e-9])
+def test_a_tube_too_thin_for_its_place_is_refused(thickness):
+    """In a process of its own: it used to end the one that asked."""
+    code = f"import anim; anim.tube(anim.Segment(material_id='m', a=(1, 1), b=(2, 1)), {thickness})"
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert done.returncode == 1 and "cannot be traced near (1, 1)" in done.stderr
 
 
 def test_a_mirror_tube_shows_no_joint():

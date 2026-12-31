@@ -416,9 +416,22 @@ struct Beside {
     }
 };
 
+TooCoarse too_coarse(double half, Point at, double rounding) {
+    return TooCoarse(text("a bar %.4g thick cannot be traced near (%.4g, %.4g): coordinates there are rounded to %.1g, which is "
+                          "too coarse for its thickness or for a side that turns so tightly", 2.0 * half, at.x, at.y, rounding));
+}
+
 // That the outline of `path` as it is traced is a bar along the line, or a Fault that says where it is not.
 void prove(const Path& path, const std::vector<Piece>& line, double half, size_t contours) {
     const Outline traced = trace_outline(path);
+    const auto rounding_at = [](Point p) {
+        const float far = (float)std::max(std::abs(p.x), std::abs(p.y));
+        return (double)std::nextafter(far, INFINITY) - far;
+    };
+    if (traced.pieces.empty()) { // both sides were rounded to one line
+        const Point at = line.front().p0;
+        throw too_coarse(half, at, rounding_at(at));
+    }
     std::vector<Piece> sides;
     for (const OutlinePiece& p : traced.pieces) sides.push_back({{p.p0.x, p.p0.y}, {p.p1.x, p.p1.y}, {p.p2.x, p.p2.y}, p.w});
     std::vector<Stretch> all, along;
@@ -470,11 +483,9 @@ void prove(const Path& path, const std::vector<Piece>& line, double half, size_t
         const double turn = about_point && swept < 0.1 ? std::max((double)kTubeTurnTolerance, 0.1 * swept) : (double)kTubeTurnTolerance;
         const Beside beside{sides[i], own, all[i], along[nearest], about_point, half, std::tan(turn)};
         if (beside.holds(0.0, about_point ? u : own.nearest(start), 1.0, about_point ? u : own.nearest(end))) continue;
-        const float far = (float)std::max(std::abs(middle.x), std::abs(middle.y));
-        const double rounding = std::nextafter(far, INFINITY) - far;
+        const double rounding = rounding_at(middle);
         keep_clear(4.0 * rounding); // another part of the line may be what is wrong here
-        throw TooCoarse(text("a bar %.4g thick cannot be traced near (%.4g, %.4g): coordinates there are rounded to %.1g, which is "
-                         "too coarse for its thickness or for a side that turns so tightly", 2.0 * half, middle.x, middle.y, rounding));
+        throw too_coarse(half, middle, rounding);
     }
 
     // No other place of the line is nearer, and no two pieces of the outline meet but where one ends and the next starts.
