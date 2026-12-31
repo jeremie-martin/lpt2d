@@ -47,6 +47,12 @@ void bind_session(nb::module_& m) {
         .def_ro("traced_rays", &RenderResult::traced_rays)
         .def_ro("time_ms", &RenderResult::time_ms);
 
+    nb::class_<RayEstimate>(m, "RayEstimate")
+        .def_ro("rays", &RayEstimate::rays)
+        .def_ro("pilot_rays", &RayEstimate::pilot_rays)
+        .def_ro("pilot_noise", &RayEstimate::pilot_noise)
+        .def_ro("predicted_noise", &RayEstimate::predicted_noise);
+
     nb::class_<SamplingPlan>(m, "SamplingPlan")
         .def_prop_ro("lamps", &SamplingPlan::lamps)
         .def_prop_ro("shares", &SamplingPlan::shares)
@@ -80,6 +86,9 @@ void bind_session(nb::module_& m) {
             return out;
         })
         .def("close", &RenderSession::close)
+        .def("estimate_rays", [](RenderSession& s, const PyShot& shot, double rgb_noise, int64_t pilot_rays) {
+            return s.estimate_rays(shot_of(shot), rgb_noise, pilot_rays);
+        }, "shot"_a, nb::kw_only(), "rgb_noise"_a, "pilot_rays"_a = 65'536)
         .def("render_shot", [](RenderSession& s, const PyShot& shot, int frame) {
             return s.render_shot(shot_of(shot), frame);
         }, "shot"_a, "frame"_a = 0)

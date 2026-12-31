@@ -25,6 +25,13 @@ struct RenderResult {
     double time_ms = 0.0; // wall-clock milliseconds of the frame, without setting up its size
 };
 
+struct RayEstimate {
+    int64_t rays;          // recommended production budget, capped at the shot's count
+    int64_t pilot_rays;    // total traced by the two probes
+    double pilot_noise;    // RMS noise of one probe, in displayed RGB8 codes
+    double predicted_noise; // expected noise at the recommended budget
+};
+
 // A fixed allocation learned from a representative shot. Only the allocation
 // travels between sessions, never an image or a GL resource.
 class SamplingPlan {
@@ -88,6 +95,10 @@ public:
 
     // Keep an owned snapshot so in-place edits between animation frames are visible.
     RenderResult render_animation_frame(Shot shot, int frame);
+
+    // Measure noise with two independent probes. The session keeps the second
+    // probe as its last frame. Neither contributes rays to the final picture.
+    RayEstimate estimate_rays(Shot shot, double rgb_noise, int64_t pilot_rays);
 
     // Apply another look to the most recently traced frame, without tracing it again.
     RenderResult postprocess(const Look& look);

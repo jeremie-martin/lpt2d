@@ -42,6 +42,55 @@ carrying little light still applies.
 When inspecting `trace_paths`, compare the energy carried by the returned
 segments. A count of paths alone no longer measures reflectance.
 
+## Estimating a ray budget
+
+If you have a noise target, measure it at the intended size with the final
+look. In Python the shot's ray count sets the ceiling. For example, to aim
+for an RMS noise of two RGB8 code values per channel across the picture,
+
+```python
+import anim
+
+estimate = anim.estimate_rays(shot, rgb_noise=2, sampling="weighted")
+print(estimate.rays, estimate.predicted_noise, estimate.pilot_rays)
+shot.trace.rays = estimate.rays
+```
+
+Use the same sampler for the final render. Choose `"standard"` (the default),
+`"weighted"` or a [sampling plan](#sampling-plans). For a film, measure a few
+representative frames including the most demanding ones. Keeping a single
+budget throughout preserves the sampling pattern on static parts of the set.
+To share setup with the final render in an existing session, call
+`session.estimate_rays(shot.to_cpp(), rgb_noise=2)`. The session retains
+the second probe as its last frame. Both forms leave the shot unchanged.
+
+The estimate uses two renders with different scrambles (frames −2 and −1).
+Each uses `pilot_rays` rays, by default 65,536, up to the ceiling. The
+returned `pilot_rays` counts both probes together. They are extra work and
+never added to the production image. Allow for the separate cost of making
+a sampling plan when using one.
+
+The variance of the difference of two independent images is twice the
+variance of one. So `pilot_noise` is the RMS difference of the RGB8 channels
+divided by √2. To predict noise at N rays from a probe of P rays, scale each
+absolute channel difference by √(P/N). For a scaled difference of k + f,
+with k whole codes and 0 ≤ f < 1, use the expected squared difference
+`(1 − f) k² + f (k + 1)²`. This assumes a uniformly placed rounding boundary
+and lets a sub-code difference still contribute a one-code change.
+
+`rays` is the smallest count at least as large as a probe that leaves a
+10% margin below the target, or the ceiling if that is out of reach.
+`predicted_noise` gives the forecast at this count, even when it exceeds
+the target. Check it before reducing a budget. A high pilot cost can
+outweigh the saving on a small render.
+
+This estimates variation across scrambles. The response of the look,
+clipping and the convergence rate of a particular scene can all affect
+the forecast. Rare light paths may miss both probes. A small global noise
+estimate can hide a noisy caustic, a systematic shift or flicker. Use
+[independent references](../benchmarks/round/README.md#sampling-quality)
+to judge a change of sampler or a claim of matching another render.
+
 ## Sampling plans
 
 For an animation that changes lighting on a fixed set, Python can measure

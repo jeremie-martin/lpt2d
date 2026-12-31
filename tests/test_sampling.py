@@ -257,3 +257,77 @@ def test_rescaling_all_lights_reuses_the_unmodified_paths(sampling):
 def test_invalid_pilot_parameters(options):
     with pytest.raises(ValueError):
         plan_sampling(pair(), **options)
+
+
+@pytest.mark.parametrize("method", ["standard", "weighted", "planned"])
+def test_estimated_budget_uses_two_independent_probes_and_preserves_the_shot(method):
+    shot = pair()
+    shot.trace.rays = 131_072
+    probe = 2048
+    sampler = plan_sampling(shot, rays=probe) if method == "planned" else method
+    native = shot.to_cpp()
+    with closing(RenderSession(128, 96, sampling=sampler)) as session:
+        # Measure the noise independently from the actual displayed images.
+        reference = pair().to_cpp()
+        reference.trace.rays = probe
+        reference.trace.seed_mode = "decorrelated"
+        images = [session.render_shot(reference, i) for i in (-2, -1)]
+        a, b = [np.frombuffer(image.pixels, np.uint8) for image in images]
+        differences = np.abs(np.subtract(a, b, dtype=np.float64))
+
+        def predicted(n):
+            scaled = differences * np.sqrt(probe / n)
+            k = np.floor(scaled)
+            # Linearly interpolate the two possible squared integer errors.
+            return np.sqrt(np.mean(k**2 + (scaled - k) * (2 * k + 1)) / 2)
+
+        goal = predicted(probe) * 0.6
+        estimate = session.estimate_rays(native, rgb_noise=goal, pilot_rays=probe)
+        assert estimate.pilot_rays == 2 * probe
+        assert estimate.pilot_noise == pytest.approx(predicted(probe))
+        assert probe < estimate.rays < shot.trace.rays
+        assert estimate.predicted_noise == pytest.approx(predicted(estimate.rays))
+        assert predicted(estimate.rays) <= 0.9 * goal < predicted(estimate.rays - 1)
+        assert session.postprocess(native.look).pixels == images[-1].pixels
+        assert native.trace.rays == shot.trace.rays
+        assert native.trace.seed_mode == "deterministic"
+        native.trace.rays = estimate.rays
+        final = session.render_animation_frame(native, 0)
+        assert final.traced_rays == estimate.rays
+        assert final.pixels == session.render_shot(native).pixels
+
+    again = anim.estimate_rays(shot, rgb_noise=goal, pilot_rays=probe, sampling=sampler)
+    assert again.rays == estimate.rays
+    assert again.predicted_noise == estimate.predicted_noise
+    assert shot.trace.rays == 131_072 and shot.trace.seed_mode == "deterministic"
+
+
+def test_estimated_budget_respects_ceiling_and_reports_the_cost_of_dark_probes():
+    shot = pair().to_cpp()
+    with closing(RenderSession(128, 96)) as session:
+        capped = session.estimate_rays(shot, rgb_noise=1e-8, pilot_rays=512)
+        assert capped.rays == shot.trace.rays
+        assert capped.predicted_noise > 1e-8
+        short = session.estimate_rays(shot, rgb_noise=100)
+        assert short.rays == shot.trace.rays
+        assert short.pilot_rays == 2 * shot.trace.rays
+        for lamp in shot.scene.lights:
+            lamp.intensity = 0
+        dark = session.estimate_rays(shot, rgb_noise=1, pilot_rays=512)
+        assert dark.rays == 512
+        assert dark.pilot_rays == 0
+        assert dark.pilot_noise == dark.predicted_noise == 0
+
+
+def test_invalid_noise_budget_is_rejected():
+    shot = pair().to_cpp()
+    with closing(RenderSession(128, 96)) as session:
+        for invalid in [0, -1, np.nan, np.inf]:
+            with pytest.raises(ValueError, match="rgb_noise"):
+                session.estimate_rays(shot, rgb_noise=invalid)
+        for rays in [0, -1, 2**32 + 1]:
+            with pytest.raises(ValueError, match="pilot_rays"):
+                session.estimate_rays(shot, rgb_noise=1, pilot_rays=rays)
+            shot.trace.rays = rays
+            with pytest.raises(ValueError, match="trace.rays"):
+                session.estimate_rays(shot, rgb_noise=1)

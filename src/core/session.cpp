@@ -7,6 +7,7 @@
 #include "scene.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -225,6 +226,52 @@ RenderResult RenderSession::render_animation_frame(Shot shot, int frame) {
     auto result = develop_result(shot.look, impl_->started);
     impl_->previous = std::move(shot);
     return result;
+}
+
+RayEstimate RenderSession::estimate_rays(Shot shot, double rgb_noise, int64_t pilot_rays) {
+    if (!(rgb_noise > 0) || !std::isfinite(rgb_noise))
+        throw std::invalid_argument("rgb_noise must be positive and finite");
+    if (pilot_rays < 1 || pilot_rays > kMostRays)
+        throw std::invalid_argument("pilot_rays must be between 1 and 2^32");
+    const int64_t limit = shot.trace.rays;
+    refuse_faulty(shot.trace.to_trace_config(), limit);
+    if (limit == 0) throw std::invalid_argument("estimating a ray budget needs a positive trace.rays");
+
+    // Use frame numbers outside the usual timeline. A pilot has its own
+    // scramble even when production locks the same seed across a whole film.
+    const int64_t probe = std::min(pilot_rays, limit);
+    shot.trace.rays = probe;
+    shot.trace.seed_mode = SeedMode::Decorrelated;
+    auto a = render_animation_frame(shot, -2);
+    auto b = render_animation_frame(std::move(shot), -1);
+    std::array<int64_t, 256> differences{};
+    for (size_t i = 0; i < a.pixels.size(); ++i)
+        ++differences[std::abs(int(a.pixels[i]) - int(b.pixels[i]))];
+
+    // Differences contract approximately as 1/sqrt(N). RGB8 has a one-code
+    // step. With a uniformly placed rounding boundary a difference of k+f
+    // codes rounds to k or k+1, so its expected square is (k+f)^2 + f(1-f).
+    // The piecewise linear interpolation is monotone in the ray count.
+    const auto noise = [&](int64_t rays) {
+        const double scale = std::sqrt(double(probe) / rays);
+        double sum = 0.0;
+        for (size_t i = 1; i < differences.size(); ++i) {
+            const double d = i * scale;
+            const double f = d - std::floor(d);
+            sum += differences[i] * (d * d + f * (1.0 - f));
+        }
+        // The difference between independent images has twice the variance.
+        return std::sqrt(0.5 * sum / a.pixels.size());
+    };
+    int64_t low = probe, high = limit;
+    while (low < high) {
+        const int64_t mid = (low + high) / 2;
+        if (noise(mid) <= 0.9 * rgb_noise) // leave 10% for uncertainty in the extrapolation
+            high = mid;
+        else
+            low = mid + 1;
+    }
+    return {low, a.traced_rays + b.traced_rays, noise(probe), noise(low)};
 }
 
 RenderResult RenderSession::postprocess(const Look& look) {

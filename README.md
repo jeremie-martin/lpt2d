@@ -92,6 +92,10 @@ This can reduce noise per ray. Paths can also run longer, so compare
 The [sampling method](docs/SEED_MODE.md#sampling-method) applies to that
 session. Opening a shot without the option uses the standard sampler.
 
+For a display noise target, `anim.estimate_rays(shot, rgb_noise=2)` uses two
+probes to [estimate a ray budget](docs/SEED_MODE.md#estimating-a-ray-budget).
+It leaves the shot unchanged. Inspect the prediction before using the budget.
+
 For Python animations with changing lights on a fixed set, try a
 [sampling plan](docs/SEED_MODE.md#sampling-plans). Measure it once with
 `plan = anim.plan_sampling(representative_shot)` and pass `sampling=plan`

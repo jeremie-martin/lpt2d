@@ -30,13 +30,12 @@ from .easing import EASING_DERIVATIVES, EASINGS, resolve_easing_derivative, smoo
 from .measures import FilmMeasures, SourceMeasures, Sources, measure, measure_film, sources
 from .renderer import (
     FFmpegOutput,
-    SamplingPlan,
-    plan_sampling,
     render,
     render_frame,
     render_still,
     save_image,
 )
+from .sampling import RayEstimate, SamplingPlan, estimate_rays, plan_sampling
 from .track import Key, Track, Wrap
 from .types import (
     Arc,
@@ -101,6 +100,7 @@ __all__ = [
     "ProjectorLight",
     "ProjectorSource",
     "Quality",
+    "RayEstimate",
     "SamplingPlan",
     "Scene",
     "Sky",
@@ -125,6 +125,7 @@ __all__ = [
     "double_slit",
     "elliptical_lens",
     "emissive",
+    "estimate_rays",
     "function_curve",
     "glass",
     "glasses",
