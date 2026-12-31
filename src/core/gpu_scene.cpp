@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <map>
 #include <stdexcept>
@@ -84,6 +85,16 @@ GPUMaterial gpu_material(const Material& m) {
 }
 
 } // namespace
+
+bool GPUPrimitives::same_primitives(const GPUPrimitives& other) const {
+    // Compare exactly what goes to GL, including signed zeros. These std430
+    // records have explicit padding and their sizes are checked in gpu_scene.h.
+    const auto same = []<class T>(const std::vector<T>& a, const std::vector<T>& b) {
+        return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(T)) == 0);
+    };
+    return same(circles, other.circles) && same(segments, other.segments) &&
+           same(conics, other.conics) && same(ellipses, other.ellipses);
+}
 
 GPUScene::GPUScene(const Scene& scene, const Bounds& bounds, Canvas canvas) {
     // One GPU material per authored material in use; primitives refer to it

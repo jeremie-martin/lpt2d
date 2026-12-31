@@ -144,6 +144,7 @@ void NeonGlow::shutdown() {
 }
 
 void NeonGlow::draw(const Bounds& bounds, int width, int height) {
+    glViewport(0, 0, width, height);
     if (!program_) {
         program_ = build_gl_program({{GL_VERTEX_SHADER, neon_vert}, {GL_FRAGMENT_SHADER, neon_frag}}, "neon");
         if (!program_) throw std::runtime_error("Renderer: the neon shader does not compile");

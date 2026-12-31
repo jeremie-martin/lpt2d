@@ -231,7 +231,11 @@ Two pieces can tie at a joint.
 For larger scenes, `GPUScene::ray_index` groups **lines** by slope and
 intercept. This is separate from the line space used to draw light. The
 index is built from world geometry on upload and stays valid across changes
-of view. Its cells contain indices into the original four primitive arrays.
+of view. The renderer keeps the index and its four primitive buffers
+when the next upload produces byte-identical arrays, even across a camera
+move or a change of lamps. It compares the packed records after resolving
+contacts and transforms. Materials, lights and region data are refreshed
+on every upload. The cells contain indices into the original four arrays.
 A lookup replaces the search for candidates. The same intersection, tie
 and crossing rules apply to those candidates.
 

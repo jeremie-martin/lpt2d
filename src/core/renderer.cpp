@@ -1,7 +1,6 @@
 #include "renderer.h"
 
 #include "finish.h"
-#include "gpu_scene.h"
 
 #include "color.h"
 #include "geometry.h"
@@ -139,6 +138,8 @@ void Renderer::resize(int width, int height) {
 }
 
 void Renderer::shutdown() {
+    uploaded_ = false;
+    indexed_.reset();
     linespace_.reset();
     glow_.shutdown();
     neon_.shutdown();
@@ -226,7 +227,8 @@ bool Renderer::create_framebuffers() {
         return false;
     }
 
-    return create_inside_buffers(GL_RGB16F);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    return true;
 }
 
 // Accumulation and its resolve need the same range. Keep one multisample
@@ -335,7 +337,7 @@ bool Renderer::create_pp_shader() {
     pp_program_ = build_gl_program({{GL_VERTEX_SHADER, postprocess_vert}, {GL_FRAGMENT_SHADER, std::string(postprocess_frag) + aces2_glsl}}, "postprocess");
     if (!pp_program_) return false;
     const auto at = [&](const char* name) { return glGetUniformLocation(pp_program_, name); };
-    pp_loc_ = {.light = at("uLight"), .to_light = at("uToLight"), .fill = at("uFill"),
+    pp_loc_ = {.light = at("uLight"), .to_light = at("uToLight"), .fill = at("uFill"), .any_fills = at("uAnyFills"),
                .bodies = at("uBodies"), .any_glows = at("uAnyGlows"), .exposure = at("uExposure"),
                .depth = at("uDepth"), .color = at("uColor"), .white = at("uWhite"), .white_softness = at("uWhiteSoftness"),
                .spread = at("uSpread"), .glow = at("uGlow"), .background = at("uBackground"), .opacity = at("uOpacity"),
@@ -395,7 +397,7 @@ void Renderer::clear(double room) {
 void Renderer::upload_scene(const Scene& scene, const Bounds& bounds, std::optional<Canvas> frame) {
     uploaded_ = false; // until all of it is there
     clear_gl_errors();
-    const GPUScene gpu(scene, bounds, frame.value_or(Canvas{width_, height_}));
+    GPUScene gpu(scene, bounds, frame.value_or(Canvas{width_, height_}));
     num_circles_ = (int)gpu.circles.size();
     num_ellipses_ = (int)gpu.ellipses.size();
     num_lights_ = (int)gpu.lights.size();
@@ -405,15 +407,18 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds, std::optio
     records_per_piece_ = gpu.records_per_piece;
     total_power_ = gpu.total_power;
 
-    // Key on the packed buffers. Moving shapes and changing counts within a
-    // run leave the program reusable. The general shader accepts any layout.
-    auto index = gpu.ray_index();
+    // A light, camera or material edit can leave all indexed primitives
+    // unchanged. Only reuse a completed upload, and always refresh shading.
+    const bool reuse = indexed_ && indexed_->same_primitives(gpu);
+    if (!reuse) indexed_.reset();
+    auto index = reuse ? std::vector<uint32_t>{} : gpu.ray_index();
     Tracer variant = Tracer::General;
     if (num_ellipses_ == 0 && num_segment_runs_ == 1)
         variant = num_runs_ == 1 ? Tracer::SingleRun : Tracer::SingleRunWithConics;
-    if (!index.empty()) variant = Tracer::Indexed;
+    if (reuse || !index.empty()) variant = Tracer::Indexed;
     trace_program_ = trace_program(gpu.surfaces, variant);
     if (!trace_program_ && variant != Tracer::General) {
+        indexed_.reset();
         index.clear();
         trace_program_ = trace_program(gpu.surfaces, Tracer::General);
     }
@@ -428,14 +433,16 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds, std::optio
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
     };
 
-    upload(circle_ssbo_, gpu.circles);
-    upload(segment_ssbo_, gpu.segments);
-    upload(conic_ssbo_, gpu.conics);
-    if (index.empty())
-        upload(run_ssbo_, gpu.runs);
-    else
-        upload(run_ssbo_, index);
-    upload(ellipse_ssbo_, gpu.ellipses);
+    if (!indexed_) {
+        upload(circle_ssbo_, gpu.circles);
+        upload(segment_ssbo_, gpu.segments);
+        upload(conic_ssbo_, gpu.conics);
+        upload(ellipse_ssbo_, gpu.ellipses);
+        if (index.empty())
+            upload(run_ssbo_, gpu.runs);
+        else
+            upload(run_ssbo_, index);
+    }
     upload(light_ssbo_, gpu.lights);
     upload(light_shares_ssbo_, gpu.share_ends);
     upload(spectral_lines_ssbo_, gpu.spectral_lines);
@@ -443,13 +450,9 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds, std::optio
     upload(region_ssbo_, gpu.regions);
     check_gl("Renderer: the GPU cannot hold the scene");
 
-    update_viewport(bounds);
+    if (!index.empty()) indexed_.emplace(std::move(gpu));
     uploaded_ = true;
-}
 
-// ─── Viewport update ────────────────────────────────────────────────
-
-void Renderer::update_viewport(const Bounds& bounds) {
     auto vp = viewport_xform(bounds, width_, height_);
     viewport_scale_ = vp.scale;
     viewport_offset_x_ = vp.offset_x;
@@ -525,6 +528,7 @@ void Renderer::Insides::upload(const Scene& scene, const std::function<std::opti
         vertices.insert(vertices.end(), fan.begin(), fan.end());
     }
 
+    if (empty()) return;
     if (!vbo) glGenBuffers(1, &vbo);
     if (!vao) glGenVertexArrays(1, &vao);
     glBindVertexArray(vao);
@@ -605,10 +609,10 @@ void Renderer::upload_fills(const Scene& scene, const Bounds& bounds, float inte
     });
     neon_.upload(scene, intensity);
     check_gl("Renderer: the GPU cannot hold the insides of the shapes");
-    redraw_fills(bounds);
-}
+    // Keep targets across frames, but allocate and resolve only for scenes
+    // with an interior. The display shader ignores stale or absent layers.
+    if (fills_.empty() && bodies_.empty() && neon_.empty()) return;
 
-void Renderer::redraw_fills(const Bounds& bounds) {
     const GLenum format = fills_.wide || bodies_.wide || !neon_.empty() ? GL_RGB32F : GL_RGB16F;
     if (inside_format_ != format) {
         delete_inside_buffers();
@@ -623,11 +627,14 @@ void Renderer::redraw_fills(const Bounds& bounds) {
         glBlitFramebuffer(0, 0, width_, height_, 0, 0, width_, height_, GL_COLOR_BUFFER_BIT, GL_LINEAR);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
     };
-    draw(fills_, fill_target_);
+    if (!fills_.empty()) draw(fills_, fill_target_);
     if (!bodies_.empty()) draw(bodies_, bodies_target_); // read only when there are any
     if (!neon_.empty()) {
         glBindFramebuffer(GL_FRAMEBUFFER, bodies_target_.fbo);
-        if (bodies_.empty()) glClear(GL_COLOR_BUFFER_BIT);
+        if (bodies_.empty()) {
+            constexpr GLfloat black[4]{};
+            glClearBufferfv(GL_COLOR, 0, black);
+        }
         neon_.draw(bounds, width_, height_);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
     }
@@ -861,6 +868,7 @@ void Renderer::update_display(const Look& look, float frame_height) {
     glUniform1i(pp_loc_.light, 0);
     glUniform1i(pp_loc_.fill, 1);
     glUniform1i(pp_loc_.bodies, 2);
+    glUniform1i(pp_loc_.any_fills, !fills_.empty());
     glUniform1i(pp_loc_.any_glows, !bodies_.empty() || !neon_.empty());
     constexpr int kFirstSpread = 3;
     std::array<GLint, Glow::kCount> units;
@@ -907,7 +915,6 @@ static void flip_rgb8_rows(uint8_t* data, int width, int height) {
 void Renderer::read_pixels(std::vector<uint8_t>& out_rgb, const Look& look, float frame_height) {
     update_display(look, frame_height);
     out_rgb.resize(width_ * height_ * 3);
-    glFinish();
     glBindFramebuffer(GL_FRAMEBUFFER, display_fbo_);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadPixels(0, 0, width_, height_, GL_RGB, GL_UNSIGNED_BYTE, out_rgb.data());
@@ -920,7 +927,6 @@ void Renderer::read_light(std::vector<float>& out_rgb) {
     flush_linespace();
     const size_t pixels = (size_t)width_ * (size_t)height_;
     std::vector<float> raw(pixels * 3);
-    glFinish();
     glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadPixels(0, 0, width_, height_, GL_RGB, GL_FLOAT, raw.data());

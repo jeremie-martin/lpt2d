@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "glow.h"
+#include "gpu_scene.h"
 #include "linespace.h"
 #include "measure.h"
 #include "neon.h"
@@ -39,15 +40,9 @@ public:
     // Undrawn paths need the shot's frame for the sky, independent of the allocated raster.
     void upload_scene(const Scene& scene, const Bounds& bounds, std::optional<Canvas> frame = {});
 
-    // Update only the viewport transform (for pan/zoom without re-uploading geometry)
-    void update_viewport(const Bounds& bounds);
-
     // Render fills, plus the light seen in glowing bodies and neon lamps.
     // The latter is multiplied by TraceConfig::intensity like the traced light.
     void upload_fills(const Scene& scene, const Bounds& bounds, float intensity);
-
-    // Re-render cached fill geometry with updated viewport (for pan/zoom)
-    void redraw_fills(const Bounds& bounds);
 
     // Record only what the uploaded view shows (plus a small border), so
     // that off-screen light costs nothing. Off, paths are recorded well beyond
@@ -145,6 +140,7 @@ private:
     // Tracer layouts, each with and without contacts and surface overrides.
     enum class Tracer { General, SingleRun, SingleRunWithConics, Indexed, Count };
     std::optional<GLuint> trace_programs_[2][static_cast<size_t>(Tracer::Count)] = {};
+    std::optional<GPUPrimitives> indexed_; // exact contents of the four resident primitive buffers when indexed
     GLuint trace_program_ = 0;
 
     // Scene SSBOs
@@ -208,7 +204,7 @@ private:
 
     // Uniforms of the display stage
     struct {
-        GLint light, to_light, fill, bodies, any_glows, exposure, depth, color, white, white_softness, spread, glow, background, opacity, excess;
+        GLint light, to_light, fill, any_fills, bodies, any_glows, exposure, depth, color, white, white_softness, spread, glow, background, opacity, excess;
         GLint zones, grade, curve, shadow_tone, highlight_tone, style, style_gain;
     } pp_loc_{};
 

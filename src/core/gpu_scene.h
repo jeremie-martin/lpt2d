@@ -107,17 +107,22 @@ struct GPUSpectralLine {
     float nm, sigma, share_end, unused;
 };
 
+// These four packed arrays fully determine the line index and its primitive IDs.
+struct GPUPrimitives {
+    std::vector<GPUCircle> circles;
+    std::vector<GPUSegment> segments;
+    std::vector<GPUConic> conics;
+    std::vector<GPUEllipse> ellipses;
+    bool same_primitives(const GPUPrimitives& other) const;
+};
+
 // Buffer contents and counts for trace.comp. The canvas determines how far the sky extends.
-struct GPUScene {
+struct GPUScene : GPUPrimitives {
     GPUScene(const Scene& scene, const Bounds& bounds, Canvas canvas);
     // IndexBuf for trace.comp, empty when the original traversal is preferable.
     std::vector<uint32_t> ray_index() const;
 
-    std::vector<GPUCircle> circles;
-    std::vector<GPUSegment> segments;
-    std::vector<GPUConic> conics;
     std::vector<GPURun> runs;
-    std::vector<GPUEllipse> ellipses;
     std::vector<GPULight> lights;
     // Where the share of each light ends among the 2^32 numbers one is chosen by (trace.comp), the last at the top.
     std::vector<uint32_t> share_ends;

@@ -11,6 +11,7 @@ uniform sampler2D uLight;    // accumulated light in white-normalised XYZ, top r
 uniform mat3 uToLight;       // from that to light as RenderSession::read_light() gives it
 uniform sampler2D uBodies;   // what glowing bodies and neon add to that, in the same colours
 uniform bool uAnyGlows;      // whether there are any
+uniform bool uAnyFills;
 uniform sampler2D uFill;     // the fills, in colours the display can show
 uniform vec3 uExposure;      // 2^stops including white balance
 uniform vec2 uZones;         // shadow and highlight stops
@@ -70,7 +71,7 @@ vec3 exposed() {
     vec2 at = vec2(TexCoord.x, 1.0 - TexCoord.y);
     vec3 light = uToLight * texture(uLight, at).rgb;
     if (uAnyGlows) light += texture(uBodies, at).rgb; // all the light together, and then into the gamut
-    vec3 c = (intoGamut(light) + texture(uFill, at).rgb) * uExposure;
+    vec3 c = (intoGamut(light) + (uAnyFills ? texture(uFill, at).rgb : vec3(0.0))) * uExposure;
     return min(mix(c, vec3(0.0), isnan(c)), 1e10);
 }
 

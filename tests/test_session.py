@@ -140,3 +140,59 @@ def test_animation_reuses_only_unchanged_deterministic_light():
     finally:
         reference.close()
         session.close()
+
+
+def test_indexed_animation_matches_fresh_uploads():
+    """Only the packed pieces can be reused across camera, lamp and shading edits."""
+    frame = make_shot(
+        [
+            Circle(
+                id=f"ball{i}",
+                center=[(i % 8 - 3.5) / 5, (i // 8 - 1.5) / 5],
+                radius=0.07,
+                material_id="m",
+            )
+            for i in range(32)
+        ],
+        [PointLight(id="lamp", position=[0.0, -0.8])],
+        {"m": Material()},
+        size=(96, 96),
+        rays=12_000,
+    ).to_cpp()
+    session = _lpt2d.RenderSession(96, 96)
+
+    def check(i):
+        result = session.render_animation_frame(frame, i)
+        fresh = _lpt2d.RenderSession(frame.canvas.width, frame.canvas.height)
+        try:
+            expected = fresh.render_shot(frame, i)
+            assert result.pixels == expected.pixels
+            np.testing.assert_array_equal(session.read_light(), fresh.read_light())
+        finally:
+            fresh.close()
+        return result.pixels
+
+    try:
+        initial = check(0)
+        frame.scene.materials["m"].fill = 0.4
+        assert check(1) != initial
+        frame.scene.materials["m"].fill = 0.0
+        assert check(2) == initial
+        frame.scene.materials["m"].emission = 0.2
+        check(3)
+        frame.scene.materials["m"].emission = 0.0
+        lamp = frame.scene.lights[0]
+        assert isinstance(lamp, PointLight)
+        lamp.position = [0.1, 0.9]
+        check(4)
+        frame.camera = _lpt2d.Camera2D(width=1.6)
+        frame.canvas = _lpt2d.Canvas(112, 80)
+        check(5)
+        ball = frame.scene.shapes[0]
+        assert isinstance(ball, Circle)
+        ball.center = [0.0, 0.6]
+        check(6)
+        session.render_shot(shot())  # replace the index with a direct traversal
+        check(7)
+    finally:
+        session.close()

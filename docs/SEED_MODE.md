@@ -23,4 +23,7 @@ frame. Editing an object in place counts as a change. Decorrelated frames
 always trace again.
 
 Use `RenderSession.render_animation_frame(shot, frame)` for the same behavior
-in a custom loop. Use `render_shot` to time a full render on every call.
+in a custom loop. `render_shot` traces on every call. Both methods keep the
+[ray index](OUTLINES.md#finding-candidate-pieces) when the packed geometry
+is unchanged. For example, a moving lamp requires new rays but can use the
+same index. Reuse one session across frames to benefit from this.
