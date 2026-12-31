@@ -427,6 +427,39 @@ def test_total_internal_reflection_starts_at_the_critical_angle(offset):
         assert np.abs(headings(escaped) - refract(d, (0.0, -1.0), n)).max() < 2e-5
 
 
+def test_nested_glass_across_two_region_words():
+    """The beam sees air, the host, the insert, the host again and air again."""
+    # The 31 smaller circles put the insert and host on opposite sides of bit 32.
+    shapes = [circle((0.08 * i, 1.5), 0.02) for i in range(-15, 16)]
+    shapes.extend(
+        [
+            circle((0.0, 0.0), 1.0),
+            {
+                "type": "ellipse",
+                "center": [0.0, 0.0],
+                "semi_a": 0.5,
+                "semi_b": 0.3,
+                "rotation": 0.0,
+                "material_id": "insert",
+            },
+        ]
+    )
+    # Total optical depth 1.2 keeps every path above the roulette threshold.
+    rays = 64
+    s = paths(
+        {"glass": glass(1.0, absorption=0.4), "insert": glass(1.0, absorption=0.8)},
+        shapes,
+        [beam((-1.5, 0.0), (1, 0))],
+        rays=rays,
+        depth=5,
+    )
+    for x, loss in [(-1.5, 0.0), (-1.0, 0.2), (-0.5, 0.8), (0.5, 0.2), (1.0, 0.0)]:
+        pieces = s[np.isclose(s[:, 0], x, atol=1e-5)]
+        assert len(pieces) == rays
+        fade = pieces[:, 7:10].sum(axis=1) / pieces[:, 4:7].sum(axis=1)
+        assert fade == pytest.approx(math.exp(-loss), rel=1e-5)
+
+
 @pytest.mark.parametrize("absorption", [0.5, 3.0])
 def test_absorption_is_exponential_in_the_distance(absorption):
     s = paths({"glass": glass(1.5, absorption=absorption)}, [box(-0.4, -1.0, 0.4, 1.0)],

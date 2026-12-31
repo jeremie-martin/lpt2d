@@ -21,6 +21,50 @@ can be summarized in this file.
 - Keep experiment-by-experiment detail only when it remains useful for future
   optimization work.
 
+## One region mask per ray
+
+Each search rebuilds the set of glass regions containing the ray from
+the parity of crossings ahead. Build that set directly in the mask used
+to look up the current medium. Once the incoming medium is known, the
+last use of the mask at this hit is to find the medium across the surface.
+Toggle the boundary's layers in place, including every layer of a contact.
+The next search starts from scratch even on reflection. For circles and
+ellipses with both roots ahead, the two toggles cancel. Both roots still
+participate in finding the nearest hit.
+
+Compared with `54a14ca` on an RTX 4090, GCC 16 Release. Median wall time for
+a full Python `render_shot` including readback at 1920 × 1080 and 10M rays,
+with one warm-up and seven measured frames per build in persistent
+sessions, alternating which build went first.
+
+| Scene | Before (ms) | After (ms) | Time saved |
+| --- | ---: | ---: | ---: |
+| Crown | 905.16 | 646.38 | 28.6% |
+| Two Blocks Ring | 888.59 | 592.96 | 33.3% |
+| Three Spheres | 343.06 | 319.78 | 6.8% |
+| Crystal Field | 311.60 | 255.30 | 18.1% |
+| Prism | 99.76 | 86.33 | 13.5% |
+| Lens | 547.32 | 466.13 | 14.8% |
+| Mirror Box | 390.05 | 353.85 | 9.3% |
+
+Every pair above matched byte for byte in both raw light and RGB. So did
+all 28 committed scenes at 960 × 540 and 500k rays, checking GCC and Clang
+against their respective baselines. At 2M rays on Three Spheres, depositing
+light took about 54 ms against 8 ms tracing. A trial using findMSB to fit
+blocks and bypassing level selection far from the focus showed no consistent
+improvement and was discarded.
+
+On Intel UHD 770 with Mesa at 1280 × 720 and 250k rays, all seven scenes
+also matched their baselines in both buffers. Five-frame medians ranged
+from 6.4% less time on Two Blocks Ring to 2.8% more on Mirror Box. Other
+tests were running on the CPU and NVIDIA GPU during this check. Treat it
+as a portability check, with no clear overall speedup on Intel.
+
+The independent optics stress check passed on 200 scenes (seeds 1–200,
+4,000 rays each), with the same 1,019,131 turns checked as before. A new
+test follows absorption through nested glass across a 32-bit word boundary.
+Both builds passed the native suites and 479 focused Python tests.
+
 ## Clearing line space and measuring sparse regions
 
 Compared with `2732d6d` on an RTX 4090, GCC 16.2.1 Release. Each clear

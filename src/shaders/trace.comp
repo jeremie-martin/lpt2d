@@ -390,7 +390,7 @@ struct Hit {
 // inside as it sets out. One bit a region.
 const int REGION_WORDS = 32; // 1024 regions, the most the host uploads
 const uint CONTACT = 1024u; // a primitive with a region from here on is a contact, and this many less its first layer
-uint crossed_odd[REGION_WORDS];
+uint in_region[REGION_WORDS];
 
 void crossed(uint medium) {
     if ((medium & 0x8000u) != 0u) {
@@ -399,12 +399,12 @@ void crossed(uint medium) {
             for (uint i = uNumRegions + (region - CONTACT);; i++) {
                 uint word = regions[i].medium;
                 if ((word & 0x8000u) != 0u)
-                    crossed_odd[word >> 21] ^= 1u << ((word >> 16) & 31u);
+                    in_region[word >> 21] ^= 1u << ((word >> 16) & 31u);
                 if ((regions[i].layer & 1u) != 0u)
                     return;
             }
         }
-        crossed_odd[region >> 5] ^= 1u << (region & 31u);
+        in_region[region >> 5] ^= 1u << (region & 31u);
     }
 }
 
@@ -450,8 +450,8 @@ void hit_circle(vec2 ro, vec2 rd, GPUCircle c, int prim, bool leaving, inout Hit
     }
     if (roots.y <= 0.0)
         return;
-    crossed(c.medium);
-    if (roots.x > 0.0)
+    // Two forward crossings cancel. Flip the bit only when just the exit is ahead.
+    if (roots.x <= 0.0)
         crossed(c.medium);
     float t = roots.x > 0.0 ? roots.x : roots.y;
     if (t >= best.t)
@@ -649,8 +649,7 @@ void hit_ellipse(vec2 ro, vec2 rd, GPUEllipse e, int prim, bool leaving, inout H
     }
     if (roots.y <= 0.0)
         return;
-    crossed(e.medium);
-    if (roots.x > 0.0)
+    if (roots.x <= 0.0) // as for a circle
         crossed(e.medium);
     float t = roots.x > 0.0 ? roots.x : roots.y;
     if (t / stretch >= best.t)
@@ -869,7 +868,7 @@ float exit_distance(vec2 ro, vec2 rd) {
 // wrong about that region for the rest of the path. As it is, such a ray is
 // turned at that point by the one outline it met, as if the other were not
 // there, and knows where it is again as it leaves.
-uint in_region[REGION_WORDS];
+
 // That region's word; -1 stands for empty space.
 int medium_now;
 
@@ -895,38 +894,20 @@ int innermost() {
     return -1;
 }
 
-// The medium on the far side of a boundary of region m: crossing it leaves the region if the
-// ray is inside it and enters it if not.
-int medium_beyond(int m) {
-    uint region = uint(m) >> 16;
-    if (SURFACES && region >= CONTACT) {
-        // Of every body whose boundary this is.
-        uint here[REGION_WORDS] = in_region;
-        for (uint i = uNumRegions + (region - CONTACT);; i++) {
-            uint word = regions[i].medium;
-            if ((word & 0x8000u) != 0u)
-                in_region[word >> 21] ^= 1u << ((word >> 16) & 31u);
-            if ((regions[i].layer & 1u) != 0u)
-                break;
-        }
-        int other = innermost();
-        in_region = here;
-        return other;
-    }
-    in_region[region >> 5] ^= 1u << (region & 31u);
-    int beyond = innermost();
-    in_region[region >> 5] ^= 1u << (region & 31u);
-    return beyond;
+// Crossing the boundary leaves each region the ray is inside and enters the others.
+int medium_beyond(uint medium) {
+    // This is the last use of the mask for this hit. The next search rebuilds it
+    // even if the ray reflects. A contact toggles all its layers together.
+    crossed(medium);
+    return innermost();
 }
 
 // The nearest hit of a ray that has just left primitive `from`, and with it the regions the
 // ray is inside on its way there.
 Hit search(vec2 ro, vec2 rd, int from, float from_u) {
     for (uint word = 0u; word * 32u < uNumRegions; word++)
-        crossed_odd[word] = 0u;
+        in_region[word] = 0u;
     Hit h = hit_scene(ro, rd, from, from_u);
-    for (uint word = 0u; word * 32u < uNumRegions; word++)
-        in_region[word] = crossed_odd[word];
     medium_now = innermost();
     return h;
 }
@@ -1291,7 +1272,7 @@ void main() {
         // What is on the far side matters if light can go there. An opaque surface hides it:
         // a silvered glass reflects what the silver does, from either side.
         int from = medium_now;
-        int to = (h.medium & 0x8000u) != 0u && (!SURFACES || mat.transmission > 0.0) ? medium_beyond(int(h.medium)) : from;
+        int to = (h.medium & 0x8000u) != 0u && (!SURFACES || mat.transmission > 0.0) ? medium_beyond(h.medium) : from;
         if (whole && (mat.spectral > 0.5 || (to >= 0 && materials[material_of(uint(to))].spectral > 0.5))) {
             SPLIT
             weight = carried * visibility;
