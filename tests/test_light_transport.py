@@ -343,6 +343,25 @@ def light_around_a_point(px: float, py: float, size: int, samples: int = 200_000
     return image
 
 
+def test_weighted_point_keeps_the_nearest_rows_quiet():
+    """Compare the shape of the bright inner ring to a continuous fan of rays."""
+    size = 40
+    at = (0.0131, 0.0237)
+    px, py = (at[0] + 1.0) * size / 2.0, size - (at[1] + 1.0) * size / 2.0
+    rows, columns = np.mgrid[0:size, 0:size]
+    distance = np.maximum(abs(columns + 0.5 - px), abs(rows + 0.5 - py))
+    ring = (distance >= 2.0) & (distance < 7.0)
+    expected = light_around_a_point(px, py, size, samples=8192)[ring]
+    sh = json_shot(
+        {}, [], [point(*at)], size=(size, size), rays=16_384, depth=1, seed_mode="decorrelated"
+    )
+    measured = light(sh, frames=range(4), sampling="weighted").sum(axis=3)[:, ring]
+    # Each frame gets its own normalisation. Measure the error before
+    # averaging frames so that noise cannot cancel out.
+    measured *= expected.sum() / measured.sum(axis=1, keepdims=True)
+    assert np.sqrt(np.mean((measured / expected - 1.0) ** 2)) < 0.04
+
+
 @pytest.mark.parametrize("sampling", ["standard", "weighted"])
 def test_light_around_a_point_has_no_pattern(sampling):
     """Line space draws a point light's rays as they are: what is left over is noise, not spokes.

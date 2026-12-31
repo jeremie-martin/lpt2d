@@ -207,6 +207,13 @@ void put(int k, int r, vec3 w, float p) {
 // next to a lamp as smooth as it is further away, where leaving it to chance
 // would make it as rough as that few rays picked at random.
 const float FULL = 128.0;
+#ifdef WEIGHTED_SAMPLING
+// Bound the contribution of a survivor near a lamp or caustic. Inverse
+// weights of up to 256 made a few pixels dominate the linear-light error.
+const float MIN_SHARE = 1.0 / 8.0;
+#else
+const float MIN_SHARE = 0.5 / FULL;
+#endif
 
 int level_near(int k, int r) {
     for (; k > 0; k--) {
@@ -219,7 +226,7 @@ int level_near(int k, int r) {
 
 // The share of the rays through rows ra to rb that are drawn there: those whose number is under it.
 float share(float ra, float rb) {
-    return seg_focused ? clamp(rows_from_focus(ra, rb) / FULL, 0.5 / FULL, 1.0) : 1.0;
+    return seg_focused ? clamp(rows_from_focus(ra, rb) / FULL, MIN_SHARE, 1.0) : 1.0;
 }
 
 // Clip p0 + t * (p1 - p0) to [0, hi]: the range of t that is left, empty if t.x >= t.y.
@@ -269,7 +276,7 @@ void draw(float ya, float yb, vec3 w) {
     // length, so starting again from one changes no block.
     int stop = rb, resume = rb;
     float reach = seg_focused ? seg_number * FULL : 0.0;
-    if (reach > 0.5) {
+    if (reach > MIN_SHARE * FULL) {
         int longest = 1 << KMAX;
         stop = clamp(int(ceil((seg_focus - reach) / float(longest))) * longest, ra, rb);
         resume = clamp(int(floor((seg_focus + reach) / float(longest))) * longest, stop, rb);

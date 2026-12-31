@@ -71,6 +71,24 @@ an 18 × 18 patch inside its dense glass at 1080p, integrating the traced
 wavelengths in double precision gave mean linear RGB 0.1882. Standard
 sampling went from 0.3171 to 0.1881 across eight fresh trials.
 
+### Noise near a focus
+
+The smallest share of a fan that weighted sampling draws near a focus
+is now 1/8. This caps the multiplier from thinning at 8 instead of 256.
+On the analytic point light at 40 × 40, 16,384 rays and 24 scrambles,
+relative RMS error two to seven pixels from the lamp fell from 6.64%
+to 2.52%. This costs extra deposits near a focus, most noticeably on
+scenes dominated by point lights. Standard sampling is unchanged.
+
+On five affected cases at 1080p and 4,194,304 rays, ten scrambles gave
+−9.8% HDR RMS error, −50.4% worst-tile HDR RMS error, −1.4% RGB RMS
+error and +0.8% time. On 80 further stills at 1080p and 2,097,152 rays,
+six scrambles, 52 were unchanged. All 28 others had lower worst-tile
+HDR error. Among those, the geometric mean change was −34.1% for that
+metric and +1.1% for time. RGB error barely changed. Both comparisons
+used the RTX 4090 and paired independent standard references, 100,663,296
+and 16,777,216 rays per reference respectively.
+
 ### Predicting a fixed noise target
 
 The [budget estimator](docs/SEED_MODE.md) at `0e15faa` used two 65,536-ray

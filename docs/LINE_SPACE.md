@@ -207,6 +207,12 @@ meeting point (its focus), wherever on its line that is:
   noise is then what it is across the image, not what picking rays at random
   would make it.
 
+Weighted sampling keeps at least one eighth of those rays. A retained
+ray then carries at most eight times its ordinary weight from this step.
+This trades extra deposits within 16 rows of the focus for less noise
+near lamps and caustics. The fast skip over whole blocks uses the same
+lower bound as the individual row test.
+
 With [weighted sampling](SEED_MODE.md#sampling-method), the same coordinate
 also chooses the chord. A block with retention probability `p` is drawn
 when the ray's coordinate `u` is below `p`. Given that choice, `u/p` is
