@@ -65,6 +65,41 @@ def test_a_missed_feature_at_the_edge_does_not_disappear_in_the_average():
     assert result["worst_tile_rmse"] == 2
 
 
+def test_clip_match_reports_a_regression_on_an_individual_transition():
+    def errors(values):
+        trial = np.asarray(values, dtype=float)[:, None, None, None]
+        blank = np.zeros_like(trial)
+        scores = quality.Errors(blank, blank)
+        scores.add(trial)
+        scores.add(-trial)
+        return scores.report()
+
+    def run(motion):
+        still = errors([1, 2, 1])
+        return dict(
+            hdr=still,
+            rgb=still,
+            hdr_change=motion,
+            rgb_change=motion,
+            median_ms=1,
+            rays_per_frame=8,
+        )
+
+    base = run(errors([4, 1]))
+    candidate = run(errors([1, 2]))
+    assert candidate["hdr_change"]["by_frame"][1] == {
+        "rmse": 2,
+        "coarse_rmse": 2,
+        "worst_tile_rmse": 2,
+    }
+    trials = [{"rays": 8, "runs": [base, candidate]}]
+    matches = quality.matches(trials)
+    assert matches[0]["fastest_rays_within_error"] == 8
+    text = quality.summary({"trials": trials, "matches": matches})
+    assert "3/3 frames" in text
+    assert "1/2 transitions" in text
+
+
 def test_omitting_a_pair_finds_the_new_worst_tile_and_flags_a_fragile_match():
     blank = np.zeros((1, 16, 32, 3))
     peak = blank.copy()
@@ -142,6 +177,10 @@ def test_temporal_error_removes_real_motion_and_keeps_flicker():
         f"--reference-seed {quality.REFERENCE_START - 1}",
         f"--reference-seed {2**31 - 1}",
         "--vary-seeds",
+        "--clip a.json",
+        "--calibrate-on a.json",
+        "--clip a.json b.json --calibrate-on x.json",
+        f"--clip a b c d --vary-seeds --first-seed {quality.REFERENCE_START - 23}",
         f"--group adjacent --vary-seeds --first-seed {quality.REFERENCE_START - 17}",
     ],
 )
@@ -149,6 +188,52 @@ def test_invalid_comparisons_are_rejected_before_rendering(tmp_path, flags):
     with pytest.raises(SystemExit) as error:
         quality.parse_args(["build", "--out", str(tmp_path / "r.json"), *flags.split()])
     assert error.value.code == 2
+
+
+def test_local_clip_can_start_in_the_dark_and_calibrate_outside_the_window(tmp_path):
+    rows = dict(quality.cases("adjacent"))["open_cup"]
+    pilot, middle, last = map(bench_round.shot_bytes, rows)
+    dark = json.loads(middle)
+    dark["lights"] = []
+    dark["sky"]["intensity"] = 0
+    for material in dark["materials"].values():
+        material["emission"] = 0
+    for name, data in zip(
+        ["pilot", "a", "b", "c"], [pilot, json.dumps(dark).encode(), middle, last], strict=True
+    ):
+        (tmp_path / f"{name}.json").write_bytes(data)
+    out = tmp_path / "report.json"
+    args = quality.parse_args(
+        [
+            str(Path(_lpt2d.__file__).parent),
+            "--clip",
+            *[str(tmp_path / f"{name}.json") for name in "abc"],
+            "--sampling",
+            "planned",
+            "--calibrate-on",
+            str(tmp_path / "pilot.json"),
+            "--pilot-rays",
+            "1024",
+            "--width",
+            "96",
+            "--rays",
+            "4096",
+            "--reference-rays",
+            "16384",
+            "--seeds",
+            "2",
+            "--out",
+            str(out),
+        ]
+    )
+    quality.compare(args)
+    report = json.loads(out.read_bytes())["results"]["clip"]
+    assert [r["name"] for r in report["inputs"]] == list("abc")
+    assert report["plan"]["input"] == rows[0]["sha256"]
+    for result in report["trials"][0]["runs"]:
+        assert result["traced_rays"][0][0] == 0
+        assert result["hdr"]["by_frame"][0]["rmse"] == 0
+        assert len(result["rgb_change"]["by_frame"]) == 2
 
 
 def test_both_builds_see_the_same_trials_against_independent_references(tmp_path):

@@ -20,6 +20,17 @@ REFERENCE_START = 1 << 30
 ERROR_METRICS = ("rmse", "coarse_rmse", "worst_tile_rmse")
 
 
+def snapshot(path, frame=0):
+    """Pin a local shot before either build loads it, just as for Round."""
+    return {
+        "name": path.stem,
+        "group": "clip",
+        "file": str(path.resolve()),
+        "frame": frame,
+        "sha256": suite.digest(path.read_bytes()),
+    }
+
+
 def cases(group, names=()):
     if group == "adjacent":
         adjacent = json.loads((suite.SUITE / "adjacent/manifest.json").read_bytes())
@@ -75,15 +86,17 @@ class Errors:
         error = trial - self.target
         self.total += error
         # Pool signed errors first to expose noise that moves many pixels together.
-        self.coarse.append(float(np.square(tiles(error)).mean()))
+        self.coarse.append(np.square(tiles(error)).mean(axis=(1, 2, 3)))
         square = np.square(error, out=error)
-        self.mse.append(float(square.mean()))
+        self.mse.append(square.mean(axis=(1, 2, 3)))
         self.patches.append(tiles(square).mean(axis=-1))
 
     def report(self):
         n = len(self.mse)
         mean_error = self.total / n
-        mse = statistics.mean(self.mse)
+        trial_mse = np.mean(self.mse, axis=1).tolist()
+        trial_coarse = np.mean(self.coarse, axis=1).tolist()
+        mse = statistics.mean(trial_mse)
         mean_square = np.square(mean_error).mean()
         # The common reference cancels in the between-trial sample variance.
         variance = max(0.0, (mse - mean_square) * n / (n - 1))
@@ -93,15 +106,15 @@ class Errors:
         # for the worst tile. The raw images can still be discarded after add().
         omitted = [
             {
-                "rmse": math.sqrt(statistics.mean(self.mse[:i] + self.mse[i + 1 :])),
-                "coarse_rmse": math.sqrt(statistics.mean(self.coarse[:i] + self.coarse[i + 1 :])),
+                "rmse": math.sqrt(statistics.mean(trial_mse[:i] + trial_mse[i + 1 :])),
+                "coarse_rmse": math.sqrt(statistics.mean(trial_coarse[:i] + trial_coarse[i + 1 :])),
                 "worst_tile_rmse": math.sqrt(np.max(patches - patch) / (n - 1)),
             }
             for i, patch in enumerate(self.patches)
         ]
-        return {
+        result = {
             "rmse": math.sqrt(mse),
-            "coarse_rmse": math.sqrt(statistics.mean(self.coarse)),
+            "coarse_rmse": math.sqrt(statistics.mean(trial_coarse)),
             "worst_tile_rmse": math.sqrt(np.max(patches) / n),
             "omit_one": omitted,
             "noise_rms": math.sqrt(variance),
@@ -110,8 +123,21 @@ class Errors:
             "channel_drift": mean_error.mean(axis=(0, 1, 2)).tolist(),
             # A signed estimate. Negative values are possible even for a perfect match.
             "bias_squared": float(mean_square - variance / n - self.floor),
-            "sample_mse": self.mse,
+            "sample_mse": trial_mse,
         }
+        # A pooled gain can conceal a regression at a quiet point in a clip.
+        if len(self.target) > 1:
+            result["by_frame"] = [
+                {
+                    "rmse": math.sqrt(m),
+                    "coarse_rmse": math.sqrt(c),
+                    "worst_tile_rmse": math.sqrt(p.max() / n),
+                }
+                for m, c, p in zip(
+                    np.mean(self.mse, axis=0), np.mean(self.coarse, axis=0), patches, strict=True
+                )
+            ]
+        return result
 
 
 def changes(frames):
@@ -142,15 +168,16 @@ def render(worker, rows, width, rays, seed, vary, *, warmup=False):
     return images, times, hashes, traced
 
 
+def within(a, b):
+    return all(a[m] <= b[m] for m in ERROR_METRICS)
+
+
 def matches(trials):
     """Match measured budgets only. Never extrapolate when curves do not overlap."""
     candidates = [(t["rays"], t["runs"][1]) for t in trials]
     metrics = ["hdr", "rgb"]
     if "rgb_change" in candidates[0][1]:
         metrics.extend(("hdr_change", "rgb_change"))
-
-    def within(a, b):
-        return all(a[m] <= b[m] for m in ERROR_METRICS)
 
     result = []
     for trial in trials:
@@ -267,7 +294,11 @@ def compare(args):
         paths.append(args.candidate or args.baseline)
         methods.append(args.sampling)
     binaries = [suite.extension(p) for p in paths]
-    selected = list(cases(args.group, args.shot))
+    calibration = snapshot(args.calibrate_on) if args.calibrate_on else None
+    if args.clip:
+        selected = [("clip", [snapshot(p, i) for i, p in enumerate(args.clip)])]
+    else:
+        selected = list(cases(args.group, args.shot))
     report = {
         "width": args.width,
         "height": args.width * 9 // 16,
@@ -285,10 +316,10 @@ def compare(args):
         "results": {},
     }
     heading = f"{'case':20} {'budget':>10} {'build':>9} {'rays/frame':>10} {'ms':>9} {'HDR RMS':>11} {'RGB RMS':>9} {'tile':>9}"
-    print(heading + (f" {'RGB Δ':>9}" if args.group == "adjacent" else ""))
+    print(heading + (f" {'RGB Δ':>9}" if args.group == "adjacent" or args.clip else ""))
     with suite.renderers(binaries, args.width, methods=methods) as workers:
         for name, rows in selected:
-            result = measure(rows, workers, args)
+            result = measure(rows, workers, args, plan_row=calibration)
             report["results"][name] = result
             for t in result["trials"]:
                 for i, run in enumerate(t["runs"]):
@@ -332,8 +363,20 @@ def summary(result):
         f"{after['rays_per_frame']:,.0f} fresh rays/frame, "
         f"{after['median_ms']:.2f} vs {before['median_ms']:.2f} ms."
     )
+    if "rgb_change" in after:
+        for suffix, label in (("", "frames"), ("_change", "transitions")):
+            # A two-frame clip has just one transition, already measured in full.
+            hdr, rgb = "hdr" + suffix, "rgb" + suffix
+            if "by_frame" not in after[hdr]:
+                continue
+            n = len(after[hdr]["by_frame"])
+            passed = sum(
+                all(within(after[k]["by_frame"][i], before[k]["by_frame"][i]) for k in (hdr, rgb))
+                for i in range(n)
+            )
+            text += f" {passed}/{n} {label} matched individually."
     if stable == rays:
-        return text + " It held with any one seed pair omitted."
+        return text + " The pooled match held with any one seed pair omitted."
     if stable is None:
         return text + " All matches were sensitive to seed choice."
     return text + f" The fastest match that held with any one pair omitted used {stable:,}."
@@ -354,6 +397,14 @@ def parse_args(argv=None):
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--group", choices=("all", *suite.GROUPS, "adjacent"), default="core")
     group.add_argument("--shot", nargs="+", default=(), help="one or more Round shots")
+    group.add_argument(
+        "--clip", nargs="+", type=Path, help="a short sequence of local shot JSON files in order"
+    )
+    parser.add_argument(
+        "--calibrate-on",
+        type=Path,
+        help="shot to plan or estimate from instead of the clip's first",
+    )
     parser.add_argument(
         "--width", type=int, default=960, help="16:9 canvas width, a multiple of 16"
     )
@@ -390,14 +441,19 @@ def parse_args(argv=None):
         parser.error("Use distinct ray budgets in increasing order")
     if args.seeds < 2 or args.seeds % 2:
         parser.error("Use an even number of trials, at least two")
-    if args.vary_seeds and args.group != "adjacent":
-        parser.error("--vary-seeds needs --group adjacent")
+    if args.clip and len(args.clip) < 2:
+        parser.error("--clip needs at least two frames")
+    if args.calibrate_on and (
+        not args.clip or (args.sampling != "planned" and args.rgb_noise is None)
+    ):
+        parser.error("--calibrate-on needs --clip with --sampling planned or --rgb-noise")
+    if args.vary_seeds and args.group != "adjacent" and not args.clip:
+        parser.error("--vary-seeds needs --group adjacent or --clip")
     if not REFERENCE_START <= args.reference_seed <= 2**31 - 2:
         parser.error("Choose two consecutive reference seeds between 2^30 and 2^31 - 1")
-    if (
-        args.first_seed < 0
-        or args.first_seed + args.seeds * (3 if args.vary_seeds else 1) > REFERENCE_START
-    ):
+    frames = len(args.clip) if args.clip else 3
+    stride = frames if args.vary_seeds else 1
+    if args.first_seed < 0 or args.first_seed + args.seeds * stride > REFERENCE_START:
         parser.error("Trial seeds must be nonnegative and below the reference range")
     if args.out.exists():
         parser.error(f"Report already exists at {args.out}")

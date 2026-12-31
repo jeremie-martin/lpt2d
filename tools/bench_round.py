@@ -136,13 +136,16 @@ def worker(binary, width, sampling):
             light = session.read_light()
             read = time.perf_counter_ns()
             buffers.update(rgb=image.pixels, hdr=light.tobytes())
+            # Local animation frames can deliberately fade to black. Every
+            # shot in the fixed Round corpus is known to have visible light.
+            local = row.get("group") == "clip"
             if (
-                image.total_rays != rays
+                (image.total_rays != rays and not (local and image.total_rays == 0))
                 or len(buffers["rgb"]) != width * height * 3
                 or light.shape != (height, width, 3)
                 or light.dtype != np.float32
                 or not np.isfinite(light).all()
-                or not light.any()
+                or (not local and not light.any())
             ):
                 raise RuntimeError(f"Invalid frame {row['name']}, rays={image.total_rays}")
             reply = {

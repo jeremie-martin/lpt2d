@@ -119,7 +119,16 @@ python tools/bench_quality.py build/before build --group adjacent --out build/cl
 python tools/bench_quality.py build --sampling weighted --out build/weighted.json
 python tools/bench_quality.py build --sampling planned --group adjacent --out build/planned.json
 python tools/bench_quality.py build --sampling weighted --rgb-noise 2 --rays 10000000 --reference-rays 134217728 --out build/forecast.json
+python tools/bench_quality.py build --sampling planned --clip f074.json f075.json f076.json --calibrate-on f000.json --out build/turn.json
 ```
+
+To check your own animation, pass a short window of shot JSON files in
+playback order to `--clip`. The report records their names and digests.
+Use `--calibrate-on` to keep the same planning or budget frame across
+windows. Include both fast motion and quiet moments such as a reversal
+or a fade. Keep windows short, since the runner holds the references
+and error sums for all their frames in memory. Each window starts cold
+and pays for its own calibration. Time continuous playback separately.
 
 With `--sampling weighted`, compare standard and weighted sampling in one
 build, or use the second build for weighted sampling when given. For a
@@ -175,6 +184,10 @@ Read each shot separately. Lower errors are better.
   frames against the same changes in the reference. Each trial locks the scramble
   across a clip. Repeat with `--vary-seeds` to change it every frame. Both runs
   use the same reference clips. The report also includes HDR changes.
+- On a clip, inspect `by_frame` as well. A gain in pooled error can mask a
+  regression on a single frame or transition. Entry zero in `hdr_change`
+  and `rgb_change` measures the transition from the first to the second
+  frame. For a single frame or transition the overall errors suffice.
 
 The JSON retains per-trial errors and timings. `matches` finds the largest tested
 candidate budget within the baseline median time and the fastest tested budget
