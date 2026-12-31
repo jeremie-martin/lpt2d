@@ -266,6 +266,16 @@ TEST(a_path_that_cancels_itself_has_no_bounds) {
         ASSERT_TRUE(b.min == Vec2(-1.0f, -1.0f) && b.max == Vec2(1.0f, 1.0f));
 }
 
+TEST(round_contacts_keep_scene_order_across_rounding_and_gaps) {
+    std::vector<Traced> shapes;
+    for (float x : {0.0f, 20.0f, 2e-7f, -20.0f, -2e-7f, 1e-4f})
+        shapes.emplace_back(Circle{{}, {x, 0.0f}, 1.0f, {}});
+    const auto contacts = find_contacts(shapes);
+    ASSERT_TRUE(contacts.size() == 1 && contacts.front().size() == 3);
+    const auto& group = contacts.front();
+    ASSERT_TRUE(group[0].shape == 0 && group[1].shape == 2 && group[2].shape == 4);
+}
+
 // Ends of two shapes that differ by rounding are made one point; two points of one shape stay two,
 // also where another shape has an end near both.
 TEST(ends_are_joined_between_shapes_and_not_within_one) {

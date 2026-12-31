@@ -7,6 +7,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <ranges>
 #include <tuple>
 
 namespace {
@@ -237,38 +238,70 @@ std::vector<Contact> find_contacts(std::vector<Traced>& shapes) {
         if (e.semi_a > 0.0f && e.semi_b > 0.0f) rounds.push_back(i);
     }
     if (!rounds.empty()) {
-        const auto lies_on = [](const Ellipse& e, double near, const auto& at) {
-            for (const double u : {0.0, 0.25, 0.5, 0.75, 1.0})
+        // A contact needs all five samples to lie on the ellipse. Index the first
+        // sample of each candidate by x, then test the survivors as before.
+        struct Sample {
+            Point first;
+            uint32_t shape;
+            const OutlinePiece* arc;
+        };
+        std::vector<Sample> samples;
+        for (uint32_t i = 0; i < shapes.size(); ++i) {
+            if (const auto* outline = std::get_if<Outline>(&shapes[i]))
+                for (const auto& piece : outline->pieces)
+                    if (!piece.straight()) samples.push_back({piece_at(piece, 0), i, &piece});
+        }
+        for (const uint32_t r : rounds)
+            samples.push_back({round_at(as_ellipse(shapes[r]), 1.0), r, nullptr});
+        std::ranges::sort(samples, {}, [](const Sample& s) { return s.first.x; });
+
+        const auto candidates = [&](const Ellipse& e) {
+            // In from_round, q = hypot(x,y) and b is the smaller semiaxis.
+            // A match requires q² - 1 <= 2 * near * q / b, so q <= 1 + 2 * near / b.
+            // Allow extra room for the float sine and cosine of the rotation.
+            const double b = std::min(e.semi_a, e.semi_b);
+            const double reach = std::max(e.semi_a, e.semi_b) * 1.00001 * (1.0 + 2.0 * furthest / b);
+            const auto x = [](const Sample& s) { return s.first.x; };
+            const auto first = std::ranges::lower_bound(samples, e.center.x - reach, {}, x);
+            const auto last = std::ranges::upper_bound(first, samples.end(), e.center.x + reach, {}, x);
+            return std::ranges::subrange(first, last);
+        };
+        const auto lies_on = [](const Ellipse& e, double near, const Sample& sample, const auto& at) {
+            if (!(from_round(e, sample.first) <= near)) return false;
+            for (const double u : {0.25, 0.5, 0.75, 1.0})
                 if (!(from_round(e, at(u)) <= near)) return false;
             return true;
         };
-        std::vector<uint32_t> cut;
+
+        // Only original arcs participate here. A converted round must not
+        // cause another conversion, nor enter the whole-ellipse comparisons.
+        std::vector<bool> taken(shapes.size());
         for (const uint32_t r : rounds) {
             const Ellipse e = as_ellipse(shapes[r]);
-            const bool along = std::any_of(shapes.begin(), shapes.end(), [&](const Traced& other) {
-                const Outline* outline = std::get_if<Outline>(&other);
-                return outline && std::any_of(outline->pieces.begin(), outline->pieces.end(), [&](const OutlinePiece& piece) {
-                    return !piece.straight() && lies_on(e, between(r, (uint32_t)(&other - shapes.data())), [&](double u) { return piece_at(piece, u); });
-                });
-            });
-            if (along) cut.push_back(r);
-        }
-        for (const uint32_t r : cut) {
-            shapes[r] = round_outline(shapes[r]);
-            rounds.erase(std::find(rounds.begin(), rounds.end(), r));
-        }
-        std::vector<bool> taken(rounds.size(), false);
-        for (size_t i = 0; i < rounds.size(); ++i) {
-            if (taken[i]) continue;
-            const Ellipse e = as_ellipse(shapes[rounds[i]]);
-            Contact contact{{rounds[i], 0, false}};
-            for (size_t j = i + 1; j < rounds.size(); ++j) {
-                const Ellipse other = as_ellipse(shapes[rounds[j]]);
-                if (taken[j] || !lies_on(e, between(rounds[i], rounds[j]), [&](double u) { return round_at(other, 1.0 + 4.0 * u); })) continue;
-                taken[j] = true;
-                contact.push_back({rounds[j], 0, false});
+            for (const Sample& s : candidates(e)) {
+                if (s.arc && lies_on(e, between(r, s.shape), s, [&](double u) { return piece_at(*s.arc, u); })) {
+                    shapes[r] = round_outline(shapes[r]);
+                    taken[r] = true;
+                    break;
+                }
             }
-            if (contact.size() > 1) contacts.push_back(std::move(contact));
+        }
+        for (const uint32_t r : rounds) {
+            if (taken[r]) continue;
+            const Ellipse e = as_ellipse(shapes[r]);
+            Contact contact{{r, 0, false}};
+            for (const Sample& s : candidates(e)) {
+                if (s.arc || s.shape <= r || taken[s.shape]) continue;
+                if (!lies_on(e, between(r, s.shape), s, [&](double u) {
+                        return round_at(as_ellipse(shapes[s.shape]), 1.0 + 4.0 * u);
+                    })) continue;
+                taken[s.shape] = true;
+                contact.push_back({s.shape, 0, false});
+            }
+            if (contact.size() > 1) {
+                std::ranges::sort(contact, {}, &TouchingPiece::shape);
+                contacts.push_back(std::move(contact));
+            }
         }
     }
 
