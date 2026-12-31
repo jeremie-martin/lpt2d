@@ -21,6 +21,64 @@ can be summarized in this file.
 - Keep experiment-by-experiment detail only when it remains useful for future
   optimization work.
 
+## Clearing line space and measuring sparse regions
+
+Compared with `2732d6d` on an RTX 4090, GCC 16.2.1 Release. Each clear
+invocation used to write 64 consecutive words, so adjacent threads wrote
+256 bytes apart. Letting adjacent threads write adjacent words needs no
+extra storage and keeps the calculation of light unchanged.
+
+| Prism, 100k rays | Before | After |
+| --- | ---: | ---: |
+| 960 × 540 | 2.63 ms | 1.68 ms |
+| 1920 × 1080 | 8.91 ms | 5.37 ms |
+| 3840 × 2160 | 32.01 ms | 18.60 ms |
+
+These are full `render_shot` times in a persistent session, including readback,
+with profiling off. Three warm-ups and 15 timed frames per run, averaging the
+medians in order A, B, B, A. The saving is largely fixed per frame. In a
+separate alternating run at 1080p and 10M rays, the seven-frame medians for
+Crown and Two Blocks Ring were within 2% of their baselines. Both RGB and
+the light before the look matched byte for byte on all 28 committed scenes
+at 960 × 540 and 500k rays, comparing each compiler with itself (GCC and Clang).
+
+Both 120-frame 720p animation exports at 1M rays matched their baseline
+MP4 files byte for byte. Across three runs the median for a moving camera
+fell from 2.755 to 2.639 s. Changing only the grade reuses the traced light
+and took 0.604 s versus 0.577 s previously. The ranges overlap for the
+grade test, so the small timing difference is inconclusive.
+
+For detail inside a small region, a change to the precision of the initial
+Lab texture alone was unreliable. On Crown at 1080p, asking for edges and
+detail together took about 1.10 ms with RGBA16 and 1.29 ms with RGBA32F.
+The extra texture cost was 8 bytes per pixel. Neither format affected the
+look or the HDR buffer.
+
+Across 48 one-pixel selections on flat colours, noise and rendered scenes,
+the largest spurious colour detail was 0.000346 with RGBA16 and 0.000258
+with RGBA32F. The largest spurious lightness detail actually rose from
+0.0205 to 0.0312 L*. Keeping RGBA16 and excluding mask values below the
+precision of the filter reduced these errors to under 0.0000005 and 0.00005 L*.
+This addresses a numerical instability in the normalization. With several
+different colours in a sparse region, the finite filters still approximate
+the full Gaussian in the NumPy reference.
+
+The accumulation check compares the exact lengths and attenuation of the
+tracer's own segments with `read_light()`. At 240 × 135 and 40k rays on
+Prism, Twin Prisms, Lens, Three Spheres and Crystal Field, total light in
+the interior (excluding eight pixels at each edge) agreed within 0.004%.
+Over the full image the difference reached 0.226%, including the footprint
+of lines at the borders. PSNR with the fixed curve in `test_light_transport.py`
+was 33.65–44.25 dB, within 0.05 dB of the same comparison on `9a023f6`.
+This checks drawing the rays. The independent optics and stress tests check
+where those rays went. The double-precision reference checks passed on
+200 randomized scenes with 4,000 rays each, covering 1,019,131 turns
+including 410,837 refractions.
+
+GCC and Clang each passed 96 CPU tests, 42 GPU tests and 1,116 Python
+tests. The additional Python test for stale light after clearing an
+odd-sized frame passed separately on both builds.
+
 ## Runtime tracer selection, animation and PNG export
 
 Measurements against `9a023f6` on an RTX 4090, Release builds. Each pair
