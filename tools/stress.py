@@ -547,9 +547,11 @@ def check_paths(doc: dict, shot, pieces: np.ndarray) -> dict:
         return result
 
     # Light whose wavelengths fade differently is recorded once per wavelength along the same
-    # piece; here they are one piece again, carrying the sum.
-    _, keep, group = np.unique(np.ascontiguousarray(pieces[:, 0:4]).view("V16").ravel(), return_index=True,
-                               return_inverse=True)  # fmt: skip
+    # piece of the same ray; here they are one piece again, carrying the sum.
+    ray = pieces[:, 11:12]
+    whole = np.concatenate([pieces[:, 0:4], ray], axis=1)
+    _, keep, group = np.unique(whole.view("V20").ravel(), return_index=True, return_inverse=True)
+    ray = ray[keep]
     colours = np.zeros((len(keep), 6))
     np.add.at(colours, group, np.abs(pieces[:, 4:10]))
     pieces = np.concatenate([pieces[keep, 0:4], colours.astype(np.float32)], axis=1)
@@ -563,16 +565,20 @@ def check_paths(doc: dict, shot, pieces: np.ndarray) -> dict:
     flux_start, flux_end = np.abs(pieces[:, 4:7]).mean(axis=1), np.abs(pieces[:, 7:10]).mean(axis=1)
     result["zero length"] = int((length < 1e-6).sum())
 
-    # Which piece follows which: the one that starts on the very point this one ends on.
-    # Two rays can land on the same point of a small shape, to the last bit; such points link nothing.
-    key = lambda xy: np.ascontiguousarray(xy).view(np.uint64).ravel()  # noqa: E731
-    starts, first_index, counts = np.unique(key(pieces[:, 0:2]), return_index=True, return_counts=True)
-    _, end_group, end_counts = np.unique(key(pieces[:, 2:4]), return_inverse=True, return_counts=True)
-    where = np.searchsorted(starts, key(pieces[:, 2:4]))
-    where_ok = np.minimum(where, len(starts) - 1)
-    linked = ((where < len(starts)) & (starts[where_ok] == key(pieces[:, 2:4])) & (counts[where_ok] == 1)
-              & (end_counts[end_group] == 1) & ~leaving)  # fmt: skip
-    before, after = np.nonzero(linked)[0], first_index[where_ok[linked]]
+    # Which piece follows which: the one of the same ray that starts on the very point this one ends
+    # on. A ray that comes back to a point, to the last bit, links nothing there, and is counted.
+    n = len(pieces)
+    places = np.concatenate([np.concatenate([pieces[:, at], ray], axis=1) for at in (slice(0, 2), slice(2, 4))])
+    _, place = np.unique((places + np.float32(0.0)).view("V12").ravel(), return_inverse=True)  # minus zero is zero
+    from_place, to_place = place[:n], place[n:]
+    starting = np.bincount(from_place, minlength=2 * n)
+    ending = np.bincount(to_place, minlength=2 * n)
+    first_index = np.zeros(2 * n, dtype=np.int64)
+    first_index[from_place] = np.arange(n)
+    goes_on = ~leaving & (starting[to_place] > 0)
+    linked = goes_on & (starting[to_place] == 1) & (ending[to_place] == 1)
+    result["unlinked"] = int((goes_on & ~linked).sum())
+    before, after = np.nonzero(linked)[0], first_index[to_place[linked]]
 
     # ends: on a surface.
     stops = ~leaving
@@ -702,7 +708,7 @@ def check_paths(doc: dict, shot, pieces: np.ndarray) -> dict:
     result["events"] = int(len(b))
 
     # energy: of what was sent, how much left the scene.
-    is_first = ~np.isin(key(pieces[:, 0:2]), key(pieces[:, 2:4]))
+    is_first = ending[from_place] == 0
     sent = flux_start[is_first].sum()
     result["left"] = float(flux_end[leaving].sum() / sent) if sent > 0.0 else 0.0
     result["sent"] = float(sent)
@@ -787,7 +793,7 @@ def main() -> int:
     args.out.mkdir(parents=True, exist_ok=True)
 
     session = _lpt2d.RenderSession(64, 64)
-    failed, totals, began = [], {"pieces": 0, "events": 0, "refractions": 0, "zero length": 0, "sharp": 0, "contacts": 0}, time.time()
+    failed, totals, began = [], {"pieces": 0, "events": 0, "refractions": 0, "zero length": 0, "sharp": 0, "contacts": 0, "unlinked": 0}, time.time()
     worst_end, balance = 0.0, []
     for seed in range(args.seed, args.seed + args.scenes):
         doc = random_scene(seed)
@@ -830,7 +836,8 @@ def main() -> int:
     print(f"\n{args.scenes} scenes, {totals['pieces']:,} pieces, {totals['events']:,} turns checked "
           f"({totals['refractions']:,} refractions, {totals['contacts']:,} where bodies touch), in {time.time() - began:.0f} s")  # fmt: skip
     print(f"farthest end from its surface: {worst_end:.1e}; pieces of no length: {totals['zero length']}; "
-          f"turns left unjudged, at a sharp bend or where two shapes cross: {totals['sharp']}")  # fmt: skip
+          f"turns left unjudged, at a sharp bend or where two shapes cross: {totals['sharp']}, "
+          f"where a ray comes back to a point: {totals['unlinked']}")  # fmt: skip
     if balance:
         print(f"light given back by the {len(balance)} scenes that absorb nothing: "
               f"{min(balance):.4f} to {max(balance):.4f}")  # fmt: skip
