@@ -72,9 +72,13 @@ uint random_bits() {
 }
 float rand() { return float(random_bits() >> 8u) * (1.0 / 16777216.0); }
 
+#ifdef COUNT
+uint deposits = 0u; // for one segment in this band
+#endif
+
 void add_weight(int o, uint slot, vec3 w) {
 #ifdef COUNT
-    atomicAdd(put_count, 1u);
+    ++deposits;
 #endif
     // Test the fractional part directly. Adding a variate that rounds to
     // one can give even a black channel light, and loses tiny fractions.
@@ -299,7 +303,7 @@ void draw(float ya, float yb, float extent, vec3 w) {
     }
 }
 
-void main() {
+void deposit() {
     uint id = gl_GlobalInvocationID.y * (WIDE * GROUP) + gl_GlobalInvocationID.x;
     if (id >= min(traced_segments, uCapacity))
         return;
@@ -357,7 +361,7 @@ void main() {
         return;
 #ifdef COUNT
     if (band_from <= max(int(floor(min(y_kept0, y_kept1))), 0))
-    atomicAdd(segment_count, 1u);
+        atomicAdd(segment_count, 1u);
 #endif
     seg_o = o;
     seg_x0 = p0.x;
@@ -438,6 +442,18 @@ void main() {
         float to = min(max(stop, from), kept.y);
         DRAW(from, to, w * (float(alive) / float(FADE_STEPS)));
         from = to;
+    }
+#endif
+}
+
+void main() {
+    deposit();
+#ifdef COUNT
+    // Only the sum can pass 32 bits. Pay for at most one atomic
+    // addition per segment and band, plus the occasional carry.
+    if (deposits != 0u) {
+        uint before = atomicAdd(put_count, deposits);
+        if (before + deposits < before) atomicAdd(put_carries, 1u);
     }
 #endif
 }

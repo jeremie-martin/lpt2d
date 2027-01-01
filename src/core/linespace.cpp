@@ -152,7 +152,7 @@ std::string LineSpace::shader_header(SegmentFormat format) const {
 }
 
 GLuint LineSpace::build_deposit(SegmentFormat format) const {
-    // Counting is a shared counter written by every deposit, which slows them: not what is timed.
+    // The counting shader updates shared counters, so time a separate run.
     std::string source = shader_header(format);
     if (counting_) source += "#define COUNT\n";
     source += linespace_slots_glsl;
@@ -323,15 +323,16 @@ uint32_t LineSpace::deposit(GLuint segments, GLuint traced_count, size_t capacit
     if (actual > capacity) return actual;
     pending_rays_ += rays;
     if (counting_) {
-        // Read and set back to nothing after every batch: a frame's deposits pass 32 bits.
-        uint32_t counted[2] = {0, 0};
-        const uint32_t nothing[2] = {0, 0};
+        // Even a single batch of long rays can make more than 2^32 deposits.
+        uint32_t counted[3]{};
+        const uint32_t nothing[3]{};
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, stats_);
         glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, sizeof(uint32_t), sizeof(counted), counted);
         glBufferSubData(GL_SHADER_STORAGE_BUFFER, sizeof(uint32_t), sizeof(nothing), nothing);
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+        check_gl("LineSpace: could not read or reset the profile counts");
         attempt_.segments += counted[0];
-        attempt_.deposits += counted[1];
+        attempt_.deposits += counted[1] + (int64_t(counted[2]) << 32);
         attempt_.children += children;
     }
     return actual;

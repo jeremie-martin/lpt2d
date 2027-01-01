@@ -6,7 +6,7 @@ layout(std430, binding = 9) buffer Slots1 { uint slots1[]; };
 layout(std430, binding = 11) buffer Stats {
     uint wrapped;
     uint segment_count; // used only in the counting shader
-    uint put_count;
+    uint put_count, put_carries;
 };
 
 uint add_word(int o, uint i, uint value) {

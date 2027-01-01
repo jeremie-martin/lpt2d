@@ -545,6 +545,40 @@ TEST(ears_retries_a_split_without_counting_it_twice) {
     ASSERT_TRUE(tight == full);
 }
 
+TEST(a_single_batch_can_count_more_than_four_billion_deposits) {
+    HeadlessGL gl;
+    REQUIRE_TRUE(gl.init());
+    Renderer r;
+    REQUIRE_TRUE(r.init());
+    r.set_profiling(Profiling::Counts);
+    r.resize(64, 36);
+    r.upload_scene(beam_and_mirror(), Bounds{{-1, -0.5625f}, {1, 0.5625f}});
+    TraceConfig cfg;
+    cfg.depth = 2;
+    r.trace_and_draw(cfg, 1024);
+    REQUIRE_TRUE(r.settle());
+    const auto first = r.profile();
+    REQUIRE_TRUE(first.deposits > 1);
+    r.clear();
+
+    // Prime the low word left bound by the clear pass (Stats in
+    // linespace_slots.glsl). Cross its boundary with an ordinary draw.
+    GLint stats = 0;
+    glGetIntegeri_v(GL_SHADER_STORAGE_BUFFER_BINDING, 11, &stats);
+    REQUIRE_TRUE(stats != 0);
+    const uint32_t almost_full = UINT32_MAX;
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, GLuint(stats));
+    glBufferSubData(GL_SHADER_STORAGE_BUFFER, 2 * sizeof(uint32_t), sizeof almost_full, &almost_full);
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+    for (int i = 0; i < 2; ++i) {
+        r.trace_and_draw(cfg, 1024);
+        REQUIRE_TRUE(r.settle());
+        r.clear();
+    }
+    ASSERT_EQ(r.profile().segments, 3 * first.segments);
+    ASSERT_EQ(r.profile().deposits, 3 * first.deposits + almost_full);
+}
+
 // A real slot wrap without hundreds of millions of paths. Split every
 // beam in two, then retain one primary in 256 with weight 256. Its many
 // bright reflections cross exactly the same two blocks in each direction.
