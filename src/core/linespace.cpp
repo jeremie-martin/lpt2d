@@ -64,7 +64,10 @@ std::string segment_defines(Sampling sampling, SegmentFormat format) {
     std::string source = "#define SEGMENT_FLOATS " + std::to_string(static_cast<int>(format)) + "\n";
     if (sampling == Sampling::Weighted) source += "#define WEIGHTED_SAMPLING\n";
     if (format == SegmentFormat::Paths) source += "#define PATH_RECORDS\n";
-    if (format == SegmentFormat::Packet) source += "#define SPECTRAL_PACKET\n";
+    if (format == SegmentFormat::Packet) {
+        source += "#define SPECTRAL_PACKET\n";
+        source += packet_glsl;
+    }
     return source;
 }
 

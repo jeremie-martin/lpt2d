@@ -18,6 +18,7 @@ set(SHADER_DIR ${PROJECT_SOURCE_DIR}/src/shaders)
 set(SHADER_FILES
     ${SHADER_DIR}/trace.comp
     ${SHADER_DIR}/ears.glsl
+    ${SHADER_DIR}/packet.glsl
     ${SHADER_DIR}/fill.vert
     ${SHADER_DIR}/fill.frag
     ${SHADER_DIR}/neon.vert

@@ -81,8 +81,8 @@ the piece is `exp(-depth * t)`, with `t` between zero and one.
 Wavelengths travelling together can fade at different rates. Standard
 sampling draws them separately. In scenes with selective absorption,
 weighted sampling draws one 16-float packet per piece. It keeps both
-endpoint colours, an optical depth for each XYZ channel and a sample
-offset for drawing the fade.
+endpoint colours, an optical depth for each XYZ channel and the sampling
+grid for drawing the fade.
 For one channel let wavelength `i` contribute `A_i` at the start and
 `B_i = A_i exp(-d_i)` at the end. Write `A` and `B` for their sums.
 Draw `d_i` in proportion to `A_i - B_i` and use
@@ -121,9 +121,12 @@ The spectral response floor bounds the ratio of depths by
 `1 - log(1e-6) < 15`, so `M <= 15 A` per channel. The work limit
 corresponds to that extreme for unit white. It caps the number of
 strata at 37. The light itself is never clamped by this limit.
-The mean is independent of the subdivision count. An independent
-scrambled Sobol coordinate offsets the grid, so even many rays taking
-the same path sample the fade evenly.
+The continuous fade has the same mean for any subdivision count.
+The way its pieces fall on the pixel grid can depend on the cuts.
+The tracer therefore chooses the count from the physical packet before
+applying the reciprocal continuation weight. It stores the count above
+the 24 bits of an independent scrambled Sobol offset in one word.
+Splitting and roulette change the weight without changing the filter.
 
 `trace_paths()` retains the separate 12-float records with both endpoint
 colours. For transmission below the float range use the analytic slab

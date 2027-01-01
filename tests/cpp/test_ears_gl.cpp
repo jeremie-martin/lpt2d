@@ -125,6 +125,50 @@ TEST(a_failed_table_upload_keeps_the_previous_rates_and_shader) {
     ASSERT_EQ(paths.rows.size(), size_t(3 * 128 * kSegmentFloats));
 }
 
+TEST(split_weight_preserves_the_spatial_profile_of_absorption) {
+    // One world unit per pixel. The second edge crosses the centre of
+    // the middle column, entirely within one row. Only its latter half
+    // can put any light in the column to the right.
+    Shot shot;
+    shot.canvas = {16, 16};
+    shot.camera.bounds = Bounds{{-8, -8}, {8, 8}};
+    shot.trace.depth = 2;
+    shot.trace.rays = 262144;
+    shot.scene.lights.emplace_back(ProjectorLight{
+        .id = "beam", .position = {-0.1f, -0.4f}, .direction = {2, 3}, .source_radius = 0, .spread = 0,
+    });
+    const float radius = std::sqrt(0.13f);
+    shot.scene.materials["slab"] = mat_glass(1, 0, std::log(2.0f) / (2 * radius));
+    shot.scene.shapes.emplace_back(Circle{"slab", {0.5f, 0.5f}, radius, "slab"});
+    // Select the packet renderer while keeping the beam itself white.
+    auto tinted = mat_glass(1, 0, 1);
+    tinted.color = {1, 0, 0};
+    shot.scene.materials["tint"] = tinted;
+    shot.scene.shapes.emplace_back(Circle{"other", {4, 1}, 0.5f, "tint"});
+
+    auto neighbour = [&](int n) {
+        ears::Policy plan;
+        plan.mode = n == 1 ? ears::Mode::Full : ears::Mode::Split;
+        plan.records = 1 + n;
+        for (auto& cell : plan.rates) cell = {1, float(n)};
+        RenderSession session(16, 16, Profiling::Counts, plan);
+        session.trace_shot(shot);
+        ASSERT_EQ(session.profile().extra_paths, (n - 1) * shot.trace.rays);
+        const auto light = session.read_light();
+        double right = 0, beam = 0;
+        for (int y = 0; y < 16; ++y)
+            for (int c = 0; c < 3; ++c) {
+                right += light[3 * (16 * y + 9) + c];
+                for (int x = 0; x < 16; ++x) beam += light[3 * (16 * y + x) + c];
+            }
+        std::printf("    %d children, right %.8f total %.8f fraction %.8f\n", n, right, beam, right / beam);
+        return right / beam;
+    };
+    const double full = neighbour(1);
+    ASSERT_TRUE(full > 0);
+    ASSERT_NEAR(neighbour(8), full, 0.0004);
+}
+
 TEST(smooth_split_families_stratify_a_half_probability_event) {
     Shot shot;
     shot.canvas = {64, 36};

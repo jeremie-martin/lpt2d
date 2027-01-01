@@ -192,7 +192,7 @@ layout(std430, binding = 11) readonly buffer LineBuf { vec4 spectral_lines[]; };
 #ifndef EARS_PILOT
 // Each record holds p0.xy, p1.xy and c0.xyz, then either one optical
 // depth (a single exponential), c1.xyz (path inspection), or c1.xyz and
-// three optical depths and a sample offset (a packet). The last two
+// three optical depths and the sampling grid (a packet). The last two
 // floats give the signed distance back from p0 to where the ray meets
 // its neighbours (ALONE if it never does) and its number in [0, 1).
 struct LineSeg {
@@ -937,6 +937,12 @@ float behind; // how far behind the start of the piece the ray meets its neighbo
 
 #ifndef EARS_PILOT
 void record(vec2 a, vec2 b, float back, vec3 ca, vec3 cb, vec4 fade) {
+#ifdef EARS_APPLY
+    // A continuation changes only the contribution of the finished
+    // record. In particular it cannot change the absorption grid.
+    ca *= branch_weight;
+    cb *= branch_weight;
+#endif
     if (max(ca.x, max(ca.y, ca.z)) <= 0.0)
         return;
     uint idx = atomicAdd(traced_segments, 1u);
@@ -959,7 +965,6 @@ void record_piece(vec2 p0, vec2 p1, mat4x3 colour, vec4 start, vec4 finish, floa
                   vec4 sigma, float distance_in_medium, uint depth) {
 #ifdef EARS_APPLY
     if (branch_weight == 0.0) return; // the primary drew this prefix
-    scale *= branch_weight;
 #endif
     vec2 d = p1 - p0;
     float t0 = 0.0, t1 = 1.0;
@@ -1009,8 +1014,10 @@ void record_piece(vec2 p0, vec2 p1, mat4x3 colour, vec4 start, vec4 finish, floa
     }
     // Keep the offset of the cuts independent of both the selected
     // depths and the coordinate that chooses chords in line space.
-    float offset = to_unit(owen(absorption_coordinates.y, hash_u32(seed ^ 0x80000000u)));
-    record(a, b, back, (colour * start) * scale, (colour * finish) * scale, vec4(selected, offset));
+    uint bits = owen(absorption_coordinates.y, hash_u32(seed ^ 0x80000000u));
+    vec3 ca = (colour * start) * scale, cb = (colour * finish) * scale;
+    float grid = packet_grid(ca, cb, selected, bits);
+    record(a, b, back, ca, cb, vec4(selected, grid));
 #else
     // Standard sampling and path inspection retain each distinct fade.
     if (sigma == vec4(sigma.x)) {
