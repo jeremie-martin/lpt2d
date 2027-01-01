@@ -8,8 +8,8 @@ their noise, being independent, drops out. It is the light that is compared, wit
 glowing insides of bodies, which have no noise. A denoised picture is then worth as many rays as a plain one of
 the same error takes, and has saved the time by which that one takes longer.
 
-What is judged already, of the same shot, reference and engine, is not judged again. Another engine, with new
-weights for instance, needs a file of its own.
+What is judged already, of the same shot, reference, engine and sampler, is not judged again. Another engine, with
+new weights for instance, or another sampler needs a file of its own; --against compares the two.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ import json
 import math
 import statistics
 import sys
+import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -79,14 +80,23 @@ def made_from(path: Path, reference: Path) -> list[str]:
     return of
 
 
-def judge(path: Path, reference: Path, pool: ProcessPoolExecutor, repeat: int) -> dict:
+def judge(
+    path: Path, reference: Path, pool: ProcessPoolExecutor, repeat: int, sampling: str
+) -> dict:
     shot = Shot.load(path)
     with np.load(reference) as made:
         shot.canvas.height, shot.canvas.width = made["bodies"].shape
     look = {k: getattr(shot.look, k) for k in dir(shot.look) if not k.startswith("_")}
     look = {k: v for k, v in look.items() if not callable(v)}
     found: dict = {"shot": path.stem, "plain": {}, "denoised": {}}
-    session = _lpt2d.RenderSession(shot.canvas.width, shot.canvas.height)
+    method = "weighted" if sampling == "ears" else sampling
+    session = _lpt2d.RenderSession(shot.canvas.width, shot.canvas.height, sampling=method)
+    fit = 0.0  # a still pays for it, and so each time here has it
+    if sampling == "ears":
+        session.train_ears(shot.to_cpp())  # the programs are made
+        began = time.perf_counter()
+        session.train_ears(shot.to_cpp())
+        fit = 1e3 * (time.perf_counter() - began)
     for kind, budgets in (("plain", PLAIN), ("denoised", DENOISED)):
         shot.trace.denoise = kind == "denoised"
         shot.trace.rays = 10_000
@@ -96,7 +106,7 @@ def judge(path: Path, reference: Path, pool: ProcessPoolExecutor, repeat: int) -
             again = repeat if rays <= 1_000_000 else 1
             times = [session.render_shot(shot.to_cpp()).time_ms for _ in range(again)]
             light = np.array(session.read_light(shot.look.exposure if shot.trace.denoise else None))
-            found[kind][rays] = (statistics.median(times), light)
+            found[kind][rays] = (fit + statistics.median(times), light)
     session.close()
     for kind in ("plain", "denoised"):  # only now: comparing would slow the frames that are timed
         compared = {
@@ -171,8 +181,10 @@ def comparison(shots: list[dict], before: list[dict]) -> str:
             for s in both
         )
         better, worse = (sum(sign * g > 0.1 for g, _ in gains) for sign in (1, -1))
+        slower = statistics.median(s["denoised"][n]["ms"] / old[s["shot"]][n]["ms"] for s in both)
         lines.append(
-            f"{int(n) / 1e6:6g}M rays: {statistics.fmean(g for g, _ in gains):+.2f}, "
+            f"{int(n) / 1e6:6g}M rays: {statistics.fmean(g for g, _ in gains):+.2f} "
+            f"in x{slower:.2f} the time, "
             f"{better} better, {worse} worse, "
             f"from {gains[0][0]:+.1f} ({gains[0][1]}) to {gains[-1][0]:+.1f} ({gains[-1][1]})"
         )
@@ -188,15 +200,21 @@ def main() -> None:
     parser.add_argument(
         "shots", type=Path, nargs="*", help="none: only print the table of what was judged"
     )
-    parser.add_argument("--against", type=Path, help="results of another engine, to compare with")
+    parser.add_argument(
+        "--against", type=Path, help="results of another engine or sampler, to compare with"
+    )
+    parser.add_argument("--sampling", choices=("standard", "weighted", "ears"), default="standard")
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--workers", type=int, default=6)
     args = parser.parse_args()
     found = json.loads(args.to.read_text()) if args.to.exists() else []
     done = {shot["shot"]: shot for shot in found}
     engine = hashlib.sha256(Path(_lpt2d.__file__).read_bytes()).hexdigest()
-    if args.shots and any(shot.get("engine") != engine for shot in done.values()):
-        parser.error(f"{args.to} was made with another engine: give this one a file of its own")
+    of_this = {"engine": engine, "sampling": args.sampling}
+    if args.shots and any(shot.get(k) != v for shot in done.values() for k, v in of_this.items()):
+        parser.error(
+            f"{args.to} was made with another engine or sampler: give this one its own file"
+        )
     with ProcessPoolExecutor(args.workers) as pool:
         for path in args.shots:
             reference = args.references / f"{path.stem}.npz"
@@ -206,7 +224,8 @@ def main() -> None:
             of = made_from(path, reference)
             if path.stem in done and done[path.stem]["made_from"] == of:
                 continue
-            made = {"engine": engine, "made_from": of, **judge(path, reference, pool, args.repeat)}
+            result = judge(path, reference, pool, args.repeat, args.sampling)
+            made = {**of_this, "made_from": of, **result}
             done[path.stem] = json.loads(json.dumps(made))
             args.to.write_text(json.dumps(list(done.values())))
     if not done:
