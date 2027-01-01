@@ -109,14 +109,18 @@ Measuring the noise from two halves of the rays gained 0.1 dB and cost a second 
 
 What it takes the noise to be assumes that each ray brings about the same light. Weighted
 sampling and EARS give rays weights of their own, yet stay close enough to it: on 24 shots that
-were not trained on, at 1280x720, the real variance was 0.6 to 0.8 of what is expected (middle shot), and 1.1 to
-1.2 with the standard sampler. Their gain is kept, without training again. PSNR of the picture, mean:
+were not trained on, the real variance was 0.6 to 0.8 of what is expected (middle shot), and 1.1 to
+1.2 with the standard sampler. Their gain is kept, without training again. At 1920x1080 on an RTX 4090,
+the mean PSNR of the denoised picture and the time of a frame (middle shot; EARS without its fit, 1 ms):
 
-| rays | standard | denoised | weighted | denoised | EARS | denoised |
+| rays | standard | | weighted | | EARS | |
 |---|---|---|---|---|---|---|
-| 125k | 31.2 | 43.8 | 33.6 | 46.2 | 33.3 | 45.9 |
-| 500k | 37.4 | 48.7 | 40.0 | 51.2 | 39.7 | 50.9 |
-| 2M | 43.6 | 53.6 | 46.5 | 56.1 | 46.1 | 55.9 |
+| 125k | 43.5 | 3.4 ms | 46.0 | 3.3 ms | 45.6 | 3.3 ms |
+| 500k | 48.6 | 5.6 ms | 51.1 | 5.5 ms | 50.8 | 5.0 ms |
+| 2M | 53.5 | 12.6 ms | 56.1 | 12.7 ms | 55.8 | 11.3 ms |
+| 4M | 55.9 | 22.9 ms | 58.6 | 22.0 ms | 58.4 | 20.1 ms |
+
+No shot is worse with weighted than with standard sampling. `judge.py --sampling` measures this again.
 
 ## Training it
 

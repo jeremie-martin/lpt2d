@@ -46,8 +46,10 @@ after a change to the tracer or to outlines; a scene that fails is saved under
 `.scratch/stress/` and `--explain` prints the offending pieces.
 
 ```bash
-python tools/stress.py --scenes 200 --seed 1
+python tools/stress.py --scenes 10 --seed 1   # several at once, each with other seeds
 ```
+
+A scene takes some 15 s of one processor core, whatever the graphics card.
 
 Use [Round](benchmarks/round/README.md) for renderer changes. The ordinary Python
 suite checks replay. Compare builds with the same compiler. Expect exact RGB
