@@ -1,5 +1,6 @@
 #include "export.h"
 #include "color.h"
+#include "renderer.h"
 #include "scene.h"
 #include "scenes.h"
 #include "serialize.h"

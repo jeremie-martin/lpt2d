@@ -1,13 +1,17 @@
 #include "light_layers.h"
 
 #include "gl_shader_utils.h"
+#include "linespace.h"
+#include "scene.h"
 #include "shaders.h"
 
 #include <algorithm>
 #include <cmath>
 #include <numeric>
 #include <stdexcept>
+#include <string>
 #include <utility>
+#include <variant>
 
 namespace {
 

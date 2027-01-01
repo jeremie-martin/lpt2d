@@ -1,15 +1,14 @@
 #pragma once
 
 #include <GL/glew.h>
-#include <stddef.h>
 #include <compare>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 #include "ears.h"

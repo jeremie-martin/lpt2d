@@ -2,6 +2,13 @@
 
 #include "session.h"
 
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+struct Scene;
+
 // A lamp's contribution is linear in its intensity until the look is
 // applied. Measure noise and trace at unit intensity. Use current powers
 // only when combining the layers.
