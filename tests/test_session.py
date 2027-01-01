@@ -78,9 +78,11 @@ def test_a_size_the_gpu_cannot_hold_is_refused_and_the_session_goes_on():
         for _ in range(2):
             with pytest.raises(RuntimeError, match="cannot hold an image of 30000 x 30000"):
                 session.render_shot(huge)
+            assert (session.width, session.height) == (1, 1)
         with pytest.raises(RuntimeError, match="no frame"):
             session.read_light()
         assert bytes(session.render_shot(shot).pixels) == before
+        assert session.read_light().shape == (session.height, session.width, 3) == (32, 48, 3)
     finally:
         session.close()
 

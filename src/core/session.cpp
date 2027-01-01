@@ -47,8 +47,6 @@ struct RenderSession::Impl {
     std::unique_ptr<LightLayers> layers;
     int64_t traced_rays = 0;
     int frame = 0;
-    int width;
-    int height;
     bool has_current_frame = false;
     std::chrono::steady_clock::time_point started; // of the last frame, once there is room for it
     std::optional<Look> undeveloped; // the look of a frame that has light and no picture yet
@@ -65,9 +63,6 @@ RenderSession::RenderSession(int width, int height, Profiling profiling, Samplin
     : impl_(std::make_unique<Impl>(sampling)) {
     if (width < 1 || height < 1)
         throw std::runtime_error("RenderSession: width and height must be >= 1");
-
-    impl_->width = width;
-    impl_->height = height;
 
     if (!impl_->gl.init())
         throw std::runtime_error("RenderSession: failed to initialize EGL context");
@@ -210,12 +205,11 @@ void RenderSession::trace_frame(const Shot& shot, int frame, Update update, bool
     const TraceConfig trace = shot.trace.to_trace_config(frame);
     refuse_faulty(trace, shot.trace.rays);
 
-    // Resize if canvas dimensions changed
-    if (shot.canvas.width != impl_->width || shot.canvas.height != impl_->height)
+    auto& r = impl_->renderer;
+    if (shot.canvas.width != r.width() || shot.canvas.height != r.height())
         resize(shot.canvas.width, shot.canvas.height);
 
     impl_->started = std::chrono::steady_clock::now();
-    auto& r = impl_->renderer;
     // An automatic camera can change its view when a lamp moves. Compare the
     // resolved bounds. The sources themselves are compared after placement.
     const auto& prev = impl_->previous;
@@ -343,8 +337,8 @@ RenderResult RenderSession::develop_result(const Look& look, std::chrono::steady
     impl_->undeveloped.reset();
     RenderResult result;
     r.read_pixels(result.pixels, look);
-    result.width = impl_->width;
-    result.height = impl_->height;
+    result.width = r.width();
+    result.height = r.height();
     result.total_rays = r.total_rays();
     result.traced_rays = impl_->traced_rays;
 
@@ -442,25 +436,22 @@ void RenderSession::close() {
 void RenderSession::resize(int width, int height) {
     use();
 
-    if (width == impl_->width && height == impl_->height)
+    auto& r = impl_->renderer;
+    if (width == r.width() && height == r.height())
         return;
     impl_->invalidate();
-    // If the GPU refuses the size, the renderer is left with one pixel, and so is the session.
-    impl_->width = impl_->height = 1;
     if (impl_->layers) impl_->layers->release();
-    impl_->renderer.resize(width, height);
-    impl_->width = width;
-    impl_->height = height;
+    r.resize(width, height);
 }
 
 int RenderSession::width() const {
     use();
-    return impl_->width;
+    return impl_->renderer.width();
 }
 
 int RenderSession::height() const {
     use();
-    return impl_->height;
+    return impl_->renderer.height();
 }
 
 MeasureSession::MeasureSession() {
