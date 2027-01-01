@@ -76,7 +76,8 @@ def test_movie_is_published_only_after_success(tmp_path):
     assert path.read_bytes() == b"previous"
     with FFmpegOutput(str(path), 8, 8) as out:
         out.write_frame(bytes(8 * 8 * 3))
-    assert path.read_bytes()[4:8] == b"ftyp"
+    film = path.read_bytes()
+    assert film[4:8] == b"ftyp" and film.index(b"moov") < film.index(b"mdat")
     assert list(tmp_path.iterdir()) == [path]
 
 

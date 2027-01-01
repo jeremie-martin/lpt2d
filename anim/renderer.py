@@ -84,6 +84,8 @@ class FFmpegOutput:
                 str(crf),
                 "-pix_fmt",
                 "yuv420p10le" if bits == 10 else "yuv420p",
+                # The index first, as YouTube asks: a film starts before all of it is there.
+                *(["-movflags", "+faststart"] if path.lower().endswith((".mp4", ".mov")) else []),
                 self._staged.path,
             ],
             stdin=subprocess.PIPE,

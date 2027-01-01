@@ -134,6 +134,26 @@ films, patches of 8 pixels flicker by 0.2 and 0.7 levels at 4M rays. A file of 8
 Mixing each finished frame with the one before and the one after where they agree takes off about a quarter of
 the flicker at 4M and 5 to 10% of the error. Twice the rays do as much, and blur nothing that moves.
 
+### For YouTube
+
+YouTube compresses what it is given again, to some 1.5 Mbit/s in VP9 at 1080p, 4 at 1440p and 10 in 4K (medians
+of 20 Shorts read by Sera Studio in October 2026; two of them had the last two). Three films put through these
+rates with ffmpeg and seen at 1920x1080, in dB to frames of 48M rays. This imitates YouTube, it is not YouTube:
+
+| uploaded | served | P65 turning | Annular | After the Rain |
+|---|---|---|---|---|
+| 1080p, 4M rays | 1080p | 44.0 | 39.8 | 26.6 |
+| 4K, 4M | 1080p | 44.9 | 41.2 | 26.8 |
+| 4K, 4M | 4K | 45.1 | 45.4 | 31.9 |
+| 4K, 16M | 4K | 45.6 | 46.5 | 32.3 |
+
+So render in 4K, with 4M to 16M rays. At the rate of 1080p, 48M rays are at most 0.7 dB better than 4M, 1M loses up to
+2 dB, and added grain helps nothing. What is full of fine light suffers most, whatever the rays.
+
+```python
+anim.render(animate, timeline, "short.mp4", settings=Shot.preset("final", width=2160, height=3840, rays=8_000_000))
+```
+
 ## Where it fails
 
 - Thin faint lines at the level of the noise are averaged away: weak caustics and single reflections far
