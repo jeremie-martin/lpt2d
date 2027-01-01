@@ -167,6 +167,7 @@ struct GPULighting {
     std::vector<uint32_t> share_ends;
     std::vector<GPUSpectralLine> spectral_lines;
     double total_power = 0.0;
+    double width_per_radian = 0.0; // for ordering work, independent of the scale of the power
     // Power scales the accumulated image. Only the packed tables affect paths.
     bool same_distribution(const GPULighting& other) const;
 };

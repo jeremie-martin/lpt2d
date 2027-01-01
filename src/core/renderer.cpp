@@ -529,6 +529,7 @@ void Renderer::set_lights(const GPULighting& gpu, uint32_t stream) {
     num_lights_ = (int)gpu.lights.size();
     total_power_ = gpu.total_power;
     light_stream_ = stream;
+    width_per_radian_ = gpu.width_per_radian;
 }
 
 void Renderer::reframe(const Bounds& bounds) {
@@ -905,6 +906,14 @@ void Renderer::trace(const TraceConfig& cfg, int64_t rays) {
     glUniform1ui(uniform("uNumEllipses"), num_ellipses_);
     glUniform1ui(uniform("uNumLights"), num_lights_);
     glUniform1ui(uniform("uRayCount"), (GLuint)rays);
+    // Ordering by the starting position as well as by heading narrows
+    // one span by 16 and widens the other by 16. Do so when the sum of
+    // the two distances across a workgroup decreases. See ray_of.
+    const double extent = std::max(view.max.x - view.min.x, view.max.y - view.min.y);
+    constexpr double tile = 16 * kGroupRays;
+    constexpr double never = std::numeric_limits<GLuint>::max();
+    const double block = width_per_radian_ > 0 ? tile * extent / width_per_radian_ : never;
+    glUniform1ui(uniform("uPositionBlock"), GLuint(std::ceil(std::clamp(block, tile, never))));
     glUniform1ui(uniform("uRayBase"), (GLuint)(total_rays_ & 0xFFFFFFFFll));
     glUniform1ui(uniform("uSeed"), trace_seed(cfg) ^ light_stream_);
     glUniform1ui(uniform("uMaxDepth"), cfg.depth);

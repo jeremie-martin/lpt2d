@@ -172,6 +172,7 @@ private:
     GLuint conic_ssbo_ = 0;
     GLuint light_ssbo_ = 0;
     uint32_t light_stream_ = 0;
+    double width_per_radian_ = 0.0;
     GLuint light_shares_ssbo_ = 0;
     GLuint spectral_lines_ssbo_ = 0;
     GLuint ellipse_ssbo_ = 0;

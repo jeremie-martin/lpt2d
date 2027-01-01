@@ -391,6 +391,7 @@ namespace {
 struct LightWriter {
     GPULighting& gpu;
     std::vector<double> up_to; // cumulative emitted power
+    double width_sum = 0.0, sweep = 0.0;
 
     // The numbers of a light that are its spectrum's.
     void set_spectrum(GPULight& gl, const LightSpectrum& spectrum) {
@@ -420,10 +421,12 @@ struct LightWriter {
 
     // Every light has its share of the rays. One that is off has none and is left out: the tracer
     // chooses among lights that shine.
-    void add_light(const GPULight& gl, float intensity) {
+    void add_light(const GPULight& gl, float intensity, double width, double angle = TWO_PI) {
         gpu.total_power += intensity;
         up_to.push_back(gpu.total_power);
         gpu.lights.push_back(gl);
+        width_sum += intensity * width;
+        sweep += angle;
     }
 
     void lamp(const Light& source, const Transform2D& placed, float intensity) {
@@ -439,11 +442,13 @@ struct LightWriter {
             [&](const PointLight& l) {
                 gl.type = 0;
                 gl.pos_a[0] = l.position.x; gl.pos_a[1] = l.position.y;
+                add_light(gl, intensity, 0);
             },
             [&](const SegmentLight& l) {
                 gl.type = 1;
                 gl.pos_a[0] = l.a.x; gl.pos_a[1] = l.a.y;
                 gl.pos_b[0] = l.b.x; gl.pos_b[1] = l.b.y;
+                add_light(gl, intensity, (l.b - l.a).length());
             },
             [&](const NeonLight& l) {
                 const Traced line = trace_shape(l.path(), placed);
@@ -455,7 +460,7 @@ struct LightWriter {
                     gl.source_radius = p.w;
                     gl.spread = p.first;
                     gl.softness = p.last;
-                    add_light(gl, intensity * p.length);
+                    add_light(gl, intensity * p.length, p.length);
                 }
             },
             [&](const ProjectorLight& l) {
@@ -467,12 +472,17 @@ struct LightWriter {
                 gl.dir[0] = d.x; gl.dir[1] = d.y;
                 gl.spread = l.spread * 0.5f; // store half-angle
                 gl.source_radius = l.source_radius;
+                add_light(gl, intensity, 2.0 * l.source_radius, l.spread);
             },
         }, light);
-        if (!neon) add_light(gl, intensity);
     }
 
     void finish() {
+        // A ray's starting position spans the width of its source.
+        // The heading coordinate runs through every source in turn.
+        // Use at least one view width for that sweep, even for narrow beams.
+        if (gpu.total_power > 0)
+            gpu.width_per_radian = (width_sum / gpu.total_power) / std::max(sweep, 1.0);
         for (const double power : up_to)
             gpu.share_ends.push_back(static_cast<uint32_t>(std::min(power / gpu.total_power * 0x1p32, 0x1p32 - 1.0)));
     }
@@ -513,7 +523,7 @@ GPULighting::GPULighting(const Scene& scene, const Bounds& bounds, Canvas canvas
         gl.pos_a[0] = centre.x; gl.pos_a[1] = centre.y;
         gl.source_radius = radius;
         writer.set_spectrum(gl, scene.sky.spectrum);
-        writer.add_light(gl, scene.sky.intensity * 2.0f * radius);
+        writer.add_light(gl, scene.sky.intensity * 2.0f * radius, 2.0 * radius);
     }
     std::map<const Material*, GPULight> glows; // a spectrum takes far longer to work out than a piece to add
     for (const SurfaceEmitter& e : emitters) {
@@ -528,7 +538,7 @@ GPULighting::GPULighting(const Scene& scene, const Bounds& bounds, Canvas canvas
         gl.around = e.surface;
         gl.pos_a[0] = e.at_start; gl.pos_a[1] = e.at_end;
         gl.pos_b[0] = (float)e.layer;
-        writer.add_light(gl, e.intensity);
+        writer.add_light(gl, e.intensity, e.length);
     }
 
     writer.finish();

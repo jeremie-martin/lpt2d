@@ -227,6 +227,7 @@ uniform uint uNumRuns;
 uniform uint uNumRegions;
 uniform uint uNumLights;
 uniform uint uRayCount;   // rays in this dispatch
+uniform uint uPositionBlock; // first block large enough to group by starting position too
 uniform uint uRayBase;    // the first one's number in the frame
 uniform uint uSeed;       // frame seed
 uniform uint uMaxDepth;
@@ -1178,8 +1179,19 @@ uint ray_of(uint gid) {
     uint ray = uRayBase + gid, end = uRayBase + uRayCount;
     for (int k = 24; k > 0; k--) {
         uint size = 1u << k, first = ray & ~(size - 1u);
-        if (first >= uRayBase && size <= end - first)
-            return first | (bitfieldReverse(ray - first) >> (32 - k));
+        if (first >= uRayBase && size <= end - first) {
+            uint rank = ray - first;
+            if (size >= uPositionBlock) {
+                // Make each group of 64 share the high four bits of the
+                // position coordinate. The top nibbles of the dimension 3
+                // Sobol columns cycle through 8, 12, 6, 9, 14, 5. Cancel
+                // each lane bit with the one six places on, folding the
+                // last two back by C[i+4] = C[i] xor C[i+2]. Only bits
+                // 6..9 change. Repeating the operation undoes it.
+                rank ^= ((rank & 15u) ^ (((rank >> 4u) & 3u) * 5u)) << 6u;
+            }
+            return first | (bitfieldReverse(rank) >> (32 - k));
+        }
     }
     return ray;
 }

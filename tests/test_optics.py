@@ -179,6 +179,30 @@ def continuing(s, previous):
 # ── Directions ──────────────────────────────────────────────────────────
 
 
+def test_grouping_by_position_traces_the_same_set_of_rays():
+    # In a close view the aperture matters to work ordering. In a wide
+    # view it is tiny. Include several full blocks and a partial group.
+    wall = {"type": "segment", "a": [1, -2], "b": [1, 2], "material_id": "wall"}
+    lamp = beam((-1, 0), (1, 0), radius=0.5, spread=0.3)
+    rays = 2**15 + 2**13 + 2**10 + 17
+
+    def ordered(span):
+        shot = json_shot(
+            {"wall": material("absorber")},
+            [wall],
+            [lamp],
+            bounds=(-span, -span, span, span),
+            size=(64, 64),
+            depth=1,
+        )
+        pieces = trace(shot, rays)
+        assert len(pieces) == rays
+        assert np.unique(pieces[:, 11]).size == rays
+        return pieces[pieces[:, 11].argsort()]
+
+    np.testing.assert_array_equal(ordered(2.0), ordered(128.0))
+
+
 @pytest.mark.parametrize("tilt", [0.2, 0.7, 1.3])
 def test_mirror_reflects_at_the_angle_of_incidence(tilt):
     along = unit(tilt)  # the mirror passes through the origin in this direction

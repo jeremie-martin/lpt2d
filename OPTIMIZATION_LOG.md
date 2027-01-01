@@ -29,6 +29,22 @@ changing the distribution of paths. Report error in linear light and after
 the look. Check peak local errors, signed patch averages and changes between
 frames before calling a smaller budget a match.
 
+### Grouping rays by starting position
+
+The tracer already schedules a block of Sobol points by direction. For a
+wide source, keeping nearby origins together too saves cache misses.
+Exchange four bits of angular resolution for four bits of position when
+that reduces the estimated span of a workgroup on screen. This only
+permutes the ray numbers within a dispatch. Point lights on their own
+keep the original order.
+
+Against `9b5cf00`, GCC Release, Round core at 1920 × 1080, 10M rays,
+eight repeats on the RTX 4090, the geometric mean time fell 2.7% in
+standard and 3.4% in weighted mode. The largest gain was 12% on Cochlea
+and the largest slowdown was 1.1% on Crossing. On Intel at 1280 × 720
+and 262,144 rays over all 23 shots, the means fell 4.1% and 3.8%.
+All these comparisons matched byte for byte in RGB and HDR.
+
 ### Drawing an absorbing path once at `0ea1fc8`
 
 The [absorption integral](docs/LINE_SPACE.md#absorption) needs the optical
