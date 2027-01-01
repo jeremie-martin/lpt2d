@@ -110,23 +110,34 @@ def tiles(values):
     return sums / np.outer(np.diff(y), np.diff(x))[..., None]
 
 
-class Errors:
-    """Summarize repeated trials against two independent high-budget renders.
+class Reference:
+    """Reduce two independent renders once for every method and budget.
 
     Each array has shape (frames, height, width, channels). Use double precision
     before subtracting, including for differences between consecutive RGB frames.
     """
 
     def __init__(self, a, b):
-        self.target = np.add(a, b, dtype=np.float64) * 0.5
-        self.floor = np.square(np.subtract(a, b, dtype=np.float64)).mean() / 4
-        self.total = np.zeros_like(self.target)
+        self.target = np.add(a, b, dtype=np.float64)
+        self.target *= 0.5
+        self.target.setflags(write=False)
+        diff = np.subtract(a, b, dtype=np.float64)
+        self.floor = np.square(diff, out=diff).mean() / 4
+        self.rms = math.sqrt(np.square(self.target, out=diff).mean())
+
+
+class Errors:
+    """Accumulate one method at one budget against the shared reference."""
+
+    def __init__(self, reference):
+        self.reference = reference
+        self.total = np.zeros_like(reference.target)
         self.patches = []
         self.coarse = []
         self.mse = []
 
     def add(self, trial):
-        error = trial - self.target
+        error = trial - self.reference.target
         self.total += error
         # Pool signed errors first to expose noise that moves many pixels together.
         self.coarse.append(np.square(tiles(error)).mean(axis=(1, 2, 3)))
@@ -140,7 +151,8 @@ class Errors:
         trial_mse = np.mean(self.mse, axis=1).tolist()
         trial_coarse = np.mean(self.coarse, axis=1).tolist()
         mse = statistics.mean(trial_mse)
-        mean_square = np.square(mean_error).mean()
+        drift = mean_error.mean(axis=(0, 1, 2)).tolist()
+        mean_square = np.square(mean_error, out=mean_error).mean()
         # The common reference cancels in the between-trial sample variance.
         variance = max(0.0, (mse - mean_square) * n / (n - 1))
         patches = np.sum(self.patches, axis=0)
@@ -161,15 +173,15 @@ class Errors:
             "worst_tile_rmse": math.sqrt(np.max(patches) / n),
             "omit_one": omitted,
             "noise_rms": math.sqrt(variance),
-            "reference_rms": math.sqrt(np.square(self.target).mean()),
-            "reference_noise_rms": math.sqrt(self.floor),
-            "channel_drift": mean_error.mean(axis=(0, 1, 2)).tolist(),
+            "reference_rms": self.reference.rms,
+            "reference_noise_rms": math.sqrt(self.reference.floor),
+            "channel_drift": drift,
             # A signed estimate. Negative values are possible even for a perfect match.
-            "bias_squared": float(mean_square - variance / n - self.floor),
+            "bias_squared": float(mean_square - variance / n - self.reference.floor),
             "sample_mse": trial_mse,
         }
         # A pooled gain can conceal a regression at a quiet point in a clip.
-        if len(self.target) > 1:
+        if len(self.total) > 1:
             result["by_frame"] = [
                 {
                     "rmse": math.sqrt(m),
@@ -308,6 +320,13 @@ def time_budget(sample, workers, rays, reference, first_seed, stride, pilot_ms):
     }
 
 
+def references(worker, rows, rays, first_seed):
+    """Only keep the reduced targets and digests, releasing both raw clips."""
+    refs = [render(worker, rows, rays, first_seed + i, False) for i in range(2)]
+    a, b = [entry[0] for entry in refs]
+    return {k: Reference(a[k], b[k]) for k in a}, [r[2] for r in refs]
+
+
 def measure(rows, workers, args, *, plan_row=None):
     def sample(worker, rays, seed, **kwargs):
         return render(worker, rows, rays, seed, args.vary_seeds, **kwargs)
@@ -324,8 +343,7 @@ def measure(rows, workers, args, *, plan_row=None):
     # Reference streams never overlap the trials, even with a different seed per frame.
     stride = len(rows) if args.vary_seeds else 1
     # Keep the reference clips identical when comparing locked and varying seeds.
-    refs = [render(workers[0], rows, reference, args.reference_seed + i, False) for i in range(2)]
-    a, b = [entry[0] for entry in refs]
+    targets, hashes = references(workers[0], rows, reference, args.reference_seed)
     plan = estimate = None
     source = plan_row or rows[0]
     if args.sampling in ("planned", *suite.EARS_METHODS):
@@ -348,8 +366,9 @@ def measure(rows, workers, args, *, plan_row=None):
             stride,
             plan["pilot_ms"] if plan else 0,
         )
-    trials = []
-    for rays in budgets:
+
+    def at_budget(rays):
+        # All full-size sums and trial buffers die before the next budget.
         # Replay the last seed. Warming with the first would give it free cached light.
         last_seed = args.first_seed + (args.seeds - 1) * stride
         counts_per_run = [rays] * len(workers)
@@ -361,7 +380,7 @@ def measure(rows, workers, args, *, plan_row=None):
             sample(p, n, last_seed, warmup=True)[2]
             for p, n in zip(workers, counts_per_run, strict=True)
         ]
-        errors = [{k: Errors(a[k], b[k]) for k in a} for _ in workers]
+        errors = [{k: Errors(target) for k, target in targets.items()} for _ in workers]
         times = [[] for _ in workers]
         counts = [[] for _ in workers]
         for j in range(args.seeds):
@@ -374,8 +393,8 @@ def measure(rows, workers, args, *, plan_row=None):
                     raise RuntimeError(f"Unstable replay of {rows[0]['name']} at {n} rays")
                 times[i].append(ms)
                 counts[i].append(traced)
-                for key, values in images.items():
-                    errors[i][key].add(values)
+                for key in images:
+                    errors[i][key].add(images[key])
                 del images
         runs = []
         for i, series in enumerate(times):
@@ -402,11 +421,13 @@ def measure(rows, workers, args, *, plan_row=None):
         trial = {"rays": rays, "runs": runs}
         if args.screen is not None or timing:
             trial["candidate_rays"] = counts_per_run[1]
-        trials.append(trial)
+        return trial
+
+    trials = [at_budget(rays) for rays in budgets]
     return {
         "inputs": [{k: row[k] for k in ("name", "frame", "sha256")} for row in rows],
         "reference_rays": reference,
-        "references": [r[2] for r in refs],
+        "references": hashes,
         "plan": plan,
         "estimate": estimate,
         "timing": timing,

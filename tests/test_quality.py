@@ -1,6 +1,7 @@
 """The sampling benchmark must notice errors that can hide in a frame average."""
 
 import json
+import weakref
 from pathlib import Path
 
 import numpy as np
@@ -183,7 +184,7 @@ def test_screen_rejects_bad_fractions_and_conflicting_budgets(tmp_path, extra):
 
 def test_constant_shift_has_bias_without_noise_even_across_black():
     reference = np.zeros((1, 21, 33, 3), dtype=np.float32)
-    scores = quality.Errors(reference, reference)
+    scores = quality.Errors(quality.Reference(reference, reference))
     for _ in range(4):
         scores.add(reference + [-1.0, 0.0, 1.0])
     result = scores.report()
@@ -195,7 +196,7 @@ def test_constant_shift_has_bias_without_noise_even_across_black():
 
 def test_reference_and_trial_noise_are_separate_from_persistent_error():
     blank = np.zeros((1, 1, 1, 3), dtype=np.uint8)
-    scores = quality.Errors(blank + 8, blank + 12)
+    scores = quality.Errors(quality.Reference(blank + 8, blank + 12))
     for level in (7, 9, 11, 13):
         scores.add(blank + level)
     result = scores.report()
@@ -206,10 +207,36 @@ def test_reference_and_trial_noise_are_separate_from_persistent_error():
     assert result["bias_squared"] == pytest.approx(-4 - 5 / 3)
 
 
+def test_only_the_shared_target_survives_between_budgets(tmp_path, monkeypatch):
+    args = quality.parse_args(
+        ["build", "--rays", "8", "16", "--seeds", "2", "--out", str(tmp_path / "r.json")]
+    )
+    targets = []
+    sums = weakref.WeakSet()
+
+    class Tracked(quality.Errors):
+        def __init__(self, reference):
+            super().__init__(reference)
+            targets.append(weakref.ref(reference))
+            sums.add(self)
+            assert targets[(len(targets) - 1) % 2]() is reference
+            assert len(sums) <= 4  # HDR and RGB per worker
+
+    def sample(worker, rows, rays, seed, vary, **kwargs):
+        frame = np.zeros((1, 1, 1, 3))
+        return {"hdr": frame, "rgb": frame}, [1], [seed], [rays]
+
+    monkeypatch.setattr(quality, "render", sample)
+    monkeypatch.setattr(quality, "Errors", Tracked)
+    report = quality.measure(bench_round.shots()[:1], [0, 1], args)
+    assert len(report["trials"]) == 2
+    assert not sums and all(ref() is None for ref in targets)
+
+
 def test_a_missed_feature_at_the_edge_does_not_disappear_in_the_average():
     light = np.zeros((1, 65, 97, 3))
     light[0, -17:, -17:] = 2
-    scores = quality.Errors(light, light)
+    scores = quality.Errors(quality.Reference(light, light))
     scores.add(np.zeros_like(light))
     scores.add(np.zeros_like(light))
     result = scores.report()
@@ -221,7 +248,7 @@ def test_clip_match_reports_a_regression_on_an_individual_transition():
     def errors(values):
         trial = np.asarray(values, dtype=float)[:, None, None, None]
         blank = np.zeros_like(trial)
-        scores = quality.Errors(blank, blank)
+        scores = quality.Errors(quality.Reference(blank, blank))
         scores.add(trial)
         scores.add(-trial)
         return scores.report()
@@ -272,7 +299,7 @@ def test_omitting_a_pair_finds_the_new_worst_tile_and_flags_a_fragile_match():
     other[:, :, 16:] = 3
 
     def run(images, ms):
-        scores = quality.Errors(blank, blank)
+        scores = quality.Errors(quality.Reference(blank, blank))
         for image in images:
             scores.add(image)
         errors = scores.report()
@@ -301,7 +328,7 @@ def test_coherent_noise_survives_averaging_even_when_pixel_errors_match():
     for period, coarse_rmse in [(1, 0), (16, 1)]:
         noise = np.ones_like(ref)
         noise[:, :, (np.arange(32) // period) % 2 == 0] *= -1
-        scores = quality.Errors(ref, ref)
+        scores = quality.Errors(quality.Reference(ref, ref))
         scores.add(ref + noise)
         scores.add(ref - noise)
         result = scores.report()
@@ -316,9 +343,9 @@ def test_temporal_error_removes_real_motion_and_keeps_flicker():
     flickering = steady.copy()
     flickering[1] -= 6
     for series, change in [(steady, 0), (flickering, 6)]:
-        scores = quality.Errors(ref, ref)
+        scores = quality.Errors(quality.Reference(ref, ref))
         delta = quality.changes(ref)
-        temporal = quality.Errors(delta, delta)
+        temporal = quality.Errors(quality.Reference(delta, delta))
         for _ in range(2):
             scores.add(series)
             temporal.add(quality.changes(series))
