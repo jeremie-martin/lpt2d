@@ -69,6 +69,10 @@ static constexpr auto sobol_directions(const SobolDimension (&dims)[N]) {
 
 constexpr int64_t kSegmentBudget = 640'000'000; // bytes: what the segments of one dispatch may take
 constexpr int64_t kGroupRays = 64;             // local_size_x in trace.comp
+// Allow at most four times the traversal of a full 16M-record batch.
+// Storage estimates cannot limit work on invisible paths or after the
+// output buffer fills. Every extra child can replay the entire prefix.
+constexpr int64_t kMaxTraceSteps = 64'000'000;
 
 // ─── Renderer implementation ─────────────────────────────────────────
 
@@ -879,13 +883,14 @@ Renderer::TraceLimit Renderer::trace_limit(int depth) const {
     const int64_t capacity = std::min<int64_t>(block, kSegmentBudget) / stride;
     // The first edge is shared by every child. Even an optimistic batch
     // must fit the queue, the indirect dispatch and the atomic counter.
-    const int64_t edges = 1 + (int64_t(depth) - 1) * (split ? ears::kChildren : 1);
+    const int64_t paths = split ? ears::kChildren : 1;
+    const int64_t edges = 1 + (int64_t(depth) - 1) * paths;
     const int64_t worst = edges * records_per_piece_;
     if (depth < 1 || worst > capacity)
         throw std::invalid_argument("Renderer: the path of one ray of that depth is more than is traced at once");
     const bool estimate = estimated_records_ && !retry_ && segment_format_ != SegmentFormat::Paths;
     const int64_t per_ray = estimate ? std::min<int64_t>(worst, estimated_records_) : worst;
-    int64_t rays = std::min(capacity / per_ray, groups * kGroupRays);
+    int64_t rays = std::min({capacity / per_ray, groups * kGroupRays, kMaxTraceSteps / (depth * paths)});
     rays = std::min(rays, std::numeric_limits<uint32_t>::max() / worst);
     if (split) {
         // A queue entry holds batch-relative index * kChildren + extra count.

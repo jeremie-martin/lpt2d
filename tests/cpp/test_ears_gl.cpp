@@ -10,6 +10,28 @@
 #include <utility>
 #include <vector>
 
+TEST(stale_record_estimates_cannot_unbound_traversal_or_replay) {
+    HeadlessGL gl;
+    REQUIRE_TRUE(gl.init());
+    Renderer r(Sampling::Weighted);
+    REQUIRE_TRUE(r.init());
+    Scene scene;
+    scene.lights.emplace_back(PointLight{});
+    for (bool split : {false, true}) {
+        ears::Policy plan;
+        plan.records = 1; // a pilot where all rays escape immediately
+        plan.stats.splits = split;
+        for (auto& cell : plan.rates) cell = {1, split ? 8.0f : 0.0f};
+        r.set_ears(plan);
+        r.upload_scene(scene, Bounds{{-1, -1}, {1, 1}});
+        for (int depth : {1, 1024, 100000}) {
+            const auto rays = r.most_rays(depth);
+            ASSERT_TRUE(rays > 0);
+            ASSERT_TRUE(rays * depth * (split ? ears::kChildren : 1) <= 64'000'000);
+        }
+    }
+}
+
 // Exercise the path estimator independently of how the pilot fits rates.
 TEST(ears_roulette_before_and_after_a_split) {
     Shot shot;

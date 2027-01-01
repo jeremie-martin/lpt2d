@@ -298,6 +298,10 @@ eight children. The GPU queues one record per branching primary. Extra
 children replay the prefix without drawing it.
 
 The pilot estimates both the batch size and the space needed for segments.
+An independent limit allows at most 64 million path steps in a submission,
+including the deepest possible replay for every child. This bounds traversal
+even when the scene changes and all the rays outlive the pilot. Time per
+step still depends on scene complexity and the GPU.
 The tracer counts every segment even if it runs out of space to store them.
 If a batch does not fit, the renderer retries it with more space or in
 smaller batches. Only accepted batches advance the ray sequence, contribute

@@ -21,8 +21,8 @@ FrameTrace::FrameTrace(Renderer& renderer, const TraceConfig& cfg, int64_t total
     // Batches traced and accumulated per GPU submission. Each submission is
     // waited for, so this bounds how long one runs: the kernel cancels work that
     // holds the GPU for too long (20 s on Intel), which used to return an empty
-    // frame without an error. The count never depends on timing, so a frame is
-    // split the same way on every run.
+    // frame without an error. most_rays accounts for worst-case traversal
+    // as well as storage. Neither limit depends on timing.
     constexpr int64_t kMaxBatches = 16;
     const int64_t most = renderer.most_rays(cfg.depth);
     batch_ = std::min<int64_t>(cfg.batch_size, most);
