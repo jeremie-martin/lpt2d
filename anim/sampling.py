@@ -26,10 +26,15 @@ def plan_ears(
     Set ``split=False`` to allow early termination only. Vary ``seed`` (an
     unsigned 32-bit integer) to test sensitivity to the pilot scramble.
     The seed of the rendered frame is independent of this setting.
+    The pilot needs one path to fit in a GPU storage block and limits
+    ``rays * shot.trace.depth * 24`` to 640,000,000 bytes. It reads paths
+    in batches and releases its GPU storage before fitting.
 
     Reuse the same plan across a sequence, including for random access.
     A plan carries sampling rates. Moving a light or a shape still traces
-    the new scene. A poor fit can increase noise or time. Check representative
+    the new scene. If the clip starts dark, train on a later, lit frame.
+    A pilot with no useful signal leaves ordinary weighted sampling in
+    place. A poor fit can increase noise or time. Check representative
     frames against ordinary weighted sampling. See docs/SEED_MODE.md.
 
     An existing weighted RenderSession can call ``train_ears`` to fit and

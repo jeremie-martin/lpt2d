@@ -99,6 +99,15 @@ then candidate, regardless of execution order. For each shot, `samples` and
 the warm-up. The RGB and HDR hash histories include the initial warm-up and any
 revisits. Build-specific reports belong under `build/`.
 
+For a **compiler comparison**, check each compiler against its own baseline
+first. A compiler can fuse a multiply and add in the CPU colour fit or
+geometry setup. That changes rounding before the GPU sees the scene. To
+isolate this effect, build both extensions in fresh directories with
+`-DCMAKE_CXX_FLAGS=-ffp-contract=off` using GCC and Clang, then run the
+same byte checks again. Keep the CPU, GPU and driver fixed. A match with
+these settings gives a useful control for that machine. Release builds on
+different toolchains or devices have no cross-platform bitwise guarantee.
+
 Use `--sampling ears` or `--sampling ears-roulette` to regression-test
 the same continuation method in two builds. `bench_round.py` fits a
 fresh plan on **each** shot, including motion snapshots. Its frame time

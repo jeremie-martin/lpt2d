@@ -12,7 +12,10 @@ its batches (`src/core/renderer.cpp`, `trace_seed`). Nothing depends on wall
 clock time or on what a session rendered before. Progressive previews can
 change the number of rays submitted per refresh. At the same ray count
 and framing they use the same [accumulation boundaries](LINE_SPACE.md)
-as a final render.
+as a final render. Reproduce pixels with the same renderer build, sampling
+plan, GPU and driver. Even on the same GPU, different compilers can round
+the geometry and colour data differently before tracing. See the
+[Round comparison procedure](../benchmarks/round/README.md#performance).
 
 It is saved in the shot, under `trace`, because it changes what the shot looks
 like over time: the GUI, the CLI and Python must agree on it. The frame number

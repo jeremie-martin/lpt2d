@@ -1089,9 +1089,13 @@ class RenderSession:
     def train_ears(
         self, shot: Shot, *, rays: int = 1024, split: bool = True, seed: int = 0
     ) -> EarsPlan:
-        """Fit and install an experimental continuation policy on a weighted session.
-        Discards the last frame. On failure the previous plan remains
-        installed. See anim.plan_ears."""
+        """Fit and install a continuation policy on a weighted session.
+
+        The independent pilot traces `rays` paths. `seed` is an unsigned
+        32-bit pilot scramble, separate from the rendered frame's seed.
+        Set `split=False` to allow early termination only. Training
+        invalidates the last frame. If the fit or upload fails, the
+        previous plan remains installed. See anim.plan_ears."""
         ...
     def _sampling_control(
         self, shot: Shot, *, rays: int = 1024, seed: int = 0, rate: float | None = None
