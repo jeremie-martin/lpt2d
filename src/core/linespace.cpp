@@ -10,7 +10,6 @@
 #include <numbers>
 #include <stdexcept>
 #include <string>
-#include <string_view>
 
 namespace {
 
@@ -54,15 +53,8 @@ double now_ms() {
 
 } // namespace
 
-Sampling parse_sampling(std::string_view name) {
-    if (name == "standard") return Sampling::Standard;
-    if (name == "weighted") return Sampling::Weighted;
-    throw std::invalid_argument("unknown sampling method '" + std::string(name) + "'");
-}
-
-std::string segment_defines(Sampling sampling, SegmentFormat format) {
+std::string segment_defines(SegmentFormat format) {
     std::string source = "#define SEGMENT_FLOATS " + std::to_string(static_cast<int>(format)) + "\n";
-    if (sampling == Sampling::Weighted) source += "#define WEIGHTED_SAMPLING\n";
     if (format == SegmentFormat::Paths) source += "#define PATH_RECORDS\n";
     if (format == SegmentFormat::Packet) {
         source += "#define SPECTRAL_PACKET\n";
@@ -153,7 +145,7 @@ bool LineSpace::init(int width, int height, Profiling profiling) {
 }
 
 std::string LineSpace::shader_header(SegmentFormat format) const {
-    return "#version 430 core\n" + segment_defines(sampling_, format) +
+    return "#version 430 core\n" + segment_defines(format) +
            "#define LEVELS " + std::to_string(kLevels) + "\n" +
            "#define TILE_WIDTH " + std::to_string(kTileWidth) + "\n" +
            "#define TILE_HEIGHT " + std::to_string(kLongest / 2) + "\n";

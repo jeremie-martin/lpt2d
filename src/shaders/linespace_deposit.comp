@@ -108,14 +108,10 @@ void add(int o, int k, int r, int a, int b, vec3 w) {
 //
 float seg_number;
 float chord_sample(float p) {
-#ifdef WEIGHTED_SAMPLING
     // The block is drawn exactly when the fifth Sobol coordinate is in
     // [0, p). Conditional on that choice it is uniform there. Stretching
     // it back to [0, 1) stratifies the chord choice among neighbouring rays.
     return seg_number / p;
-#else
-    return rand();
-#endif
 }
 
 // One row: only the sum of the two ends shows, and rounding that at random is
@@ -211,13 +207,9 @@ void put(int k, int r, vec3 w, float p) {
 // next to a lamp as smooth as it is further away, where leaving it to chance
 // would make it as rough as that few rays picked at random.
 const float FULL = 128.0;
-#ifdef WEIGHTED_SAMPLING
-// Bound the contribution of a survivor near a lamp or caustic. Inverse
-// weights of up to 256 made a few pixels dominate the linear-light error.
+// A retained ray carries at most eight times its ordinary weight from
+// this step, even in the row containing a lamp or a caustic.
 const float MIN_SHARE = 1.0 / 8.0;
-#else
-const float MIN_SHARE = 0.5 / FULL;
-#endif
 
 int level_near(int k, int r) {
     for (; k > 0; k--) {

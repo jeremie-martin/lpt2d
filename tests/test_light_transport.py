@@ -347,7 +347,8 @@ def light_around_a_point(px: float, py: float, size: int, samples: int = 200_000
     return image
 
 
-def test_weighted_point_keeps_the_nearest_rows_quiet():
+@pytest.mark.parametrize("sampling", ["standard", "weighted"])
+def test_point_keeps_the_nearest_rows_quiet(sampling):
     """Compare the shape of the bright inner ring to a continuous fan of rays."""
     size = 40
     at = (0.0131, 0.0237)
@@ -359,7 +360,7 @@ def test_weighted_point_keeps_the_nearest_rows_quiet():
     sh = json_shot(
         {}, [], [point(*at)], size=(size, size), rays=16_384, depth=1, seed_mode="decorrelated"
     )
-    measured = light(sh, frames=range(4), sampling="weighted").sum(axis=3)[:, ring]
+    measured = light(sh, frames=range(4), sampling=sampling).sum(axis=3)[:, ring]
     # Each frame gets its own normalisation. Measure the error before
     # averaging frames so that noise cannot cancel out.
     measured *= expected.sum() / measured.sum(axis=1, keepdims=True)

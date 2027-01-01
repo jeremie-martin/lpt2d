@@ -25,6 +25,12 @@
 #include <utility>
 #include <variant>
 
+Sampling parse_sampling(std::string_view name) {
+    if (name == "standard") return Sampling::Standard;
+    if (name == "weighted") return Sampling::Weighted;
+    throw std::invalid_argument("unknown sampling method '" + std::string(name) + "'");
+}
+
 // One seed per frame: the same for every frame in Deterministic mode, so
 // that noise does not flicker; different per frame in Decorrelated mode.
 static uint32_t trace_seed(const TraceConfig& cfg) {
@@ -116,7 +122,7 @@ bool Renderer::hold(int width, int height) {
     width_ = width;
     height_ = height;
     // Line space first: it is what a GPU refuses, and it says so before anything is allocated.
-    if (!linespace_) linespace_ = std::make_unique<LineSpace>(sampling_);
+    if (!linespace_) linespace_ = std::make_unique<LineSpace>();
     if (!linespace_->init(width, height, profiling_) || !create_framebuffers()) {
         linespace_.reset();
         delete_framebuffers();
@@ -306,7 +312,8 @@ GLuint Renderer::trace_program(bool surfaces, bool single_word, Tracer variant) 
     if (auto it = trace_programs_.find(key); it != trace_programs_.end()) return it->second;
 
     std::string source = "#version 430 core\n";
-    source += segment_defines(sampling_, segment_format_);
+    if (sampling_ == Sampling::Weighted) source += "#define WEIGHTED_SAMPLING\n";
+    source += segment_defines(segment_format_);
     source += surfaces ? "#define SURFACES true\n" : "#define SURFACES false\n";
     if (single_word) source += "#define SINGLE_REGION_WORD\n";
     if (variant == Tracer::Indexed) source += "#define RAY_INDEX\n";

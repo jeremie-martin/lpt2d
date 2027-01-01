@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -23,6 +24,10 @@
 struct Look;
 struct Scene;
 struct TraceConfig;
+
+// One path sampler per renderer. Deposition only needs the segment format.
+enum class Sampling { Standard, Weighted };
+Sampling parse_sampling(std::string_view name);
 
 class Renderer {
 public:

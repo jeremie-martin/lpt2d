@@ -376,11 +376,12 @@ TEST(comparing_last_saved_uses_the_document_snapshot_and_never_opens_a_file) {
     Editor editor(Sampling::Weighted);
     App& app = editor.app;
     app.scene().lights.push_back(PointLight{"lamp", {-0.9f, 0}});
-    app.scene().materials["paper"] = mat_absorber();
+    app.scene().materials["paper"] = mat_diffuse(0.5f);
     app.scene().materials["paper"].fill = 1;
     app.scene().shapes.push_back(Circle{"disc", {}, 0.8f, "paper"});
     const auto path = fs::temp_directory_path() / "lpt2d_compare.json";
     REQUIRE_TRUE(app.doc.save(path));
+    fs::remove(path); // last saved belongs to this session, regardless of later changes on disk
     update_preview(app, app.scene());
     const auto pixels = [](unsigned texture) {
         std::vector<uint8_t> rgb(64 * 64 * 3);
@@ -389,11 +390,18 @@ TEST(comparing_last_saved_uses_the_document_snapshot_and_never_opens_a_file) {
         return rgb;
     };
     const auto saved = pixels(app.preview.texture());
+    // The test shot must distinguish a weighted comparison from one
+    // that accidentally falls back to the default sampler.
+    {
+        Preview standard(Sampling::Standard);
+        standard.update(app.doc.shot, app.scene(), app.frame);
+        REQUIRE_TRUE(standard.complete() && app.preview.complete());
+        REQUIRE_TRUE(pixels(standard.texture()) != saved);
+    }
     app.doc.shot.look.warmth = 1;
     update_preview(app, app.scene());
     const auto edited = pixels(app.preview.texture());
     REQUIRE_TRUE(saved != edited);
-    fs::remove(path); // last saved belongs to this session, regardless of later changes on disk
     compare_last_saved(app);
     REQUIRE_TRUE(app.comparison.active());
     app.reference.step(app.doc.shot.canvas, app.frame);

@@ -29,14 +29,14 @@ installing a policy and reports what the current GPU provides.
 The renderer chooses how to spend the shot's ray budget. Its sampling method
 applies to the entire session, including previews and retries. It does not
 change the shot file. Set the same method when reproducing an export. Both
-methods follow the seed rules above.
+methods follow the seed rules above and stratify
+[line-space rounding](LINE_SPACE.md) in the same way.
 
 - `standard` is the default. At a surface each ray can be reflected,
   transmitted, scattered or absorbed.
 - `weighted` keeps more paths at partially absorbing surfaces and reduces
-  their weights. It also stratifies [line-space rounding](LINE_SPACE.md).
-  It changes the noise, including at a fixed seed. It uses no pilot renders
-  or image filter.
+  their weights. It changes the noise, including at a fixed seed. It uses
+  no pilot renders or image filter.
 
 Each surface poses a binary choice. Glass and splitters reflect or
 transmit. Opaque surfaces reflect (specular or diffuse) or absorb.

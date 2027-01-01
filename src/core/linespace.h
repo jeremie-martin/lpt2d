@@ -33,17 +33,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
-#include <string_view>
 
 // What a frame's time goes to. Measuring it means waiting for the GPU after each step, which
 // costs a little; counting segments and deposits also slows the deposits themselves, so the
 // times of a counted frame are not those of a render.
 enum class Profiling { Off, Times, Counts };
-
-// A sampling method belongs to the renderer. The same choice is used for
-// tracing and drawing every batch, including any retry after an overflow.
-enum class Sampling { Standard, Weighted };
-Sampling parse_sampling(std::string_view name);
 
 struct RenderProfile {
     double trace_ms = 0.0, deposit_ms = 0.0, gather_ms = 0.0; // since the image was last sized
@@ -62,7 +56,7 @@ enum class SegmentFormat { Exponential = 10, Paths = kSegmentFloats, Packet = 16
 constexpr size_t segment_bytes(SegmentFormat format) {
     return static_cast<size_t>(format) * sizeof(float);
 }
-std::string segment_defines(Sampling sampling, SegmentFormat format);
+std::string segment_defines(SegmentFormat format);
 
 class LineSpace {
 public:
@@ -72,7 +66,7 @@ public:
         float offset_x, offset_y;
     };
 
-    explicit LineSpace(Sampling sampling = Sampling::Standard) : sampling_(sampling) {}
+    LineSpace() = default;
     ~LineSpace();
     LineSpace(const LineSpace&) = delete;
     LineSpace& operator=(const LineSpace&) = delete;
@@ -104,7 +98,6 @@ public:
     }
 
 private:
-    const Sampling sampling_;
     std::string shader_header(SegmentFormat format) const;
     GLuint build_deposit(SegmentFormat format) const;
     bool build_programs(bool counting);
