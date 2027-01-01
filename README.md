@@ -103,6 +103,12 @@ to both the animation and any individual frames you render separately.
 An intensity change can then cost zero new rays. Moving a lamp only
 requires new paths for its layer when the view and geometry stay fixed.
 
+For stills and moving scenes, Python can also learn where to stop or
+split paths. Fit `plan = anim.plan_ears(representative_shot)` and pass
+`sampling=plan` to the same render functions. This experimental
+[EARS sampler](docs/SEED_MODE.md#path-continuation-with-ears) can save work
+on long, faint paths. Check the noise at your intended size and budget.
+
 The GUI edits a shot. Its viewport opens on the frame view: the shot's camera
 on its canvas, traced a step at a time up to the shot's ray count, with the
 same tracer, line-space accumulation and look as the CLI, in the pixels an

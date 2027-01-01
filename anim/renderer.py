@@ -13,14 +13,13 @@ from pathlib import Path
 
 import _lpt2d
 
-from .sampling import SamplingPlan
+from .sampling import EarsPlan, SamplingPlan
 from .types import (
     AnimateFn,
     Camera2D,
     Frame,
     Quality,
     RenderSession,
-    Scene,
     Shot,
     Timeline,
     _apply_look_override,
@@ -198,12 +197,21 @@ def _resolve_args(
     return timeline, settings
 
 
-def _resolve_frame_shot(
-    shot: Shot,
-    result: Scene | Frame,
-    camera: Camera2D | None,
+def resolve_frame(
+    animate: AnimateFn,
+    timeline: Timeline | float,
+    *,
+    frame: int = 0,
+    settings: Shot | Quality | str | None = None,
+    camera: Camera2D | None = None,
 ) -> _lpt2d.Shot:
-    """Resolve animate callback result + base shot into a C++ Shot for rendering."""
+    """Evaluate one animation frame with its camera, look and trace settings.
+
+    Calls ``animate`` once without opening a renderer. Use the resulting
+    native shot with a sampling plan, a ray estimate or a RenderSession.
+    """
+    timeline, shot = _resolve_args(timeline, settings)
+    result = animate(timeline.context_at(frame))
     f = result if isinstance(result, Frame) else Frame(scene=result)
 
     look = _apply_look_override(shot.look, f.look)
@@ -254,7 +262,7 @@ def render(
     end: float | None = None,
     stride: int = 1,
     frame: int | None = None,
-    sampling: str | SamplingPlan = "standard",
+    sampling: str | SamplingPlan | EarsPlan = "standard",
 ) -> None:
     """Render an animation to video or image sequence.
 
@@ -262,7 +270,7 @@ def render(
     With a negative stride, step back from the last timestamp at or before start.
     An explicit frame bypasses this selection.
     ``sampling`` selects "standard", "weighted" or a plan made with
-    :func:`anim.plan_sampling` for the entire sequence.
+    :func:`anim.plan_sampling` or :func:`anim.plan_ears` for the entire sequence.
 
     Consecutive deterministic frames with identical scene, camera, canvas and
     trace settings reuse the traced light. The look is applied on every frame.
@@ -289,7 +297,7 @@ def render(
 
     def _render_frame(i: int) -> float:
         nonlocal pending
-        cpp_shot = _resolve_frame_shot(shot, animate(timeline.context_at(i)), camera)
+        cpp_shot = resolve_frame(animate, timeline, frame=i, settings=shot, camera=camera)
         result = session.render_animation_frame(cpp_shot, i)
         pixels = memoryview(result)
         if frame is None and isinstance(out, FFmpegOutput):
@@ -345,7 +353,7 @@ def render_frame(
     frame: int = 0,
     settings: Shot | Quality | str | None = None,
     camera: Camera2D | None = None,
-    sampling: str | SamplingPlan = "standard",
+    sampling: str | SamplingPlan | EarsPlan = "standard",
 ) -> _lpt2d.RenderResult:
     """Render a single frame and return the result.
 
@@ -368,8 +376,8 @@ def render_frame(
     camera : Camera2D or None
         Override camera (takes precedence over shot camera but not per-frame
         camera from the animate callback).
-    sampling : str or SamplingPlan
-        "standard", "weighted" or a plan made with :func:`anim.plan_sampling`.
+    sampling : str, SamplingPlan or EarsPlan
+        "standard", "weighted" or a plan made with :func:`anim.plan_sampling` or :func:`anim.plan_ears`.
         The shot keeps its authored settings.
 
     Returns
@@ -378,13 +386,11 @@ def render_frame(
         Object with ``.pixels`` (bytes, RGB8), ``.time_ms`` (float) and ``.total_rays`` (int).
         Use ``memoryview(result)`` for a read-only view without copying the pixels.
     """
-    timeline, shot = _resolve_args(timeline, settings)
-    session = RenderSession(shot.canvas.width, shot.canvas.height, sampling=sampling)
-    try:
-        cpp_shot = _resolve_frame_shot(shot, animate(timeline.context_at(frame)), camera)
-        return session.render_shot(cpp_shot, frame)
-    finally:
-        session.close()
+    shot = resolve_frame(animate, timeline, frame=frame, settings=settings, camera=camera)
+    with closing(
+        RenderSession(shot.canvas.width, shot.canvas.height, sampling=sampling)
+    ) as session:
+        return session.render_shot(shot, frame)
 
 
 def render_still(
@@ -395,7 +401,7 @@ def render_still(
     frame: int = 0,
     settings: Shot | Quality | str | None = None,
     camera: Camera2D | None = None,
-    sampling: str | SamplingPlan = "standard",
+    sampling: str | SamplingPlan | EarsPlan = "standard",
 ) -> None:
     """Render a single frame to an image file."""
     timeline, shot = _resolve_args(timeline, settings)

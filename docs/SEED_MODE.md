@@ -80,7 +80,8 @@ shot.trace.rays = estimate.rays
 ```
 
 Use the same sampler for the final render. Choose `"standard"` (the default),
-`"weighted"` or a [sampling plan](#sampling-plans). For a film, measure a few
+`"weighted"`, a [lamp allocation](#sampling-plans) or a
+[path continuation plan](#path-continuation-with-ears). For a film, measure a few
 representative frames including the most demanding ones. Keeping a single
 budget throughout preserves the sampling pattern on static parts of the set.
 To share setup with the final render in an existing session, call
@@ -166,6 +167,95 @@ Plans have a setup cost and a separate accumulation pass per active layer.
 For stills, rapidly moving geometry or changing seeds, compare with ordinary
 weighted sampling. Use [the quality benchmark](../benchmarks/round/README.md#sampling-quality)
 to check smaller budgets.
+
+## Path continuation with EARS
+
+Python can learn how much work to spend **after a ray meets a surface**.
+This is an experimental form of [efficiency-aware Russian roulette and
+splitting](https://graphics.cg.uni-saarland.de/papers/rath-2022-ears.pdf)
+for a renderer where every visible piece of a path deposits light.
+Compare with `sampling="weighted"` to isolate its effect.
+
+```python
+import anim
+
+sample = anim.resolve_frame(animate, timeline, settings=settings, frame=0)
+plan = anim.plan_ears(sample)
+image = anim.render_frame(animate, timeline, settings=settings, frame=10, sampling=plan)
+anim.render(animate, timeline, "film.mp4", settings=settings, sampling=plan)
+```
+
+Train on a representative shot with the lights and geometry present.
+`resolve_frame` calls the callback once and applies the same overrides as
+the renderer. If you already have a populated `anim.Shot`, pass it
+directly to `plan_ears`. Use the same plan for a still, an entire sequence or a single frame
+exported later. It holds a table of rates. Moving and rotating lights and
+objects still trace their own paths. An outdated plan can waste time or
+increase noise, especially when a new path starts lighting a dark region.
+Check several frames and retrain for a different scene. Choose either this
+plan or a lamp allocation per session.
+
+An existing weighted session can fit and install a plan directly.
+
+```python
+from contextlib import closing
+from _lpt2d import RenderSession
+
+native = shot.to_cpp()
+with closing(RenderSession(native.canvas.width, native.canvas.height, sampling="weighted")) as s:
+    plan = s.train_ears(native, rays=1024, split=True)
+    result = s.render_shot(native)
+    light = s.read_light()
+    s.clear_ears()  # return to ordinary weighted sampling
+```
+
+- Fitting or clearing discards the session's last frame. Pass
+  `sampling=plan` when creating another session. With `split=False` the
+  pilot may thin continuations but never branches.
+- The default pilot traces 1,024 primary rays on a separate random stream.
+  It contributes no light to the frame. `plan.decisions` counts eligible
+  pilot hits, `plan.splits` counts sites chosen for branching, and
+  `plan.terminated` estimates the number of branches stopped by roulette.
+  These describe the pilot. `total_rays` and `traced_rays` in the render
+  result still count primary rays. The time to fit the plan is separate.
+  In `trace_paths`, children keep the original ray number. Several pieces
+  can start where one piece ends.
+- Allow for one extra shader compilation on first use of each new variant.
+  At small budgets the pilot alone can cost more than it saves. A scene
+  with little scattering may never use splitting. In a scene with rare
+  scattering into the view, splitting can improve noise at extra cost.
+  Check both wall time and error with the
+  [quality runner](../benchmarks/round/README.md#sampling-quality).
+
+### How the decisions work
+
+The pilot follows paths without whole-path roulette. At each hit it measures
+the work and the squared light of the remaining path. The estimate uses the
+visible length of each edge and integrates its squared colour, including
+absorption. It blends absolute error with extra weight in darker parts of
+the picture. A pair of continuations can share the same specular reflection.
+We discount that predictable part when deciding whether to branch.
+
+The CPU makes two updates on the pilot. It groups hits by position, scattering
+and direction relative to the view. A cell learns two rates per unit of
+incident power. Roulette uses the square root of the ratio of second moment
+to work. Splitting uses conditional variance and includes the cost to replay
+the path to the split. Both rates also contain a common factor from total
+work and estimated variance. The model approximates GPU costs, the residual
+noise after stratification and overlap between pieces. It only decides how
+to spend work. A pilot with no usable signal leaves weighted sampling intact.
+
+For drawing, a twelfth scrambled Sobol coordinate gives each primary a uniform
+lifetime. A surviving path has a lifetime uniform below its current expected
+multiplicity `p`, initially one. Reducing the limit to `q < p` keeps a
+fraction `q / p`, with a lower limit of 1/256. A split into `k` children
+raises the limit to `k p`. Their lifetimes are evenly spaced with a random
+phase. Each child samples the remaining scattering choices afresh. Each
+piece is drawn with the reciprocal of its current multiplicity. For example,
+one survivor in four that splits three ways gives each child weight 4/3.
+The common prefix is drawn once. A primary branches at most once into at most
+eight children, bounding the GPU queue. A batch that would overflow the
+output buffer is retraced in smaller chunks before any of it is deposited.
 
 ## What carries over between frames
 

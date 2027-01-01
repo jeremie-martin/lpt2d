@@ -47,6 +47,12 @@ void bind_session(nb::module_& m) {
         .def_ro("traced_rays", &RenderResult::traced_rays)
         .def_ro("time_ms", &RenderResult::time_ms);
 
+    nb::class_<ears::Policy>(m, "EarsPlan")
+        .def_prop_ro("pilot_rays", [](const ears::Policy& p) { return p.stats.pilot_rays; })
+        .def_prop_ro("decisions", [](const ears::Policy& p) { return p.stats.decisions; })
+        .def_prop_ro("splits", [](const ears::Policy& p) { return p.stats.splits; })
+        .def_prop_ro("terminated", [](const ears::Policy& p) { return p.stats.terminated; });
+
     nb::class_<RayEstimate>(m, "RayEstimate")
         .def_ro("rays", &RayEstimate::rays)
         .def_ro("pilot_rays", &RayEstimate::pilot_rays)
@@ -64,15 +70,17 @@ void bind_session(nb::module_& m) {
     // ── RenderSession ────────────────────────────────────────────
     nb::class_<RenderSession>(m, "RenderSession")
         .def("__init__", [](RenderSession* session, int width, int height, const std::string& profile,
-                            const std::variant<std::string, SamplingPlan>& sampling) {
+                            const std::variant<std::string, SamplingPlan, ears::Policy>& sampling) {
             Profiling profiling = Profiling::Off;
             if (profile == "times") profiling = Profiling::Times;
             else if (profile == "counts") profiling = Profiling::Counts;
             else if (profile != "off") throw std::invalid_argument("profile is 'off', 'times' or 'counts'");
-            if (const auto* plan = std::get_if<SamplingPlan>(&sampling))
+            if (const auto* method = std::get_if<std::string>(&sampling))
+                new (session) RenderSession(width, height, profiling, parse_sampling(*method));
+            else if (const auto* plan = std::get_if<SamplingPlan>(&sampling))
                 new (session) RenderSession(width, height, profiling, *plan);
             else
-                new (session) RenderSession(width, height, profiling, parse_sampling(std::get<std::string>(sampling)));
+                new (session) RenderSession(width, height, profiling, std::get<ears::Policy>(sampling));
         }, "width"_a, "height"_a, "profile"_a = "off", "sampling"_a = "standard")
         .def("profile", [](RenderSession& session) {
             const RenderProfile p = session.profile();
@@ -86,6 +94,11 @@ void bind_session(nb::module_& m) {
             return out;
         })
         .def("close", &RenderSession::close)
+        .def("train_ears", [](RenderSession& s, const PyShot& shot, int rays, bool split) {
+            return s.train_ears(shot_of(shot), rays, split);
+        }, "shot"_a, nb::kw_only(), "rays"_a = 1024, "split"_a = true,
+           "Use an independent pilot to choose roulette and optional splitting for subsequent weighted renders.")
+        .def("clear_ears", &RenderSession::clear_ears, "Return to ordinary sampling. Discards the last frame.")
         .def("estimate_rays", [](RenderSession& s, const PyShot& shot, double rgb_noise, int64_t pilot_rays) {
             return s.estimate_rays(shot_of(shot), rgb_noise, pilot_rays);
         }, "shot"_a, nb::kw_only(), "rgb_noise"_a, "pilot_rays"_a = 65'536)

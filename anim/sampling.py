@@ -1,4 +1,4 @@
-"""Measure a fixed ray budget and how to distribute it among lights."""
+"""Plan a ray budget, its allocation among lights or its use along a path."""
 
 from __future__ import annotations
 
@@ -10,6 +10,31 @@ from .types import Shot
 
 RayEstimate = _lpt2d.RayEstimate
 SamplingPlan = _lpt2d.SamplingPlan
+EarsPlan = _lpt2d.EarsPlan
+
+
+def plan_ears(shot: Shot | _lpt2d.Shot, *, rays: int = 1024, split: bool = True) -> EarsPlan:
+    """Fit an experimental path continuation policy to one representative frame.
+
+    Pass the result as ``sampling`` to render, render_frame or RenderSession.
+    For a scene built in an animation callback, get the shot with
+    ``anim.resolve_frame(animate, timeline, frame=0, settings=settings)``.
+    The pilot traces ``rays`` independent of the production budget. At a
+    surface, a weighted path can stop early or branch into several paths.
+    Set ``split=False`` to allow early termination only.
+
+    Reuse the same plan across a sequence, including for random access.
+    A plan carries sampling rates. Moving a light or a shape still traces
+    the new scene. A poor fit can increase noise or time. Check representative
+    frames against ordinary weighted sampling. See docs/SEED_MODE.md.
+
+    An existing weighted RenderSession can call ``train_ears`` to fit and
+    install a plan without starting another session.
+    """
+    native = shot.to_cpp() if isinstance(shot, Shot) else shot
+    # The pilot uses the shot's viewport but never allocates its image.
+    with closing(_lpt2d.RenderSession(1, 1, sampling="weighted")) as session:
+        return session.train_ears(native, rays=rays, split=split)
 
 
 def plan_sampling(
@@ -37,7 +62,7 @@ def estimate_rays(
     *,
     rgb_noise: float,
     pilot_rays: int = 65_536,
-    sampling: str | SamplingPlan = "standard",
+    sampling: str | SamplingPlan | EarsPlan = "standard",
 ) -> RayEstimate:
     """Estimate the ray count for a target RMS noise in displayed RGB8 codes.
 

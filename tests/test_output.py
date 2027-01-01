@@ -4,6 +4,7 @@ import random
 import resource
 import signal
 import subprocess
+from contextlib import closing
 
 import pytest
 from _render import CLI, ROOT
@@ -193,6 +194,63 @@ def test_animation_matches_independent_frames(tmp_path, sampling):
     assert len(paths) == 4
     for i, path in enumerate(paths):
         expected = render_frame(animate, timeline, settings=shot, frame=i * 2, sampling=sampling)
+        with Image.open(path) as image:
+            assert image.tobytes() == expected.pixels
+
+
+def test_resolve_frame_combines_callback_and_settings_for_planning():
+    from anim import Camera2D, Canvas, Frame, PointLight, Scene, resolve_frame
+
+    calls = []
+
+    def animate(ctx):
+        calls.append(ctx.frame)
+        return Frame(
+            Scene(lights=[PointLight(position=(ctx.time, 0))]),
+            camera=Camera2D(bounds=[-2, -1, 2, 1]),
+            look={"exposure": 2},
+            trace={"rays": 4096},
+        )
+
+    settings = Shot(canvas=Canvas(128, 64))
+    settings.trace.rays = 1024
+    override = Camera2D(bounds=[-4, -2, 4, 2])
+    shot = resolve_frame(animate, Timeline(1, 4), frame=2, settings=settings, camera=override)
+    assert calls == [2]
+    assert tuple(shot.scene.lights[0].position) == (0.5, 0)
+    assert tuple(shot.camera.bounds.min) == (-2, -1)
+    assert shot.look.exposure == 2
+    assert shot.trace.rays == 4096
+    assert shot.canvas.width == 128
+    assert settings.trace.rays == 1024
+    assert not settings.scene.lights
+
+
+def test_one_ears_plan_for_a_moving_lamp_and_an_independent_still(tmp_path):
+    from anim import Canvas, plan_ears, render, render_frame, render_still, resolve_frame
+
+    shot = Shot.load(ROOT / "benchmarks" / "round" / "shots" / "crossing.json")
+    shot.canvas = Canvas(160, 90)
+    shot.trace.rays = 16_384
+    timeline = Timeline(1, 3)
+
+    def animate(ctx):
+        shot.scene.lights[0].position = (2.4, 0.87 - 0.2 * ctx.frame)
+        return shot.scene
+
+    plan = plan_ears(resolve_frame(animate, timeline, settings=shot))
+    assert plan.decisions > 0
+    render(animate, timeline, str(tmp_path), settings=shot, sampling=plan)
+    frame = render_frame(animate, timeline, settings=shot, sampling=plan, frame=1)
+    still = tmp_path / "frame.png"
+    render_still(animate, timeline, str(still), settings=shot, sampling=plan, frame=1)
+    # Check that all three entry points actually used the plan.
+    with closing(_lpt2d.RenderSession(160, 90, sampling=plan)) as session:
+        expected = session.render_shot(shot.to_cpp(), 1)
+        session.clear_ears()
+        assert session.render_shot(shot.to_cpp(), 1).pixels != expected.pixels
+    assert frame.pixels == expected.pixels
+    for path in (still, tmp_path / "frame_000001.ppm"):
         with Image.open(path) as image:
             assert image.tobytes() == expected.pixels
 

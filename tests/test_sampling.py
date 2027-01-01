@@ -324,12 +324,13 @@ def test_invalid_pilot_parameters(options):
         plan_sampling(pair(), **options)
 
 
-@pytest.mark.parametrize("method", ["standard", "weighted", "planned"])
+@pytest.mark.parametrize("method", ["standard", "weighted", "planned", "ears"])
 def test_estimated_budget_uses_two_independent_probes_and_preserves_the_shot(method):
     shot = pair()
     shot.trace.rays = 131_072
     probe = 2048
-    sampler = plan_sampling(shot, rays=probe) if method == "planned" else method
+    plans = {"planned": plan_sampling, "ears": anim.plan_ears}
+    sampler = plans[method](shot, rays=probe) if method in plans else method
     native = shot.to_cpp()
     with closing(RenderSession(128, 96, sampling=sampler)) as session:
         # Measure the noise independently from the actual displayed images.

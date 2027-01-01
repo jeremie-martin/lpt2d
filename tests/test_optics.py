@@ -33,6 +33,7 @@ from anim import (
     emissive,
     hemispherical_lens,
     mirror,
+    plan_ears,
     plano_convex_lens,
     thick_arc,
 )
@@ -359,6 +360,35 @@ def test_weighted_diffuse_scattering_stratifies_the_cosine_law():
     # Each dyadic stratum receives one ray, up to float rounding of its heading.
     centres = (np.arange(rays) + 0.5) * 2 / rays - 1
     assert np.max(np.abs(np.sort(outgoing[:, 0]) - centres)) < 1 / rays + 1e-6
+
+
+def test_splitting_after_a_diffuse_bounce_samples_a_fresh_event():
+    # The first reflection travels downwards from a point. Only a narrow
+    # range of directions reaches the beam splitter below the view.
+    # Reusing the Sobol coordinate of that direction for a sibling's
+    # decision, even with a new scramble, can give 75/25 instead of 50/50.
+    def strip(name, y, a, b):
+        return {"type": "segment", "a": [a, y], "b": [b, y], "material_id": name}
+
+    shot = json_shot(
+        {"wall": material("diffuse", reflectance=0.9), "half": material("splitter")},
+        [strip("wall", -0.9, -0.08, 0.08), strip("half", -1.4, 0.25, 0.35)],
+        [beam((0, -1.2), (0, 1))],
+        bounds=(-1.5, -0.84375, 1.5, 0.84375),
+        size=(320, 180),
+        depth=3,
+    )
+    plan = plan_ears(shot)
+    assert plan.splits > 0
+    paths = trace(shot, 16_384, sampling=plan)
+    incident = paths[np.isclose(paths[:, 1], -1.2)]
+    outgoing = paths[np.isclose(paths[:, 1], -1.4)]
+    power = flux(outgoing)
+    # For cosine scattering the tangent component is uniform on [-1, 1].
+    fraction = (0.35 / math.hypot(0.35, 0.5) - 0.25 / math.hypot(0.25, 0.5)) / 2
+    assert power.sum() / flux(incident).sum() == pytest.approx(0.9 * fraction, rel=0.002)
+    reflected = headings(outgoing)[:, 1] > 0
+    assert power[reflected].sum() / power.sum() == pytest.approx(0.5, abs=0.005)
 
 
 # What the makers' data sheets give for a few of the glasses a material can be by name: the

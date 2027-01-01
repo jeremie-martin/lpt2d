@@ -33,9 +33,10 @@ from .renderer import (
     render,
     render_frame,
     render_still,
+    resolve_frame,
     save_image,
 )
-from .sampling import RayEstimate, SamplingPlan, estimate_rays, plan_sampling
+from .sampling import EarsPlan, RayEstimate, SamplingPlan, estimate_rays, plan_ears, plan_sampling
 from .track import Key, Track, Wrap
 from .types import (
     Arc,
@@ -101,6 +102,7 @@ __all__ = [
     "ProjectorSource",
     "Quality",
     "RayEstimate",
+    "EarsPlan",
     "SamplingPlan",
     "Scene",
     "Sky",
@@ -139,6 +141,7 @@ __all__ = [
     "mirror_box",
     "neon",
     "splitter",
+    "plan_ears",
     "plan_sampling",
     "plano_convex_lens",
     "polygon",
@@ -151,6 +154,7 @@ __all__ = [
     "render_still",
     "resolve_color",
     "resolve_easing_derivative",
+    "resolve_frame",
     "save_image",
     "slit",
     "smoothstep",

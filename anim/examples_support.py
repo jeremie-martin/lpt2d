@@ -8,7 +8,7 @@ from typing import Callable
 
 import _lpt2d
 
-from .renderer import _resolve_frame_shot, render, render_still
+from .renderer import render, render_still, resolve_frame
 from .types import AnimateFn, Shot, Timeline
 
 SettingsFn = Callable[[str], Shot]
@@ -49,7 +49,7 @@ def run_example(
 
     if args.save_json is not None:
         frame_number = args.frame if args.frame is not None else 0
-        shot = _resolve_frame_shot(settings, animate(timeline.context_at(frame_number)), None)
+        shot = resolve_frame(animate, timeline, frame=frame_number, settings=settings)
         _lpt2d.normalize_scene(shot.scene)
         _lpt2d.save_shot(shot, str(args.save_json))
         print(f"saved {args.save_json}")

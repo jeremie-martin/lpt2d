@@ -1038,13 +1038,31 @@ def plan_sampling(shot: Shot, *, rays: int = 32768, max_lamps: int = 8) -> Sampl
     """Measure two probes of 'rays' per light layer. See anim.plan_sampling."""
     ...
 
+class EarsPlan:
+    """Continuation rates from an independent pilot on a representative shot."""
+
+    @property
+    def pilot_rays(self) -> int: ...
+    @property
+    def decisions(self) -> int:
+        """Number of pilot interactions eligible for a continuation decision."""
+        ...
+    @property
+    def splits(self) -> int:
+        """Pilot sites at which the policy would branch."""
+        ...
+    @property
+    def terminated(self) -> float:
+        """Expected terminations by roulette on the pilot, including children."""
+        ...
+
 class RenderSession:
     def __init__(
         self,
         width: int,
         height: int,
         profile: str = "off",
-        sampling: str | SamplingPlan = "standard",
+        sampling: str | SamplingPlan | EarsPlan = "standard",
     ) -> None:
         """`profile` is "off", "times" (wait for the GPU after each step and time it: a little
         slower) or "counts" (count segments and deposits too: the times are then not those of
@@ -1053,8 +1071,9 @@ class RenderSession:
         `sampling` can be "standard" or "weighted". Weighted sampling keeps more paths
         through partial absorption, reducing their weights. Compare light by energy,
         since the number of paths in a direction can change. A SamplingPlan uses
-        weighted paths and apportions the ray budget among light sources. Reuse
-        the same plan for animation and standalone renders of individual frames."""
+        weighted paths and apportions the ray budget among light sources. An EarsPlan
+        adjusts how weighted paths continue at surfaces. Reuse the same plan
+        for animation and standalone renders of individual frames."""
         ...
     def profile(self) -> dict[str, float | int]:
         """What the time of the frames rendered since the session last changed size went to, if
@@ -1062,6 +1081,13 @@ class RenderSession:
         "counts"; bytes of GPU memory held by line space."""
         ...
     def close(self) -> None: ...
+    def train_ears(self, shot: Shot, *, rays: int = 1024, split: bool = True) -> EarsPlan:
+        """Fit and install an experimental continuation policy on a weighted session.
+        Discards the last frame. See anim.plan_ears."""
+        ...
+    def clear_ears(self) -> None:
+        """Remove the policy and discard the last frame."""
+        ...
     def estimate_rays(
         self, shot: Shot, *, rgb_noise: float, pilot_rays: int = 65536
     ) -> RayEstimate:
@@ -1098,7 +1124,10 @@ class RenderSession:
         """
         ...
     def trace_paths(self, shot: Shot, rays: int, frame: int = 0) -> numpy.ndarray:
-        """Pieces of the paths of `rays` rays, undrawn: float32 (segments, 12) = start x, y, end x, y, colour at start, colour at end (white-normalised XYZ per ray), how far behind the start the ray meets its neighbours (1e30: nowhere, or it has none), the ray's number in [0, 1)."""
+        """Pieces of the paths of `rays` primary rays, undrawn. Each float32 row holds
+        start x, y, end x, y, colour at start and end (white-normalised XYZ per ray),
+        how far behind the start the ray meets its neighbours (1e30 if nowhere),
+        and the ray's number in [0, 1). EARS children retain the primary's number."""
         ...
     def resize(self, width: int, height: int) -> None: ...
     @property

@@ -142,7 +142,9 @@ def _cpp(shot) -> _lpt2d.Shot:
     return shot.to_cpp() if isinstance(shot, Shot) else shot
 
 
-def light(shot, *, frames=(0,), sampling: str | _lpt2d.SamplingPlan = "standard") -> np.ndarray:
+def light(
+    shot, *, frames=(0,), sampling: str | _lpt2d.SamplingPlan | _lpt2d.EarsPlan = "standard"
+) -> np.ndarray:
     """The light of a render before the look: (H, W, 3), linear, per traced ray.
 
     With several `frames`, one array for each, rendered in one session.
@@ -164,7 +166,9 @@ def _paths_session(sampling):
     return _lpt2d.RenderSession(64, 64, sampling=sampling)
 
 
-def paths(shot, rays: int, *, sampling: str | _lpt2d.SamplingPlan = "standard") -> np.ndarray:
+def paths(
+    shot, rays: int, *, sampling: str | _lpt2d.SamplingPlan | _lpt2d.EarsPlan = "standard"
+) -> np.ndarray:
     """Straight pieces of traced paths, undrawn: start x, y, end x, y, colour at the start (3) and at
     the end (3), how far behind the start the ray meets its neighbours, and the ray's number."""
     return np.array(_paths_session(sampling).trace_paths(_cpp(shot), rays), dtype=np.float64)
@@ -188,7 +192,10 @@ def faded(pieces: np.ndarray, start: np.ndarray, part: np.ndarray) -> np.ndarray
 
 
 def exact_light(
-    shot, rays: int | None = None, *, sampling: str | _lpt2d.SamplingPlan = "standard"
+    shot,
+    rays: int | None = None,
+    *,
+    sampling: str | _lpt2d.SamplingPlan | _lpt2d.EarsPlan = "standard",
 ) -> np.ndarray:
     """What `light(shot)` tends to, with nothing between the rays and the pixels: every piece
     of every path gives each pixel its colour times the length of it inside that pixel, over
