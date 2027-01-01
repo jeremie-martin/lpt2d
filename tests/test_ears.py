@@ -1,10 +1,12 @@
 """Path continuation in the weighted tracer. Check transport separately from drawing."""
 
+import subprocess
 from contextlib import closing
 
 import numpy as np
 import pytest
-from _render import exact_light, make_shot
+from _render import CLI, exact_light, make_shot
+from PIL import Image
 
 import anim
 from _lpt2d import RenderSession
@@ -100,6 +102,29 @@ def test_roulette_preserves_reflected_and_transmitted_power_with_internal_bounce
     assert columns[200:210].mean() / columns[30:40].mean() == pytest.approx(
         transmitted / (1 + reflected), abs=0.001
     )
+
+
+def test_profile_counts_rendered_children_and_cli_matches_python(tmp_path):
+    source, image = tmp_path / "strip.json", tmp_path / "strip.png"
+    reflector().save(source)
+    shot = anim.Shot.load(source).to_cpp()
+    with closing(RenderSession(320, 180, profile="counts", sampling="weighted")) as session:
+        session.train_ears(shot)
+        paths = session.trace_paths(shot, shot.trace.rays)
+        assert session.profile()["extra_paths"] == 0
+        # Every hit on this strip produces one outgoing edge per child.
+        hits = np.count_nonzero((paths[:, 0] < -1) & (np.abs(paths[:, 2]) < 0.1))
+        extra = len(paths) - shot.trace.rays - hits
+        assert extra > 0
+        expected = session.render_shot(shot)
+        assert session.profile()["extra_paths"] == extra
+        assert expected.total_rays == shot.trace.rays
+
+    args = [CLI, "--scene", source, "--output", image, "--sampling", "ears", "--profile", "counts"]
+    result = subprocess.run(args, check=True, capture_output=True, text=True)
+    assert f"{extra} extra paths" in result.stderr
+    with Image.open(image) as saved:
+        assert saved.tobytes() == expected.pixels
 
 
 def test_training_and_path_inspection_use_the_shots_viewport():

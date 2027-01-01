@@ -57,7 +57,7 @@ double now_ms() {
 Sampling parse_sampling(std::string_view name) {
     if (name == "standard") return Sampling::Standard;
     if (name == "weighted") return Sampling::Weighted;
-    throw std::invalid_argument("sampling must be 'standard' or 'weighted'");
+    throw std::invalid_argument("unknown sampling method '" + std::string(name) + "'");
 }
 
 std::string segment_defines(Sampling sampling, SegmentFormat format) {

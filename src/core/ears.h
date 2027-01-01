@@ -27,6 +27,7 @@ struct Step {
 };
 static_assert(sizeof(Step) == 24);
 
+constexpr int kPilotRays = 1024;
 constexpr int kCells = 2 * 3 * 8 * 8;
 constexpr int kChildren = 8;
 constexpr float kMinReach = 1.0f / 256.0f;

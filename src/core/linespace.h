@@ -49,6 +49,7 @@ struct RenderProfile {
     double trace_ms = 0.0, deposit_ms = 0.0, gather_ms = 0.0; // since the image was last sized
     long long segments = 0, deposits = 0;                     // with Profiling::Counts
     long long bytes = 0;                                      // of GPU memory held by line space
+    long long extra_paths = 0;                                // EARS children beyond the primary, with Counts
 };
 
 // A piece of a ray as the tracer records it, in floats: start x and y, end x and y, colour at the start

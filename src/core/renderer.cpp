@@ -105,6 +105,7 @@ bool Renderer::init() {
 
 bool Renderer::hold(int width, int height) {
     trace_ms_ = 0.0;
+    extra_paths_ = 0;
     glow_.release();
     delete_framebuffers();
     width_ = width;
@@ -863,7 +864,8 @@ std::vector<uint8_t> Renderer::region(const Scene& scene, const Bounds& bounds, 
 
 // The branch queue starts with three indirect dispatch words and a count.
 // Each primary can enqueue at most kChildren - 1 pairs of 32-bit integers.
-constexpr int64_t kQueueHeader = 4 * sizeof(GLuint);
+constexpr int64_t kExtrasOffset = 3 * sizeof(GLuint);
+constexpr int64_t kQueueHeader = kExtrasOffset + sizeof(GLuint);
 constexpr int64_t kQueuePerRay = 2 * sizeof(GLuint) * (ears::kChildren - 1);
 
 Renderer::TraceLimit Renderer::trace_limit(int depth) const {
@@ -1106,6 +1108,16 @@ bool Renderer::trace(const TraceConfig& cfg, int64_t rays) {
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
         check_gl("Renderer: could not read segment count");
         if (count > max_segs) return false;
+    }
+    if (profiling_ == Profiling::Counts && ears_pass_ == EarsPass::Split && segment_format_ != SegmentFormat::Paths) {
+        // Count children of accepted batches only. The queue already has
+        // this number, so collecting it needs no change to the tracer.
+        GLuint extras = 0;
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, branches_.id);
+        glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, kExtrasOffset, sizeof extras, &extras);
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+        check_gl("Renderer: could not read branch count");
+        extra_paths_ += extras;
     }
     last_trace_rays_ = rays;
     total_rays_ += rays;

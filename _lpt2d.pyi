@@ -1076,9 +1076,9 @@ class RenderSession:
         for animation and standalone renders of individual frames."""
         ...
     def profile(self) -> dict[str, float | int]:
-        """What the time of the frames rendered since the session last changed size went to, if
-        the session measures it: trace_ms, deposit_ms, gather_ms; segments and deposits with
-        "counts"; bytes of GPU memory held by line space."""
+        """Cumulative trace_ms, deposit_ms and gather_ms since the last resize.
+        "counts" also measures segments, deposits and extra_paths (additional
+        children from splitting). bytes is GPU memory held by line space."""
         ...
     def close(self) -> None: ...
     def train_ears(self, shot: Shot, *, rays: int = 1024, split: bool = True) -> EarsPlan:

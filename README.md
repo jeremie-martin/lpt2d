@@ -107,7 +107,8 @@ For stills and moving scenes, Python can also learn where to stop or
 split paths. Fit `plan = anim.plan_ears(representative_shot)` and pass
 `sampling=plan` to the same render functions. This experimental
 [EARS sampler](docs/SEED_MODE.md#path-continuation-with-ears) can save work
-on long, faint paths. Check the noise at your intended size and budget.
+on long, faint paths. For a CLI still, use `--sampling ears` to fit a plan
+on that shot. Check the noise at your intended size and budget.
 
 The GUI edits a shot. Its viewport opens on the frame view: the shot's camera
 on its canvas, traced a step at a time up to the shot's ray count, with the

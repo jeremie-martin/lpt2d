@@ -90,13 +90,14 @@ void bind_session(nb::module_& m) {
             out["gather_ms"] = p.gather_ms;
             out["segments"] = p.segments;
             out["deposits"] = p.deposits;
+            out["extra_paths"] = p.extra_paths;
             out["bytes"] = p.bytes;
             return out;
         })
         .def("close", &RenderSession::close)
         .def("train_ears", [](RenderSession& s, const PyShot& shot, int rays, bool split) {
             return s.train_ears(shot_of(shot), rays, split);
-        }, "shot"_a, nb::kw_only(), "rays"_a = 1024, "split"_a = true,
+        }, "shot"_a, nb::kw_only(), "rays"_a = ears::kPilotRays, "split"_a = true,
            "Use an independent pilot to choose roulette and optional splitting for subsequent weighted renders.")
         .def("clear_ears", &RenderSession::clear_ears, "Return to ordinary sampling. Discards the last frame.")
         .def("estimate_rays", [](RenderSession& s, const PyShot& shot, double rgb_noise, int64_t pilot_rays) {

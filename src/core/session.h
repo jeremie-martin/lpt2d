@@ -99,7 +99,7 @@ public:
 
     // Fit a continuation policy to an independent pilot on a representative
     // shot. Reuse it until retrained or cleared. Both discard the last frame.
-    ears::Policy train_ears(const Shot& shot, int rays, bool split);
+    ears::Policy train_ears(const Shot& shot, int rays = ears::kPilotRays, bool split = true);
     void clear_ears();
 
     // Measure noise with two independent probes. The session keeps the second

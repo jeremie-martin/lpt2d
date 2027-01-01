@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -122,7 +123,8 @@ static void print_usage() {
               << "  --background <r,g,b>     Where no light arrives, linear RGB 0-1 (overrides shot look)\n"
               << "  --opacity <float>        A fade to black, 0-1 (overrides shot look)\n"
               << "  --intensity <float>      Trace intensity multiplier (overrides shot trace)\n"
-              << "  --sampling <method>      standard (default) or weighted, for this render only\n"
+              << "  --sampling <method>      standard (default), weighted or ears (experimental)\n"
+              << "                           For this render only. EARS fits a plan on this shot.\n"
               << "  --profile <times|counts> Print what the frame's time went to: tracing, depositing\n"
               << "                           into line space and gathering it. counts also counts\n"
               << "                           segments and deposits, which slows the deposits\n"
@@ -167,6 +169,7 @@ int main(int argc, char** argv) try {
     std::string hdr_path;
     Profiling profiling = Profiling::Off;
     Sampling sampling = Sampling::Standard;
+    bool fit_ears = false;
     int frame = 0;
 
     CliOverrides overrides;
@@ -222,9 +225,11 @@ int main(int argc, char** argv) try {
             overrides.intensity = numbers<1>(argv[++i])[0];
         else if (std::strcmp(argv[i], "--background") == 0 && i + 1 < argc)
             overrides.background = numbers<3>(argv[++i], true); // a single value is grey
-        else if (std::strcmp(argv[i], "--sampling") == 0 && i + 1 < argc)
-            sampling = parse_sampling(argv[++i]);
-        else if (std::strcmp(argv[i], "--profile") == 0 && i + 1 < argc) {
+        else if (std::strcmp(argv[i], "--sampling") == 0 && i + 1 < argc) {
+            std::string_view method = argv[++i];
+            fit_ears = method == "ears";
+            sampling = fit_ears ? Sampling::Weighted : parse_sampling(method);
+        } else if (std::strcmp(argv[i], "--profile") == 0 && i + 1 < argc) {
             const std::string mode = argv[++i];
             if (mode == "times") profiling = Profiling::Times;
             else if (mode == "counts") profiling = Profiling::Counts;
@@ -268,12 +273,22 @@ int main(int argc, char** argv) try {
 
     // Render using RenderSession
     RenderSession session(shot.canvas.width, shot.canvas.height, profiling, sampling);
+    if (fit_ears) {
+        using Clock = std::chrono::steady_clock;
+        const auto start = Clock::now();
+        const auto plan = session.train_ears(shot);
+        if (profiling != Profiling::Off) {
+            const double ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+            std::cerr << "EARS pilot " << plan.stats.pilot_rays << " rays in " << ms << " ms\n";
+        }
+    }
     auto result = session.render_shot(shot, frame);
     if (profiling != Profiling::Off) {
         const RenderProfile p = session.profile();
         std::cerr << "trace " << p.trace_ms << " ms, deposit " << p.deposit_ms << " ms, gather " << p.gather_ms
                   << " ms, line space " << p.bytes / (1024 * 1024) << " MB";
         if (profiling == Profiling::Counts) std::cerr << ", " << p.segments << " segments, " << p.deposits << " deposits";
+        if (fit_ears && profiling == Profiling::Counts) std::cerr << ", " << p.extra_paths << " extra paths";
         std::cerr << "\n";
     }
 

@@ -188,9 +188,10 @@ anim.render(animate, timeline, "film.mp4", settings=settings, sampling=plan)
 Train on a representative shot with the lights and geometry present.
 `resolve_frame` calls the callback once and applies the same overrides as
 the renderer. If you already have a populated `anim.Shot`, pass it
-directly to `plan_ears`. Use the same plan for a still, an entire sequence or a single frame
-exported later. It holds a table of rates. Moving and rotating lights and
-objects still trace their own paths. An outdated plan can waste time or
+directly to `plan_ears`. Use the same plan for a still, an entire sequence
+or a single frame exported later. The plan holds a table of rates.
+Moving or rotating a lamp or object still requires new paths.
+An outdated plan can waste time or
 increase noise, especially when a new path starts lighting a dark region.
 Check several frames and retrain for a different scene. Choose either this
 plan or a lamp allocation per session.
@@ -201,10 +202,9 @@ An existing weighted session can fit and install a plan directly.
 from contextlib import closing
 from _lpt2d import RenderSession
 
-native = shot.to_cpp()
-with closing(RenderSession(native.canvas.width, native.canvas.height, sampling="weighted")) as s:
-    plan = s.train_ears(native, rays=1024, split=True)
-    result = s.render_shot(native)
+with closing(RenderSession(sample.canvas.width, sample.canvas.height, sampling="weighted")) as s:
+    plan = s.train_ears(sample, rays=1024, split=True)
+    result = s.render_shot(sample)
     light = s.read_light()
     s.clear_ears()  # return to ordinary weighted sampling
 ```
@@ -220,12 +220,25 @@ with closing(RenderSession(native.canvas.width, native.canvas.height, sampling="
   result still count primary rays. The time to fit the plan is separate.
   In `trace_paths`, children keep the original ray number. Several pieces
   can start where one piece ends.
+- Use `profile="counts"` to measure `session.profile()["extra_paths"]`,
+  the number of additional children actually traced for drawing since
+  the last resize. Counting slows down rendering. Time a normal session
+  separately.
 - Allow for one extra shader compilation on first use of each new variant.
   At small budgets the pilot alone can cost more than it saves. A scene
   with little scattering may never use splitting. In a scene with rare
   scattering into the view, splitting can improve noise at extra cost.
   Check both wall time and error with the
   [quality runner](../benchmarks/round/README.md#sampling-quality).
+
+For a single shot, the CLI can train on the input after applying overrides.
+It reports the pilot separately when profiling. To reuse one plan over
+multiple frames, use Python.
+
+```sh
+./build/lpt2d-cli --scene benchmarks/round/shots/crossing.json \
+  --sampling ears --profile counts --output crossing.png
+```
 
 ### How the decisions work
 
