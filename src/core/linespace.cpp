@@ -82,7 +82,6 @@ bool LineSpace::init(int width, int height, Profiling profiling) {
     height_ = height;
     deposit_ms_ = resolve_ms_ = 0.0;
     segments_counted_ = puts_counted_ = 0;
-    seed_ = 1;
     const int gw = width + 2 * kMargin, gh = height + 2 * kMargin;
     const auto whole = [](int n) { return (n + kLongest - 1) / kLongest * kLongest; };
     rows_[0] = whole(gh);
@@ -233,14 +232,12 @@ void LineSpace::discard(double room) {
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
     }
     pending_rays_ = 0;
-    // A frame traced again is rounded the same way, whatever was drawn before it.
-    seed_ = 1;
     overflowed_ = false;
     // Every ray of a flush can cross one slot at full brightness, along the diagonal.
     scale_ = static_cast<float>(4294967295.0 / (static_cast<double>(kFlushRays) * kColourBound * std::numbers::sqrt2 * room));
 }
 
-bool LineSpace::must_resolve_before(int64_t rays) const { return pending_rays_ > 0 && pending_rays_ + rays > kFlushRays; }
+int64_t LineSpace::remaining() const { return kFlushRays - pending_rays_; }
 
 void LineSpace::deposit(GLuint segments, GLuint traced_count, size_t capacity, SegmentFormat format,
                         const View& view, int64_t rays) {
@@ -294,7 +291,6 @@ void LineSpace::deposit(GLuint segments, GLuint traced_count, size_t capacity, S
     glUniform2uiv(loc(program, "uSlotCount"), 1, slot_count_);
     glUniform1uiv(loc(program, "uLevelBase"), 2 * kLevels, level_base_);
     glUniform1f(loc(program, "uScale"), scale_);
-    glUniform1ui(loc(program, "uSeed"), seed_++ * 0x9E3779B9u);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, segments);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 10, slots_[0]);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 13, slots_[1]);
@@ -329,7 +325,7 @@ void LineSpace::deposit(GLuint segments, GLuint traced_count, size_t capacity, S
     }
 }
 
-void LineSpace::resolve(GLuint target_fbo) {
+void LineSpace::resolve(GLuint target_fbo, bool add, Resolve mode) {
     if (pending_rays_ == 0)
         return;
     const auto groups = [](long long n, int size) { return static_cast<GLuint>((n + size - 1) / size); };
@@ -345,13 +341,18 @@ void LineSpace::resolve(GLuint target_fbo) {
         glUniform1i(loc(gather_, "uOrient"), o);
         glUniform1uiv(loc(gather_, "uLevelBase"), kLevels, level_base_ + o * kLevels);
         glDispatchCompute(groups(cols_[o], kTileWidth), rows_[o] / (kLongest / 2), 1);
-        glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT);
+        glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT |
+                        GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
     }
 
     glBindFramebuffer(GL_FRAMEBUFFER, target_fbo);
     glViewport(0, 0, width_, height_);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_ONE, GL_ONE);
+    if (add) {
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE);
+    } else {
+        glDisable(GL_BLEND);
+    }
     glUseProgram(resolve_);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, image_);
@@ -366,16 +367,22 @@ void LineSpace::resolve(GLuint target_fbo) {
     glBindTexture(GL_TEXTURE_2D, 0);
     glUseProgram(0);
 
-    clear_slots();
-    pending_rays_ = 0;
+    if (mode == Resolve::Commit) {
+        clear_slots();
+        pending_rays_ = 0;
+    }
     // Rays that cross one slot several times, or colours above the bound, can still wrap it.
     uint32_t wrapped = 0;
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, stats_);
     glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof wrapped, &wrapped);
     if (wrapped != 0) {
         overflowed_ = true;
-        wrapped = 0;
-        glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof wrapped, &wrapped);
+        // The clear pass needs the wrap flag to clear all planes, even
+        // after their tags wrap. A preview has yet to clear its slots.
+        if (mode == Resolve::Commit) {
+            wrapped = 0;
+            glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof wrapped, &wrapped);
+        }
     }
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
     if (profile_) {

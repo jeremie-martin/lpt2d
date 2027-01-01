@@ -9,7 +9,10 @@
 
 There is one seed per frame, and the rays of a frame are numbered through all
 its batches (`src/core/renderer.cpp`, `trace_seed`). Nothing depends on wall
-clock time or on what a session rendered before.
+clock time or on what a session rendered before. Progressive previews can
+change the number of rays submitted per refresh. At the same ray count
+and framing they use the same [accumulation boundaries](LINE_SPACE.md)
+as a final render.
 
 It is saved in the shot, under `trace`, because it changes what the shot looks
 like over time: the GUI, the CLI and Python must agree on it. The frame number

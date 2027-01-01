@@ -53,7 +53,6 @@ uniform ivec2 uCols;      // per orientation: columns across
 // start cell together is what makes deposits fast.
 uniform uint uLevelBase[2 * LEVELS];
 uniform float uScale;     // fixed-point units per unit of weight
-uniform uint uSeed;
 // The slots are far more memory than the GPU reaches at once, and a segment's blocks lie all
 // along it: so the segments are gone through once for every band of rows, each time writing
 // only the blocks in that band, whose slots are together. uBandRows is how many rows a band
@@ -325,7 +324,7 @@ void main() {
     uvec4 bits = floatBitsToUint(vec4(w0, w1));
     bits *= uvec4(notEqual(bits, uvec4(0x80000000u)));
     rng = (bits.x * 2654435761u ^ bits.y * 2246822519u ^ bits.z * 3266489917u ^ bits.w * 668265263u ^
-           floatBitsToUint(seg_number) * 374761393u) + uSeed;
+           floatBitsToUint(seg_number) * 374761393u) + 0x9E3779B9u;
 
     // Framebuffer pixel coordinates (y up), plus the border.
     vec2 p0 = (w0 - uBoundsMin) * uViewScale + uViewOffset;

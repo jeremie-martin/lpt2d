@@ -156,7 +156,7 @@ float Preview::frame_height() const {
 
 void Preview::refresh() {
     const double t0 = now_seconds();
-    if (!renderer_.settle()) return; // the image starts again; what is shown stays until then
+    if (!renderer_.settle(LineSpace::Resolve::Preview)) return; // the image starts again
     shown_look_ = look_;
     shown_frame_height_ = frame_height();
     shown_rays_ = rays();

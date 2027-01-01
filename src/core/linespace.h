@@ -81,16 +81,17 @@ public:
     bool init(int width, int height, Profiling profiling = Profiling::Off);
     void shutdown();
 
-    // True when the hierarchy has to be resolved before depositing `rays` more rays.
-    bool must_resolve_before(int64_t rays) const;
+    // Every fixed-size run of primaries has its own integer sums. Its
+    // boundaries are independent of submissions and intermediate previews.
+    int64_t remaining() const;
     // Deposit the segments the tracer wrote: `segments` holds LineSeg records
     // and `traced_count` their number.
     void deposit(GLuint segments, GLuint traced_count, size_t capacity, SegmentFormat format,
                  const View& view, int64_t rays);
-    bool pending() const { return pending_rays_ > 0; }
-    // Gather everything deposited, add it to `target_fbo` and empty the
-    // hierarchy.
-    void resolve(GLuint target_fbo);
+    int64_t pending() const { return pending_rays_; }
+    // Previews can inspect the sum without emptying the hierarchy.
+    enum class Resolve { Preview, Commit };
+    void resolve(GLuint target_fbo, bool add, Resolve mode);
     // Empty it for a new image. `room` is how many times the usual a slot is to hold, at the cost
     // of as much coarser a step.
     void discard(double room = 1.0);
@@ -119,7 +120,6 @@ private:
     size_t range_capacity_ = 0;
     int64_t pending_rays_ = 0;
     float scale_ = 1.0f; // units per unit of weight
-    uint32_t seed_ = 1;
     long long band_cells_ = 0; // start cells deposited in one pass, chosen for the GPU
     bool overflowed_ = false;
     bool profile_ = false; // Profiling::Times or Counts

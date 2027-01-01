@@ -103,8 +103,7 @@ TEST(reference_traces_the_other_frame_at_preview_size_and_keeps_both_images) {
     glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &height);
     REQUIRE_TRUE(width == 480 && height == 270);
     const auto finished = pixels(saved, width, height);
-    std::printf("    comparison reference vs final frame: %.1f dB\n", psnr(expected, finished));
-    ASSERT_TRUE(psnr(expected, finished) > 45.0);
+    ASSERT_TRUE(expected == finished);
     ASSERT_EQ(ctx.preview->rays(), rays);
     ASSERT_EQ(pixels(ctx.preview->texture(), 480, 270), before);
 
@@ -120,6 +119,63 @@ TEST(reference_traces_the_other_frame_at_preview_size_and_keeps_both_images) {
     ASSERT_FALSE(reference.complete());
     while (!reference.complete()) reference.step(current.canvas, 0);
     ASSERT_TRUE(psnr(expected, pixels(reference.texture(), width, height)) < 30.0);
+}
+
+TEST(progressive_refreshes_do_not_change_the_finished_image) {
+    HeadlessGL gl;
+    REQUIRE_TRUE(gl.init());
+    Shot shot = small_shot("prism", 123'457);
+    shot.canvas = {160, 90};
+    for (Sampling sampling : {Sampling::Standard, Sampling::Weighted}) {
+        Renderer r(sampling);
+        REQUIRE_TRUE(r.init());
+        r.resize(160, 90);
+        r.upload_scene(shot.scene, camera_bounds(shot));
+        auto draw = [&](int steps) {
+            r.clear();
+            std::vector<float> light;
+            for (int i = 1; i <= steps; ++i) {
+                r.trace_and_draw(shot.trace.to_trace_config(0), shot.trace.rays * i / steps - r.total_rays());
+                r.read_light(light);
+            }
+            REQUIRE_TRUE(r.settle());
+            std::vector<float> final;
+            r.read_light(final);
+            ASSERT_TRUE(final == light);
+            return final;
+        };
+        ASSERT_TRUE(draw(1) == draw(7));
+    }
+}
+
+TEST(refreshes_across_a_full_run_preserve_the_committed_light) {
+    HeadlessGL gl;
+    REQUIRE_TRUE(gl.init());
+    Shot shot;
+    shot.canvas = {32, 18};
+    shot.scene.lights.emplace_back(PointLight{});
+    shot.trace.depth = 1;
+    Renderer r;
+    REQUIRE_TRUE(r.init());
+    r.resize(32, 18);
+    r.upload_scene(shot.scene, camera_bounds(shot));
+    const auto draw = [&](int64_t step, bool refresh) {
+        r.clear();
+        std::vector<float> preview;
+        const auto limit = std::min(step, r.most_rays(1));
+        for (int64_t left = 16'300'001; left > 0; left -= limit) {
+            r.trace_and_draw(shot.trace.to_trace_config(0), std::min(left, limit));
+            if (refresh) r.read_light(preview);
+        }
+        REQUIRE_TRUE(r.settle());
+        std::vector<float> result;
+        r.read_light(result);
+        if (refresh) ASSERT_TRUE(preview == result);
+        return result;
+    };
+    const auto expected = draw(2'000'000, false);
+    ASSERT_TRUE(std::ranges::max(expected) > 0.0f);
+    ASSERT_TRUE(expected == draw(1'150'000, true));
 }
 
 TEST(browsing_is_lazy_and_keeps_the_preview_intact) {
@@ -218,10 +274,7 @@ TEST(preview_progressive_frame_matches_the_headless_frame) {
     ctx.preview->update(shot, shot.scene, 0);
     ASSERT_EQ(ctx.preview->rays(), shot.trace.rays);
 
-    // Same rays, same look; only the random rounding of lines to pixels differs.
-    const double db = psnr(ctx.preview->pixels(), headless.pixels);
-    std::printf("    progressive preview vs headless frame: %.1f dB\n", db);
-    ASSERT_TRUE(db > 45.0);
+    ASSERT_TRUE(ctx.preview->pixels() == headless.pixels);
 }
 
 TEST(preview_refuses_a_canvas_the_gpu_cannot_hold_and_goes_on) {

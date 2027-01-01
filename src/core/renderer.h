@@ -84,7 +84,7 @@ public:
     void trace_and_draw(const TraceConfig& cfg, int64_t rays);
     // Take in what has been traced. False if light was lost in it, where more met than could be added
     // up: the image is then empty again, with more room, and is to be traced from its first ray.
-    bool settle();
+    bool settle(LineSpace::Resolve mode = LineSpace::Resolve::Commit);
 
     // Wait for the GPU to finish everything submitted so far. Throws if the
     // GPU reset the context meanwhile, in which case the frame is lost.
@@ -155,7 +155,8 @@ private:
         bool create(int width, int height, GLenum format = GL_RGB32F);
         void drop();
     };
-    Target light_;
+    Target light_, preview_;
+    bool preview_current_ = false;
 
     // Display FBO (8-bit for ImGui / export)
     GLuint display_fbo_ = 0;
@@ -280,7 +281,7 @@ private:
     // Traced segments are accumulated in line space (linespace.h): deposited as they are
     // traced, and resolved into the accumulation buffer before anything reads it.
     bool hold(int width, int height);
-    void flush_linespace();
+    const Target& resolve_light(LineSpace::Resolve mode);
     std::unique_ptr<LineSpace> linespace_;
     const Sampling sampling_;
     Profiling profiling_ = Profiling::Off;

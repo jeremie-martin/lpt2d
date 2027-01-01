@@ -281,6 +281,7 @@ bool Renderer::create_inside_buffers(GLenum format) {
 
 void Renderer::delete_framebuffers() {
     light_.drop();
+    preview_.drop();
     if (display_fbo_) { glDeleteFramebuffers(1, &display_fbo_); display_fbo_ = 0; }
     if (readback_) { glDeleteRenderbuffers(1, &readback_); readback_ = 0; }
     delete_inside_buffers();
@@ -446,6 +447,7 @@ void Renderer::clear() { clear(1.0); }
 
 void Renderer::clear(double room) {
     room_ = room;
+    preview_current_ = false;
     if (linespace_)
         linespace_->discard(room);
     glBindFramebuffer(GL_FRAMEBUFFER, light_.fbo);
@@ -906,7 +908,9 @@ void Renderer::trace_and_draw(const TraceConfig& cfg, int64_t rays) {
     const LineSpace::View view{last_upload_bounds_.min.x, last_upload_bounds_.min.y, viewport_scale_,
                                viewport_offset_x_, viewport_offset_y_};
     while (rays > 0) {
-        const auto batch = retry_ ? std::min(rays, most_rays(cfg.depth)) : rays;
+        if (linespace_->remaining() == 0) resolve_light(LineSpace::Resolve::Commit);
+        auto batch = std::min(linespace_->remaining(), rays);
+        if (retry_) batch = std::min(batch, most_rays(cfg.depth));
         // Time all attempts here. A capacity check or a line-space resolve
         // can have waited for the trace by the time deposit starts.
         using Clock = std::chrono::steady_clock;
@@ -921,7 +925,7 @@ void Renderer::trace_and_draw(const TraceConfig& cfg, int64_t rays) {
             trace_ms_ += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
         }
         if (!fit) continue;
-        if (linespace_->must_resolve_before(batch)) linespace_->resolve(light_.fbo);
+        preview_current_ = false;
         linespace_->deposit(output_.id, traced_count_buffer_, last_trace_capacity_, segment_format_, view, batch);
         rays -= batch;
         if (rays) finish();
@@ -1142,13 +1146,31 @@ void Renderer::finish() {
         throw std::runtime_error("Renderer: the GPU reset the rendering context; the frame is lost");
 }
 
-void Renderer::flush_linespace() {
-    if (linespace_ && linespace_->pending())
-        linespace_->resolve(light_.fbo);
+const Renderer::Target& Renderer::resolve_light(LineSpace::Resolve mode) {
+    if (!linespace_ || !linespace_->pending()) return light_;
+
+    // A refresh must never change where we round to float. Until the
+    // first full run the target can simply be overwritten. Later, keep
+    // the committed runs intact and add the partial one on a copy.
+    const bool add = total_rays_ > linespace_->pending();
+    const bool preview = mode == LineSpace::Resolve::Preview;
+    Target& target = add && preview ? preview_ : light_;
+    if (preview && preview_current_) return target;
+    if (add && preview) {
+        if (!preview_.fbo && !preview_.create(width_, height_)) {
+            preview_.drop();
+            throw std::runtime_error("Renderer: the GPU cannot hold an intermediate preview");
+        }
+        glCopyImageSubData(light_.texture, GL_TEXTURE_2D, 0, 0, 0, 0, preview_.texture, GL_TEXTURE_2D, 0,
+                           0, 0, 0, width_, height_, 1);
+    }
+    linespace_->resolve(target.fbo, add, mode);
+    preview_current_ = preview;
+    return target;
 }
 
-bool Renderer::settle() {
-    flush_linespace();
+bool Renderer::settle(LineSpace::Resolve mode) {
+    resolve_light(mode);
     if (!linespace_ || !linespace_->overflowed()) return true;
     // With this much room a unit of light is one step of the slots' numbers at most: there is no more to gain.
     if (room_ > 1e4) throw std::runtime_error("Renderer: too much light in one place to add up");
@@ -1159,7 +1181,7 @@ bool Renderer::settle() {
 // ─── The display stage ───────────────────────────────────────────────
 
 void Renderer::update_display(const Look& look, float frame_height) {
-    flush_linespace();
+    const Target& current = resolve_light(LineSpace::Resolve::Preview);
     clear_gl_errors();
     glUseProgram(pp_program_);
     // What has accumulated in a pixel grows with the rays traced and falls with the pixels per
@@ -1207,7 +1229,7 @@ void Renderer::update_display(const Look& look, float frame_height) {
         glUseProgram(pp_program_);
         glUniform1i(pp_loc_.excess, excess);
         glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, light_.texture);
+        glBindTexture(GL_TEXTURE_2D, current.texture);
         glActiveTexture(GL_TEXTURE1);
         glBindTexture(GL_TEXTURE_2D, fill_target_.texture);
         glActiveTexture(GL_TEXTURE2);
@@ -1264,7 +1286,7 @@ void Renderer::read_pixels(std::vector<uint8_t>& out_rgb, const Look& look, floa
 }
 
 void Renderer::read_light(std::vector<float>& out_rgb) {
-    flush_linespace();
+    const Target& current = resolve_light(LineSpace::Resolve::Preview);
     if (width_ <= 0 || height_ <= 0) {
         out_rgb.clear();
         return;
@@ -1276,7 +1298,7 @@ void Renderer::read_light(std::vector<float>& out_rgb) {
     const int block = std::clamp(static_cast<int>(kScratchBytes / (stride * sizeof(float))), 1, height_);
     std::vector<float> raw(stride * block);
     out_rgb.resize(stride * height_);
-    glBindFramebuffer(GL_FRAMEBUFFER, light_.fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, current.fbo);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     const float per_ray = this->per_ray();
     const float* m = wxyz_to_rgb_matrix();

@@ -52,8 +52,15 @@ At each level, the workgroup reads the parents in the original order,
 waits until everyone has finished reading, then reuses that space for
 the children. The largest level in shared memory holds 816 RGB triples.
 
-Each slot holds three 32-bit fixed-point sums. The hierarchy is gathered
-at least once every 16 million rays. A ray deposits its colour, with light
+Each slot holds three 32-bit fixed-point sums. Every 16 million primaries
+and at the end of the frame, gather adds these sums to the floating-point
+image and clears the slots. An intermediate preview can read the slots
+without clearing them. It combines partial sums with a copy of any earlier
+complete runs. The rounding stream depends on the segment, its sampling
+coordinate and its band. Changing how often the preview refreshes or how
+many rays fit in a submission preserves the arithmetic.
+
+A ray deposits its colour, with light
 power applied to the image afterwards. A ray can still cross the same slot
 many times. If a sum overflows, the renderer traces the frame again with a
 step four times as coarse. The next frame starts from the usual step.

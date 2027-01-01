@@ -4,10 +4,9 @@
 //
 // The frame is the one the headless path renders: the shot's camera on its
 // canvas, the same tracer, line-space accumulation and look, up to the shot's
-// ray count and no further. The rays are the same ones (a ray's random numbers
-// depend on its number in the frame, not on how the frame is split); only the
-// split into steps differs, sized here to keep the window responsive, which
-// changes nothing but the random rounding of lines to pixels.
+// ray count and no further. Step sizes adapt to keep the window responsive.
+// Rounding and the boundaries of integer sums depend only on the rays.
+// Refreshes read the running sums without changing them.
 //
 // A free view is the same rays seen by another camera on another raster: the
 // world rectangle the window looks at, at the window's size. Light is per ray
