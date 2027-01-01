@@ -45,8 +45,6 @@ def run_example(
     description: str | None = None,
     preview_fps: int = 30,
     hq_fps: int = 60,
-    preview_crf: int = 18,
-    hq_crf: int = 16,
 ) -> None:
     args = parse_example_args(argv, description=description)
     mode = "hq" if args.hq else "preview"
@@ -80,5 +78,4 @@ def run_example(
         str(output),
         settings=settings,
         sampling=args.sampling,
-        crf=hq_crf if args.hq else preview_crf,
     )

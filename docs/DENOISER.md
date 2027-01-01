@@ -127,6 +127,13 @@ change by 4.6 and 2.8.
 That is with `seed_mode: deterministic`, the default. With `decorrelated` the patches flicker 1.3 times as
 much. One of the seven was nearly clean without the denoiser, which added up to 0.35 levels by pixel there.
 
+Judge this on the frames, or on a film of 10 bits as `anim.render` writes it. In the calm third of two of the
+films, patches of 8 pixels flicker by 0.2 and 0.7 levels at 4M rays. A file of 8 bits at CRF 18 adds 0.4 and
+0.9, one of 8 bits without any loss 0.2 and 0.4, and one of 10 bits at CRF 12 0.2 and 0.4.
+
+Mixing each finished frame with the one before and the one after where they agree takes off about a quarter of
+the flicker at 4M and 5 to 10% of the error. Twice the rays do as much, and blur nothing that moves.
+
 ## Where it fails
 
 - Thin faint lines at the level of the noise are averaged away: weak caustics and single reflections far

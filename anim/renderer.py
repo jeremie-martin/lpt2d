@@ -31,7 +31,12 @@ from .types import (
 
 
 class FFmpegOutput:
-    """Pipes raw RGB frames to ffmpeg for video encoding."""
+    """Pipes raw RGB frames to ffmpeg for video encoding.
+
+    A film keeps 10 bits a channel. With 8, rounding to YUV alone makes still, dark areas
+    flicker more than the noise of a denoised frame does. ``bits=8`` is for a player that
+    cannot show 10 (some phones and televisions). The colours are BT.709 and the file says so.
+    """
 
     def __init__(
         self,
@@ -40,8 +45,12 @@ class FFmpegOutput:
         height: int,
         fps: int = 30,
         codec: str = "libx264",
-        crf: int = 18,
+        crf: int = 12,
+        bits: int = 10,
     ):
+        if bits not in (8, 10):
+            raise ValueError(f"bits must be 8 or 10, not {bits}")
+        exact = "flags=bicubic+accurate_rnd+full_chroma_int+full_chroma_inp"
         self._staged = _lpt2d.StagedFile(path)
         self._proc = subprocess.Popen(
             [
@@ -61,12 +70,20 @@ class FFmpegOutput:
                 str(fps),
                 "-i",
                 "pipe:0",
+                "-vf",
+                f"scale=out_color_matrix=bt709:out_range=tv:{exact}",
+                "-colorspace",
+                "bt709",
+                "-color_primaries",
+                "bt709",
+                "-color_trc",
+                "bt709",
                 "-c:v",
                 codec,
                 "-crf",
                 str(crf),
                 "-pix_fmt",
-                "yuv420p",
+                "yuv420p10le" if bits == 10 else "yuv420p",
                 self._staged.path,
             ],
             stdin=subprocess.PIPE,
@@ -288,7 +305,8 @@ def render(
     settings: Shot | Quality | str | None = None,
     camera: Camera2D | None = None,
     codec: str = "libx264",
-    crf: int = 18,
+    crf: int = 12,
+    bits: int = 10,
     start: float = 0.0,
     end: float | None = None,
     stride: int = 1,
@@ -308,6 +326,7 @@ def render(
     trace settings reuse the traced light. The look is applied on every frame.
     For movies the previous frame can be on its way to FFmpeg while the next
     renders. The callback and GPU work stay on the calling thread.
+    ``codec``, ``crf`` and ``bits`` are those of :class:`FFmpegOutput`.
     """
     timeline, shot = _resolve_args(timeline, settings)
     width, height = shot.canvas.width, shot.canvas.height
@@ -321,7 +340,7 @@ def render(
     if output.endswith("/") or (Path(output).exists() and Path(output).is_dir()):
         out: FFmpegOutput | PpmOutput = PpmOutput(output, width, height)
     else:
-        out = FFmpegOutput(output, width, height, timeline.fps, codec, crf)
+        out = FFmpegOutput(output, width, height, timeline.fps, codec, crf, bits)
 
     # Only the pipe write runs off-thread. The callback and GL session stay
     # on the caller's thread. Drain the writer before closing or publishing.

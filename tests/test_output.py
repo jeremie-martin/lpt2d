@@ -6,6 +6,7 @@ import signal
 import subprocess
 from contextlib import closing
 
+import numpy as np
 import pytest
 from _render import CLI, ROOT
 from PIL import Image
@@ -88,6 +89,44 @@ def test_a_film_of_no_frame_is_refused_and_leaves_the_last_one(tmp_path, start, 
     with pytest.raises(ValueError, match="no frame"):
         render(lambda _: Frame(Scene()), 1.0, str(path), start=start, end=end)
     assert path.read_bytes() == b"previous"
+
+
+@pytest.mark.parametrize(("bits", "worst"), [(10, 0.41), (8, 1.64)])
+def test_a_film_keeps_its_colours_and_the_slow_change_of_a_dark_area(tmp_path, bits, worst):
+    # Read back as a player does, by the matrix the file names. Whole fields of one colour, so
+    # that what is wrong is the conversion and its rounding: by half a step of luma (1 / 219) and
+    # half a step of chroma (1 / 224, times 1.8556 in blue) at the most.
+    path = tmp_path / "movie.mp4"
+    colours = [(0, 160, 170), (200, 40, 40), (90, 60, 140), *((20 + i, 18, 30) for i in range(8))]
+    with FFmpegOutput(str(path), 64, 64, crf=1, bits=bits) as out:
+        for colour in colours:
+            out.write_frame(bytes(colour) * (64 * 64))
+    probe = ["ffprobe", "-v", "error", "-select_streams", "v", "-of", "csv=p=0", "-show_entries"]
+    told = subprocess.run(
+        [*probe, "stream=pix_fmt,color_range,color_space", str(path)],
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    assert told == f"yuv420p{'10le' if bits == 10 else ''},tv,bt709"
+    raw = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-i",
+        str(path),
+        "-pix_fmt",
+        "yuv420p10le",
+        "-f",
+        "rawvideo",
+        "-",
+    ]
+    planes = np.frombuffer(subprocess.run(raw, capture_output=True).stdout, np.uint16)
+    planes = planes.reshape(len(colours), -1) / 4
+    luma = (planes[:, : 64 * 64].mean(1) - 16) / 219
+    blue, red = ((p.mean(1) - 128) / 224 for p in np.split(planes[:, 64 * 64 :], 2, axis=1))
+    r, b = luma + 1.5748 * red, luma + 1.8556 * blue
+    shown = 255 * np.stack([r, (luma - 0.2126 * r - 0.0722 * b) / 0.7152, b], 1)
+    assert np.abs(shown - colours).max() < worst
 
 
 def test_png_preserves_rgb_rows(tmp_path):
