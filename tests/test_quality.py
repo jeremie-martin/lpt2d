@@ -595,7 +595,7 @@ def test_controls_share_the_pilot_seed_and_use_an_independent_reference_build(tm
         assert run["last_seed_hashes"] == quality.render(b, [row], 4096, 1, False)[2]
         assert run["last_seed_hashes"] != other["last_seed_hashes"]
     batch, fixed = result["plans"]
-    assert (batch["mode"], fixed["mode"]) == ("full", "roulette")
+    assert (batch["mode"], fixed["mode"]) == ("weighted", "roulette")
     assert batch["decisions"] == fixed["decisions"] > 0
     shot = bench_round.load_shot(_lpt2d, row, (96, 54), 4096)
     session = _lpt2d.RenderSession(96, 54, sampling="weighted")

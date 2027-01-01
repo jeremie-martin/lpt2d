@@ -172,7 +172,7 @@ private:
     ComputeLimits limits_;
     // Tracer layouts by segment format, geometry, sampling and region mask.
     enum class Tracer { General, SingleRun, SingleRunWithConics, Indexed };
-    enum class EarsPass : uint8_t { Off, Pilot, Roulette, Split };
+    enum class EarsPass : uint8_t { Off, Pilot, Full, Roulette, Split };
     EarsPass ears_pass_ = EarsPass::Off; // program selected at upload
     // Installed policy. A pilot is a separate upload and cannot replace
     // these fields until fitting and uploading the new table both succeed.

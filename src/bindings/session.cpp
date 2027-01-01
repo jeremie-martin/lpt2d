@@ -50,6 +50,7 @@ void bind_session(nb::module_& m) {
     nb::class_<ears::Policy>(m, "EarsPlan")
         .def_prop_ro("mode", [](const ears::Policy& p) {
             switch (p.mode) {
+                case ears::Mode::Weighted: return "weighted";
                 case ears::Mode::Full: return "full";
                 case ears::Mode::Roulette: return "roulette";
                 case ears::Mode::Split: return "split";
@@ -108,7 +109,7 @@ void bind_session(nb::module_& m) {
         }, "shot"_a, nb::kw_only(), "rays"_a = ears::kPilotRays, "split"_a = true, "seed"_a = 0,
            "Use an independent pilot to choose roulette and optional splitting for subsequent weighted renders.")
         .def("_sampling_control", [](RenderSession& s, const PyShot& shot, int rays, uint32_t seed, std::optional<float> rate) {
-            RenderSession::Continuation method = ears::Mode::Full;
+            RenderSession::Continuation method = ears::Mode::Weighted;
             if (rate) method = *rate;
             return s.train_ears(shot_of(shot), rays, method, seed);
         }, "shot"_a, nb::kw_only(), "rays"_a = ears::kPilotRays, "seed"_a = 0, "rate"_a = nb::none())

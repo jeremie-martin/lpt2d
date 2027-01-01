@@ -318,7 +318,9 @@ GLuint Renderer::trace_program(bool surfaces, bool single_word, Tracer variant) 
     const auto* vendor = reinterpret_cast<const char*>(glGetString(GL_VENDOR));
     const bool intel = vendor && std::string_view(vendor).starts_with("Intel");
     if (single && !(intel && variant == Tracer::SingleRunWithConics)) source += "#define NO_ELLIPSES\n";
-    if (ears_pass_ != EarsPass::Off) {
+    if (ears_pass_ == EarsPass::Full) {
+        source += "#define FULL_CONTINUATION\n";
+    } else if (ears_pass_ != EarsPass::Off) {
         if (ears_pass_ == EarsPass::Pilot) source += "#define EARS_PILOT\n";
         if (ears_pass_ == EarsPass::Split) source += "#define EARS_SPLIT\n";
         source += "#define EARS_CHILDREN " + std::to_string(ears::kChildren) + "\n";
@@ -497,8 +499,9 @@ void Renderer::clear_ears() {
 void Renderer::set_ears(const ears::Policy& policy) {
     if (sampling_ != Sampling::Weighted) throw std::invalid_argument("EARS requires weighted sampling");
     policy.validate();
-    if (policy.mode == ears::Mode::Full) {
+    if (policy.mode == ears::Mode::Full || policy.mode == ears::Mode::Weighted) {
         clear_ears();
+        if (policy.mode == ears::Mode::Full) policy_.pass = EarsPass::Full;
         records_per_ray_ = policy.records;
         return;
     }
@@ -1089,7 +1092,7 @@ int64_t Renderer::trace(const TraceConfig& cfg, int64_t rays, const TraceLimit& 
     const GLuint program = trace_program_;
     glUseProgram(program);
     const auto uniform = [program](const char* name) { return glGetUniformLocation(program, name); };
-    if (ears_pass_ != EarsPass::Off) {
+    if (pilot || policy_.table) {
         // Classify exactly the same way when inspecting the paths.
         glUniform4f(uniform("uEarsView"), 0.5f * (clip[0] + clip[2]), 0.5f * (clip[1] + clip[3]),
                     1.0f / (clip[2] - clip[0]), 1.0f / (clip[3] - clip[1]));

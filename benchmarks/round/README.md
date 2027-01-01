@@ -358,7 +358,7 @@ the independent optics and integral tests.
 
 The quality runner supports `batch` and `fixed` on either side. Both start
 with the same weighted pilot as EARS and pay for calibration. `batch` uses
-the estimated segment density with full continuation. `fixed` uses a uniform
+the estimated segment density and keeps ordinary weighted roulette. `fixed` uses a uniform
 roulette rate of four times incoming power, capped at full continuation.
 All methods can update batch size from observed record counts. Use
 `ears-roulette` to isolate the additional effect of allowing a split. The

@@ -1043,7 +1043,7 @@ class EarsPlan:
 
     @property
     def mode(self) -> str:
-        """Selected continuation method, one of "full", "roulette", "split"."""
+        """Selected continuation method, one of "weighted", "full", "roulette", "split"."""
         ...
     @property
     def pilot_rays(self) -> int: ...
@@ -1094,7 +1094,7 @@ class RenderSession:
     def _sampling_control(
         self, shot: Shot, *, rays: int = 1024, seed: int = 0, rate: float | None = None
     ) -> EarsPlan:
-        """Benchmark the same batching with full continuation or a fixed roulette rate."""
+        """Benchmark pilot-sized batches with ordinary weighted or fixed-rate roulette."""
         ...
     def clear_ears(self) -> None:
         """Remove the policy and discard the last frame."""

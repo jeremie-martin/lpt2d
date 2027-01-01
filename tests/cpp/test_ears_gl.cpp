@@ -202,6 +202,26 @@ TEST(split_weight_preserves_the_spatial_profile_of_absorption) {
     ASSERT_NEAR(neighbour(8), full, 0.0004);
 }
 
+TEST(full_continuation_keeps_faint_paths_that_weighted_roulette_would_stop) {
+    Shot shot;
+    shot.canvas = {64, 36};
+    shot.camera.bounds = Bounds{{-1, -0.5625f}, {1, 0.5625f}};
+    shot.scene = beam_and_mirror();
+    shot.scene.shapes.emplace_back(Segment{"back", {-0.95f, -0.3f}, {-0.95f, 0.3f}, "mirror"});
+    shot.scene.materials["mirror"] = mat_mirror(0.25f);
+    shot.trace.depth = 4;
+    constexpr int rays = 8192;
+    ears::Policy plan;
+    plan.mode = ears::Mode::Full;
+    RenderSession session(64, 36, Profiling::Off, plan);
+    const auto full = session.trace_paths(shot, rays);
+    session.clear_ears();
+    const auto regular = session.trace_paths(shot, rays);
+    const auto count = size_t(rays) * kSegmentFloats;
+    ASSERT_TRUE(regular.size() > 3 * count && regular.size() < 4 * count);
+    ASSERT_EQ(full.size(), 4 * count);
+}
+
 TEST(smooth_split_families_stratify_a_half_probability_event) {
     Shot shot;
     shot.canvas = {64, 36};

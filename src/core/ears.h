@@ -38,7 +38,9 @@ constexpr int kCells = 2 * 3 * 8 * 8;
 constexpr int kChildren = 8;
 constexpr float kMinReach = 1.0f / 256.0f;
 
-enum class Mode { Full, Roulette, Split };
+// Weighted uses the ordinary dim-path roulette. Full keeps all primary
+// continuations, exactly as observed by the pilot.
+enum class Mode { Weighted, Full, Roulette, Split };
 
 struct Policy {
     // At a hit, multiply by incident power to get the roulette and splitting factors.

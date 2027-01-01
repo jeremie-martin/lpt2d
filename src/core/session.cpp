@@ -174,7 +174,12 @@ ears::Policy RenderSession::train_ears(const Shot& shot, int rays, Continuation 
         plan = pilot.evaluate(plan);
     } else {
         const auto mode = std::get<ears::Mode>(method);
-        plan = mode == ears::Mode::Full ? pilot.evaluate(plan) : pilot.fit(mode == ears::Mode::Split);
+        if (mode == ears::Mode::Full || mode == ears::Mode::Weighted) {
+            plan = pilot.evaluate(plan);
+            plan.mode = mode; // batch-only control keeps ordinary roulette
+        } else {
+            plan = pilot.fit(mode == ears::Mode::Split);
+        }
     }
     r.set_ears(plan);
     return plan;

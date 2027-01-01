@@ -272,7 +272,10 @@ with closing(RenderSession(sample.canvas.width, sample.canvas.height, sampling="
   input permutation from production for both the Sobol coordinates and
   the later random choices, even if a frame hashes to the pilot seed.
   It contributes no light to the frame. `plan.mode` reports the chosen
-  method (`full`, `roulette`, or `split`). `plan.decisions` counts eligible
+  method. `weighted` falls back to ordinary dim-path roulette when the pilot
+  finds no useful evidence. `full` keeps the full continuations observed
+  in the pilot. `roulette` and `split` use the fitted rates.
+  `plan.decisions` counts eligible
   pilot hits, `plan.splits` counts sites chosen for branching, and
   `plan.terminated` estimates the number of branches stopped by roulette.
   These describe the pilot. `total_rays` and `traced_rays` in the render

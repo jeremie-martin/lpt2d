@@ -300,7 +300,10 @@ Policy Pilot::fit(bool allow_splitting) const {
     auto paths = prepare(steps_, offsets_);
     Policy best;
     const Model full = price(paths, best);
-    if (!paths.stats.decisions || !(best.stats.variance > 0)) return best;
+    if (!paths.stats.decisions || !(best.stats.variance > 0)) {
+        best.mode = Mode::Weighted; // no evidence for replacing ordinary roulette
+        return best;
+    }
     if (solve(paths, full, allow_splitting, best)) solve(paths, full, false, best);
     return best;
 }
@@ -308,6 +311,8 @@ Policy Pilot::fit(bool allow_splitting) const {
 Policy Pilot::evaluate(Policy policy) const {
     if (offsets_.size() == 1) throw std::invalid_argument("Empty EARS pilot");
     policy.validate();
+    if (policy.mode == Mode::Weighted)
+        throw std::invalid_argument("The pilot observes paths before ordinary roulette");
     auto paths = prepare(steps_, offsets_);
     price(paths, policy);
     return policy;

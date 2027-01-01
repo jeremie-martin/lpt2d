@@ -1518,7 +1518,7 @@ void main() {
         float alive = (weight.x + weight.y + weight.z + weight.w) * share;
         if (!(alive > 0.0))
             return;
-#ifndef EARS
+#if !defined(EARS) && !defined(FULL_CONTINUATION)
         // Russian roulette on what the ray still carries.
         if (alive < ROULETTE_BELOW * emitted) {
             float p;

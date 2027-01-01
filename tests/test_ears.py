@@ -318,7 +318,7 @@ def test_pilot_scrambles_and_batch_controls_preserve_production_samples():
         hdr = session.read_light()
         for seed in range(8):
             batch = session._sampling_control(shot, seed=seed, rays=101)
-            assert batch.mode == "full"
+            assert batch.mode == "weighted"
             assert session.render_shot(shot).pixels == plain
             np.testing.assert_array_equal(session.read_light(), hdr)
             fitted = session.train_ears(shot, seed=seed, rays=101)
@@ -367,7 +367,7 @@ def test_empty_pilot_and_unusable_arguments():
             with pytest.raises(ValueError, match="pilot"):
                 session.train_ears(shot, rays=rays)
         plan = session.train_ears(make_shot().to_cpp())
-        assert plan.mode == "full"
+        assert plan.mode == "weighted"
         assert plan.decisions == plan.splits == plan.terminated == 0
         session.render_shot(shot)
         after = session.read_light()
