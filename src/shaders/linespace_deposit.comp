@@ -88,14 +88,13 @@ void add_weight(int o, uint slot, vec3 w) {
     add_units(o, slot, uSlotCount[o], units);
 }
 
-// Add weight w to the ray of level 1 << k that starts in row r, column a,
+// Slot for the ray of level 1 << k that starts in row r, column a,
 // and ends in column b.
-void add(int o, int k, int r, int a, int b, vec3 w) {
+uint block_slot(int o, int k, int r, int a, int b) {
     int L = 1 << k, cols = uCols[o];
     a = clamp(a, 0, cols - 1);
     int D = clamp(clamp(b, 0, cols - 1) - a, -L, L); // within L already, but for float error
-    uint slot = uLevelBase[LEVELS * o + k] + uint(((r >> k) * cols + a) * (2 * L + 1) + D + L);
-    add_weight(o, slot, w);
+    return uLevelBase[LEVELS * o + k] + uint(((r >> k) * cols + a) * (2 * L + 1) + D + L);
 }
 
 // What a ray of the hierarchy puts in each of its rows, once gathered, is its
@@ -120,14 +119,12 @@ float chord_sample(float p) {
 
 // One row: only the sum of the two ends shows, and rounding that at random is
 // exact. Rows drawn one by one are the segment, with no spread at all.
-void put_row(int o, int r, float xs, float xe, vec3 w, float p) {
-    if (r < band_from || r >= band_to)
-        return;
-    int sum = int(floor(xs + xe + chord_sample(p)));
+uint row_slot(int o, int r, float xs, float xe, float u) {
+    int sum = int(floor(xs + xe + u));
     // The ends are floor(sum/2) and ceil(sum/2). Store only offsets
     // 0 and 1, so their clamped sum is the slot within this row.
     int cols = uCols[o];
-    add_weight(o, uint(2 * r * cols + clamp(sum, 0, 2 * cols - 2)), w);
+    return uint(2 * r * cols + clamp(sum, 0, 2 * cols - 2));
 }
 
 // The segment being drawn, in the orientation it is stored in: x(y) = seg_x0 + seg_slope * (y - seg_y0).
@@ -158,20 +155,20 @@ bool steep(int k, int r) {
 // The block of the segment that starts at row r, 1 << k rows long.
 void put(int k, int r, vec3 w, float p) {
     float xs = column_at(float(r)), xe = column_at(float(r + (1 << k)));
-    if (k == 0) {
-        put_row(seg_o, r, xs, xe, w, p);
-        return;
-    }
     float u = chord_sample(p);
-    // The two ends are rounded opposite ways: the chord turns about the middle
-    // of the block, where it is exact, instead of moving aside. A steep block
-    // has no room for that, a chord turned further being longer than any the
-    // hierarchy holds: both its ends take the same shift, the one choice
-    // left, which spreads the light the most.
-    if (steep(k, r))
-        add(seg_o, k, r, int(floor(xs + u)), int(floor(xe + u)), w);
-    else
-        add(seg_o, k, r, int(floor(xs + 1.0 - u)), int(floor(xe + u)), w);
+    uint slot;
+    if (k == 0) {
+        slot = row_slot(seg_o, r, xs, xe, u);
+    } else {
+        // The two ends are rounded opposite ways: the chord turns about the middle
+        // of the block, where it is exact, instead of moving aside. A steep block
+        // has no room for that, a chord turned further being longer than any the
+        // hierarchy holds: both its ends take the same shift, the one choice
+        // left, which spreads the light the most.
+        float a = steep(k, r) ? xs + u : xs + 1.0 - u;
+        slot = block_slot(seg_o, k, r, int(floor(a)), int(floor(xe + u)));
+    }
+    add_weight(seg_o, slot, w);
 }
 
 // ── Rays that meet ──────────────────────────────────────────────────────
@@ -246,6 +243,18 @@ vec2 clip(vec2 p0, vec2 d, vec2 hi) {
     return vec2(t0, t1);
 }
 
+// Only the two partial rows can fall outside this band. Each
+// contributes its covered length at the midpoint of the interval.
+void partial_row(int r, float lo, float hi, float extent, vec3 w) {
+    if (r < band_from || r >= band_to) return;
+    float p = share(lo, hi);
+    if (seg_number < p) {
+        float x = column_at(0.5 * (lo + hi));
+        uint slot = row_slot(seg_o, r, x, x, chord_sample(p));
+        add_weight(seg_o, slot, w * (extent / p));
+    }
+}
+
 // Deposit colour w per row along the stretch of the segment from height ya
 // to yb. Rows it crosses whole are cut into aligned blocks; the rows it ends
 // in get the share of them it covers, so that a stretch deposits exactly its
@@ -257,23 +266,13 @@ void draw(float ya, float yb, float extent, vec3 w) {
     // Keep length separate from position. The ends of a short piece
     // can round to the same framebuffer coordinate.
     if (ra > rb || ya == yb) {
-        float x = column_at(0.5 * (ya + yb)), p = share(ya, yb);
-        if (seg_number < p)
-            put_row(seg_o, int(floor(ya)), x, x, w * (extent / p), p);
+        partial_row(int(floor(ya)), ya, yb, extent, w);
         return;
     }
     if (ra == rb) // just two fractions, give them the true total
         w *= extent / (yb - ya);
-    if (float(ra) > ya) {
-        float x = column_at(0.5 * (ya + float(ra))), p = share(ya, float(ra));
-        if (seg_number < p)
-            put_row(seg_o, ra - 1, x, x, w * ((float(ra) - ya) / p), p);
-    }
-    if (yb > float(rb)) {
-        float x = column_at(0.5 * (float(rb) + yb)), p = share(float(rb), yb);
-        if (seg_number < p)
-            put_row(seg_o, rb, x, x, w * ((yb - float(rb)) / p), p);
-    }
+    if (float(ra) > ya) partial_row(ra - 1, ya, float(ra), float(ra) - ya, w);
+    if (yb > float(rb)) partial_row(rb, float(rb), yb, yb - float(rb), w);
     // The rows crossed whole, in aligned blocks. Those within reach of the focus, where this ray
     // is not drawn, are passed over at once: a block never crosses a multiple of the longest
     // length, so starting again from one changes no block.
