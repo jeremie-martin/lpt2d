@@ -91,7 +91,7 @@ python examples/python/beam_chamber_starter.py --frame 0
 ```
 
 Paths are traced with [weighted sampling](docs/SEED_MODE.md#sampling-method), which gives, in
-the same time, about the picture of 1.5 to 1.8 times as many rays. `--sampling standard` in the GUI or CLI, or
+the same time, about the picture of 1.6 to 1.9 times as many rays. `--sampling standard` in the GUI or CLI, or
 `sampling="standard"` in Python, is the plain method, for comparisons. The shot does not say which
 was used.
 

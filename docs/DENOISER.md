@@ -52,34 +52,38 @@ PyTorch, to train it, and `tests/_denoise.py` in NumPy, which
 
 ## What it gains
 
-63 shots that were not trained on, nor any variation of them, at 1920x1080 on an Iris Xe,
-each with its own look, against two references of 64 million rays (`tools/denoiser/judge.py`).
-The light is compared, without fills and glowing insides. Times are of the whole frame,
-denoising included, and medians.
+64 shots that were not trained on, nor any variation of them, at 1920x1080 on an Iris Xe,
+each with its own look and the default sampler, against two references of 64 million rays
+(`tools/denoiser/judge.py`). The light is compared, without fills and glowing insides. Times are of the
+whole frame, denoising included, and medians.
 
-| rays | PSNR plain | denoised | SSIM plain | denoised | pixels off by > 3 levels | denoised | ms plain | denoised | worth how many times the rays: median | a tenth of shots under | least |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| 125k | 28.6 | 42.5 | 0.657 | 0.993 | 86% | 22% | 75 | 97 | 25 | 14 | 5.0 |
-| 250k | 31.6 | 45.0 | 0.774 | 0.995 | 80% | 13% | 108 | 126 | 23 | 12 | 4.2 |
-| 500k | 34.7 | 47.5 | 0.863 | 0.997 | 70% | 8% | 164 | 188 | 20 | 11 | 3.6 |
-| 1M | 37.7 | 49.9 | 0.921 | 0.998 | 56% | 5% | 294 | 313 | 17 | 9 | 3.1 |
-| 2M | 40.8 | 52.4 | 0.957 | 0.998 | 38% | 3% | 550 | 555 | 15 | 9 | 2.6 |
-| 4M | 43.9 | 54.8 | 0.978 | 0.999 | 21% | 2% | 1045 | 1061 | 13 | 7 | 2.3 |
+| rays | PSNR plain | denoised | pixels off by > 3 levels | denoised | ms plain | denoised | worth how many times the rays: median | a tenth of shots under | least |
+|---|---|---|---|---|---|---|---|---|---|
+| 125k | 30.7 | 44.7 | 80% | 13% | 56 | 72 | 24 | 13 | 5.2 |
+| 250k | 33.8 | 47.2 | 71% | 8% | 75 | 96 | 21 | 12 | 4.8 |
+| 500k | 36.9 | 49.7 | 58% | 4% | 118 | 138 | 18 | 10 | 3.9 |
+| 1M | 40.0 | 52.2 | 41% | 3% | 204 | 222 | 15 | 9 | 3.1 |
+| 2M | 43.2 | 54.7 | 24% | 1% | 440 | 380 | 14 | 8 | 2.5 |
+| 4M | 46.4 | 57.2 | 11% | 1% | 806 | 717 | 12 | 7 | 2.0 |
+
+(From 2M rays each time is of one frame, and the differences between plain and denoised are chance.)
 
 In no shot and at no ray count was it worse than plain. What a denoised frame is worth
-beyond 8 million rays is extrapolated.
+beyond 8 million rays is extrapolated. PSNR is enough to compare with: on 2,286 pictures, SSIM and LPIPS
+named the same winner as it nine times in ten where a sampler
+differed from standard by 0.3 dB or more.
 
 Time to reach a given quality, each way with as many rays as it takes:
 
 | PSNR | plain | denoised | faster: median | a tenth of shots under | least |
 |---|---|---|---|---|---|
-| 35 dB | 259 ms | 97 ms | 2.6 | 1.3 | 0.8 |
-| 40 dB | 697 ms | 100 ms | 6.7 | 2.5 | 1.3 |
-| 45 dB | 1906 ms | 163 ms | 10.3 | 5.6 | 2.7 |
-| 50 dB | 4625 ms | 440 ms | 10.1 | 5.0 | 3.1 |
+| 35 dB | 98 ms | 73 ms | 1.4 | 0.8 | 0.4 |
+| 40 dB | 219 ms | 73 ms | 2.9 | 1.2 | 0.7 |
+| 45 dB | 565 ms | 76 ms | 7.0 | 2.4 | 1.3 |
+| 50 dB | 1554 ms | 138 ms | 10.0 | 4.6 | 2.1 |
 
-(One shot did not reach 45 dB and three not 50 dB with 4 million denoised rays. The denoised
-side starts at 125k rays, more than 35 dB takes.)
+(One shot did not reach 45 dB and two not 50 dB with 4 million denoised rays. The denoised
+side starts at 125k rays, more than 40 dB takes in most shots.)
 
 Denoising adds 17 to 21 ms to a frame at 1920x1080 on the Iris Xe, 9 on a Radeon Pro
 WX 3200 and 8 on an NVIDIA T600, whatever the rays. At 1280x720 the last two take 3 to 6,
@@ -92,7 +96,7 @@ and the T600 about 33 at 3840x2160.
 - A slope weaker than the noise is flattened, by about a percent of the light.
 - What is left of the noise is soft and wide, in patches of 16 pixels and more, which no
   filter of this reach can remove. A still hides it. A film shows it as a slow
-  flicker: in six moving shots, 250k rays denoised flickered less than 4M plain
+  flicker: in six moving shots (standard sampler), 250k rays denoised flickered less than 4M plain
   rays from pixel to pixel (1.2 levels against 1.4) but more in patches of 16 pixels
   (0.57 against 0.30; 1M denoised 0.37). With `seed_mode: decorrelated` the patches are
   about three times as strong as with 4M plain rays. For a film use the deterministic
@@ -103,40 +107,47 @@ and the T600 about 33 at 3840x2160.
 A network four times the size, filters in twice as many directions, a second stage
 on a smaller picture, a seventh pass, filtering twice: all within 0.2 dB of this one, or under it.
 Measuring the noise from two halves of the rays gained 0.1 dB and cost a second gather
-(40 ms). Open Image Denoise as it comes changes next to nothing: lines are detail to it.
+(40 ms). Denoising
+steep and flat rays apart, which line space keeps apart anyway, gained 0.1 to 0.3 dB and cost a second
+run of the filter. Open Image Denoise as it comes changes next to nothing: lines are detail to it.
 
-## With other samplers
+## Samplers
 
-What it takes the noise to be assumes that each ray brings about the same light. Weighted
-sampling and EARS give rays weights of their own, yet stay close enough to it: on 24 shots that
-were not trained on, the real variance was 0.6 to 0.8 of what is expected (middle shot), and 1.1 to
-1.2 with the standard sampler. Their gain is kept, without training again. At 1920x1080 on an RTX 4090,
-the mean PSNR of the denoised picture and the time of a frame (middle shot; EARS without its fit, 1 ms):
+It works with every sampler, and was trained on the light of the default one, `weighted`. At 1920x1080
+on shots not trained on, the PSNR of the denoised picture (mean) and the time of a frame
+(median; EARS without its fit, 1 ms on the first card and 5 on the second):
 
-| rays | standard | | weighted | | EARS | |
-|---|---|---|---|---|---|---|
-| 125k | 43.5 | 3.4 ms | 46.0 | 3.3 ms | 45.6 | 3.3 ms |
-| 500k | 48.6 | 5.6 ms | 51.1 | 5.5 ms | 50.8 | 5.0 ms |
-| 2M | 53.5 | 12.6 ms | 56.1 | 12.7 ms | 55.8 | 11.3 ms |
-| 4M | 55.9 | 22.9 ms | 58.6 | 22.0 ms | 58.4 | 20.1 ms |
+| rays | standard | weighted | EARS | ms on an RTX 4090 | | | ms on an Iris Xe | | |
+|---|---|---|---|---|---|---|---|---|---|
+| 125k | 43.2 | 45.0 | 44.8 | 3.4 | 3.2 | 3.2 | 78 | 83 | 77 |
+| 500k | 48.3 | 50.2 | 50.0 | 5.3 | 4.8 | 4.9 | 142 | 143 | 133 |
+| 2M | 53.2 | 55.2 | 55.1 | 11.5 | 11.0 | 10.2 | 388 | 444 | 393 |
 
-No shot is worse with weighted than with standard sampling. `judge.py --sampling` measures this again.
+(127 shots for the PSNR and the first card, 24 of them for the second. Times in the order of the samplers.)
+
+Each doubling of the rays brings 2.5 dB with the denoiser and 3.3 without. In the same time, weighted
+sampling is better than standard by 2.3 dB on the RTX 4090 and 1.7 on the Iris Xe; EARS is better than
+weighted by 0.1 and 0.2 to 0.3, which a single still spends on the fit, but for many rays on a slow card.
+
+What a shot's noise is taken to be assumes that each ray brings about the same light. Rays with
+weights of their own stay close enough to it: the real variance was 0.6 to 0.8 of what is expected
+(middle shot), against 1.1 to 1.2 with the standard sampler. Correcting for it gained 0.1 dB at most.
 
 ## Training it
 
-Three folders of shots: to train on, to follow the training with, and to judge with at the
+Three folders of shots: to train on, to choose between trainings with, and to judge with at the
 end. Keep variations of one scene in the same folder: a picture that is nearly in the training
 set says nothing.
 
 ```bash
-# 1. The light of every shot with few rays and with many: the slow part, and it can be stopped and resumed.
-python tools/denoiser/data.py data/train      SHOTS/train/*.json     --size 1920x1080
-python tools/denoiser/data.py data/held_back  SHOTS/held_back/*.json --size 1920x1080 --whole
-python tools/denoiser/data.py data/judged     SHOTS/judged/*.json    --size 1920x1080 --whole --target 64000000 --rays 125000
+# 1. The light of every shot with few rays and with many. It can be stopped and resumed.
+python tools/denoiser/data.py data/train     SHOTS/train/*.json     --size 1280x720 1920x1080 2560x1440
+python tools/denoiser/data.py data/held_back SHOTS/held_back/*.json --size 1280x720 1920x1080 2560x1440
+python tools/denoiser/data.py data/judged    SHOTS/judged/*.json    --size 1920x1080 --whole --target 64000000
 
-# 2. Train, and put the new model in the engine.
-python tools/denoiser/train.py runs/new.pt data/train data/held_back --minutes 20
-cp runs/new.pt tools/denoiser/model.pt
+# 2. Train a few times, keep the best on what is held back, and put it in the engine.
+for seed in 0 1 2 3; do python tools/denoiser/train.py runs/$seed.pt data/train data/held_back --seed $seed; done
+cp runs/BEST.pt tools/denoiser/model.pt
 python tools/denoiser/export.py
 cmake --build build -j$(nproc) && uv pip install -e .
 
@@ -146,13 +157,22 @@ python tools/denoiser/judge.py new.json data/judged SHOTS/judged/*.json --agains
 
 - `tools/denoiser/model.pt` is the model in use, and `src/core/denoise_weights.inc` is made from it.
   Git keeps the earlier ones.
-- `runs/new.csv` has the curve of the training. Five minutes on a small GPU come within a few
-  tenths of a decibel of the best; this model had been level for ten when it was stopped at 32.
 - `train.py` and `export.py` need PyTorch, which nothing else here does.
 - After a change to the renderer, judge first (`data/judged` again, then step 3). It needs training
   again only if the light or its noise has become another.
 
-The model in use was trained on 974 files from about 700 shots, six crops each: two thirds at
-1920x1080 with 125k, 500k and 2M rays, the others at 1280x720 to 2560x1440 with 8k to 4M. The
-targets were of twice 16 million rays. More shots, a larger network and more time no longer
-helped; cleaner targets have not been tried.
+The model in use was trained on 1068 shots: 669 different scenes, 200 of them again with other
+glass, colours and lamps, and 199 scenes made up at random by `tools/stress.py`. On an RTX 4090 the data take
+eight minutes and a training four.
+
+What matters in training, measured on those 127 shots:
+
+- The sampler, a little: light of `weighted` or `ears` teaches 0.1 to 0.2 dB better than light of
+  `standard`, whatever sampler it is then used with.
+- The number of scenes, a little: a quarter as many cost 0.2 dB, half 0.1.
+- Made-up scenes help on scenes of that kind and do no harm to others.
+- Targets of 32 million rays teach as well as those of 128 million.
+- Chance: 0.3 dB between two seeds after 3,000 steps, 0.1 after 12,000.
+
+The model before this one, trained on `standard` light, is as good on pictures like those of the first table,
+0.2 to 0.3 dB behind on the benchmark's shots and 0.4 on made-up scenes.

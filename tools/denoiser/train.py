@@ -1,10 +1,12 @@
 """Train the denoiser on what data.py made.
 
-python tools/denoiser/train.py runs/NAME.pt data/train data/held_back --minutes 60
+python tools/denoiser/train.py runs/NAME.pt data/train data/held_back
 
-It is at its best but for a few tenths of a decibel after five minutes on a small GPU. Files that come into
-the folder while it runs are taken up. runs/NAME.csv is its curve: decibels on what is held back.
-export.py then writes the numbers for the engine.
+All of it is held in the memory of the GPU if it fits, else of the computer: 12 MB a shot. 12,000
+steps take about four minutes on an RTX 4090. runs/NAME.csv is the curve: decibels on what is held
+back, from few rays to many. Trainings differ by a tenth of a decibel by chance alone: run
+a few with other seeds, and keep the one that is best on what is held back. export.py then writes
+its numbers for the engine.
 """
 
 from __future__ import annotations
@@ -12,13 +14,8 @@ from __future__ import annotations
 import argparse
 import copy
 import math
-import resource
-import struct
-import threading
 import time
-import zipfile
 from pathlib import Path
-from queue import Queue
 
 import numpy as np
 import torch
@@ -26,20 +23,8 @@ from model import Denoiser, eye
 from torch import Tensor
 from torch.nn import functional as F
 
-
-def mapped(path: Path) -> dict[str, np.ndarray]:
-    """The arrays of an uncompressed npz without reading them."""
-    arrays, whole = {}, np.memmap(path, np.uint8, "r")
-    with zipfile.ZipFile(path) as names, open(path, "rb") as file:
-        for entry in names.infolist():
-            file.seek(entry.header_offset)
-            lengths = struct.unpack("<HH", file.read(30)[26:])
-            file.seek(entry.header_offset + 30 + sum(lengths))
-            np.lib.format.read_magic(file)
-            shape, _, kind = np.lib.format.read_array_header_1_0(file)
-            start, size = file.tell(), int(np.prod(shape)) * kind.itemsize
-            arrays[entry.filename[:-4]] = whole[start : start + size].view(kind).reshape(shape)
-    return arrays
+COUNTS, CORNERS = 4, 3  # as in data.py, which needs no PyTorch and this no renderer
+DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 
 def display(x: Tensor) -> Tensor:
@@ -70,111 +55,65 @@ def difference(made: Tensor, target: Tensor) -> Tensor:
     return total + 0.1 * (eye(made) - eye(target)).abs().mean()
 
 
-class Shots:
-    """Random crops from a folder, turned, mirrored, at other exposures and in other hues."""
+def held(folder: Path) -> dict[str, Tensor]:
+    """All crops of a folder: light and target [n, 3, h, w], bodies [n, 1, h, w], a_ray [n, 1, 1, 1]."""
+    found: dict[str, list[Tensor]] = {"light": [], "target": [], "bodies": [], "a_ray": []}
+    for path in sorted(p for p in folder.glob("*.npz") if not p.name.endswith(".part.npz")):
+        with np.load(path) as shot:
+            for name in ("light", "target"):
+                found[name].append(torch.from_numpy(shot[name]).permute(0, 3, 1, 2))
+            found["bodies"].append(torch.from_numpy(shot["bodies"].astype(np.int32))[:, None])
+            found["a_ray"].append(torch.from_numpy(shot["a_ray"]).float().view(-1, 1, 1, 1))
+    if not found["light"]:
+        raise SystemExit(f"{folder} has nothing in it")
+    return {name: torch.cat(parts) for name, parts in found.items()}
 
-    def __init__(self, folder: Path, batch: int, crop: int, device: str):
-        self.folder, self.batch, self.crop, self.device = folder, batch, crop, device
-        self.shots: dict[Path, dict[str, np.ndarray]] = {}
-        self.chance = np.random.default_rng()
-        self.look_again()
-        if not self.shots:
-            raise SystemExit(f"{folder} has nothing to train on")
-        self.ready: Queue = Queue(4)
-        threading.Thread(target=self.keep_looking, daemon=True).start()
-        threading.Thread(target=self.fill, daemon=True).start()
 
-    def look_again(self) -> None:
-        for path in sorted(self.folder.glob("*.npz")):
-            if path not in self.shots and not path.name.endswith(".part.npz"):
-                try:
-                    self.shots[path] = mapped(path)
-                except (OSError, ValueError, zipfile.BadZipFile):
-                    print(f"{path.name} is not whole yet", flush=True)
-        self.all = list(self.shots.values())
+def on_gpu(crops: dict[str, Tensor]) -> dict[str, Tensor]:
+    """There if they leave room to train in."""
+    size = sum(x.numel() * x.element_size() for x in crops.values())
+    fits = DEVICE == "cuda" and size + 3e9 < torch.cuda.mem_get_info()[0]
+    return {name: x.to(DEVICE) for name, x in crops.items()} if fits else crops
 
-    def next(self) -> tuple[Tensor, Tensor, Tensor, Tensor]:
-        made = self.ready.get()
-        if isinstance(made, BaseException):
-            raise made
-        return made
 
-    def keep_looking(self) -> None:
-        while True:
-            time.sleep(60)
-            self.look_again()
+def batch_of(crops: dict[str, Tensor], count: int, size: int) -> dict[str, Tensor]:
+    """Random parts of random crops, turned, mirrored, at other exposures and in other hues."""
+    light = crops["light"]
+    which = torch.randint(len(light), (count,), device=light.device)
+    down, across = (
+        torch.randint(light.shape[-1] - size + 1, (count, 1), device=light.device)
+        + torch.arange(size, device=light.device)
+        for _ in range(2)
+    )
+    each = which[:, None, None]
+    down, across = down[:, :, None], across[:, None, :]
+    turn, mirror = int(torch.randint(4, ())), bool(torch.randint(2, ()))
+    batch = {"a_ray": crops["a_ray"][which].to(DEVICE)}
+    for name in ("light", "target", "bodies"):
+        part = crops[name][each, :, down, across].to(DEVICE).permute(0, 3, 1, 2)
+        batch[name] = torch.rot90(part.flip(3) if mirror else part, turn, (2, 3))
+    gain = 2.0 ** (3 * torch.rand(count, 1, 1, 1, device=DEVICE) - 1.5)
+    for name in ("light", "target"):
+        batch[name] = batch[name].float() * gain
+    if torch.rand(()) < 0.3:
+        order = torch.randperm(3, device=DEVICE)
+        batch["light"], batch["target"] = batch["light"][:, order], batch["target"][:, order]
+    batch["a_ray"] = batch["a_ray"] * gain
+    return batch
 
-    def fill(self) -> None:
-        try:
-            while True:
-                self.ready.put(self.make())
-        except BaseException as fault:  # told where it is waited for
-            self.ready.put(fault)
 
-    def one(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
-        shot = self.all[self.chance.integers(len(self.all))]
-        noisy = self.chance.choice([k for k in shot if k.startswith("s_")])
-        which = self.chance.integers(len(shot["t1"]))
-        y, x = self.chance.integers(0, shot["t1"].shape[1] - self.crop + 1, 2)
-        turn, mirror = self.chance.integers(4), self.chance.integers(2)
-
-        def cut(name: str, kind) -> np.ndarray:
-            part = shot[name][which, y : y + self.crop, x : x + self.crop].astype(kind)
-            return np.rot90(part[::-1] if mirror else part, turn).copy()
-
-        target = (cut("t1", np.float32) + cut("t2", np.float32)) / 2
-        a_ray = float(shot["a_ray"][0]) / int(noisy[2:])
-        return cut(noisy, np.float32), target, cut("bodies", np.int32), a_ray
-
-    def make(self) -> tuple[Tensor, Tensor, Tensor, Tensor]:
-        light, target, bodies, a_ray = zip(*(self.one() for _ in range(self.batch)), strict=True)
-        stops = self.chance.uniform(-1.5, 1.5, (self.batch, 1, 1, 1))
-        gain = torch.from_numpy(2.0**stops).float().to(self.device)
-        light, target = (
-            torch.from_numpy(np.stack(x)).to(self.device).permute(0, 3, 1, 2) * gain
-            for x in (light, target)
+@torch.no_grad()
+def decibels(model: Denoiser, crops: dict[str, Tensor]) -> list[float]:
+    """Of the picture, for each ray count of data.py from few to many: the mean over the shots."""
+    found = []
+    for i in range(len(crops["light"])):
+        light, target, bodies, a_ray = (
+            crops[name][i : i + 1].to(DEVICE) for name in ("light", "target", "bodies", "a_ray")
         )
-        if self.chance.random() < 0.3:
-            order = torch.from_numpy(self.chance.permutation(3)).to(self.device)
-            light, target = light[:, order], target[:, order]
-        a_ray = torch.tensor(a_ray, device=self.device).float().view(-1, 1, 1, 1) * gain
-        return light, target, torch.from_numpy(np.stack(bodies)).to(self.device)[:, None], a_ray
-
-
-class HeldBack:
-    """How close it comes on shots it does not train on: decibels of the picture, before and after."""
-
-    def __init__(self, folder: Path, device: str):
-        self.shots, self.device = (
-            [mapped(p) for p in sorted(folder.glob("*.npz")) if not p.name.endswith(".part.npz")],
-            device,
-        )
-
-    @torch.no_grad()
-    def __call__(self, model: Denoiser) -> dict[int, tuple[float, float]]:
-        found: dict[int, list[tuple[float, float]]] = {}
-        for shot in self.shots:
-            middle = tuple(slice(n // 4, n // 4 + n // 2) for n in shot["bodies"].shape)
-
-            def get(name: str, shot=shot, middle=middle) -> Tensor:
-                part = np.array(shot[name][middle], np.float32)
-                return torch.from_numpy(part).to(self.device).permute(2, 0, 1)[None]
-
-            bodies = torch.from_numpy(np.array(shot["bodies"][middle], np.int32)).to(self.device)
-            one, other = display(get("t1")), display(get("t2"))
-
-            def decibels(light: Tensor, one=one, other=other) -> float:
-                # The targets are noisy too, but not alike: their noise drops out of the product.
-                seen = display(light)
-                return -10 * math.log10(max(((seen - one) * (seen - other)).mean().item(), 1e-7))
-
-            for name in shot:
-                if name.startswith("s_"):
-                    light, rays = get(name), int(name[2:])
-                    a_ray = torch.full((1, 1, 1, 1), float(shot["a_ray"][0]) / rays).to(self.device)
-                    made = model(light, bodies[None, None], a_ray)
-                    found.setdefault(rays, []).append((decibels(light), decibels(made)))
-        return {rays: tuple(np.mean(v, 0)) for rays, v in sorted(found.items())}
+        made = display(model(light.float(), bodies, a_ray))
+        error = ((made - display(target.float())) ** 2).mean().item()
+        found.append(-10 * math.log10(max(error, 1e-7)))
+    return np.reshape(found, (-1, COUNTS, CORNERS)).mean((0, 2)).tolist()
 
 
 def main() -> None:
@@ -184,62 +123,50 @@ def main() -> None:
     parser.add_argument("to", type=Path)
     parser.add_argument("train", type=Path)
     parser.add_argument("held_back", type=Path)
-    parser.add_argument("--minutes", type=float, default=60)
+    parser.add_argument("--steps", type=int, default=12_000)
+    parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--rate", type=float, default=2e-3)
-    parser.add_argument("--batch", type=int, default=6)
+    parser.add_argument("--batch", type=int, default=12)
     parser.add_argument("--crop", type=int, default=160)
     parser.add_argument("--start", type=Path, help="a model to go on from")
     args = parser.parse_args()
-    # Every shot stays open.
-    most = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
-    resource.setrlimit(resource.RLIMIT_NOFILE, (most, most))
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    model = Denoiser().to(device)
+    torch.manual_seed(args.seed)
+    model = Denoiser().to(DEVICE)
     if args.start:
-        model.load_state_dict(torch.load(args.start, map_location=device))
+        model.load_state_dict(torch.load(args.start, map_location=DEVICE))
     steady = copy.deepcopy(model)  # the mean of the last steps: what is kept
-    shots = Shots(args.train, args.batch, args.crop, device)
-    judge = HeldBack(args.held_back, device)
+    crops, held_back = on_gpu(held(args.train)), on_gpu(held(args.held_back))
     steps = torch.optim.AdamW(
         model.parameters(), lr=args.rate, weight_decay=1e-4, betas=(0.9, 0.98)
     )
     args.to.parent.mkdir(parents=True, exist_ok=True)
-
-    began = told = time.time()
-    step, usual = 0, 1.0
     curve = args.to.with_suffix(".csv")
-    curve.write_text("minutes,step,shots," + ",".join(f"dB at {n}" for n in judge(steady)) + "\n")
-
-    def tell() -> None:
-        torch.save(steady.state_dict(), args.to)
-        minutes, found = (time.time() - began) / 60, judge(steady)
-        with curve.open("a") as file:
-            numbers = ",".join(f"{after:.3f}" for _, after in found.values())
-            file.write(f"{minutes:.2f},{step},{len(shots.all)},{numbers}\n")
-        said = ", ".join(f"{n:,} rays {a:.2f} -> {b:.2f}" for n, (a, b) in found.items())
-        print(f"{minutes:.0f} min, step {step}, {len(shots.all)} shots: {said}", flush=True)
-
-    while (done := (time.time() - began) / 60 / args.minutes) < 1:
-        rate = args.rate * min(1, (step + 1) / 300) * (0.49 * (1 + math.cos(math.pi * done)) + 0.02)
+    curve.write_text("minutes,step,few rays,more,more,many\n")
+    began, usual = time.time(), torch.ones((), device=DEVICE)
+    for step in range(1, args.steps + 1):
+        slowing = 0.49 * (1 + math.cos(math.pi * step / args.steps)) + 0.02
         for group in steps.param_groups:
-            group["lr"] = rate
-        light, target, bodies, a_ray = shots.next()
+            group["lr"] = args.rate * min(1, step / 300) * slowing
+        batch = batch_of(crops, args.batch, args.crop)
         steps.zero_grad(set_to_none=True)
-        difference(model(light, bodies, a_ray), target).backward()
-        size = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0).item()
-        if math.isfinite(size) and size < max(
-            3, 8 * usual
-        ):  # a step out of all proportion is left out
+        difference(
+            model(batch["light"], batch["bodies"], batch["a_ray"]), batch["target"]
+        ).backward()
+        size = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        # A step out of all proportion is left out.
+        if bool(torch.isfinite(size) & (size < (8 * usual).clamp(min=3))):
             steps.step()
-            usual += 0.02 * (min(size, 3) - usual)
-        step += 1
+            usual = usual + 0.02 * (size.clamp(max=3) - usual)
         with torch.no_grad():
             for kept, new in zip(steady.parameters(), model.parameters(), strict=True):
-                kept.lerp_(new, 1 - min(0.999, (step + 1) / (step + 20)))
-        if time.time() - told > max(60, args.minutes * 3):
-            told = time.time()
-            tell()
-    tell()
+                kept.lerp_(new, 1 - min(0.999, step / (step + 20)))
+        if step % max(1, args.steps // 10) == 0 or step == args.steps:
+            torch.save(steady.state_dict(), args.to)
+            minutes, found = (time.time() - began) / 60, decibels(steady, held_back)
+            numbers = ",".join(f"{x:.3f}" for x in found)
+            with curve.open("a") as file:
+                file.write(f"{minutes:.2f},{step},{numbers}\n")
+            print(f"{minutes:.1f} min, step {step}: {numbers} dB", flush=True)
 
 
 if __name__ == "__main__":

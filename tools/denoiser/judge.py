@@ -1,6 +1,6 @@
 """What the denoiser gains: how close the engine comes to very many rays with and without it, and the time of a frame.
 
-python tools/denoiser/data.py data/judged shots/*.json --whole --target 64000000 --rays 125000
+python tools/denoiser/data.py data/judged shots/*.json --whole --size 1920x1080 --target 64000000
 python tools/denoiser/judge.py judged.json data/judged shots/*.json
 
 Each shot keeps its own look. The error of a picture is measured against two independent references, and
@@ -36,26 +36,8 @@ PLAIN = [125_000, 250_000, 500_000, 1_000_000, 2_000_000, 4_000_000, 8_000_000]
 DENOISED = PLAIN[:6]
 
 
-def smoothed(x: np.ndarray) -> np.ndarray:
-    weights = np.exp(-((np.arange(11) - 5.0) ** 2) / 4.5)
-    for axis in (0, 1):
-        x = sum(w / weights.sum() * np.roll(x, i - 5, axis) for i, w in enumerate(weights))
-    return x
-
-
-def structure(a: np.ndarray, b: np.ndarray) -> float:
-    """SSIM of the grey pictures."""
-    a, b = a.mean(2), b.mean(2)
-    ma, mb = smoothed(a), smoothed(b)
-    va, vb = smoothed(a * a) - ma**2, smoothed(b * b) - mb**2
-    both = smoothed(a * b) - ma * mb
-    c1, c2 = (0.01 * 255) ** 2, (0.03 * 255) ** 2
-    parts = (2 * ma * mb + c1) * (2 * both + c2) / ((ma**2 + mb**2 + c1) * (va + vb + c2))
-    return float(parts[6:-6, 6:-6].mean())
-
-
 def seen_of(light: np.ndarray, look: dict) -> np.ndarray:
-    """In levels of 255. This and SSIM are what takes the time here, far more than the rendering."""
+    """In levels of 255. This is what takes the time here, far more than the rendering."""
     return shown(light.astype(np.float64), Look(**look)).astype(np.float32)
 
 
@@ -64,9 +46,7 @@ def compare(light: np.ndarray, one: np.ndarray, other: np.ndarray, look: dict) -
     off = np.abs(seen - middle).max(2)
     return {
         "square": max(float(((seen - one) * (seen - other)).mean()), 1e-5),
-        "ssim": structure(seen, middle),
         "above_3": float((off > 3).mean()),
-        "above_8": float((off > 8).mean()),
     }
 
 
@@ -140,9 +120,9 @@ def milliseconds(shot: dict, rays: float) -> float:
 def table(shots: list[dict]) -> str:
     lines = [
         f"{len(shots)} shots",
-        "| rays | PSNR plain | denoised | SSIM plain | denoised | off by > 3 levels | denoised "
+        "| rays | PSNR plain | denoised | off by > 3 levels | denoised "
         "| worth rays: middle | a tenth under | least | ms plain | denoised | ms for the same plain | faster |",
-        "|" + "---|" * 14,
+        "|" + "---|" * 12,
     ]
     for n in map(str, DENOISED):
         plain, clean = [s["plain"][n] for s in shots], [s["denoised"][n] for s in shots]
@@ -159,7 +139,6 @@ def table(shots: list[dict]) -> str:
         faster = statistics.median(t / x["ms"] for t, x in zip(same, clean, strict=True))
         lines.append(
             f"| {int(n) / 1e6:g}M | {decibels(plain):.1f} | {decibels(clean):.1f} "
-            f"| {mean(plain, 'ssim'):.3f} | {mean(clean, 'ssim'):.4f} "
             f"| {mean(plain, 'above_3'):.0%} | {mean(clean, 'above_3'):.1%} "
             f"| x{statistics.median(times):.1f} | x{times[len(times) // 10]:.1f} | x{times[0]:.1f} "
             f"| {statistics.median(x['ms'] for x in plain):.0f} "
