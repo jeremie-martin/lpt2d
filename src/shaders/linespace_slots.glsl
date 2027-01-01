@@ -2,7 +2,7 @@
 // three planes of n words each, then four bits per slot. The first plane
 // gets every deposit. The others only count carries. See docs/LINE_SPACE.md.
 layout(std430, binding = 10) buffer Slots0 { uint slots0[]; };
-layout(std430, binding = 13) buffer Slots1 { uint slots1[]; };
+layout(std430, binding = 9) buffer Slots1 { uint slots1[]; };
 layout(std430, binding = 11) buffer Stats {
     uint wrapped;
     uint segment_count; // used only in the counting shader

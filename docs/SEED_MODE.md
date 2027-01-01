@@ -21,6 +21,11 @@ from `--frame`, the GUI from the Shot tab's frame number.
 
 ## Sampling method
 
+The tracer requires OpenGL 4.3 with at least 12 compute shader storage blocks
+and 12 storage buffer binding points. An active EARS policy needs 13 of each
+for roulette, 14 for splitting. The renderer checks both limits before
+installing a policy and reports what the current GPU provides.
+
 The renderer chooses how to spend the shot's ray budget. Its sampling method
 applies to the entire session, including previews and retries. It does not
 change the shot file. Set the same method when reproducing an export. Both

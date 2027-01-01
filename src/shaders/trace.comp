@@ -185,7 +185,7 @@ layout(std430, binding = 10) readonly buffer RunBuf { GPURun runs[]; };
 layout(std430, binding = 9) readonly buffer MaterialBuf { GPUMaterial materials[]; };
 // A line of a light's spectrum: its wavelength, its width as the standard deviation of a bell,
 // and where its share of the light ends among its spectrum's lines, the last at 1.
-layout(std430, binding = 14) readonly buffer LineBuf { vec4 spectral_lines[]; };
+layout(std430, binding = 11) readonly buffer LineBuf { vec4 spectral_lines[]; };
 
 // ── Output ──────────────────────────────────────────────────────────────
 

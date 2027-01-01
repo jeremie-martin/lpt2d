@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "ears.h"
+#include "gl_shader_utils.h"
 #include "glow.h"
 #include "gpu_scene.h"
 #include "linespace.h"
@@ -163,6 +164,7 @@ private:
     GLuint readback_ = 0; // top row first, allocated on the first RGB read
 
     // --- GPU tracing ---
+    ComputeLimits limits_;
     // Tracer layouts by segment format, geometry, sampling and region mask.
     enum class Tracer { General, SingleRun, SingleRunWithConics, Indexed };
     enum class EarsPass : uint8_t { Off, Pilot, Roulette, Split };

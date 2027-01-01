@@ -281,7 +281,7 @@ void LineSpace::deposit(GLuint segments, GLuint traced_count, size_t capacity, S
 
     // Dispatch over the segments traced, not over the buffer's capacity.
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, traced_count);
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 12, groups_);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 8, groups_);
     glUseProgram(count_);
     glUniform1ui(loc(count_, "uCapacity"), static_cast<GLuint>(capacity));
     glDispatchCompute(1, 1, 1);
@@ -301,7 +301,7 @@ void LineSpace::deposit(GLuint segments, GLuint traced_count, size_t capacity, S
     glUniform1f(loc(program, "uScale"), scale_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, segments);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 10, slots_[0]);
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 13, slots_[1]);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 9, slots_[1]);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 11, stats_);
     glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, groups_);
     glUniform1i(loc(program, "uIndexBands"), index_bands);

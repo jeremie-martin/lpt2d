@@ -94,6 +94,8 @@ bool Renderer::init() {
         return false;
     }
 
+    limits_ = ComputeLimits::current();
+    limits_.require_storage(12, "The tracer");
     if (!create_fill_shader())
         return false;
     if (!create_pp_shader() || !glow_.init())
@@ -495,6 +497,10 @@ void Renderer::set_ears(const ears::Policy& policy) {
     if (sampling_ != Sampling::Weighted) throw std::invalid_argument("EARS requires weighted sampling");
     policy.validate();
     if (policy.records == 0) return clear_ears();
+    if (policy.stats.splits)
+        limits_.require_storage(14, "EARS splitting");
+    else
+        limits_.require_storage(13, "EARS roulette");
     ScratchBuffer table;
     upload(table.id, policy.rates);
     check_gl("Renderer: could not upload EARS policy");
@@ -901,10 +907,7 @@ constexpr int64_t kExtrasOffset = 3 * sizeof(GLuint);
 constexpr int64_t kQueueHeader = kExtrasOffset + 2 * sizeof(GLuint);
 
 Renderer::TraceLimit Renderer::trace_limit(int depth, EarsPass pass) const {
-    GLint64 block = 0;
-    GLint groups = 0;
-    glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &block);
-    glGetIntegeri_v(GL_MAX_COMPUTE_WORK_GROUP_COUNT, 0, &groups);
+    const int64_t block = limits_.block_bytes;
     const bool pilot = pass == EarsPass::Pilot;
     const bool split = pass == EarsPass::Split;
     const auto stride = int64_t(pilot ? sizeof(ears::Step) : segment_bytes(segment_format_));
@@ -918,7 +921,7 @@ Renderer::TraceLimit Renderer::trace_limit(int depth, EarsPass pass) const {
         throw std::invalid_argument("Renderer: the path of one ray of that depth is more than is traced at once");
     const bool estimate = !pilot && policy_.records && !retry_ && segment_format_ != SegmentFormat::Paths;
     const int64_t per_ray = estimate ? std::min<int64_t>(worst, policy_.records) : worst;
-    int64_t rays = std::min({capacity / per_ray, groups * kGroupRays, kMaxTraceSteps / (depth * paths)});
+    int64_t rays = std::min({capacity / per_ray, limits_.groups_x * kGroupRays, kMaxTraceSteps / (depth * paths)});
     rays = std::min(rays, std::numeric_limits<uint32_t>::max() / worst);
     if (split) {
         // A queue entry holds batch-relative index * kChildren + extra count.
@@ -1064,7 +1067,7 @@ bool Renderer::trace(const TraceConfig& cfg, int64_t rays, GLuint pilot_buffer, 
     if (ears_pass_ == EarsPass::Split) {
         const GLuint init[] = {0, 1, 1, 0, 0};
         branches_.reserve(kQueueHeader + sizeof(GLuint) * rays, GL_DYNAMIC_COPY);
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 11, branches_.id);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 13, branches_.id);
         glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof(init), init);
         glUniform1i(uniform("uReplay"), 0);
     }
@@ -1118,7 +1121,7 @@ bool Renderer::trace(const TraceConfig& cfg, int64_t rays, GLuint pilot_buffer, 
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 9, material_ssbo_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 10, run_ssbo_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, region_ssbo_);
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 14, spectral_lines_ssbo_);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 11, spectral_lines_ssbo_);
 
     last_trace_rays_ = 0;
     glDispatchCompute((GLuint)((rays + kGroupRays - 1) / kGroupRays), 1, 1);

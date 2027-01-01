@@ -17,7 +17,7 @@ uniform uint uCapacity; // segments the tracer's buffer can hold
 #define GROUP 64u  // invocations per work group of the deposit pass
 #define WIDE 1024u // most work groups along x; longer dispatches wrap into y
 
-layout(std430, binding = 12) buffer Groups { uint groups[3]; uint ranges[]; };
+layout(std430, binding = 8) buffer Groups { uint groups[3]; uint ranges[]; };
 
 #ifdef PASS_COUNT
 

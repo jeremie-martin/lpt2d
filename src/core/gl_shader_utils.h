@@ -7,6 +7,15 @@
 #include <initializer_list>
 #include <string>
 
+struct ComputeLimits {
+    GLint blocks = 0, bindings = 0, groups_x = 0;
+    GLint64 block_bytes = 0;
+
+    static ComputeLimits current();
+    // Trace programs number their storage blocks consecutively from zero.
+    void require_storage(int count, const char* program) const;
+};
+
 struct ShaderStage {
     GLenum type;
     std::string source;

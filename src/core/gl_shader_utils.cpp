@@ -150,6 +150,22 @@ GLuint build_gl_program(std::initializer_list<ShaderStage> stages, const char* l
     return 0;
 }
 
+ComputeLimits ComputeLimits::current() {
+    ComputeLimits limits;
+    glGetIntegerv(GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS, &limits.blocks);
+    glGetIntegerv(GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS, &limits.bindings);
+    glGetIntegeri_v(GL_MAX_COMPUTE_WORK_GROUP_COUNT, 0, &limits.groups_x);
+    glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &limits.block_bytes);
+    return limits;
+}
+
+void ComputeLimits::require_storage(int count, const char* program) const {
+    if (blocks < count || bindings < count)
+        throw std::runtime_error(std::format(
+            "{} needs {} compute storage blocks and binding points. The GPU provides {} blocks and {} binding points.",
+            program, count, blocks, bindings));
+}
+
 void clear_gl_errors() {
     while (glGetError() != GL_NO_ERROR) {}
 }

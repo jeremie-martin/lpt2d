@@ -79,7 +79,7 @@ layout(std430, binding = 12) readonly buffer PolicyBuf { vec2 rates[]; };
 // The first three words are a DispatchIndirectCommand. In the replay
 // dispatch, x selects a parent and y selects one of its extra children.
 // The primary already drew child zero. No child branches again.
-layout(std430, binding = 11) buffer BranchBuf {
+layout(std430, binding = 13) buffer BranchBuf {
     uint dispatch_x, dispatch_y, dispatch_z, extras, parents;
     uint families[];
 };

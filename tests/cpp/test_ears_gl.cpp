@@ -24,6 +24,20 @@ Scene beam_and_mirror() {
 
 } // namespace
 
+TEST(check_both_compute_storage_limits_before_installing_a_policy) {
+    for (const auto limits : {ComputeLimits{13, 16}, ComputeLimits{16, 13}}) {
+        limits.require_storage(13, "roulette");
+        bool refused = false;
+        try {
+            limits.require_storage(14, "splitting");
+        } catch (const std::runtime_error& error) {
+            const std::string message(error.what());
+            refused = message.contains("splitting") && message.contains("14") && message.contains("13");
+        }
+        ASSERT_TRUE(refused);
+    }
+}
+
 TEST(stale_record_estimates_cannot_unbound_traversal_or_replay) {
     HeadlessGL gl;
     REQUIRE_TRUE(gl.init());
