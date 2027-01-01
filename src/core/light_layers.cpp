@@ -117,9 +117,10 @@ SamplingPlan LightLayers::measure(Renderer& r, const Shot& shot, TraceConfig cfg
         return plan;
     }
 
-    // Two independent probes of each source, disjoint from the production
-    // scrambles. The shared scale cancels from the sample allocation.
-    cfg.seed_mode = SeedMode::Deterministic;
+    // Use the same stream per source as production. The frame hash is
+    // bijective, so negative probe frames cannot repeat a timeline frame.
+    // The noise estimate uses -2 and -1. The shared scale cancels.
+    cfg.seed_mode = SeedMode::Decorrelated;
     cfg.intensity = 1.0f;
     std::vector<double> brightness((size_t)r.width() * r.height());
     std::vector<std::vector<double>> errors(parts.size());
@@ -127,14 +128,15 @@ SamplingPlan LightLayers::measure(Renderer& r, const Shot& shot, TraceConfig cfg
     for (size_t i = 0; i < parts.size(); ++i) {
         auto& p = parts[i];
         if (!(p.power > 0.0)) continue;
-        const auto probe = [&](uint32_t salt, std::vector<float>& out) {
-            r.set_lights(p.lighting, stream(i) ^ salt);
+        r.set_lights(p.lighting, stream(i));
+        const auto probe = [&](int frame, std::vector<float>& out) {
+            cfg.frame = frame;
             trace(r, cfg, rays);
             r.read_light(out);
             plan.pilot_rays_ += rays;
         };
-        probe(0x243f6a88u, a);
-        probe(0x85a308d3u, b);
+        probe(-4, a);
+        probe(-3, b);
         const double scale = p.power / p.lighting.total_power;
         errors[i].resize(brightness.size());
         for (size_t j = 0; j < brightness.size(); ++j) {

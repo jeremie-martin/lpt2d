@@ -61,6 +61,37 @@ def test_plan_only_transfers_a_fixed_allocation_between_sessions():
         assert session.render_shot(shot.to_cpp()).pixels == frame.pixels
 
 
+def test_allocation_probes_can_be_replayed_without_sampling_a_timeline_frame():
+    # Both beams miss the picture. A small mirror picks out the first
+    # lamp's only ray on one frame and reflects it up into view.
+    lamps = [
+        anim.ProjectorLight(position=(-1.1, y), source_radius=0.2, spread=0) for y in (-1.0, 2.0)
+    ]
+    shot = make_shot(lights=lamps, size=(64, 36), bounces=2)
+    shot.camera = Camera2D(bounds=[-1, -0.5625, 1, 0.5625])
+    shot.trace.seed_mode = "decorrelated"
+    empty = shot.to_cpp()
+    plan = plan_sampling(empty, rays=1)
+    assert plan.shares == [0.5, 0.5, 0.0]
+    with closing(RenderSession(64, 36, sampling=plan)) as session:
+        positions = {
+            frame: float(session.trace_paths(empty, 2, frame)[:, 1].min())
+            for frame in (-4, -3, 527_790_387)
+        }
+        shot.scene.materials["m"] = anim.mirror()
+        for frame, y in positions.items():
+            d = 0.0001
+            shot.scene.shapes = [anim.Segment("m", a=(-d, y - d), b=(d, y + d))]
+            assert len(session.trace_paths(shot.to_cpp(), 2, frame)) == 3
+            shares = plan_sampling(shot, rays=1).shares
+            if frame < 0:
+                # Only one source shows noise. The other keeps its minimum share.
+                assert shares[0] == pytest.approx(1 / (1 + 0.05 * 0.5))
+            else:
+                # This frame formerly selected the first probe's exact scramble.
+                assert shares == plan.shares
+
+
 def test_large_plans_bound_the_probe_resolution_and_keep_every_source():
     lights = [PointLight(position=(i % 8 / 8, i // 8 / 8)) for i in range(64)]
     shot = make_shot(lights=lights, size=(512, 512), bounces=1)

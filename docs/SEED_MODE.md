@@ -173,8 +173,11 @@ allocation can increase noise, particularly where a faint lamp becomes bright.
 - `plan_sampling(shot, rays=32768, max_lamps=8)` runs two independent probes
   per active layer on a raster with a longest side of at most 512 pixels.
   For large lamp counts, the longest side decreases so the error rasters
-  share a 64 MiB budget. The cost in rays is `plan.pilot_rays`. The probes use their own random
-  streams and contribute no light to the final image.
+  share a 64 MiB budget. The cost in rays is `plan.pilot_rays`. The two
+  probes use each layer's decorrelated scrambles for frames −4 and −3,
+  outside the timeline and distinct from the noise estimate. Use those
+  negative indices only to replay the probes. They contribute no light
+  to the final image.
 - The highest-power lamps get separate layers. `plan.lamps` indexes them in
   scene order, starting at zero with ungrouped lamps, then each group's lamps.
   Keep that order stable. The last entry of `plan.shares` covers the remaining
