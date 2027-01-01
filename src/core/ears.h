@@ -58,7 +58,7 @@ class Pilot {
 public:
     void append(std::span<const Step> batch, int depth);
     Policy fit(bool allow_splitting) const;
-    // Score given rates and size their batches on the same observations.
+    // Score given rates on the same observations. Only the tests of the model use it.
     Policy evaluate(Policy policy) const;
 
 private:

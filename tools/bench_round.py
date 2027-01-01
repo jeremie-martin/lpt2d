@@ -20,10 +20,7 @@ from typing import IO
 
 SUITE = Path(__file__).resolve().parents[1] / "benchmarks" / "round"
 GROUPS = ("core", "stress", "motion")
-EARS_METHODS = ("ears", "ears-roulette")
-SAMPLERS = ("standard", "weighted", *EARS_METHODS)
-# Attribution controls for the quality study. Both pay for the same pilot.
-PILOT_METHODS = (*EARS_METHODS, "batch", "fixed")
+SAMPLERS = ("standard", "weighted", "ears")
 
 
 def digest(data):
@@ -90,14 +87,9 @@ def calibration(run, fields, name):
     }
 
 
-def calibrate_ears(session, shot, sampling, name, **options):
-    if sampling in EARS_METHODS:
-        run = partial(session.train_ears, shot, split=sampling == "ears", **options)
-    else:
-        rate = 4.0 if sampling == "fixed" else None
-        run = partial(session._sampling_control, shot, rate=rate, **options)
+def calibrate_ears(session, shot, name, **options):
     plan, summary = calibration(
-        run,
+        partial(session.train_ears, shot, **options),
         ("pilot_rays", "decisions", "splits", "terminated"),
         name,
     )
@@ -115,7 +107,7 @@ def worker(binary, width, height, sampling):
     lib = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(lib)
     # Always named, whatever a build's default is. One from before there was a choice has only the standard.
-    method = "weighted" if sampling in PILOT_METHODS else sampling
+    method = "weighted" if sampling == "ears" else sampling
     chooses = "sampling" in (lib.RenderSession.__init__.__doc__ or "")
     options = {"sampling": method} if chooses or method != "standard" else {}
     session = None if sampling == "planned" else lib.RenderSession(width, height, **options)
@@ -131,10 +123,10 @@ def worker(binary, width, height, sampling):
             buffers.clear()
             row, rays = request["row"], request["rays"]
             shot = load_shot(lib, row, (width, height), rays)
-            if "plan" in request and sampling in PILOT_METHODS:
+            if "plan" in request and sampling == "ears":
                 # The last calibration installs the policy used for all
                 # following budgets and frames of this case.
-                _, reply = calibrate_ears(session, shot, sampling, row["name"], **request["plan"])
+                _, reply = calibrate_ears(session, shot, row["name"], **request["plan"])
                 print(json.dumps(reply), flush=True)
                 continue
             if "plan" in request:
@@ -165,10 +157,10 @@ def worker(binary, width, height, sampling):
             render = session.render_animation_frame if request["animation"] else session.render_shot
             # A paired regression run treats each row as an independent
             # still. Quality trials install their own plan for the whole clip.
-            fit = sampling in EARS_METHODS and request.get("fit", False)
+            fit = sampling == "ears" and request.get("fit", False)
             start = time.perf_counter_ns()
             if fit:
-                plan = session.train_ears(shot, split=sampling == "ears")
+                plan = session.train_ears(shot)
                 fitted = time.perf_counter_ns()
             image = render(shot, frame)
             rendered = time.perf_counter_ns()
@@ -315,7 +307,7 @@ def compare(args):
     print(f"Round {args.group}   {args.width} × {report['height']}   {args.rays:,} rays")
     print(f"{'shot':20} {'before':>9} {'after':>9}     {'change':>7}")
     size = report["width"], report["height"]
-    fit = args.sampling in EARS_METHODS
+    fit = args.sampling == "ears"
     with renderers(binaries, size, methods=[args.sampling] * 2) as workers:
 
         def pair(row, reverse=False):

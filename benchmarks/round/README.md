@@ -108,8 +108,7 @@ same byte checks again. Keep the CPU, GPU and driver fixed. A match with
 these settings gives a useful control for that machine. Release builds on
 different toolchains or devices have no cross-platform bitwise guarantee.
 
-Use `--sampling ears` or `--sampling ears-roulette` to regression-test
-the same continuation method in two builds. `bench_round.py` fits a
+Use `--sampling ears` to regression-test EARS in two builds. `bench_round.py` fits a
 fresh plan on **each** shot, including motion snapshots. Its frame time
 includes that setup. The report also gives its cost per pair in
 `pilot_samples` (milliseconds) and `pilot_rays`. Use the quality runner
@@ -227,7 +226,6 @@ python tools/bench_quality.py build/before build --out build/quality.json
 python tools/bench_quality.py build/before build --group adjacent --out build/clips.json
 python tools/bench_quality.py build --sampling weighted --out build/weighted.json
 python tools/bench_quality.py build --baseline-sampling weighted --sampling ears --shot bowl pollen --rays 5000000 7500000 10000000 --reference-rays 134217728 --out build/ears.json
-python tools/bench_quality.py build --baseline-sampling weighted --sampling ears-roulette --group adjacent --out build/roulette.json
 python tools/bench_quality.py build --sampling planned --group adjacent --out build/planned.json
 python tools/bench_quality.py build --sampling weighted --rgb-noise 2 --rays 10000000 --reference-rays 134217728 --out build/forecast.json
 python tools/bench_quality.py build --sampling planned --clip f074.json f075.json f076.json --calibrate-on f000.json --out build/turn.json
@@ -272,8 +270,7 @@ Use `--reference-build DIR` and `--reference-sampling standard|weighted` to
 choose them independently. The report records the reference binary and
 its SHA-256, both reference image digests per frame, and the compared builds.
 Omit that flag to compare the whole method with standard sampling.
-`--sampling ears` allows roulette and splitting. `--sampling ears-roulette`
-allows roulette alone. The EARS pilot uses 1,024 primary rays by default,
+The EARS pilot uses 1,024 primary rays by default,
 adjustable with `--pilot-rays`. For motion, use `--clip` with
 `--calibrate-on` to check a plan learned on an earlier frame. Change
 `--pilot-seed` to check a new fit. Repeating the very same pilot checks
@@ -363,24 +360,11 @@ be negative. A persistent shift merits investigation, including the nonlinear
 look in RGB. A shared error in both renderers can escape this comparison. Keep
 the independent optics and integral tests.
 
-### Isolating the value of a fit
-
-The quality runner supports `batch` and `fixed` on either side. Both start
-with the same weighted pilot as EARS and pay for calibration. `batch` uses
-the estimated segment density and keeps ordinary weighted roulette. `fixed` uses a uniform
-roulette rate of four times incoming power, capped at full continuation.
-All methods can update batch size from observed record counts. Use
-`ears-roulette` to isolate the additional effect of allowing a split. The
-`plans` array follows the order of `builds` and records each calibration.
-
-```sh
-python tools/bench_quality.py build --baseline-sampling batch --sampling fixed \
-  --rays 10000000 --reference-rays 134217728 --shot bowl crossing --out build/roulette.json
-python tools/bench_quality.py build --baseline-sampling fixed --sampling ears \
-  --match-time 10000000 --pilot-seed 101 --shot bowl crossing --out build/fit.json
-```
+### The EARS study
 
 The historical continuation panels are frozen in [continuation.csv](continuation.csv).
+Their controls with a fixed rate, an estimate of the batch alone, or roulette alone
+are no longer in the tools.
 The ordinary `core` group supplies the 12 public stills. To reproduce the larger
 comparisons, use the extracted private inputs directory from the study.
 The runner looks up JSON files by SHA-256 and rejects missing inputs.
@@ -403,7 +387,7 @@ python tools/bench_quality.py build --group main --sources "$KIT/inputs" \
   --reference-rays 134217728 --reference-seed 1610081475 --first-seed 18319911 \
   --out build/main.json
 python tools/bench_quality.py build --group split --sources "$KIT/inputs" \
-  --baseline-sampling ears-roulette --sampling ears --match-time 10000000 \
+  --baseline-sampling weighted --sampling ears --match-time 10000000 \
   --reference-rays 100663296 --out build/split.json
 ```
 

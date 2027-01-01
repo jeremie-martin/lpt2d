@@ -1102,11 +1102,6 @@ class RenderSession:
         invalidates the last frame. If the fit or upload fails, the
         previous plan remains installed. See anim.plan_ears."""
         ...
-    def _sampling_control(
-        self, shot: Shot, *, rays: int = 1024, seed: int = 0, rate: float | None = None
-    ) -> EarsPlan:
-        """Benchmark pilot-sized batches with ordinary weighted or fixed-rate roulette."""
-        ...
     def clear_ears(self) -> None:
         """Remove the policy and discard the last frame."""
         ...

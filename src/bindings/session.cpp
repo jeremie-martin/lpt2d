@@ -105,14 +105,9 @@ void bind_session(nb::module_& m) {
         })
         .def("close", &RenderSession::close)
         .def("train_ears", [](RenderSession& s, const PyShot& shot, int rays, bool split, uint32_t seed) {
-            return s.train_ears(shot_of(shot), rays, split ? ears::Mode::Split : ears::Mode::Roulette, seed);
+            return s.train_ears(shot_of(shot), rays, split, seed);
         }, "shot"_a, nb::kw_only(), "rays"_a = ears::kPilotRays, "split"_a = true, "seed"_a = 0,
            "Use an independent pilot to choose roulette and optional splitting for subsequent weighted renders.")
-        .def("_sampling_control", [](RenderSession& s, const PyShot& shot, int rays, uint32_t seed, std::optional<float> rate) {
-            RenderSession::Continuation method = ears::Mode::Weighted;
-            if (rate) method = *rate;
-            return s.train_ears(shot_of(shot), rays, method, seed);
-        }, "shot"_a, nb::kw_only(), "rays"_a = ears::kPilotRays, "seed"_a = 0, "rate"_a = nb::none())
         .def("clear_ears", &RenderSession::clear_ears, "Return to ordinary sampling. Discards the last frame.")
         .def("estimate_rays", [](RenderSession& s, const PyShot& shot, double rgb_noise, int64_t pilot_rays) {
             return s.estimate_rays(shot_of(shot), rgb_noise, pilot_rays);

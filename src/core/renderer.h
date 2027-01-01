@@ -57,7 +57,7 @@ public:
     enum class Output { Image, Paths, Pilot };
     void upload_scene(const Scene& scene, const Bounds& bounds, std::optional<Canvas> frame = {},
                       RayGrid grid = RayGrid::Standard, Output output = Output::Image);
-    // These invalidate the upload. A fitted policy survives scene changes.
+    // EARS (ears_gl.cpp). These invalidate the upload. A fitted policy survives scene changes.
     ears::Pilot trace_pilot(const Shot& shot, const Bounds& bounds, const TraceConfig& cfg, int rays, uint32_t seed);
     void set_ears(const ears::Policy& policy);
     void clear_ears();
@@ -265,6 +265,7 @@ private:
     TraceBuffer output_, branches_;
     GLuint traced_count_buffer_ = 0;
 
+    static constexpr int64_t kTraceBytes = 640'000'000; // one segment buffer or the full uncompressed pilot
     struct TraceLimit {
         int64_t rays, capacity;
         int64_t worst, estimate; // records per primary for the safety bound and first allocation

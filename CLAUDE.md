@@ -152,6 +152,8 @@ the creation of the session.
   (`kDefaultSampling` in `renderer.h`, `sampling=` in Python, `--sampling`); the shot does not say
   which. `standard` is the plain method and the check of it: tests of light run both. `ears` needs a
   fit first and gains 0.1 to 0.3 dB at equal time, so it is not the default (`docs/SEED_MODE.md`).
+  EARS lives in `src/core/ears.h`, `ears.cpp` (the fit), `ears_gl.cpp` (pilot, upload) and
+  `src/shaders/ears.glsl`; `trace.comp` and `renderer.cpp` only hook it in.
 - `seed_mode` lives in `Shot.trace`; `frame` is runtime-only render
   context.
 - The GUI, CLI, Python API, and JSON format are all expected to preserve the

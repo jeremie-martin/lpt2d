@@ -60,13 +60,13 @@ def load(name: str, size: tuple[int, int] | None, rays: int | None):
 
 def prepare(shot, sampling):
     """Use one plan for the frame, stage timings and counters."""
-    fit = sampling in bench_round.EARS_METHODS
+    fit = sampling == "ears"
     session = _lpt2d.RenderSession(
         shot.canvas.width, shot.canvas.height, sampling="weighted" if fit else sampling
     )
     if not fit:
         return session, sampling, {}
-    plan, times = bench_round.calibrate_ears(session, shot, sampling, "EARS pilot")
+    plan, times = bench_round.calibrate_ears(session, shot, "EARS pilot")
     return session, plan, times
 
 
@@ -203,7 +203,7 @@ def main() -> int:
     before = json.loads(args.against.read_text()) if args.against else {}
 
     head = f"{'scene':15} {'frame':>8} {'trace':>8} {'deposit':>8} {'gather':>8} {'Mrays/s':>8}"
-    fit = args.sampling in bench_round.EARS_METHODS
+    fit = args.sampling == "ears"
     if fit:
         head += f" {'pilot':>7}"
         if args.counts:

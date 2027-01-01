@@ -59,12 +59,11 @@ def test_round_light_and_pixels_survive_scene_changes(sampling):
         session.close()
 
 
-@pytest.mark.parametrize("sampling", round_suite.EARS_METHODS)
-def test_independent_ears_timing_includes_fit_and_leaves_the_right_frame(sampling):
+def test_independent_ears_timing_includes_fit_and_leaves_the_right_frame():
     size = (96, 54)
     rays = 16_384
     row = next(r for r in round_suite.shots("core") if r["name"] == "bowl")
-    with round_suite.renderer(Path(_lpt2d.__file__), size, sampling) as worker:
+    with round_suite.renderer(Path(_lpt2d.__file__), size, "ears") as worker:
         result = round_suite.render(worker, row, rays, fit=True)
         assert result["pilot_rays"] == 1024
         assert 0 < result["pilot_ms"] <= result["frame_ms"]
@@ -78,8 +77,8 @@ def test_independent_ears_timing_includes_fit_and_leaves_the_right_frame(samplin
 def test_stage_profile_separates_the_pilot_from_path_counts():
     row = next(r for r in round_suite.shots("core") if r["name"] == "bowl")
     shot = round_suite.load_shot(_lpt2d, row, (96, 54), 16_384)
-    result = bench.measure(shot, 1, True, 0, "ears-roulette")
-    assert result["sampling"] == "ears-roulette"
+    result = bench.measure(shot, 1, True, 0, "ears")
+    assert result["sampling"] == "ears"
     assert result["pilot_rays"] == 1024
     assert result["rays"] == 16_384
     assert result["extra_paths"] == result["splits"] == 0

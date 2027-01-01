@@ -273,11 +273,10 @@ def test_a_bad_record_estimate_loses_no_light_or_rays():
     shot.trace.batch = n
     shot = shot.to_cpp()
     with closing(RenderSession(128, 72, sampling="weighted")) as session:
-        # A roulette pilot of one visible edge admits the whole batch
-        # under the traversal bound. The split bound would break it up.
+        # A pilot of one visible edge admits the whole batch.
         pilot = make_shot(lights=[anim.PointLight()], bounces=1, size=(128, 72))
-        plan = session._sampling_control(pilot.to_cpp(), rate=4)
-        assert plan.mode == "roulette"
+        plan = session.train_ears(pilot.to_cpp(), split=False)
+        assert plan.mode == "weighted"
         image = session.render_shot(shot)
         assert image.total_rays == n
         first = session.read_light()
@@ -312,25 +311,19 @@ def test_pilot_domain_is_separate_even_when_the_frame_hash_equals_the_pilot_seed
         assert session.train_ears(shot, rays=rays).decisions == 0
 
 
-def test_pilot_scrambles_and_batch_controls_preserve_production_samples():
+def test_pilot_scrambles_repeat_and_leave_no_trace_once_cleared():
     shot = reflector().to_cpp()
     draws = []
     with closing(RenderSession(320, 180, sampling="weighted")) as session:
         plain = session.render_shot(shot).pixels
         hdr = session.read_light()
         for seed in range(8):
-            batch = session._sampling_control(shot, seed=seed, rays=101)
-            assert batch.mode == "weighted"
+            draws.append(session.train_ears(shot, seed=seed, rays=101).decisions)
+            session.clear_ears()
             assert session.render_shot(shot).pixels == plain
             np.testing.assert_array_equal(session.read_light(), hdr)
-            fitted = session.train_ears(shot, seed=seed, rays=101)
-            assert batch.decisions == fitted.decisions
-            draws.append(fitted.decisions)
         assert len(set(draws)) > 1
         assert session.train_ears(shot, seed=0, rays=101).decisions == draws[0]
-        assert session._sampling_control(shot, rate=4).mode == "roulette"
-        with pytest.raises(ValueError, match="rate"):
-            session._sampling_control(shot, rate=0.25)
 
 
 def test_staging_a_deep_pilot_keeps_all_primary_indices():

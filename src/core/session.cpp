@@ -15,7 +15,6 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
-#include <variant>
 
 FrameTrace::FrameTrace(Renderer& renderer, const TraceConfig& cfg, int64_t total_rays)
     : renderer_(&renderer), cfg_(cfg), total_(renderer.num_lights() > 0 ? total_rays : 0), remaining_(total_) {}
@@ -145,11 +144,8 @@ SamplingPlan SamplingPlan::measure(const Shot& shot, int64_t rays, int max_lamps
     return LightLayers::measure(r, shot, cfg, rays, std::move(lamps));
 }
 
-ears::Policy RenderSession::train_ears(const Shot& shot, int rays, Continuation method, uint32_t seed) {
+ears::Policy RenderSession::train_ears(const Shot& shot, int rays, bool split, uint32_t seed) {
     if (rays < 1) throw std::invalid_argument("EARS pilot rays must be positive");
-    const auto* rate = std::get_if<float>(&method);
-    if (rate && (!std::isfinite(*rate) || *rate < 1))
-        throw std::invalid_argument("a fixed continuation rate must be finite and at least one");
     refuse_scene_fault(scene_fault(shot.scene));
     const Bounds bounds = shot_bounds(shot);
     const auto cfg = shot.trace.to_trace_config(0);
@@ -158,21 +154,7 @@ ears::Policy RenderSession::train_ears(const Shot& shot, int rays, Continuation 
     if (impl_->layers) throw std::invalid_argument("EARS cannot be combined with a light allocation plan");
     impl_->invalidate();
     auto& r = impl_->renderer;
-    const auto pilot = r.trace_pilot(shot, bounds, cfg, rays, seed);
-    ears::Policy plan;
-    if (rate) {
-        plan.mode = ears::Mode::Roulette;
-        plan.rates.fill({*rate, 0});
-        plan = pilot.evaluate(plan);
-    } else {
-        const auto mode = std::get<ears::Mode>(method);
-        if (mode == ears::Mode::Full || mode == ears::Mode::Weighted) {
-            plan = pilot.evaluate(plan);
-            plan.mode = mode; // batch-only control keeps ordinary roulette
-        } else {
-            plan = pilot.fit(mode == ears::Mode::Split);
-        }
-    }
+    const auto plan = r.trace_pilot(shot, bounds, cfg, rays, seed).fit(split);
     r.set_ears(plan);
     return plan;
 }

@@ -397,8 +397,8 @@ def test_temporal_error_removes_real_motion_and_keeps_flicker():
         "--pilot-seed 123",
         "--group main",
         "--sources inputs",
-        "--sampling batch --pilot-seed -1",
-        "--baseline-sampling fixed --pilot-seed 4294967296",
+        "--sampling ears --pilot-seed -1",
+        "--baseline-sampling ears --pilot-seed 4294967296",
         "--rgb-noise -1",
         "--rgb-noise nan",
         "--rgb-noise inf",
@@ -545,7 +545,7 @@ def test_playback_accounts_for_look_reuse_without_changing_the_scrambles(tmp_pat
     assert run["playback"]["rays_per_frame"] == pytest.approx(sum(expected) / 3)
 
 
-def test_controls_share_the_pilot_seed_and_use_an_independent_reference_build(tmp_path):
+def test_ears_uses_the_pilot_seed_and_an_independent_reference_build(tmp_path):
     import shutil
 
     binary = Path(_lpt2d.__file__)
@@ -559,9 +559,9 @@ def test_controls_share_the_pilot_seed_and_use_an_independent_reference_build(tm
             "--reference-sampling",
             "standard",
             "--baseline-sampling",
-            "batch",
+            "weighted",
             "--sampling",
-            "fixed",
+            "ears",
             "--pilot-seed",
             "161",
             "--width",
@@ -594,19 +594,20 @@ def test_controls_share_the_pilot_seed_and_use_an_independent_reference_build(tm
         run, other = result["trials"][0]["runs"]
         assert run["last_seed_hashes"] == quality.render(b, [row], 4096, 1, False)[2]
         assert run["last_seed_hashes"] != other["last_seed_hashes"]
-    batch, fixed = result["plans"]
-    assert (batch["mode"], fixed["mode"]) == ("weighted", "roulette")
-    assert batch["decisions"] == fixed["decisions"] > 0
+    none, fitted = result["plans"]
+    assert none is None
     shot = bench_round.load_shot(_lpt2d, row, (96, 54), 4096)
     session = _lpt2d.RenderSession(96, 54, sampling="weighted")
     try:
-        plan = session._sampling_control(shot, seed=161, rate=4)
-        assert plan.terminated == fixed["terminated"]
+        plan = session.train_ears(shot, seed=161)
+        assert fitted["decisions"] > 0
+        for key in ("mode", "decisions", "splits", "terminated"):
+            assert getattr(plan, key) == fitted[key]
     finally:
         session.close()
-    for plan, trial in zip(result["plans"], [run, other], strict=True):
-        assert trial["rays_per_frame"] == 4096 + plan["pilot_rays"]
-        assert trial["median_ms"] == pytest.approx(np.mean(trial["frame_ms"]) + plan["pilot_ms"])
+    assert run["rays_per_frame"] == 4096
+    assert other["rays_per_frame"] == 4096 + fitted["pilot_rays"]
+    assert other["median_ms"] == pytest.approx(np.mean(other["frame_ms"]) + fitted["pilot_ms"])
 
 
 def test_budget_matching_does_not_extrapolate_or_trade_away_a_local_error():
@@ -793,7 +794,7 @@ def test_planned_sampling_pays_for_calibration_and_cold_start_on_each_clip(tmp_p
     assert after["median_ms"] == pytest.approx((np.mean(after["frame_ms"]) + plan["pilot_ms"] / 3))
 
 
-@pytest.mark.parametrize("sampling", ["standard", "planned", "ears", "ears-roulette"])
+@pytest.mark.parametrize("sampling", ["standard", "planned", "ears"])
 def test_noise_forecast_is_measured_and_charged_at_its_own_budget(tmp_path, sampling):
     row = next(r for r in bench_round.shots() if r["name"] == "bowl")
     binary = Path(_lpt2d.__file__)
@@ -822,11 +823,9 @@ def test_noise_forecast_is_measured_and_charged_at_its_own_budget(tmp_path, samp
         report = quality.measure([row], workers, args, reference_worker=workers[0])
     forecast = report["estimate"]
     plan = report["plans"][1]
-    if sampling in bench_round.EARS_METHODS:
+    if sampling == "ears":
         assert plan["pilot_rays"] == 1024
         assert plan["decisions"] > 0
-        if sampling == "ears-roulette":
-            assert plan["splits"] == 0
     assert forecast["input"] == row["sha256"]
     assert forecast["rays"] == 65536
     assert forecast["predicted_noise"] == forecast["pilot_noise"]

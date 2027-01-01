@@ -64,6 +64,7 @@ add_library(lpt2d-core STATIC
     src/core/ray_index.cpp
     src/core/renderer.cpp
     src/core/ears.cpp
+    src/core/ears_gl.cpp
     src/core/spectrum.cpp
     src/core/glass.cpp
     src/core/denoise.cpp

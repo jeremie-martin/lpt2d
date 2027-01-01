@@ -364,10 +364,10 @@ def references(worker, rows, rays, first_seed):
 
 
 def calibrate(worker, method, source, rays, args):
-    if method not in ("planned", *suite.PILOT_METHODS):
+    if method not in ("planned", "ears"):
         return None
     options = {"rays": args.pilot_rays or (32768 if method == "planned" else 1024)}
-    if method in suite.PILOT_METHODS and args.pilot_seed:
+    if method == "ears" and args.pilot_seed:
         options["seed"] = args.pilot_seed
     plan = suite.response(worker, source, rays, plan=options)
     plan["input"] = source["sha256"]
@@ -673,13 +673,13 @@ def parse_args(argv=None):
     )
     parser.add_argument(
         "--baseline-sampling",
-        choices=("standard", "weighted", *suite.PILOT_METHODS),
+        choices=suite.SAMPLERS,
         default="standard",
         help="method for the baseline",
     )
     parser.add_argument(
         "--sampling",
-        choices=("standard", "weighted", "planned", *suite.PILOT_METHODS),
+        choices=(*suite.SAMPLERS, "planned"),
         help="candidate method (defaults to the baseline method, can use the same build)",
     )
     group = parser.add_mutually_exclusive_group()
@@ -735,9 +735,7 @@ def parse_args(argv=None):
         type=int,
         help="rays for EARS (1024) or per pilot per source for planned sampling (32768)",
     )
-    parser.add_argument(
-        "--pilot-seed", type=int, default=0, help="scramble for continuation pilots"
-    )
+    parser.add_argument("--pilot-seed", type=int, default=0, help="scramble for EARS pilots")
     parser.add_argument(
         "--seeds", type=int, help="even number of paired trials (6, or 2 for --screen)"
     )
@@ -780,9 +778,9 @@ def parse_args(argv=None):
             parser.error("Use 0 < rays < reference rays <= 2^32")
         if args.rays != sorted(set(args.rays)):
             parser.error("Use distinct ray budgets in increasing order")
-    pilot = any(m in suite.PILOT_METHODS for m in (args.baseline_sampling, args.sampling))
+    pilot = "ears" in (args.baseline_sampling, args.sampling)
     if args.pilot_seed and not pilot:
-        parser.error("--pilot-seed requires a continuation pilot")
+        parser.error("--pilot-seed requires EARS")
     if not 0 <= args.pilot_seed < 2**32:
         parser.error("Use 0 <= pilot seed < 2^32")
     if pilot and args.pilot_rays is not None and args.pilot_rays >= 2**31:
