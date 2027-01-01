@@ -2,7 +2,7 @@
 
 What a shape is traced as, and what happens where its pieces meet. The code is
 `src/core/outline.*` (building outlines) and the "Outlines" part of
-`src/shaders/trace.comp` (meeting them with a ray).
+`src/shaders/trace_scene.glsl` (meeting them with a ray).
 
 ## One Kind Of Piece
 

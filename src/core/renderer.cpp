@@ -327,7 +327,9 @@ GLuint Renderer::trace_program(bool surfaces, bool single_word, Tracer variant) 
         source += ears_glsl;
     }
     source += discrete_glsl;
-    source += "#line 1\n";
+    source += "#line 1 1\n";
+    source += trace_scene_glsl;
+    source += "#line 1 0\n";
     source += trace_comp;
     const GLuint program = build_gl_program({{GL_COMPUTE_SHADER, source}}, "trace.comp");
     trace_programs_.emplace(key, program); // also remember a failed specialization

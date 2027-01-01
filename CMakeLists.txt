@@ -17,6 +17,7 @@ include(cmake/static_analysis.cmake)
 set(SHADER_DIR ${PROJECT_SOURCE_DIR}/src/shaders)
 set(SHADER_FILES
     ${SHADER_DIR}/trace.comp
+    ${SHADER_DIR}/trace_scene.glsl
     ${SHADER_DIR}/discrete.glsl
     ${SHADER_DIR}/ears.glsl
     ${SHADER_DIR}/packet.glsl

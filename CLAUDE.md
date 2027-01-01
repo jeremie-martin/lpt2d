@@ -171,7 +171,7 @@ the creation of the session.
 - Glass fills what a closed shape encloses (a circle, an ellipse, a closed
   `Path`); on an open shape it is refused. A ray is in the smallest of the
   regions around it, found from what lies ahead of it each time it sets out
-  and not carried from one piece of its path to the next (`trace.comp`,
+  and not carried from one piece of its path to the next (`trace_scene.glsl`,
   "Media"): media nest as deep as shapes do. A scene holds at most 1024
   separate bodies of them.
 - What glows (`emission`) shines in its own `emission_spectrum`, not in its
@@ -218,8 +218,9 @@ Main runtime layers:
 - `src/core/measure.*` - the measures of a picture, on the GPU
   (`src/shaders/measure.comp`)
 - `src/shaders/trace.comp` - the tracer; its header states what a ray carries
-  and how media, spectrum and absorption are handled. It uses no distance
-  tolerances: a ray knows the primitive it left
+  and how media, spectrum and absorption are handled. Intersection and
+  medium queries live in `src/shaders/trace_scene.glsl`. A ray knows the
+  primitive it left, so intersections need no distance tolerance
 - `src/core/outline.*` - what every shape but a circle and an ellipse is traced
   as: straight pieces and conic arcs sharing end points (`docs/OUTLINES.md`).
   `trace_shape` is a shape as traced where its group puts it; the renderer,
