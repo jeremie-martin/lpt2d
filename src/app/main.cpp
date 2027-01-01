@@ -26,7 +26,7 @@ int main(int argc, char** argv) try {
                       << "<shot> is a shot file (JSON) or a built-in shot:";
             for (const BuiltinScene& entry : get_builtin_scenes()) std::cout << " " << entry.name;
             std::cout << "\n--width and --height size the window.\n"
-                      << "--sampling selects standard (default) or weighted for preview and export.\n";
+                      << "--sampling selects weighted (default) or standard for preview and export.\n";
             return 0;
         } else if (arg[0] != '-' && config.scene.empty()) {
             config.scene = arg;

@@ -293,14 +293,14 @@ def render(
     end: float | None = None,
     stride: int = 1,
     frame: int | None = None,
-    sampling: str | SamplingPlan | EarsPlan = "standard",
+    sampling: str | SamplingPlan | EarsPlan = "weighted",
 ) -> None:
     """Render an animation to video or image sequence.
 
     The first selected timestamp is at or after start, and end is excluded.
     With a negative stride, step back from the last timestamp at or before start.
     An explicit frame bypasses this selection.
-    Choose "standard", "weighted", "ears" or a plan made with :func:`anim.plan_sampling`
+    Choose "weighted", "standard", "ears" or a plan made with :func:`anim.plan_sampling`
     or :func:`anim.plan_ears`. "ears" fits once on frame zero, even if the
     selected range skips that frame. Pass a plan to choose a different pilot.
 
@@ -384,7 +384,7 @@ def render_frame(
     frame: int = 0,
     settings: Shot | Quality | str | None = None,
     camera: Camera2D | None = None,
-    sampling: str | SamplingPlan | EarsPlan = "standard",
+    sampling: str | SamplingPlan | EarsPlan = "weighted",
 ) -> _lpt2d.RenderResult:
     """Render a single frame and return the result.
 
@@ -408,7 +408,7 @@ def render_frame(
         Override camera (takes precedence over shot camera but not per-frame
         camera from the animate callback).
     sampling : str, SamplingPlan or EarsPlan
-        "standard", "weighted", "ears" or a plan from :func:`anim.plan_sampling`
+        "weighted", "standard", "ears" or a plan from :func:`anim.plan_sampling`
         or :func:`anim.plan_ears`. "ears" also calls ``animate`` on frame zero
         when rendering a different frame, to fit the same plan as the movie.
 
@@ -431,7 +431,7 @@ def render_still(
     frame: int = 0,
     settings: Shot | Quality | str | None = None,
     camera: Camera2D | None = None,
-    sampling: str | SamplingPlan | EarsPlan = "standard",
+    sampling: str | SamplingPlan | EarsPlan = "weighted",
 ) -> None:
     """Render a single frame to an image file."""
     timeline, shot = _resolve_args(timeline, settings)

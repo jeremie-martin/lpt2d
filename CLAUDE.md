@@ -148,6 +148,10 @@ the creation of the session.
 - Python and CLI rendering both use the in-process C++ `RenderSession`. The
   GUI renders the same frame in its own context (`Preview`), and its PNG
   export goes through the same submissions (`FrameTrace`): same bytes.
+- Paths are traced with the `weighted` sampler unless a session is asked for another
+  (`kDefaultSampling` in `renderer.h`, `sampling=` in Python, `--sampling`); the shot does not say
+  which. `standard` is the plain method and the check of it: tests of light run both. `ears` needs a
+  fit first and gains 0.1 to 0.3 dB at equal time, so it is not the default (`docs/SEED_MODE.md`).
 - `seed_mode` lives in `Shot.trace`; `frame` is runtime-only render
   context.
 - The GUI, CLI, Python API, and JSON format are all expected to preserve the

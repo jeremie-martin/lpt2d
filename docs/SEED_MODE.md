@@ -35,11 +35,12 @@ change the shot file. Set the same method when reproducing an export. Both
 methods follow the seed rules above and stratify
 [line-space rounding](LINE_SPACE.md) in the same way.
 
-- `standard` is the default. At a surface each ray can be reflected,
-  transmitted, scattered or absorbed.
-- `weighted` keeps more paths at partially absorbing surfaces and reduces
-  their weights. It changes the noise, including at a fixed seed. It uses
-  no pilot renders or image filter.
+- `weighted` is the default, in the GUI, the CLI and Python. It keeps more
+  paths at partially absorbing surfaces and reduces their weights. It uses no
+  pilot renders or image filter.
+- `standard` is the plain method, kept as the independent check of the
+  other: at a surface each ray is reflected, transmitted, scattered or
+  absorbed. The noise of the two differs, also at a fixed seed.
 
 Each surface poses a binary choice. Glass and splitters reflect or
 transmit. Opaque surfaces reflect (specular or diffuse) or absorb.
@@ -116,8 +117,8 @@ print(estimate.rays, estimate.predicted_noise, estimate.pilot_rays)
 shot.trace.rays = estimate.rays
 ```
 
-Use the same sampler for the final render. Choose `"standard"` (the default),
-`"weighted"`, a [lamp allocation](#sampling-plans) or a
+Use the same sampler for the final render. Choose `"weighted"` (the default),
+`"standard"`, a [lamp allocation](#sampling-plans) or a
 [path continuation plan](#path-continuation-with-ears). For a film, measure a few
 representative frames including the most demanding ones. Keeping a single
 budget throughout preserves the sampling pattern on static parts of the set.

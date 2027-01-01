@@ -127,7 +127,7 @@ static void print_usage() {
               << "  --background <r,g,b>     Where no light arrives, linear RGB 0-1 (overrides shot look)\n"
               << "  --opacity <float>        A fade to black, 0-1 (overrides shot look)\n"
               << "  --intensity <float>      Trace intensity multiplier (overrides shot trace)\n"
-              << "  --sampling <method>      standard (default), weighted or ears (experimental)\n"
+              << "  --sampling <method>      weighted (default), standard or ears (experimental)\n"
               << "                           For this render only. EARS fits a plan on this shot.\n"
               << "  --profile <times|counts> Print what the frame's time went to: tracing, depositing\n"
               << "                           into line space and gathering it. counts also counts\n"
@@ -172,7 +172,7 @@ int main(int argc, char** argv) try {
     std::string save_shot_path;
     std::string hdr_path;
     Profiling profiling = Profiling::Off;
-    Sampling sampling = Sampling::Standard;
+    Sampling sampling = kDefaultSampling;
     bool fit_ears = false;
     int frame = 0;
 

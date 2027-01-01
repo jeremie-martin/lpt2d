@@ -50,7 +50,7 @@ struct PreviewContext {
     HeadlessGL gl;
     std::optional<Preview> preview;
 
-    explicit PreviewContext(Sampling sampling = Sampling::Standard) {
+    explicit PreviewContext(Sampling sampling = kDefaultSampling) {
         if (gl.init()) preview.emplace(sampling);
     }
     ~PreviewContext() {
@@ -92,7 +92,7 @@ TEST(reference_traces_the_other_frame_at_preview_size_and_keeps_both_images) {
     const int64_t rays = ctx.preview->rays();
 
     other.canvas = {1920, 1080};
-    Reference reference(Sampling::Standard);
+    Reference reference(kDefaultSampling);
     reference.select(other);
     reference.step(current.canvas, 0);
     REQUIRE_TRUE(reference.progress() > 0 && reference.progress() < 1);

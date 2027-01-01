@@ -269,7 +269,7 @@ def test_one_ears_plan_for_a_moving_lamp_and_an_independent_still(tmp_path):
             assert image.tobytes() == expected.pixels
 
 
-def test_weighted_sampling_agrees_across_exports_and_leaves_the_shot_alone(tmp_path):
+def test_weighted_sampling_is_the_default_of_every_export_and_leaves_the_shot_alone(tmp_path):
     from anim import Canvas, render_frame, render_still
 
     shot = Shot.load(ROOT / "benchmarks" / "round" / "shots" / "bowl.json")
@@ -283,20 +283,20 @@ def test_weighted_sampling_agrees_across_exports_and_leaves_the_shot_alone(tmp_p
     def animate(ctx):
         return shot.scene
 
-    baseline = render_frame(animate, 1.0, settings=shot, frame=3)
+    baseline = render_frame(animate, 1.0, settings=shot, frame=3, sampling="standard")
     weighted = render_frame(animate, 1.0, settings=shot, frame=3, sampling="weighted")
     assert weighted.pixels != baseline.pixels
     assert weighted.total_rays == baseline.total_rays == shot.trace.rays
     still, cli = tmp_path / "still.png", tmp_path / "cli.png"
-    render_still(animate, 1.0, str(still), settings=shot, frame=3, sampling="weighted")
-    args = [CLI, "--scene", original, "--frame", "3", "--sampling", "weighted"]
+    render_still(animate, 1.0, str(still), settings=shot, frame=3)
+    args = [CLI, "--scene", original, "--frame", "3"]
     subprocess.run([*args, "--output", cli], check=True)
     subprocess.run([*args, "--save-shot", saved], check=True)
     for path in (still, cli):
         with Image.open(path) as image:
             assert image.tobytes() == weighted.pixels
     assert saved.read_bytes() == original.read_bytes()
-    assert render_frame(animate, 1.0, settings=shot, frame=3).pixels == baseline.pixels
+    assert render_frame(animate, 1.0, settings=shot, frame=3).pixels == weighted.pixels
 
 
 def test_unknown_sampling_is_rejected():

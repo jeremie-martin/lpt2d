@@ -54,14 +54,13 @@ def structure(a: np.ndarray, b: np.ndarray) -> float:
     return float(parts[6:-6, 6:-6].mean())
 
 
-def compare(light: np.ndarray, reference: Path, look: dict) -> dict[str, float]:
-    """In levels of 255."""
-    of = Look(**look)
-    with np.load(reference) as made:
-        one, other = (
-            shown(made[k].astype(np.float64) / 2.0**of.exposure, of) for k in ("t1", "t2")
-        )
-    seen, middle = shown(light.astype(np.float64), of), (one + other) / 2
+def seen_of(light: np.ndarray, look: dict) -> np.ndarray:
+    """In levels of 255. This and SSIM are what takes the time here, far more than the rendering."""
+    return shown(light.astype(np.float64), Look(**look)).astype(np.float32)
+
+
+def compare(light: np.ndarray, one: np.ndarray, other: np.ndarray, look: dict) -> dict[str, float]:
+    seen, middle = seen_of(light, look), (one + other) / 2
     off = np.abs(seen - middle).max(2)
     return {
         "square": max(float(((seen - one) * (seen - other)).mean()), 1e-5),
@@ -86,6 +85,7 @@ def judge(
     shot = Shot.load(path)
     with np.load(reference) as made:
         shot.canvas.height, shot.canvas.width = made["bodies"].shape
+        references = [made[k].astype(np.float32) / 2.0**shot.look.exposure for k in ("t1", "t2")]
     look = {k: getattr(shot.look, k) for k in dir(shot.look) if not k.startswith("_")}
     look = {k: v for k, v in look.items() if not callable(v)}
     found: dict = {"shot": path.stem, "plain": {}, "denoised": {}}
@@ -108,9 +108,10 @@ def judge(
             light = np.array(session.read_light(shot.look.exposure if shot.trace.denoise else None))
             found[kind][rays] = (fit + statistics.median(times), light)
     session.close()
+    one, other = pool.map(seen_of, references, [look] * 2)
     for kind in ("plain", "denoised"):  # only now: comparing would slow the frames that are timed
         compared = {
-            n: pool.submit(compare, x, reference, look) for n, (_, x) in found[kind].items()
+            n: pool.submit(compare, x, one, other, look) for n, (_, x) in found[kind].items()
         }
         found[kind] = {n: {"ms": t, **compared[n].result()} for n, (t, _) in found[kind].items()}
     return found
@@ -203,7 +204,7 @@ def main() -> None:
     parser.add_argument(
         "--against", type=Path, help="results of another engine or sampler, to compare with"
     )
-    parser.add_argument("--sampling", choices=("standard", "weighted", "ears"), default="standard")
+    parser.add_argument("--sampling", choices=("weighted", "standard", "ears"), default="weighted")
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--workers", type=int, default=6)
     args = parser.parse_args()

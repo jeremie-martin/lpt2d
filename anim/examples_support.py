@@ -27,8 +27,8 @@ def parse_example_args(
     )
     parser.add_argument(
         "--sampling",
-        choices=("standard", "weighted", "ears"),
-        default="standard",
+        choices=("weighted", "standard", "ears"),
+        default="weighted",
         help="rendering method (EARS trains once on frame zero)",
     )
     parser.add_argument("--save-json", type=Path, help="optional authored shot export path")

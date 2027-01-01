@@ -51,6 +51,7 @@ def make(path: Path, to: Path, budgets: list[int], target: int, size, whole: boo
     if not whole and min(shot.canvas.width, shot.canvas.height) < CROP:
         raise ValueError(f"it is smaller than a crop, {CROP} pixels")
     shot.trace.seed_mode, shot.trace.denoise = "decorrelated", True
+    # With the default sampler: what the denoiser will see.
     session = _lpt2d.RenderSession(shot.canvas.width, shot.canvas.height)
     chance = np.random.default_rng(int(hashlib.sha256(path.read_bytes()).hexdigest()[:8], 16))
     frame = int(chance.integers(1000, 1_000_000))

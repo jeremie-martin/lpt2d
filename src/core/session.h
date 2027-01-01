@@ -79,7 +79,7 @@ public:
     // (docs/LINE_SPACE.md), where traced segments are accumulated.
     // `profiling` measures what the frames' time goes to: see profile().
     explicit RenderSession(int width, int height, Profiling profiling = Profiling::Off,
-                           Sampling sampling = Sampling::Standard);
+                           Sampling sampling = kDefaultSampling);
     RenderSession(int width, int height, Profiling profiling, const SamplingPlan& plan);
     RenderSession(int width, int height, Profiling profiling, const ears::Policy& plan);
     ~RenderSession();

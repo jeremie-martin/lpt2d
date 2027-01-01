@@ -364,7 +364,10 @@ def test_rejected_retraining_preserves_the_installed_plan():
 
 def test_empty_pilot_and_unusable_arguments():
     shot = slab()
-    with closing(RenderSession(1, 1)) as standard, pytest.raises(ValueError, match="weighted"):
+    with (
+        closing(RenderSession(1, 1, sampling="standard")) as standard,
+        pytest.raises(ValueError, match="weighted"),
+    ):
         standard.train_ears(shot)
     with closing(RenderSession(1, 1, sampling="weighted")) as session:
         for rays in (0, -1, 2**31 - 1):

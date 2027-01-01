@@ -49,7 +49,7 @@ Shared example flags:
 - `--output PATH` - where to write; by default the directory it is run from, under the
   example's name
 - `--save-json PATH` - write the shot of that frame as JSON instead of rendering
-- `--sampling standard|weighted|ears` - choose a sampler for rendering. Standard
+- `--sampling standard|weighted|ears` - choose a sampler for rendering. Weighted
   is the default. The sampler is a render setting and is absent from exported JSON.
 
 To compare [EARS](../docs/SEED_MODE.md#path-continuation-with-ears) with

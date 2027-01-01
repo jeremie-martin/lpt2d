@@ -114,9 +114,10 @@ def worker(binary, width, height, sampling):
         raise ImportError(f"Cannot load the native extension from {binary}")
     lib = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(lib)
-    # Calling the default constructor also works with a saved reference build.
+    # Always named, whatever a build's default is. One from before there was a choice has only the standard.
     method = "weighted" if sampling in PILOT_METHODS else sampling
-    options = {} if method == "standard" else {"sampling": method}
+    chooses = "sampling" in (lib.RenderSession.__init__.__doc__ or "")
+    options = {"sampling": method} if chooses or method != "standard" else {}
     session = None if sampling == "planned" else lib.RenderSession(width, height, **options)
     try:
         # Retain just the last pair of buffers for on-demand comparison.

@@ -1071,13 +1071,13 @@ class RenderSession:
         width: int,
         height: int,
         profile: str = "off",
-        sampling: str | SamplingPlan | EarsPlan = "standard",
+        sampling: str | SamplingPlan | EarsPlan = "weighted",
     ) -> None:
         """`profile` is "off", "times" (wait for the GPU after each step and time it: a little
         slower) or "counts" (count segments and deposits too: the times are then not those of
         a render). See `profile()`.
 
-        `sampling` can be "standard" or "weighted". Weighted sampling keeps more paths
+        `sampling` can be "weighted" or "standard". Weighted sampling keeps more paths
         through partial absorption, reducing their weights. Compare light by energy,
         since the number of paths in a direction can change. A SamplingPlan uses
         weighted paths and apportions the ray budget among light sources. An EarsPlan

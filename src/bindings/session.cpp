@@ -90,7 +90,7 @@ void bind_session(nb::module_& m) {
                 new (session) RenderSession(width, height, profiling, *plan);
             else
                 new (session) RenderSession(width, height, profiling, std::get<ears::Policy>(sampling));
-        }, "width"_a, "height"_a, "profile"_a = "off", "sampling"_a = "standard")
+        }, "width"_a, "height"_a, "profile"_a = "off", "sampling"_a = "weighted")
         .def("profile", [](RenderSession& session) {
             const RenderProfile p = session.profile();
             nb::dict out;

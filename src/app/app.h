@@ -116,7 +116,7 @@ struct Prompt {
 enum class PanelTab { Scene, Lamps, Look, Shot };
 
 struct App {
-    explicit App(Sampling sampling = Sampling::Standard)
+    explicit App(Sampling sampling = kDefaultSampling)
         : preview(sampling), thumbnails(sampling), reference(sampling) {}
 
     GLFWwindow* window = nullptr;
@@ -200,7 +200,7 @@ struct App {
 struct AppConfig {
     int width = 1600;
     int height = 900;
-    Sampling sampling = Sampling::Standard;
+    Sampling sampling = kDefaultSampling;
     std::string scene; // a built-in shot's name or a path; empty for an empty room
 };
 int run_app(const AppConfig& config);

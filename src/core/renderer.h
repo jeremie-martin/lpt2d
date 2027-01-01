@@ -27,11 +27,12 @@ struct TraceConfig;
 
 // One path sampler per renderer. Deposition only needs the segment format.
 enum class Sampling { Standard, Weighted };
+inline constexpr Sampling kDefaultSampling = Sampling::Weighted; // everywhere: GUI, CLI and Python
 Sampling parse_sampling(std::string_view name);
 
 class Renderer {
 public:
-    explicit Renderer(Sampling sampling = Sampling::Standard) : sampling_(sampling) {}
+    explicit Renderer(Sampling sampling = kDefaultSampling) : sampling_(sampling) {}
     ~Renderer();
 
     // Set up in the current context, holding an image of one pixel. False when the GPU cannot

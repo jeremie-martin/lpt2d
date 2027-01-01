@@ -727,7 +727,7 @@ def test_measures_of_a_render_are_those_of_numpy(rendered, part):
     assert_measures(found.tone, ref.tone(image, inside), {"abs": 1e-9})
     assert found.tone.deviation > 3.0
     assert_measures(found.color, ref.color(image, inside), {"rel": 1e-3, "abs": 3e-4})
-    assert found.color.chroma > 0.005
+    assert found.color.chroma > 0.004
     assert_measures(found.detail, ref.detail(image, inside), {"rel": 0.02, "abs": 0.02})
     hold, adrift = ref.hold(image, inside)
     assert_measures(found.hold, hold)

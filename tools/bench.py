@@ -155,7 +155,7 @@ def main() -> int:
     parser.add_argument(
         "--repeat", type=int, default=2, help="frames timed per scene, at least 1 (default 2)"
     )
-    parser.add_argument("--sampling", choices=bench_round.SAMPLERS, default="standard")
+    parser.add_argument("--sampling", choices=bench_round.SAMPLERS, default="weighted")
     parser.add_argument("--counts", action="store_true", help="also count segments and deposits")
     parser.add_argument(
         "--measures", action="store_true", help="time the measures of a frame instead"

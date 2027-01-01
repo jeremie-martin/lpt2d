@@ -90,13 +90,10 @@ This builds:
 python examples/python/beam_chamber_starter.py --frame 0
 ```
 
-For scenes where surfaces absorb some of the light, try
-`--sampling weighted` in the GUI or CLI, or pass `sampling="weighted"`
-to `anim.render`, `render_frame`, `render_still` or `RenderSession`.
-This can reduce noise per ray. Paths can also run longer, so compare
-[quality at equal time](benchmarks/round/README.md#sampling-quality).
-The [sampling method](docs/SEED_MODE.md#sampling-method) applies to that
-session. Opening a shot without the option uses the standard sampler.
+Paths are traced with [weighted sampling](docs/SEED_MODE.md#sampling-method), which gives, in
+the same time, about the picture of 1.5 to 1.8 times as many rays. `--sampling standard` in the GUI or CLI, or
+`sampling="standard"` in Python, is the plain method, for comparisons. The shot does not say which
+was used.
 
 For a display noise target, `anim.estimate_rays(shot, rgb_noise=2)` uses two
 probes to [estimate a ray budget](docs/SEED_MODE.md#estimating-a-ray-budget).
@@ -115,8 +112,7 @@ learns where to stop or split a path. Try `sampling="ears"` in
 To fit on another frame or reuse a plan across calls, pass
 `sampling=anim.plan_ears(representative_shot)`. For a CLI still, use
 `--sampling ears` to fit on that shot. The [Python examples](examples/README.md)
-accept the same flag. Keep standard for a predictable baseline. Try weighted
-for lower error at a fixed ray count. In a long session, EARS can save
+accept the same flag. In a long session, EARS can save
 enough time to trace more rays. A fresh session can be slower. Check
 [time and error](OPTIMIZATION_LOG.md#learning-which-paths-to-continue)
 at your intended size and budget.

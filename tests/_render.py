@@ -145,7 +145,7 @@ def _cpp(shot) -> _lpt2d.Shot:
 
 
 def light(
-    shot, *, frames=(0,), sampling: str | _lpt2d.SamplingPlan | _lpt2d.EarsPlan = "standard"
+    shot, *, frames=(0,), sampling: str | _lpt2d.SamplingPlan | _lpt2d.EarsPlan = "weighted"
 ) -> np.ndarray:
     """The light of a render before the look: (H, W, 3), linear, per traced ray.
 
@@ -169,7 +169,7 @@ def _paths_session(sampling):
 
 
 def paths(
-    shot, rays: int, *, sampling: str | _lpt2d.SamplingPlan | _lpt2d.EarsPlan = "standard"
+    shot, rays: int, *, sampling: str | _lpt2d.SamplingPlan | _lpt2d.EarsPlan = "weighted"
 ) -> np.ndarray:
     """Straight pieces of traced paths, undrawn: start x, y, end x, y, colour at the start (3) and at
     the end (3), how far behind the start the ray meets its neighbours, and the ray's number."""
@@ -197,7 +197,7 @@ def exact_light(
     shot,
     rays: int | None = None,
     *,
-    sampling: str | _lpt2d.SamplingPlan | _lpt2d.EarsPlan = "standard",
+    sampling: str | _lpt2d.SamplingPlan | _lpt2d.EarsPlan = "weighted",
 ) -> np.ndarray:
     """What `light(shot)` tends to, with nothing between the rays and the pixels: every piece
     of every path gives each pixel its colour times the length of it inside that pixel, over

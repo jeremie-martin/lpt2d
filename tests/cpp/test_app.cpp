@@ -24,7 +24,7 @@ struct Editor {
     HeadlessGL gl;
     App app;
 
-    explicit Editor(Sampling sampling = Sampling::Standard) : app(sampling) {
+    explicit Editor(Sampling sampling = kDefaultSampling) : app(sampling) {
         REQUIRE_TRUE(gl.init());
         ImGui::CreateContext();
         ImGuiIO& io = ImGui::GetIO();

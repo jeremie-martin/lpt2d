@@ -73,7 +73,7 @@ def estimate_rays(
     *,
     rgb_noise: float,
     pilot_rays: int = 65_536,
-    sampling: str | SamplingPlan | EarsPlan = "standard",
+    sampling: str | SamplingPlan | EarsPlan = "weighted",
 ) -> RayEstimate:
     """Estimate the ray count for a target RMS noise in displayed RGB8 codes.
 

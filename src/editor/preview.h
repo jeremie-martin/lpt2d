@@ -58,7 +58,7 @@ struct LightShare {
 
 class Preview {
 public:
-    explicit Preview(Sampling sampling = Sampling::Standard) : renderer_(sampling) {}
+    explicit Preview(Sampling sampling = kDefaultSampling) : renderer_(sampling) {}
     ~Preview();
 
     // Bring the image up to date with `shot` and trace a step of it. A change

@@ -789,7 +789,7 @@ def main() -> int:
     parser.add_argument("--scenes", type=int, default=100)
     parser.add_argument("--seed", type=int, default=1, help="the first scene's seed; the rest follow it")
     parser.add_argument("--rays", type=int, default=20_000)
-    parser.add_argument("--sampling", choices=("standard", "weighted", "ears"), default="standard")
+    parser.add_argument("--sampling", choices=("weighted", "standard", "ears"), default="weighted")
     parser.add_argument("--depth", type=int, default=40)
     parser.add_argument("--out", type=Path, default=ROOT / ".scratch" / "stress")
     parser.add_argument("--images", action="store_true", help="save a picture of every scene")
