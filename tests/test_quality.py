@@ -1,5 +1,6 @@
 """The sampling benchmark must notice errors that can hide in a frame average."""
 
+import csv
 import json
 import weakref
 from pathlib import Path
@@ -14,6 +15,31 @@ from tools import bench_round
 
 def adjacent():
     return {case.name: case for case in quality.cases("adjacent")}
+
+
+def test_continuation_panels_and_private_snapshot_resolution(tmp_path, monkeypatch):
+    with (bench_round.SUITE / "continuation.csv").open(newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    main = [r for r in rows if r["group"] == "main"]
+    assert len({r["case"] for r in main}) == 51
+    assert sum(r["frame"] == "91" for r in main) == 7
+    assert len([r for r in rows if r["group"] == "split"]) == 15
+    assert [r["sha256"] for r in main[:12]] == [r["sha256"] for r in bench_round.shots("core")]
+    assert len({(r["case"], r["frame"]) for r in rows}) == len(rows) == 87
+
+    raw = bench_round.shot_bytes(bench_round.shots("stress")[0])
+    index = tmp_path / "continuation.csv"
+    index.write_text(f"case,frame,group,sha256\na,0,main,{bench_round.digest(raw)}\n")
+    path = tmp_path / "private-name.json"
+    path.write_bytes(raw)
+    monkeypatch.setattr(quality.suite, "shots", lambda group: [])
+    monkeypatch.setattr(quality.suite, "SUITE", tmp_path)
+    (case,) = quality.cases("main", sources=tmp_path)
+    assert case.name == "a" and case.rows[0]["name"] == "a-0"
+    assert bench_round.shot_bytes(case.rows[0]) == raw
+    path.write_bytes(raw + b"\n")
+    with pytest.raises(ValueError, match="Missing a frame"):
+        list(quality.cases("main", sources=tmp_path))
 
 
 def test_adjacent_frames_cover_the_intended_motion():
@@ -136,7 +162,7 @@ def test_screen_spends_the_fraction_only_on_the_candidate(tmp_path, capsys):
     log = capsys.readouterr().out
     assert "Preliminary screen" in log
     assert "96 × 54, 2 scrambles" in log
-    assert "Baseline and references use standard sampling" in log
+    assert "References use standard sampling. Baseline uses standard sampling" in log
     assert "Candidate uses weighted sampling" in log
     report = json.loads(out.read_bytes())
     assert report["screen"] == 0.5 and report["seeds"] == 2
@@ -228,7 +254,7 @@ def test_only_the_shared_target_survives_between_budgets(tmp_path, monkeypatch):
 
     monkeypatch.setattr(quality, "render", sample)
     monkeypatch.setattr(quality, "Errors", Tracked)
-    report = quality.measure(bench_round.shots()[:1], [0, 1], args)
+    report = quality.measure(bench_round.shots()[:1], [0, 1], args, reference_worker=0)
     assert len(report["trials"]) == 2
     assert not sums and all(ref() is None for ref in targets)
 
@@ -279,7 +305,7 @@ def test_clip_match_reports_a_regression_on_an_individual_transition():
     text = quality.summary({"trials": trials, "matches": matches})
     assert "3/3 frames" in text
     assert "1/2 transitions" in text
-    assert "Passed all checks" not in text
+    assert "Matched all observed checks" not in text
 
     slower = run(errors([2, 1]), ms=2)
     trials.append({"rays": 16, "runs": [base, slower]})
@@ -320,7 +346,9 @@ def test_omitting_a_pair_finds_the_new_worst_tile_and_flags_a_fragile_match():
     assert matches[-1]["fastest_rays_within_error"] == 100
     assert matches[-1]["fastest_rays_stable"] == 200
     assert matches[-1]["fastest_rays_checked"] == 200
-    assert "Passed all checks at 200" in quality.summary({"trials": trials, "matches": matches})
+    assert "Matched all observed checks at 200" in quality.summary(
+        {"trials": trials, "matches": matches}
+    )
 
 
 def test_coherent_noise_survives_averaging_even_when_pixel_errors_match():
@@ -366,6 +394,11 @@ def test_temporal_error_removes_real_motion_and_keeps_flicker():
         "--authored --reference-rays 32768",
         "--rays 0",
         "--pilot-rays 0",
+        "--pilot-seed 123",
+        "--group main",
+        "--sources inputs",
+        "--sampling batch --pilot-seed -1",
+        "--baseline-sampling fixed --pilot-seed 4294967296",
         "--rgb-noise -1",
         "--rgb-noise nan",
         "--rgb-noise inf",
@@ -425,7 +458,7 @@ def test_local_clip_can_start_in_the_dark_and_calibrate_outside_the_window(tmp_p
     quality.compare(args)
     report = json.loads(out.read_bytes())["results"]["clip"]
     assert [r["name"] for r in report["inputs"]] == list("abc")
-    assert report["plan"]["input"] == rows[0]["sha256"]
+    assert report["plans"][1]["input"] == rows[0]["sha256"]
     for result in report["trials"][0]["runs"]:
         assert result["traced_rays"][0][0] == 0
         assert result["hdr"]["by_frame"][0]["rmse"] == 0
@@ -460,7 +493,7 @@ def test_both_builds_see_the_same_trials_against_independent_references(tmp_path
         for key in ("hdr", "rgb"):
             np.testing.assert_array_equal(a[key], b[key])
             assert np.any(a[key] != c[key])
-        report = quality.measure([row], workers, args)
+        report = quality.measure([row], workers, args, reference_worker=workers[0])
         first, second = report["trials"][0]["runs"]
         assert first["last_seed_hashes"] == second["last_seed_hashes"] == other
         ref_a, ref_b = report["references"]
@@ -474,6 +507,106 @@ def test_both_builds_see_the_same_trials_against_independent_references(tmp_path
             assert first[key] == second[key]
             assert first[key]["noise_rms"] > 0
             assert len(first[key]["sample_mse"]) == 2
+
+
+@pytest.mark.parametrize("seed_mode", ["deterministic", "decorrelated"])
+def test_playback_accounts_for_look_reuse_without_changing_the_scrambles(tmp_path, seed_mode):
+    base = json.loads(bench_round.shot_bytes(bench_round.shots()[0]))
+    base["trace"]["seed_mode"] = seed_mode
+    clip = []
+    for i, exposure in enumerate([-1, 0, -1]):
+        base["look"]["exposure"] = exposure
+        path = tmp_path / f"{i}.json"
+        path.write_text(json.dumps(base))
+        clip.append(str(path))
+    out = tmp_path / "r.json"
+    args = quality.parse_args(
+        [
+            str(Path(_lpt2d.__file__).parent),
+            "--clip",
+            *clip,
+            "--width",
+            "96",
+            "--rays",
+            "4096",
+            "--reference-rays",
+            "16384",
+            "--seeds",
+            "2",
+            "--out",
+            str(out),
+        ]
+    )
+    quality.compare(args)
+    run = json.loads(out.read_bytes())["results"]["clip"]["trials"][0]["runs"][0]
+    assert run["traced_rays"] == [[4096] * 3] * 2
+    expected = [4096, 0, 0] if seed_mode == "deterministic" else [4096] * 3
+    assert run["playback"]["traced_rays"] == [expected] * quality.TIMING_TRIALS
+    assert run["playback"]["rays_per_frame"] == pytest.approx(sum(expected) / 3)
+
+
+def test_controls_share_the_pilot_seed_and_use_an_independent_reference_build(tmp_path):
+    import shutil
+
+    binary = Path(_lpt2d.__file__)
+    shutil.copyfile(binary, tmp_path / binary.name)
+    out = tmp_path / "r.json"
+    args = quality.parse_args(
+        [
+            str(binary.parent),
+            "--reference-build",
+            str(tmp_path),
+            "--reference-sampling",
+            "standard",
+            "--baseline-sampling",
+            "batch",
+            "--sampling",
+            "fixed",
+            "--pilot-seed",
+            "161",
+            "--width",
+            "96",
+            "--shot",
+            "pollen",
+            "--rays",
+            "4096",
+            "--reference-rays",
+            "16384",
+            "--seeds",
+            "2",
+            "--out",
+            str(out),
+        ]
+    )
+    quality.compare(args)
+    report = json.loads(out.read_bytes())
+    assert report["reference_build"] == {
+        "path": str(tmp_path / binary.name),
+        "sha256": bench_round.digest(binary.read_bytes()),
+        "sampling": "standard",
+    }
+    assert report["pilot_seed"] == 161
+    result = report["results"]["pollen"]
+    row = next(quality.cases("core", ["pollen"])).rows[0]
+    with bench_round.renderers([binary] * 2, (96, 54), methods=["standard", "weighted"]) as (a, b):
+        for i, hashes in enumerate(result["references"]):
+            assert hashes == quality.render(a, [row], 16384, quality.REFERENCE_START + i, False)[2]
+        run, other = result["trials"][0]["runs"]
+        assert run["last_seed_hashes"] == quality.render(b, [row], 4096, 1, False)[2]
+        assert run["last_seed_hashes"] != other["last_seed_hashes"]
+    batch, fixed = result["plans"]
+    assert (batch["mode"], fixed["mode"]) == ("full", "roulette")
+    assert batch["decisions"] == fixed["decisions"] > 0
+    shot = bench_round.load_shot(_lpt2d, row, (96, 54), 4096)
+    session = _lpt2d.RenderSession(96, 54, sampling="weighted")
+    try:
+        plan = session._sampling_control(shot, seed=161, rate=4)
+        assert plan.terminated == fixed["terminated"]
+    finally:
+        session.close()
+    for plan, trial in zip(result["plans"], [run, other], strict=True):
+        assert trial["rays_per_frame"] == 4096 + plan["pilot_rays"]
+        assert trial["median_ms"] == pytest.approx(np.mean(trial["frame_ms"]) + plan["pilot_ms"])
 
 
 def test_budget_matching_does_not_extrapolate_or_trade_away_a_local_error():
@@ -506,7 +639,11 @@ def test_candidate_defaults_to_the_baseline_method(tmp_path):
     argv = ["build", "--out", str(tmp_path / "study.json"), "--baseline-sampling", "weighted"]
     assert quality.parse_args(argv).sampling == "weighted"
     args = quality.parse_args([*argv, "--sampling", "ears"])
-    assert (args.baseline_sampling, args.sampling, args.pilot_rays) == ("weighted", "ears", 1024)
+    assert (args.baseline_sampling, args.sampling, args.reference_sampling) == (
+        "weighted",
+        "ears",
+        "standard",
+    )
 
 
 def test_time_budget_leaves_room_to_increase_the_ray_count(tmp_path):
@@ -528,7 +665,7 @@ def test_time_budget_measures_the_slope_including_fixed_cost_and_charges_the_pla
         t = 100 if worker == "base" else 30 + rays / 4
         return {}, [t, t], [], []
 
-    plan = quality.time_budget(frame, ["base", "test"], 100, 1000, 60, 2, 20)
+    plan = quality.time_budget(frame, ["base", "test"], 100, 1000, 60, 2, (0, 20))
     assert plan["initial"]["rays"] == [100, 100, 25]
     assert plan["refined"]["rays"] == [100, 240]
     assert plan["candidate_rays"] == 240
@@ -542,7 +679,7 @@ def test_time_budget_bounds_a_flat_curve(rays, reference, expected):
     def frame(worker, *args, **kwargs):
         return {}, [100 if worker == "base" else 2], [], []
 
-    plan = quality.time_budget(frame, ["base", "test"], rays, reference, 60, 1, 0)
+    plan = quality.time_budget(frame, ["base", "test"], rays, reference, 60, 1, (0, 0))
     assert plan["candidate_rays"] == expected
 
 
@@ -585,9 +722,9 @@ def test_time_matched_ears_replays_the_actual_budget_and_scores_separate_seeds(t
     assert result["timing"]["initial"]["first_seed"] > 18
     assert base["traced_rays"] == [[8192], [8192]]
     assert candidate["traced_rays"] == [[n], [n]]
-    assert candidate["rays_per_frame"] == n + result["plan"]["pilot_rays"]
+    assert candidate["rays_per_frame"] == n + result["plans"][1]["pilot_rays"]
     assert candidate["median_ms"] == pytest.approx(
-        np.mean(candidate["frame_ms"]) + result["plan"]["pilot_ms"]
+        np.mean(candidate["frame_ms"]) + result["plans"][1]["pilot_ms"]
     )
     binary = Path(_lpt2d.__file__)
     row = next(quality.cases("core", ["crossing"])).rows[0]
@@ -644,8 +781,8 @@ def test_planned_sampling_pays_for_calibration_and_cold_start_on_each_clip(tmp_p
     with bench_round.renderers(
         [binary, binary], (96, 54), methods=["standard", "planned"]
     ) as workers:
-        report = quality.measure(rows, workers, args)
-    plan = report["plan"]
+        report = quality.measure(rows, workers, args, reference_worker=workers[0])
+    plan = report["plans"][1]
     assert plan["input"] == rows[0]["sha256"]
     assert plan["pilot_rays"] == 8192
     before, after = report["trials"][0]["runs"]
@@ -682,9 +819,9 @@ def test_noise_forecast_is_measured_and_charged_at_its_own_budget(tmp_path, samp
     with bench_round.renderers(
         [binary, binary], (96, 54), methods=["standard", sampling]
     ) as workers:
-        report = quality.measure([row], workers, args)
+        report = quality.measure([row], workers, args, reference_worker=workers[0])
     forecast = report["estimate"]
-    plan = report["plan"]
+    plan = report["plans"][1]
     if sampling in bench_round.EARS_METHODS:
         assert plan["pilot_rays"] == 1024
         assert plan["decisions"] > 0

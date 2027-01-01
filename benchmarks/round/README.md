@@ -237,9 +237,19 @@ To check your own animation, pass a short window of shot JSON files in
 playback order to `--clip`. The report records their names and digests.
 Use `--calibrate-on` to keep the same planning or budget frame across
 windows. Include both fast motion and quiet moments such as a reversal
-or a fade. Keep windows short, since the runner holds the references
-and error sums for all their frames in memory. Each window starts cold
+or a fade. Keep windows short, since the runner holds a shared reference
+and per-method error sums for all their frames in memory. It releases
+the sums between budgets. Each window starts cold
 and pays for its own calibration. Time continuous playback separately.
+
+Clips include a separate `playback` timing. Each repetition starts after
+a standalone render clears the preceding animation state. The runner
+then uses the stored seed modes and frame indices, so a deterministic
+look-only change can cost zero fresh rays. With `--clip`, indices start
+at zero. Quality trials use explicit scrambles and retain their own
+timings, including any retracing. Budget search and the match fields use
+those trial timings. Compare `playback.traced_rays` and `playback.frame_ms`
+when estimating the cost of the authored sequence.
 
 With `--sampling weighted`, compare standard and weighted sampling in one
 build, or use the second build for weighted sampling when given. For a
@@ -248,12 +258,17 @@ weighted sampling in **both** builds. Both must support it.
 
 Use `--baseline-sampling weighted` to measure the extra contribution of
 [EARS](../../docs/SEED_MODE.md#path-continuation-with-ears) over weighted
-sampling. This also selects the sampler for both independent references.
+sampling. Both references default to standard sampling on the first build.
+Use `--reference-build DIR` and `--reference-sampling standard|weighted` to
+choose them independently. The report records the reference binary and
+its SHA-256, both reference image digests per frame, and the compared builds.
 Omit that flag to compare the whole method with standard sampling.
 `--sampling ears` allows roulette and splitting. `--sampling ears-roulette`
 allows roulette alone. The EARS pilot uses 1,024 primary rays by default,
 adjustable with `--pilot-rays`. For motion, use `--clip` with
-`--calibrate-on` to check a plan learned on an earlier frame.
+`--calibrate-on` to check a plan learned on an earlier frame. Change
+`--pilot-seed` to check a new fit. Repeating the very same pilot checks
+repeatability and gives timings, with no information about new scrambles.
 
 By default, the first build renders **two independent 16,777,216-ray references**
 per frame. Each method renders six scrambles at each of three ray counts. Use
@@ -327,7 +342,9 @@ or the candidate takes longer. The JSON retains
 the individual `omit_one` results in seed order. This checks sensitivity to a
 single trial. The same two references are used throughout. Add budgets near a
 crossover and repeat close calls with fresh trials and references before
-drawing conclusions.
+drawing conclusions. These are observed checks with a fixed reference pair.
+For confirmation, freeze the selected budgets and change both `--first-seed`
+and `--reference-seed`. Report the confirmation separately from the search.
 
 Check `noise_rms` across trials, `channel_drift` and the reference uncertainty
 `reference_noise_rms` (half the RMS difference of the references). Raise the
@@ -336,6 +353,54 @@ trial-mean and reference noise from the mean residual's squared magnitude. It ca
 be negative. A persistent shift merits investigation, including the nonlinear
 look in RGB. A shared error in both renderers can escape this comparison. Keep
 the independent optics and integral tests.
+
+### Isolating the value of a fit
+
+The quality runner supports `batch` and `fixed` on either side. Both start
+with the same weighted pilot as EARS and pay for calibration. `batch` uses
+the estimated segment density with full continuation. `fixed` uses a uniform
+roulette rate of four times incoming power, capped at full continuation.
+All methods can update batch size from observed record counts. Use
+`ears-roulette` to isolate the additional effect of allowing a split. The
+`plans` array follows the order of `builds` and records each calibration.
+
+```sh
+python tools/bench_quality.py build --baseline-sampling batch --sampling fixed \
+  --rays 10000000 --reference-rays 134217728 --shot bowl crossing --out build/roulette.json
+python tools/bench_quality.py build --baseline-sampling fixed --sampling ears \
+  --match-time 10000000 --pilot-seed 101 --shot bowl crossing --out build/fit.json
+```
+
+The historical continuation panels are frozen in [continuation.csv](continuation.csv).
+The ordinary `core` group supplies the 12 public stills. To reproduce the larger
+comparisons, use the extracted private inputs directory from the study.
+The runner looks up JSON files by SHA-256 and rejects missing inputs.
+No scene paths or private scenes are needed in the repository.
+
+- `main` gives one vote each to the 12 core shots, 32 additional stills and
+  seven clips. The original 1080p selection excluded 253 previously seen
+  and 47 duplicate files from 665 candidates. Of the 365 remaining, the
+  panel drew ten multi-beam, six single-beam, eight mixed-source, four point,
+  three neon and one lamp-free case. The later duplicate audit found overlap
+  even here. Use the fixed set for paired comparisons, with no assumption
+  that related designs are independent. Calibrate on frame 0, score 91–93.
+- `split` is a separate set of 15 stills selected for branching opportunities.
+  Keep the original membership even if a new pilot chooses full continuation
+  or roulette. This panel cannot estimate the prevalence of useful splits.
+
+```sh
+python tools/bench_quality.py build --group main --sources "$KIT/inputs" \
+  --baseline-sampling weighted --sampling ears --rays 10000000 --seeds 8 \
+  --reference-rays 134217728 --reference-seed 1610081475 --first-seed 18319911 \
+  --out build/main.json
+python tools/bench_quality.py build --group split --sources "$KIT/inputs" \
+  --baseline-sampling ears-roulette --sampling ears --match-time 10000000 \
+  --reference-rays 100663296 --out build/split.json
+```
+
+Keep the inputs, resolution, ray counts, reference build and seeds fixed
+when comparing methods. A fresh timing search can select different budgets
+on each machine. Retain the report with each run.
 
 ## Maintaining the collection
 

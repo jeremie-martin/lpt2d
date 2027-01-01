@@ -1,9 +1,10 @@
 """Measure fixed-budget convergence and compare sampling methods on Round.
 
-The baseline always produces both reference images. See benchmarks/round/README.md.
+Both methods share a reference build and sampler. See benchmarks/round/README.md.
 """
 
 import argparse
+import csv
 import json
 import math
 import statistics
@@ -40,8 +41,42 @@ def snapshot(path, frame=0):
     }
 
 
-def cases(group, names=()):
-    if group == "adjacent":
+def study_cases(group, sources):
+    """Resolve the pinned continuation study by content, without private paths."""
+    catalog = {row["sha256"]: row for row in suite.shots("core")}
+    with (suite.SUITE / "continuation.csv").open(newline="") as stream:
+        entries = [r for r in csv.DictReader(stream) if r["group"] == group]
+    required = {r["sha256"] for r in entries} - catalog.keys()
+    for path in sources.rglob("*.json"):
+        row = snapshot(path)
+        if row["sha256"] in required:
+            catalog[row["sha256"]] = row
+            required.remove(row["sha256"])
+            if not required:
+                break
+    clips = {}
+    for entry in entries:
+        name, frame, sha = entry["case"], int(entry["frame"]), entry["sha256"]
+        if sha not in catalog:
+            raise ValueError(f"Missing {name} frame {frame} ({sha}) in {sources}")
+        row = dict(catalog[sha], frame=frame)
+        # Local labels can contain private filenames. Keep only the study ID.
+        if row["group"] == "local":
+            row["name"] = f"{name}-{frame}"
+        clips.setdefault(name, []).append(row)
+    for name, rows in clips.items():
+        if [r["frame"] for r in rows] == [0]:
+            yield Case(name, rows)
+        elif [r["frame"] for r in rows] == [0, 91, 92, 93]:
+            yield Case(name, rows[1:], rows[0])
+        else:
+            raise ValueError(f"Incomplete or duplicate frames in {name}")
+
+
+def cases(group, names=(), *, sources=None):
+    if group in ("main", "split"):
+        yield from study_cases(group, sources)
+    elif group == "adjacent":
         adjacent = json.loads((suite.SUITE / "adjacent/manifest.json").read_bytes())
         clips = {}
         for r in adjacent:
@@ -293,10 +328,11 @@ def time_budget(sample, workers, rays, reference, first_seed, stride, pilot_ms):
             for i in reversed(order) if j % 2 else order:
                 # The smaller probe has its own seeds to prevent free layer reuse.
                 seed = start + j * stride + (block if i == 2 else 0)
-                worker = workers[1] if i else workers[0]
+                method = int(i > 0)
+                worker = workers[method]
                 _, ms, _, _ = sample(worker, sizes[i], seed, warmup=True)
                 if j:
-                    costs[i].append(sum(ms) + (pilot_ms if i else 0))
+                    costs[i].append(sum(ms) + pilot_ms[method])
         return {"rays": sizes, "first_seed": start + stride, "clip_ms": costs}
 
     initial = probe(rays, first_seed, slope=True)
@@ -327,7 +363,44 @@ def references(worker, rows, rays, first_seed):
     return {k: Reference(a[k], b[k]) for k in a}, [r[2] for r in refs]
 
 
-def measure(rows, workers, args, *, plan_row=None):
+def calibrate(worker, method, source, rays, args):
+    if method not in ("planned", *suite.PILOT_METHODS):
+        return None
+    options = {"rays": args.pilot_rays or (32768 if method == "planned" else 1024)}
+    if method in suite.PILOT_METHODS and args.pilot_seed:
+        options["seed"] = args.pilot_seed
+    plan = suite.response(worker, source, rays, plan=options)
+    plan["input"] = source["sha256"]
+    return plan
+
+
+def cost(times, counts, probes):
+    """Charge each independent still or clip for one full calibration."""
+    frames = len(times[0])
+    setup_ms = sum(p["pilot_ms"] for p in probes)
+    setup_rays = sum(p["pilot_rays"] for p in probes)
+    return {
+        "median_ms": statistics.median((sum(t) + setup_ms) / frames for t in times),
+        "rays_per_frame": statistics.mean((sum(t) + setup_rays) / frames for t in counts),
+        "traced_rays": counts,
+        "frame_ms": times,
+    }
+
+
+def playback(worker, rows, rays, probes):
+    """Time the authored seed modes, separately from independent error trials."""
+    times, counts = [], []
+    for _ in range(TIMING_TRIALS):
+        # A standalone render leaves no previous animation frame. A loop
+        # ending at its starting point must still pay for its first frame.
+        suite.render(worker, rows[-1], rays)
+        _, ms, _, traced = render(worker, rows, rays, None, False, warmup=True)
+        times.append(ms)
+        counts.append(traced)
+    return cost(times, counts, probes)
+
+
+def measure(rows, workers, args, *, reference_worker, plan_row=None):
     def sample(worker, rays, seed, **kwargs):
         return render(worker, rows, rays, seed, args.vary_seeds, **kwargs)
 
@@ -343,12 +416,14 @@ def measure(rows, workers, args, *, plan_row=None):
     # Reference streams never overlap the trials, even with a different seed per frame.
     stride = len(rows) if args.vary_seeds else 1
     # Keep the reference clips identical when comparing locked and varying seeds.
-    targets, hashes = references(workers[0], rows, reference, args.reference_seed)
-    plan = estimate = None
+    targets, hashes = references(reference_worker, rows, reference, args.reference_seed)
     source = plan_row or rows[0]
-    if args.sampling in ("planned", *suite.EARS_METHODS):
-        plan = suite.response(workers[1], source, budgets[-1], plan={"rays": args.pilot_rays})
-        plan["input"] = source["sha256"]
+    methods = [args.baseline_sampling, args.sampling][: len(workers)]
+    plans = [
+        calibrate(worker, method, source, budgets[-1], args)
+        for worker, method in zip(workers, methods, strict=True)
+    ]
+    estimate = None
     if args.rgb_noise is not None:
         estimate = suite.response(
             workers[1], source, budgets[-1], estimate={"rgb_noise": args.rgb_noise}
@@ -364,7 +439,7 @@ def measure(rows, workers, args, *, plan_row=None):
             reference,
             args.first_seed + args.seeds * stride,
             stride,
-            plan["pilot_ms"] if plan else 0,
+            [p["pilot_ms"] if p else 0 for p in plans],
         )
 
     def at_budget(rays):
@@ -398,26 +473,15 @@ def measure(rows, workers, args, *, plan_row=None):
                 del images
         runs = []
         for i, series in enumerate(times):
-            # Charge a whole calibration to *each* independent render of this still or clip.
-            probes = []
-            if i and plan:
-                probes.append(plan)
+            probes = [plans[i]] if plans[i] else []
             if i and estimate and rays == estimate["rays"]:
                 probes.append(estimate)
-            setup_ms = sum(p["pilot_ms"] for p in probes)
-            setup_rays = sum(p["pilot_rays"] for p in probes)
-            runs.append(
-                {
-                    "median_ms": statistics.median((sum(t) + setup_ms) / len(rows) for t in series),
-                    "rays_per_frame": statistics.mean(
-                        (sum(t) + setup_rays) / len(rows) for t in counts[i]
-                    ),
-                    "traced_rays": counts[i],
-                    "frame_ms": series,
-                    "last_seed_hashes": warmed[i],
-                    **{k: v.report() for k, v in errors[i].items()},
-                }
-            )
+            run = cost(series, counts[i], probes)
+            run["last_seed_hashes"] = warmed[i]
+            run.update({k: v.report() for k, v in errors[i].items()})
+            if len(rows) > 1:
+                run["playback"] = playback(workers[i], rows, counts_per_run[i], probes)
+            runs.append(run)
         trial = {"rays": rays, "runs": runs}
         if args.screen is not None or timing:
             trial["candidate_rays"] = counts_per_run[1]
@@ -428,7 +492,7 @@ def measure(rows, workers, args, *, plan_row=None):
         "inputs": [{k: row[k] for k in ("name", "frame", "sha256")} for row in rows],
         "reference_rays": reference,
         "references": hashes,
-        "plan": plan,
+        "plans": plans,
         "estimate": estimate,
         "timing": timing,
         "trials": trials,
@@ -449,14 +513,24 @@ def compare(args):
         paths.append(args.candidate or args.baseline)
         methods.append(args.sampling)
     binaries = [suite.extension(p) for p in paths]
+    reference = (suite.extension(args.reference_build or args.baseline), args.reference_sampling)
+
+    def describe(binary, method):
+        return {
+            "path": str(binary),
+            "sha256": suite.digest(binary.read_bytes()),
+            "sampling": method,
+        }
+
     if args.clip:
         calibration = snapshot(args.calibrate_on) if args.calibrate_on else None
         selected = [Case("clip", [snapshot(p, i) for i, p in enumerate(args.clip)], calibration)]
     else:
-        selected = list(cases(args.group, args.shot))
+        selected = list(cases(args.group, args.shot, sources=args.sources))
     report = {
         "width": args.width,
         "height": args.height,
+        "group": "local" if args.clip or args.shot else args.group,
         "authored": args.authored,
         "screen": args.screen,
         "match_time": args.match_time,
@@ -464,13 +538,12 @@ def compare(args):
         "rgb_noise": args.rgb_noise,
         "reference_rays": args.reference_rays,
         "reference_first_seed": args.reference_seed,
+        "reference_build": describe(*reference),
+        "pilot_seed": args.pilot_seed,
         "first_seed": args.first_seed,
         "seeds": args.seeds,
         "vary_seeds": args.vary_seeds,
-        "builds": [
-            {"path": str(b), "sha256": suite.digest(b.read_bytes()), "sampling": method}
-            for b, method in zip(binaries, methods, strict=True)
-        ],
+        "builds": [describe(b, method) for b, method in zip(binaries, methods, strict=True)],
         "results": {},
     }
     if args.screen is not None:
@@ -479,15 +552,26 @@ def compare(args):
         )
     print(
         f"{report['width']} × {report['height']}, {args.seeds} scrambles. "
-        f"Baseline and references use {methods[0]} sampling."
+        f"References use {reference[1]} sampling. Baseline uses {methods[0]} sampling."
         + (f" Candidate uses {methods[1]} sampling." if len(methods) > 1 else "")
     )
     heading = f"{'case':20} {'budget':>10} {'build':>9} {'rays/frame':>10} {'ms':>9} {'HDR RMS':>11} {'RGB RMS':>9} {'tile':>9}"
-    print(heading + (f" {'RGB Δ':>9}" if args.group == "adjacent" or args.clip else ""))
-    with suite.renderers(binaries, (args.width, args.height), methods=methods) as workers:
+    print(heading + (f" {'RGB Δ':>9}" if any(len(c.rows) > 1 for c in selected) else ""))
+    jobs = list(zip(binaries, methods, strict=True))
+    if reference not in jobs:
+        jobs.append(reference)
+    builds, samplers = zip(*jobs, strict=True)
+    with suite.renderers(builds, (args.width, args.height), methods=samplers) as pool:
+        workers = pool[: len(methods)]
         for case in selected:
             name = case.name
-            result = measure(case.rows, workers, args, plan_row=case.calibration)
+            result = measure(
+                case.rows,
+                workers,
+                args,
+                plan_row=case.calibration,
+                reference_worker=pool[jobs.index(reference)],
+            )
             report["results"][name] = result
             for t in result["trials"]:
                 for i, run in enumerate(t["runs"]):
@@ -501,6 +585,13 @@ def compare(args):
                     if "rgb_change" in run:
                         line += f" {run['rgb_change']['rmse']:9.3f}"
                     print(line, flush=True)
+                    if "playback" in run:
+                        clip = run["playback"]
+                        print(
+                            f"  Authored playback {clip['median_ms']:.2f} ms, "
+                            f"{clip['rays_per_frame']:,.0f} fresh rays/frame.",
+                            flush=True,
+                        )
                     estimate = result["estimate"]
                     if i and estimate and t["rays"] == estimate["rays"]:
                         print(
@@ -516,10 +607,11 @@ def compare(args):
                         f"Measured {candidate['median_ms']:.2f} ms at {candidate_rays(t):,} rays.",
                         flush=True,
                     )
-            plan = result["plan"]
-            if plan and "splits" in plan:
+            for method, plan in zip(methods, result["plans"], strict=True):
+                if not plan or "splits" not in plan:
+                    continue
                 print(
-                    f"  EARS pilot used {plan['pilot_rays']:,} rays in {plan['pilot_ms']:.2f} ms. "
+                    f"  {method} pilot used {plan['pilot_rays']:,} rays in {plan['pilot_ms']:.2f} ms. "
                     f"Selected {plan['splits']:,} of {plan['decisions']:,} eligible hits for splitting.",
                     flush=True,
                 )
@@ -542,7 +634,7 @@ def summary(result):
     trials = result["trials"]
     before = trials[-1]["runs"][0]
     after = next(t["runs"][1] for t in trials if candidate_rays(t) == rays)
-    decision = "Passed all checks" if checked else "Only matched the pooled errors"
+    decision = "Matched all observed checks" if checked else "Only matched the pooled errors"
     text = (
         f"  {decision} at {rays:,} rays against {target:,} baseline rays. "
         f"{after['rays_per_frame']:,.0f} fresh rays/frame. "
@@ -571,21 +663,32 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.ArgumentDefaultsHelpFormatter
     )
-    parser.add_argument("baseline", type=Path, help="directory with the fixed reference build")
+    parser.add_argument("baseline", type=Path, help="directory with the baseline build")
     parser.add_argument("candidate", type=Path, nargs="?", help="optional second build")
     parser.add_argument(
+        "--reference-build", type=Path, help="reference build (defaults to baseline)"
+    )
+    parser.add_argument(
+        "--reference-sampling", choices=("standard", "weighted"), default="standard"
+    )
+    parser.add_argument(
         "--baseline-sampling",
-        choices=("standard", "weighted"),
+        choices=("standard", "weighted", *suite.PILOT_METHODS),
         default="standard",
-        help="method for the baseline and both independent reference renders",
+        help="method for the baseline",
     )
     parser.add_argument(
         "--sampling",
-        choices=("standard", "weighted", "planned", *suite.EARS_METHODS),
+        choices=("standard", "weighted", "planned", *suite.PILOT_METHODS),
         help="candidate method (defaults to the baseline method, can use the same build)",
     )
     group = parser.add_mutually_exclusive_group()
-    group.add_argument("--group", choices=("all", *suite.GROUPS, "adjacent"), default="core")
+    group.add_argument(
+        "--group", choices=("all", *suite.GROUPS, "adjacent", "main", "split"), default="core"
+    )
+    parser.add_argument(
+        "--sources", type=Path, help="directory with private study inputs for main or split"
+    )
     group.add_argument(
         "--shot", nargs="+", default=(), help="Round shot names or local .json files"
     )
@@ -633,6 +736,9 @@ def parse_args(argv=None):
         help="rays for EARS (1024) or per pilot per source for planned sampling (32768)",
     )
     parser.add_argument(
+        "--pilot-seed", type=int, default=0, help="scramble for continuation pilots"
+    )
+    parser.add_argument(
         "--seeds", type=int, help="even number of paired trials (6, or 2 for --screen)"
     )
     parser.add_argument("--first-seed", type=int, default=0, help="first trial frame seed")
@@ -674,11 +780,14 @@ def parse_args(argv=None):
             parser.error("Use 0 < rays < reference rays <= 2^32")
         if args.rays != sorted(set(args.rays)):
             parser.error("Use distinct ray budgets in increasing order")
-    if args.pilot_rays is None:
-        args.pilot_rays = 1024 if args.sampling in suite.EARS_METHODS else 32768
-    if args.sampling in suite.EARS_METHODS and args.pilot_rays >= 2**31:
-        parser.error("EARS needs a pilot smaller than 2^31 rays that fits in one trace buffer")
-    if not 0 < args.pilot_rays <= 2**32:
+    pilot = any(m in suite.PILOT_METHODS for m in (args.baseline_sampling, args.sampling))
+    if args.pilot_seed and not pilot:
+        parser.error("--pilot-seed requires a continuation pilot")
+    if not 0 <= args.pilot_seed < 2**32:
+        parser.error("Use 0 <= pilot seed < 2^32")
+    if pilot and args.pilot_rays is not None and args.pilot_rays >= 2**31:
+        parser.error("EARS needs a pilot smaller than 2^31 rays")
+    if args.pilot_rays is not None and not 0 < args.pilot_rays <= 2**32:
         parser.error("Use 0 < pilot rays <= 2^32")
     if args.rgb_noise is not None and not 0 < args.rgb_noise < math.inf:
         parser.error("Use a positive finite RGB noise target")
@@ -689,12 +798,13 @@ def parse_args(argv=None):
     if args.clip and len(args.clip) < 2:
         parser.error("--clip needs at least two frames")
     if args.calibrate_on and (
-        not args.clip
-        or (args.sampling not in ("planned", *suite.EARS_METHODS) and args.rgb_noise is None)
+        not args.clip or (not pilot and args.sampling != "planned" and args.rgb_noise is None)
     ):
         parser.error("--calibrate-on needs --clip with a plan or --rgb-noise")
-    if args.vary_seeds and args.group != "adjacent" and not args.clip:
-        parser.error("--vary-seeds needs --group adjacent or --clip")
+    if args.vary_seeds and args.group not in ("adjacent", "main") and not args.clip:
+        parser.error("--vary-seeds needs --group adjacent, --group main or --clip")
+    if (args.group in ("main", "split")) != bool(args.sources):
+        parser.error("--group main or split and --sources must be used together")
     if not REFERENCE_START <= args.reference_seed <= 2**31 - 2:
         parser.error("Choose two consecutive reference seeds between 2^30 and 2^31 - 1")
     frames = len(args.clip) if args.clip else 3

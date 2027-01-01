@@ -39,8 +39,9 @@ light path may illuminate much of the image by itself.
 
 We tested GCC Release on the RTX 4090 at 1920 × 1080. We used 12 Round stills,
 32 additional stills and seven moving scenes. We fitted one plan on frame 0
-of each clip and scored frames 91–93. Each case had eight fresh scrambles
-and two independent standard references of 134,217,728 rays per frame.
+of each clip and scored frames 91–93. The 5M and 7.5M comparisons used six
+paired scrambles per case. The 10M and similar-time comparisons used eight.
+Each case used two independent standard references of 134,217,728 rays per frame.
 The changes below are geometric means of paired case ratios. Lower is
 better. Time includes the pilot once per still or triple and runs through
 RGB readback in a warm session. The comparison builds used the tracer at
@@ -58,7 +59,9 @@ For similar time we used separate timing probes to set a budget per scene
 (median 12.5M). All final times were within 5% of the baseline. The probes
 themselves cost extra. Requiring no increase in coarse and worst-tile errors,
 frame changes, individual frames and the leave-one-out comparisons cut the
-45 matches to 34. At 7.5M against standard, 23 cases both passed these
+45 matches to 34. These are counts on the measured trials with the reference
+pair held fixed. They give no confidence level for a new pair or a new scene.
+At 7.5M against standard, 23 cases both passed these
 checks and saved time. Use the [quality runner](benchmarks/round/README.md#sampling-quality)
 before adopting a smaller budget.
 

@@ -22,6 +22,8 @@ SUITE = Path(__file__).resolve().parents[1] / "benchmarks" / "round"
 GROUPS = ("core", "stress", "motion")
 EARS_METHODS = ("ears", "ears-roulette")
 SAMPLERS = ("standard", "weighted", *EARS_METHODS)
+# Attribution controls for the quality study. Both pay for the same pilot.
+PILOT_METHODS = (*EARS_METHODS, "batch", "fixed")
 
 
 def digest(data):
@@ -87,11 +89,18 @@ def calibration(run, fields, name):
 
 
 def calibrate_ears(session, shot, sampling, name, **options):
-    return calibration(
-        partial(session.train_ears, shot, split=sampling == "ears", **options),
+    if sampling in EARS_METHODS:
+        run = partial(session.train_ears, shot, split=sampling == "ears", **options)
+    else:
+        rate = 4.0 if sampling == "fixed" else None
+        run = partial(session._sampling_control, shot, rate=rate, **options)
+    plan, summary = calibration(
+        run,
         ("pilot_rays", "decisions", "splits", "terminated"),
         name,
     )
+    summary["mode"] = getattr(plan, "mode", None)
+    return plan, summary
 
 
 def worker(binary, width, height, sampling):
@@ -104,7 +113,7 @@ def worker(binary, width, height, sampling):
     lib = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(lib)
     # Calling the default constructor also works with a saved reference build.
-    method = "weighted" if sampling in EARS_METHODS else sampling
+    method = "weighted" if sampling in PILOT_METHODS else sampling
     options = {} if method == "standard" else {"sampling": method}
     session = None if sampling == "planned" else lib.RenderSession(width, height, **options)
     try:
@@ -119,7 +128,7 @@ def worker(binary, width, height, sampling):
             buffers.clear()
             row, rays = request["row"], request["rays"]
             shot = load_shot(lib, row, (width, height), rays)
-            if "plan" in request and sampling in EARS_METHODS:
+            if "plan" in request and sampling in PILOT_METHODS:
                 # The last calibration installs the policy used for all
                 # following budgets and frames of this case.
                 _, reply = calibrate_ears(session, shot, sampling, row["name"], **request["plan"])
