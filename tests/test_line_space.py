@@ -8,10 +8,33 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from _render import exact_light, light, scene_shot
+from _render import exact_light, light, make_shot, scene_shot
+
+import anim
 
 # Neither side a multiple of the block length of the hierarchy, and one image taller than wide.
 SIZES = [(250, 141), (141, 250)]
+
+
+@pytest.mark.parametrize("sampling", ["standard", "weighted"])
+@pytest.mark.parametrize("stop", [2**-14, 0.125])
+def test_short_pieces_and_the_last_fraction_of_a_row_keep_their_length(sampling, stop):
+    # One world unit per pixel. The part before x=0 is smaller than
+    # 0.0001 pixel. In the first case so is the part after it.
+    shot = make_shot(
+        [anim.Segment("stop", a=(stop, -1), b=(stop, 1))],
+        [anim.ProjectorLight(position=(-2**-14, 0.5), source_radius=0, spread=0)],
+        {"stop": anim.absorber()},
+        size=(64, 32),
+        rays=1_048_576,
+        bounces=1,
+    )
+    shot.camera = anim.Camera2D(bounds=[-32, -16, 32, 16])
+    expected = exact_light(shot, rays=1, sampling=sampling).sum(axis=(0, 2))
+    actual = light(shot, sampling=sampling).sum(axis=(0, 2))
+    assert min(expected[31:33]) > 0
+    # Stochastic rounding has only about 1500 fixed-point units here.
+    np.testing.assert_allclose(actual[31:33], expected[31:33], rtol=0.1)
 
 
 def test_exact_light_accounts_for_trace_intensity():

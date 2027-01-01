@@ -15,8 +15,11 @@ pixel. `exact_light` in `tests/_render.py` computes that image from
    Along its major axis, the rows it covers completely are cut into O(log
    length) blocks whose lengths are powers of two, and each block adds the
    segment's colour to one slot of a hierarchy of rays. The rows it covers
-   partly, at its two ends, are added one by one with the fraction covered, so
-   a segment deposits exactly its length. A ray of level L spans L rows and
+   partly, at its two ends, are added one by one with the fraction covered.
+   There is no minimum length. For pieces shorter than a row we transform
+   the displacement before translating the origin, so a positive length
+   survives even when both ends round to the same pixel coordinate.
+   A ray of level L spans L rows and
    ends D columns from where it starts, with |D| <= L. There are two
    hierarchies: one for lines closer to vertical, one for lines closer to
    horizontal. A block's ends are not on columns, so it is drawn as one of the

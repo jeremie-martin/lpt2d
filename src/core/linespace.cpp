@@ -291,7 +291,7 @@ void LineSpace::deposit(GLuint segments, GLuint traced_count, size_t capacity, S
     glUniform1ui(loc(program, "uCapacity"), static_cast<GLuint>(capacity));
     glUniform2f(loc(program, "uResolution"), static_cast<float>(width_), static_cast<float>(height_));
     glUniform2f(loc(program, "uBoundsMin"), view.bounds_min_x, view.bounds_min_y);
-    glUniform2f(loc(program, "uViewScale"), view.scale, view.scale);
+    glUniform1f(loc(program, "uViewScale"), view.scale);
     glUniform2f(loc(program, "uViewOffset"), view.offset_x, view.offset_y);
     glUniform1f(loc(program, "uMargin"), static_cast<float>(kMargin));
     glUniform2i(loc(program, "uRows"), rows_[0], rows_[1]);

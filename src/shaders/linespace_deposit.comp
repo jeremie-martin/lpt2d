@@ -43,7 +43,7 @@ layout(std430, binding = 3) readonly buffer OutputBuf { LineSeg segs[]; };
 uniform uvec2 uSlotCount;
 uniform vec2 uResolution;
 uniform vec2 uBoundsMin;
-uniform vec2 uViewScale;
+uniform float uViewScale;
 uniform vec2 uViewOffset;
 uniform float uMargin;    // pixels of border kept around the image
 uniform ivec2 uRows;      // per orientation: rows along the rays
@@ -64,18 +64,22 @@ uniform bool uIndexBands;
 int band_from, band_to; // the rows being written, in the orientation of the segment
 
 uint rng;
-float rand() {
+uint random_bits() {
     rng = rng * 747796405u + 2891336453u;
     uint w = ((rng >> ((rng >> 28u) + 4u)) ^ rng) * 277803737u;
-    return float((w >> 22u) ^ w) * (1.0 / 4294967296.0);
+    return (w >> 22u) ^ w;
 }
+float rand() { return float(random_bits() >> 8u) * (1.0 / 16777216.0); }
 
 void add_weight(int o, uint slot, vec3 w) {
 #ifdef COUNT
     atomicAdd(put_count, 1u);
 #endif
-    // One random number rounds the three channels: each stays exact on average.
-    uvec3 units = uvec3(floor(w * uScale + rand()));
+    // Test the fractional part directly. Adding a variate that rounds to
+    // one can give even a black channel light, and loses tiny fractions.
+    vec3 scaled = w * uScale;
+    float u = float(random_bits()) * (1.0 / 4294967296.0);
+    uvec3 units = uvec3(scaled) + uvec3(lessThan(vec3(u), fract(scaled)));
     add_units(o, slot, uSlotCount[o], units);
 }
 
@@ -228,13 +232,12 @@ float share(float ra, float rb) {
     return seg_focused ? clamp(rows_from_focus(ra, rb) / FULL, MIN_SHARE, 1.0) : 1.0;
 }
 
-// Clip p0 + t * (p1 - p0) to [0, hi]: the range of t that is left, empty if t.x >= t.y.
-vec2 clip(vec2 p0, vec2 p1, vec2 hi) {
-    vec2 d = p1 - p0;
+// Clip p0 + t * d to [0, hi]. The range is empty if t.x >= t.y.
+vec2 clip(vec2 p0, vec2 d, vec2 hi) {
     float t0 = 0.0, t1 = 1.0;
     for (int axis = 0; axis < 2; axis++) {
         float p = p0[axis], q = d[axis];
-        if (abs(q) < 1e-12) {
+        if (q == 0.0) {
             if (p < 0.0 || p > hi[axis])
                 return vec2(1.0, 0.0);
             continue;
@@ -250,22 +253,26 @@ vec2 clip(vec2 p0, vec2 p1, vec2 hi) {
 // to yb. Rows it crosses whole are cut into aligned blocks; the rows it ends
 // in get the share of them it covers, so that a stretch deposits exactly its
 // length however it sits on the grid.
-void draw(float ya, float yb, vec3 w) {
-    if (!(ya < yb))
+void draw(float ya, float yb, float extent, vec3 w) {
+    if (!(extent > 0.0))
         return;
     int ra = int(ceil(ya)), rb = int(floor(yb));
-    if (ra > rb) { // within one row
+    // Keep length separate from position. The ends of a short piece
+    // can round to the same framebuffer coordinate.
+    if (ra > rb || ya == yb) {
         float x = column_at(0.5 * (ya + yb)), p = share(ya, yb);
         if (seg_number < p)
-            put_row(seg_o, int(floor(ya)), x, x, w * ((yb - ya) / p), p);
+            put_row(seg_o, int(floor(ya)), x, x, w * (extent / p), p);
         return;
     }
-    if (float(ra) - ya > 1e-4) {
+    if (ra == rb) // just two fractions, give them the true total
+        w *= extent / (yb - ya);
+    if (float(ra) > ya) {
         float x = column_at(0.5 * (ya + float(ra))), p = share(ya, float(ra));
         if (seg_number < p)
             put_row(seg_o, ra - 1, x, x, w * ((float(ra) - ya) / p), p);
     }
-    if (yb - float(rb) > 1e-4) {
+    if (yb > float(rb)) {
         float x = column_at(0.5 * (float(rb) + yb)), p = share(float(rb), yb);
         if (seg_number < p)
             put_row(seg_o, rb, x, x, w * ((yb - float(rb)) / p), p);
@@ -326,31 +333,27 @@ void main() {
     rng = (bits.x * 2654435761u ^ bits.y * 2246822519u ^ bits.z * 3266489917u ^ bits.w * 668265263u ^
            floatBitsToUint(seg_number) * 374761393u) + 0x9E3779B9u;
 
-    // Framebuffer pixel coordinates (y up), plus the border.
-    vec2 p0 = (w0 - uBoundsMin) * uViewScale + uViewOffset;
-    vec2 p1 = (w1 - uBoundsMin) * uViewScale + uViewOffset;
-    if (!(distance(p0, p1) >= 0.001)) // too short to draw, or not a number
+    // Transform the displacement before translating into the framebuffer.
+    vec2 d = (w1 - w0) * vec2(uViewScale, -uViewScale);
+    if (d == vec2(0.0) || any(isnan(d)) || any(isinf(d)))
         return;
+    vec2 p0 = (w0 - uBoundsMin) * uViewScale + uViewOffset;
     p0 = vec2(p0.x, uResolution.y - p0.y) + uMargin;
-    p1 = vec2(p1.x, uResolution.y - p1.y) + uMargin;
-    vec2 kept = clip(p0, p1, uResolution + 2.0 * uMargin - 1e-3);
+    vec2 kept = clip(p0, d, uResolution + 2.0 * uMargin);
     if (!(kept.x < kept.y))
         return;
 
     // Orientation 0 runs along y with columns in x; orientation 1 the reverse.
-    vec2 d = abs(p1 - p0);
-    int o = d.x <= d.y ? 0 : 1;
+    int o = abs(d.x) <= abs(d.y) ? 0 : 1;
     if (o == 1) {
         p0 = p0.yx;
-        p1 = p1.yx;
+        d = d.yx;
     }
     // From here on the segment is x(y) = x0 + slope * (y - y0) for y in [ya, yb], with t linear in y.
-    float dy = p1.y - p0.y;
-    if (abs(dy) < 1e-6)
-        return;
-    float slope = (p1.x - p0.x) / dy;
+    float dy = d.y;
+    float slope = d.x / dy;
     band_from = uBand * uBandRows[o];
-    band_to = band_from + uBandRows[o];
+    band_to = min(band_from + uBandRows[o], uRows[o]);
     float y_kept0 = p0.y + kept.x * dy, y_kept1 = p0.y + kept.y * dy;
     if (uIndexBands && uBand == 0) {
         vec2 ends = vec2(min(y_kept0, y_kept1), max(y_kept0, y_kept1));
@@ -369,7 +372,8 @@ void main() {
     seg_slope = slope;
     seg_short = 1.0 - abs(slope);
     seg_focused = abs(back) < 1e29;
-    seg_focus = p0.y - (back / distance(w0, w1)) * dy;
+    float length_per_row = sqrt(1.0 + slope * slope);
+    seg_focus = p0.y - back * sign(dy) * (uViewScale / length_per_row);
     seg_steep_bound = 16.0 + 32.0 * rand();
     float jitter = rand();
     // What is drawn for the segment as a whole is drawn by now, the same in every band; what
@@ -378,9 +382,9 @@ void main() {
     // Light a row the segment crosses whole receives per unit of its colour:
     // its length within the row, times the line's cross-section. A block's
     // deposit is handed to each of its rows, so it is this and not a total.
-    vec3 w = c0 * sqrt(1.0 + slope * slope);
+    vec3 w = c0 * length_per_row;
     #define HEIGHT(T) (p0.y + (T) * dy)
-    #define DRAW(TA, TB, W) draw(min(HEIGHT(TA), HEIGHT(TB)), max(HEIGHT(TA), HEIGHT(TB)), W)
+    #define DRAW(TA, TB, W) draw(min(HEIGHT(TA), HEIGHT(TB)), max(HEIGHT(TA), HEIGHT(TB)), ((TB) - (TA)) * abs(dy), W)
 
 #ifdef SPECTRAL_PACKET
     vec3 c1 = max(vec3(s.v[7], s.v[8], s.v[9]), 0.0);
@@ -422,7 +426,7 @@ void main() {
         float log_u = log(max((float(j) + jitter) * step, 1e-30));
         float left = j == n ? kept.x : clamp(-log_u / beta, kept.x, right);
         if (left < right)
-            DRAW(left, right, light * sqrt(1.0 + slope * slope));
+            DRAW(left, right, light * length_per_row);
         right = left;
         light += (peak * step) * exp(log_u * (a - 1.0));
     }
