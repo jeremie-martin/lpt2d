@@ -244,8 +244,9 @@ with closing(RenderSession(sample.canvas.width, sample.canvas.height, sampling="
   In `trace_paths`, children keep the original ray number. Several pieces
   can start where one piece ends.
 - Use `profile="counts"` to measure `session.profile()["extra_paths"]`,
-  the number of additional children actually traced for drawing since
-  the last resize. Counting slows down rendering. Time a normal session
+  the number of additional children contributing to completed renders since
+  the last resize. Segment and deposit counts follow the same rule. Times
+  include retries. Counting slows down rendering. Time a normal session
   separately.
 - Allow for one extra shader compilation on first use of each new variant.
   At small budgets the pilot alone can cost more than it saves. A scene

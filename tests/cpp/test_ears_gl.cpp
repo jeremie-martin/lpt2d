@@ -1,6 +1,8 @@
 #include "test_harness.h"
 
 #include "session.h"
+#include "headless.h"
+#include "renderer.h"
 
 #include <algorithm>
 #include <array>
@@ -139,4 +141,53 @@ TEST(ears_retries_a_split_without_counting_it_twice) {
     const auto full = render(3);
     const auto tight = render(1);
     ASSERT_TRUE(tight == full);
+}
+
+// Inject a wrapped slot on the first readback after drawing. Exercise a
+// whole-frame restart independently of how much light fits on this GPU.
+TEST(a_discarded_frame_discards_its_counts_and_keeps_earlier_frames) {
+    HeadlessGL gl;
+    REQUIRE_TRUE(gl.init());
+    Renderer r(Sampling::Weighted);
+    REQUIRE_TRUE(r.init());
+    r.set_profiling(Profiling::Counts);
+    r.resize(64, 36);
+    ears::Policy plan;
+    plan.records = 3;
+    plan.stats.splits = 1;
+    for (auto& cell : plan.rates) cell = {1, 2};
+    r.set_ears(plan);
+    Scene scene;
+    scene.lights.emplace_back(ProjectorLight{
+        .id = "beam", .position = {-0.9f, 0}, .source_radius = 0.1f, .spread = 0,
+    });
+    scene.materials["mirror"] = mat_mirror(1);
+    scene.shapes.emplace_back(Segment{"m", {0, -0.3f}, {0, 0.3f}, "mirror"});
+    r.upload_scene(scene, Bounds{{-1, -0.5625f}, {1, 0.5625f}});
+    TraceConfig cfg;
+    cfg.depth = 2;
+    constexpr int rays = 2048;
+    r.trace_and_draw(cfg, rays);
+    REQUIRE_TRUE(r.settle());
+    const auto first = r.profile();
+    ASSERT_EQ(first.extra_paths, rays);
+
+    r.clear();
+    r.trace_and_draw(cfg, rays);
+    {
+        static auto read = glGetBufferSubData;
+        struct Restore { ~Restore() { glGetBufferSubData = read; } } restore;
+        glGetBufferSubData = [](GLenum target, GLintptr offset, GLsizeiptr size, void* data) {
+            read(target, offset, size, data);
+            if (target == GL_SHADER_STORAGE_BUFFER && offset == 0 && size == sizeof(GLuint))
+                *static_cast<GLuint*>(data) = 1;
+        };
+        ASSERT_FALSE(r.settle());
+    }
+    ASSERT_EQ(r.total_rays(), 0);
+    for (FrameTrace steps(r, cfg, rays); !steps.done();) steps.step();
+    const auto total = r.profile();
+    ASSERT_EQ(total.extra_paths, first.extra_paths * 2);
+    ASSERT_EQ(total.segments, first.segments * 2);
+    ASSERT_EQ(total.deposits, first.deposits * 2);
 }

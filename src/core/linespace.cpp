@@ -81,7 +81,7 @@ bool LineSpace::init(int width, int height, Profiling profiling) {
     width_ = width;
     height_ = height;
     deposit_ms_ = resolve_ms_ = 0.0;
-    segments_counted_ = puts_counted_ = 0;
+    accepted_ = {};
     const int gw = width + 2 * kMargin, gh = height + 2 * kMargin;
     const auto whole = [](int n) { return (n + kLongest - 1) / kLongest * kLongest; };
     rows_[0] = whole(gh);
@@ -224,6 +224,7 @@ void LineSpace::clear_slots(bool initialize) {
 }
 
 void LineSpace::discard(double room) {
+    attempt_ = {};
     if (pending_rays_ > 0) {
         clear_slots();
         const uint32_t none = 0;
@@ -239,8 +240,15 @@ void LineSpace::discard(double room) {
 
 int64_t LineSpace::remaining() const { return kFlushRays - pending_rays_; }
 
+void LineSpace::accept_counts() {
+    accepted_.segments += attempt_.segments;
+    accepted_.deposits += attempt_.deposits;
+    accepted_.children += attempt_.children;
+    attempt_ = {};
+}
+
 void LineSpace::deposit(GLuint segments, GLuint traced_count, size_t capacity, SegmentFormat format,
-                        const View& view, int64_t rays) {
+                        const View& view, int64_t rays, uint32_t children) {
     GLuint& program = format == SegmentFormat::Packet ? packet_deposit_ : deposit_;
     if (!program) {
         program = build_deposit(format);
@@ -320,8 +328,9 @@ void LineSpace::deposit(GLuint segments, GLuint traced_count, size_t capacity, S
         glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, sizeof(uint32_t), sizeof(counted), counted);
         glBufferSubData(GL_SHADER_STORAGE_BUFFER, sizeof(uint32_t), sizeof(nothing), nothing);
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
-        segments_counted_ += counted[0];
-        puts_counted_ += counted[1];
+        attempt_.segments += counted[0];
+        attempt_.deposits += counted[1];
+        attempt_.children += children;
     }
 }
 

@@ -105,7 +105,6 @@ bool Renderer::init() {
 
 bool Renderer::hold(int width, int height) {
     trace_ms_ = 0.0;
-    extra_paths_ = 0;
     glow_.release();
     delete_framebuffers();
     width_ = width;
@@ -920,13 +919,20 @@ void Renderer::trace_and_draw(const TraceConfig& cfg, int64_t rays) {
             start = Clock::now();
         }
         const bool fit = trace(cfg, batch);
+        GLuint extras = 0;
+        if (fit && profiling_ == Profiling::Counts && ears_pass_ == EarsPass::Split) {
+            glBindBuffer(GL_SHADER_STORAGE_BUFFER, branches_.id);
+            glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, kExtrasOffset, sizeof extras, &extras);
+            glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+            check_gl("Renderer: could not read branch count");
+        }
         if (profiling_ != Profiling::Off) {
             glFinish();
             trace_ms_ += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
         }
         if (!fit) continue;
         preview_current_ = false;
-        linespace_->deposit(output_.id, traced_count_buffer_, last_trace_capacity_, segment_format_, view, batch);
+        linespace_->deposit(output_.id, traced_count_buffer_, last_trace_capacity_, segment_format_, view, batch, extras);
         rays -= batch;
         if (rays) finish();
     }
@@ -1123,16 +1129,6 @@ bool Renderer::trace(const TraceConfig& cfg, int64_t rays) {
             return false;
         }
     }
-    if (profiling_ == Profiling::Counts && ears_pass_ == EarsPass::Split && segment_format_ != SegmentFormat::Paths) {
-        // Count children of accepted batches only. The queue already has
-        // this number, so collecting it needs no change to the tracer.
-        GLuint extras = 0;
-        glBindBuffer(GL_SHADER_STORAGE_BUFFER, branches_.id);
-        glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, kExtrasOffset, sizeof extras, &extras);
-        glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
-        check_gl("Renderer: could not read branch count");
-        extra_paths_ += extras;
-    }
     last_trace_rays_ = rays;
     total_rays_ += rays;
     intensity_ = cfg.intensity;
@@ -1171,7 +1167,11 @@ const Renderer::Target& Renderer::resolve_light(LineSpace::Resolve mode) {
 
 bool Renderer::settle(LineSpace::Resolve mode) {
     resolve_light(mode);
-    if (!linespace_ || !linespace_->overflowed()) return true;
+    if (!linespace_) return true;
+    if (!linespace_->overflowed()) {
+        if (mode == LineSpace::Resolve::Commit) linespace_->accept_counts();
+        return true;
+    }
     // With this much room a unit of light is one step of the slots' numbers at most: there is no more to gain.
     if (room_ > 1e4) throw std::runtime_error("Renderer: too much light in one place to add up");
     clear(4.0 * room_);

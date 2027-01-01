@@ -1078,7 +1078,8 @@ class RenderSession:
     def profile(self) -> dict[str, float | int]:
         """Cumulative trace_ms, deposit_ms and gather_ms since the last resize.
         "counts" also measures segments, deposits and extra_paths (additional
-        children from splitting). bytes is GPU memory held by line space."""
+        children from splitting). Times include retries. Counts exclude
+        discarded attempts. bytes is GPU memory held by line space."""
         ...
     def close(self) -> None: ...
     def train_ears(self, shot: Shot, *, rays: int = 1024, split: bool = True) -> EarsPlan:

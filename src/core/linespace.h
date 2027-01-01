@@ -87,7 +87,7 @@ public:
     // Deposit the segments the tracer wrote: `segments` holds LineSeg records
     // and `traced_count` their number.
     void deposit(GLuint segments, GLuint traced_count, size_t capacity, SegmentFormat format,
-                 const View& view, int64_t rays);
+                 const View& view, int64_t rays, uint32_t children);
     int64_t pending() const { return pending_rays_; }
     // Previews can inspect the sum without emptying the hierarchy.
     enum class Resolve { Preview, Commit };
@@ -97,8 +97,11 @@ public:
     void discard(double room = 1.0);
     // Whether a slot wrapped around since then: the image lacks light.
     bool overflowed() const { return overflowed_; }
+    // A frame can span many resolves. Only its last one establishes
+    // whether all its deposits and paths contributed to the image.
+    void accept_counts();
     RenderProfile profile() const {
-        return {0.0, deposit_ms_, resolve_ms_, segments_counted_, puts_counted_, bytes_};
+        return {0.0, deposit_ms_, resolve_ms_, accepted_.segments, accepted_.deposits, bytes_, accepted_.children};
     }
 
 private:
@@ -125,7 +128,8 @@ private:
     bool profile_ = false; // Profiling::Times or Counts
     bool counting_ = false;
     double deposit_ms_ = 0.0, resolve_ms_ = 0.0;
-    long long segments_counted_ = 0, puts_counted_ = 0;
+    struct Counts { int64_t segments = 0, deposits = 0, children = 0; };
+    Counts accepted_, attempt_;
 
     GLuint deposit_ = 0, packet_deposit_ = 0, count_ = 0, gather_ = 0, clear_ = 0, resolve_ = 0;
     GLuint slots_[2] = {0, 0}; // one buffer per orientation, which keeps each under the GPU's limit

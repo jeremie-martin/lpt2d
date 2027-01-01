@@ -40,7 +40,6 @@ public:
         if (!linespace_) return {};
         auto result = linespace_->profile();
         result.trace_ms = trace_ms_;
-        result.extra_paths = extra_paths_;
         return result;
     }
     void shutdown();
@@ -286,6 +285,5 @@ private:
     const Sampling sampling_;
     Profiling profiling_ = Profiling::Off;
     double trace_ms_ = 0.0;
-    int64_t extra_paths_ = 0;
     void create_wavelength_lut();
 };
