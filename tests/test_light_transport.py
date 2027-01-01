@@ -28,7 +28,7 @@ from _render import (
 )
 
 import _lpt2d
-from anim import PointLight
+from anim import PointLight, plan_ears
 
 W, H = 480, 270  # what scene_shot renders at unless told otherwise
 BOUNDS = (-1.2, -0.675, 1.2, 0.675)
@@ -518,13 +518,60 @@ def slab_profile(sampling, colour, absorption, left, right, wavelengths, rays, f
     # the average transmitted power between its two edges.
     measured = light(sh, sampling=sampling, frames=frames).sum(axis=-3) * dx
     edges = np.linspace(left, right, width + 1)
-    into = np.clip(edges + 0.8, 0.0, 1.6)
-    before = np.diff(np.minimum(edges, -0.8))
-    after = np.diff(np.maximum(edges, 0.8))
-    expected = np.zeros((width, 3))
+    return measured, slab_transmission(edges, 0.8, wavelengths, colour, absorption)
+
+
+def slab_transmission(edges, half, wavelengths, colour, absorption):
+    """Mean power in each interval along a beam through glass from -half to +half."""
+    into = np.clip(edges + half, 0.0, 2 * half)
+    before = np.diff(np.minimum(edges, -half))
+    after = np.diff(np.maximum(edges, half))
+    expected = np.zeros((len(edges) - 1, 3))
     for nm in wavelengths:
         rate = absorption * (1.0 - math.log(max(_lpt2d.color_response(colour, nm), 1e-6)))
         inside = np.exp(-rate * into[:-1]) * -np.expm1(-rate * np.diff(into)) / rate
-        energy = before + inside + after * math.exp(-rate * 1.6)
+        energy = before + inside + after * math.exp(-rate * 2 * half)
         expected += energy[:, None] * _lpt2d.wavelength_to_rgb(nm)
-    return measured, expected / (len(wavelengths) * dx)
+    return expected / (len(wavelengths) * np.diff(edges)[:, None])
+
+
+def test_ears_branches_keep_the_spectrum_and_power_through_coloured_glass():
+    # A horizontal beam misses the frame. A short diagonal splitter intercepts
+    # one sixteenth of it and sends half that power straight up into the glass.
+    intercepted, reflected = 1 / 16, 0.5
+    radius = 0.25
+    d = radius * intercepted
+    wavelengths = (455.0, 505.0, 560.0, 630.0)
+    colour, absorption = [1.0, 0.55, 0.1], 4.0
+    laser = beam(y=-1.0, radius=radius)
+    laser["spectrum"] = {"type": "lines", "lines": [[nm, 0.0, 1.0] for nm in wavelengths]}
+    sh = json_shot(
+        {
+            "turn": material("splitter", reflectance=reflected),
+            "glass": material("glass", ior=1.0, absorption=absorption, color=colour),
+        },
+        [
+            {"type": "segment", "material_id": "turn", "a": [-d, -1 - d], "b": [d, -1 + d]},
+            {
+                "type": "path",
+                "closed": True,
+                "material_id": "glass",
+                "vertices": [[-0.8, -0.35], [0.8, -0.35], [0.8, 0.35], [-0.8, 0.35]],
+            },
+        ],
+        [laser],
+        bounds=(-1, -0.5625, 1, 0.5625),
+        size=(320, 180),
+        rays=262_144,
+        depth=5,
+        intensity=1.0,
+    )
+    plan = plan_ears(sh)
+    assert plan.splits > 0 and plan.terminated > 0
+    # Integrate across every row from bottom to top. Dividing by the
+    # known incident fraction checks even the absolute scale of the beam.
+    image = light(sh, sampling=plan)
+    edges = np.linspace(-0.5625, 0.5625, 181)
+    measured = image[::-1].sum(axis=1) * (2 / 320) / (intercepted * reflected)
+    expected = slab_transmission(edges, 0.35, wavelengths, colour, absorption)
+    np.testing.assert_allclose(measured, expected, atol=0.005)
