@@ -114,7 +114,7 @@ public:
 private:
     struct Impl;
     enum class Update { Scene, Lighting, View };
-    void trace_frame(const Shot& shot, int frame, Update update);
+    void trace_frame(const Shot& shot, int frame, Update update, bool shown);
     RenderResult develop_result(const Look& look, std::chrono::steady_clock::time_point t0);
     void use() const;
 

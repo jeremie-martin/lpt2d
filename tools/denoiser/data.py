@@ -8,7 +8,7 @@ the display's white (linear sRGB times the look's exposure) as half floats; `bod
 pixel is in; `a_ray` what one ray would bring if it were the only one (divide by N). Crops of 384 pixels
 unless `--whole`. What is there already, of the
 same shot and settings, is not made again, and several runs can share a folder: also on
-several machines, each with `--part I/N`.
+several machines, each with its `--part I/N`, from `0/N` on.
 """
 
 from __future__ import annotations
@@ -33,6 +33,12 @@ def light_of(session, shot: Shot, rays: int, frame: int) -> tuple[np.ndarray, np
     return light, np.array(bodies), a_ray * rays * 2.0**shot.look.exposure
 
 
+def held(light: np.ndarray) -> np.ndarray:
+    """As half floats. What is beyond them is dimmed to fit, its colour kept, as denoise.comp does."""
+    most = np.abs(light).max(-1, keepdims=True)
+    return (light * np.minimum(1, 6e4 / np.maximum(most, 1e-30))).astype(np.float16)
+
+
 def made_from(path: Path, *settings) -> np.ndarray:
     """The shot a file is of, and how it was made."""
     return np.array([hashlib.sha256(path.read_bytes()).hexdigest(), repr(settings)])
@@ -42,6 +48,8 @@ def make(path: Path, to: Path, budgets: list[int], target: int, size, whole: boo
     shot = Shot.load(path)
     if size:
         shot.canvas.width, shot.canvas.height = size
+    if not whole and min(shot.canvas.width, shot.canvas.height) < CROP:
+        raise ValueError(f"it is smaller than a crop, {CROP} pixels")
     shot.trace.seed_mode, shot.trace.denoise = "decorrelated", True
     session = _lpt2d.RenderSession(shot.canvas.width, shot.canvas.height)
     chance = np.random.default_rng(int(hashlib.sha256(path.read_bytes()).hexdigest()[:8], 16))
@@ -50,11 +58,11 @@ def make(path: Path, to: Path, budgets: list[int], target: int, size, whole: boo
     made = {}
     for name, rays in [("t1", target), ("t2", target), *((f"s_{n}", n) for n in budgets)]:
         frame += 1
-        made[name], bodies, a_ray = light_of(session, shot, rays, frame)
+        light, bodies, a_ray = light_of(session, shot, rays, frame)
+        if not a_ray:
+            raise ValueError("there is no light in it")
+        made[name] = held(light)
     made["bodies"] = bodies.astype(np.uint16)
-    made = {
-        k: v if k == "bodies" else v.clip(-6e4, 6e4).astype(np.float16) for k, v in made.items()
-    }
     session.close()
 
     if not whole:
@@ -79,7 +87,8 @@ def make(path: Path, to: Path, budgets: list[int], target: int, size, whole: boo
     part = to.with_suffix(".part.npz")
     a_ray = np.array([a_ray], np.float64)
     key = made_from(path, budgets, target, size, whole)
-    np.savez(part, **made, a_ray=a_ray, made_from=key)  # not compressed: train.py maps it
+    # Not compressed: train.py maps it.
+    np.savez(part, **made, a_ray=a_ray, made_from=key, path=str(path.resolve()))
     part.rename(to)
 
 
@@ -97,21 +106,28 @@ def main() -> None:
     )
     parser.add_argument("--size", help="such as 1920x1080, instead of the shot's")
     parser.add_argument("--whole", action="store_true", help="no crops: to judge with")
-    parser.add_argument("--part", default="0/1", help="I/N: every N-th shot from the I-th")
+    parser.add_argument(
+        "--part", default="0/1", help="I/N: every N-th shot from the I-th, the first being 0"
+    )
     args = parser.parse_args()
     args.to.mkdir(parents=True, exist_ok=True)
     if len({p.stem for p in args.shots}) < len(args.shots):
         parser.error("two shots have the same file name, which names what is made")
     first, every = map(int, args.part.split("/"))
+    if not 0 <= first < every:
+        parser.error(f"--part {args.part}: the parts are 0/{every} to {every - 1}/{every}")
     size = tuple(map(int, args.size.split("x"))) if args.size else None
     for path in args.shots[first::every]:
         to = args.to / f"{path.stem}.npz"
-        if to.exists():
-            with np.load(to) as there:
-                wanted = made_from(path, args.rays, args.target, size, args.whole)
-                if np.array_equal(there["made_from"], wanted):
-                    continue
         try:
+            if to.exists():
+                wanted = made_from(path, args.rays, args.target, size, args.whole)
+                with np.load(to) as there:
+                    if np.array_equal(there["made_from"], wanted):
+                        continue
+                    of = str(there.get("path", path.resolve()))
+                    if there["made_from"][0] != wanted[0] and of != str(path.resolve()):
+                        raise ValueError(f"{to} is of another shot, {of}")
             make(path, to, args.rays, args.target, size, args.whole)
             print(path.stem, flush=True)
         except (ValueError, RuntimeError) as fault:

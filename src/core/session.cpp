@@ -110,15 +110,15 @@ RenderSession& RenderSession::operator=(RenderSession&& other) noexcept {
 }
 
 RenderResult RenderSession::render_shot(const Shot& shot, int frame) {
-    trace_shot(shot, frame);
+    trace_frame(shot, frame, Update::Scene, true);
     return develop_result(shot.look, impl_->started);
 }
 
 void RenderSession::trace_shot(const Shot& shot, int frame) {
-    trace_frame(shot, frame, Update::Scene);
+    trace_frame(shot, frame, Update::Scene, false);
 }
 
-void RenderSession::trace_frame(const Shot& shot, int frame, Update update) {
+void RenderSession::trace_frame(const Shot& shot, int frame, Update update, bool shown) {
     if (update != Update::View) refuse_faulty(shot.scene);
     use();
     const Bounds bounds = shot_bounds(shot);
@@ -131,8 +131,10 @@ void RenderSession::trace_frame(const Shot& shot, int frame, Update update) {
     if (shot.canvas.width != impl_->width || shot.canvas.height != impl_->height)
         resize(shot.canvas.width, shot.canvas.height);
 
-    impl_->started = std::chrono::steady_clock::now();
     auto& r = impl_->renderer;
+    // Refused before the rays are traced for nothing. Light alone needs none of it.
+    if (shown && trace.denoise) r.hold_denoiser();
+    impl_->started = std::chrono::steady_clock::now();
     impl_->invalidate();
 
     if (update == Update::View) {
@@ -178,7 +180,7 @@ RenderResult RenderSession::render_animation_frame(Shot shot, int frame) {
         }
     }
 
-    trace_frame(shot, frame, update);
+    trace_frame(shot, frame, update, true);
     auto result = develop_result(shot.look, impl_->started);
     impl_->previous = std::move(shot);
     return result;
@@ -197,9 +199,9 @@ RenderResult RenderSession::postprocess(const Look& look) {
 RenderResult RenderSession::develop_result(const Look& look, std::chrono::steady_clock::time_point t0) {
     auto& r = impl_->renderer;
 
-    impl_->undeveloped.reset();
     RenderResult result;
     r.read_pixels(result.pixels, look);
+    impl_->undeveloped.reset(); // only now: a picture that failed is not there to be measured
     result.width = impl_->width;
     result.height = impl_->height;
     result.total_rays = r.total_rays();
@@ -242,6 +244,11 @@ std::vector<uint8_t> RenderSession::region(const Shot& shot, RegionOf kind, cons
 }
 
 std::vector<float> RenderSession::read_light(std::optional<float> exposure) {
+    if (exposure) {
+        Look look;
+        look.exposure = *exposure;
+        refuse_faulty(look);
+    }
     use();
     if (!impl_->has_current_frame)
         throw std::runtime_error("RenderSession: no frame has been rendered to read light from");

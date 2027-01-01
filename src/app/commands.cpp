@@ -415,6 +415,7 @@ bool shares_hold(const App& app) {
     Shot measured = app.shares_of;
     measured.look = app.doc.shot.look;
     measured.name = app.doc.shot.name;
+    measured.trace.denoise = app.doc.shot.trace.denoise; // the light is measured as it was traced
     return measured == app.doc.shot && (measured.trace.seed_mode == SeedMode::Deterministic || app.shares_frame == app.frame);
 }
 

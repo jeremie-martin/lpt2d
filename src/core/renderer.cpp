@@ -283,13 +283,15 @@ void Renderer::delete_framebuffers() {
     if (display_fbo_) { glDeleteFramebuffers(1, &display_fbo_); display_fbo_ = 0; }
     delete_inside_buffers();
     if (float_texture_) { glDeleteTextures(1, &float_texture_); float_texture_ = 0; }
-    if (places_fbo_) {
-        glDeleteFramebuffers(1, &places_fbo_);
-        glDeleteTextures(1, &places_texture_);
-        glDeleteRenderbuffers(1, &places_stencil_);
-        places_fbo_ = places_texture_ = places_stencil_ = 0;
-    }
+    delete_places();
     if (display_texture_) { glDeleteTextures(1, &display_texture_); display_texture_ = 0; }
+}
+
+void Renderer::delete_places() {
+    if (places_fbo_) glDeleteFramebuffers(1, &places_fbo_);
+    if (places_texture_) glDeleteTextures(1, &places_texture_);
+    if (places_stencil_) glDeleteRenderbuffers(1, &places_stencil_);
+    places_fbo_ = places_texture_ = places_stencil_ = 0;
 }
 
 void Renderer::delete_inside_buffers() {
@@ -651,12 +653,12 @@ void Renderer::upload_fills(const Scene& scene, const Bounds& bounds, const Trac
     denoising_ = cfg.denoise;
     denoised_at_.reset();
     if (denoising_) {
-        // Bodies that overlap add up, so the numbers are in no order: a sum is then the number of no other.
-        uint32_t body = 0;
+        // The powers of 55 modulo the prime 2039: 2038 bodies have a number each. Bodies that overlap add
+        // up, so the numbers are in no order: a sum is then seldom the number of another.
+        uint32_t number = 1;
         places_.upload(scene, [&](const Shape&) -> std::optional<Vec3> {
-            uint32_t number = ++body * 0x9e3779b9u;
-            number = (number ^ number >> 15) * 0x2c1b3c6du;
-            return Vec3{(float)(1 + (number >> 12) % 2047), 0.0f, 0.0f};
+            number = number * 55 % 2039;
+            return Vec3{(float)number, 0.0f, 0.0f};
         });
     }
     check_gl("Renderer: the GPU cannot hold the insides of the shapes");
@@ -683,9 +685,15 @@ void Renderer::hold_bodies() {
     glBindFramebuffer(GL_FRAMEBUFFER, places_fbo_);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, places_texture_, 0);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, places_stencil_);
-    check_gl("Renderer: the GPU cannot hold where the bodies are");
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
-        throw std::runtime_error("Renderer: this GPU cannot draw where the bodies are");
+    const bool complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    try {
+        check_gl("Renderer: the GPU cannot hold where the bodies are");
+        if (!complete) throw std::runtime_error("Renderer: this GPU cannot draw where the bodies are");
+    } catch (...) {
+        delete_places(); // not held: the next to ask tries again
+        throw;
+    }
 }
 
 void Renderer::draw_bodies(const Bounds& bounds) {
@@ -697,8 +705,12 @@ void Renderer::draw_bodies(const Bounds& bounds) {
 
 void Renderer::denoise(float exposure) {
     flush_linespace();
+    // As far as floats reach. Beyond, what a ray brings is far over white or nothing, whatever the exposure.
+    const float ray = std::log2(per_ray());
+    exposure = std::clamp(exposure, std::max(-126.0f, -60.0f - ray), std::min(126.0f, 60.0f - ray));
     if (denoised_at_ == exposure) return;
     draw_bodies(last_upload_bounds_);
+    denoised_at_.reset(); // what there is is written over
     const float a_ray = per_ray() * std::exp2(exposure);
     std::array<float, 9> to_light;
     for (int i = 0; i < 9; ++i) to_light[i] = wxyz_to_rgb_matrix()[i] * a_ray;
@@ -940,7 +952,7 @@ void Renderer::update_display(const Look& look, float frame_height) {
     // world unit (a smaller pixel catches less of a ray). per_ray() takes both out, and gives each
     // ray its part of the lights' power.
     float to_light[9];
-    for (int i = 0; i < 9; ++i) to_light[i] = clean ? (i % 4 ? 0.0f : std::exp2(-look.exposure)) : wxyz_to_rgb_matrix()[i] * per_ray();
+    for (int i = 0; i < 9; ++i) to_light[i] = clean ? (i % 4 ? 0.0f : std::exp2(-*denoised_at_)) : wxyz_to_rgb_matrix()[i] * per_ray();
     glUniformMatrix3fv(pp_loc_.to_light, 1, GL_TRUE, to_light); // row-major here, column-major in GL
     const Vec3 gain = exposure_gain(look);
     glUniform3f(pp_loc_.exposure, gain.r, gain.g, gain.b);
@@ -1045,7 +1057,7 @@ void Renderer::read_light(std::vector<float>& out_rgb, std::optional<float> expo
         glBindTexture(GL_TEXTURE_2D, denoised_);
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
         glGetTexImage(GL_TEXTURE_2D, 0, GL_RGB, GL_FLOAT, out_rgb.data());
-        const float scale = std::exp2(-*exposure);
+        const float scale = std::exp2(-*denoised_at_);
         for (float& v : out_rgb) v *= scale;
         return;
     }

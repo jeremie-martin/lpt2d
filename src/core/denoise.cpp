@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <format>
 #include <iterator>
 #include <stdexcept>
 #include <string>
@@ -44,17 +45,19 @@ Denoiser::~Denoiser() { shutdown(); }
 
 bool Denoiser::init() {
     const uint16_t* next = kWeights;
-    const auto weights = [&](size_t numbers) {
+    const auto fill = [&](GLuint& buffer, size_t numbers) {
+        if ((size_t)(std::end(kWeights) - next) < numbers) throw std::logic_error("Denoiser: the weights are of another network");
         std::vector<float> values(numbers);
         for (float& v : values) v = from_half(*next++);
-        GLuint buffer = 0;
+        clear_gl_errors(); // making programs clears them too, so each buffer is checked by itself
         glGenBuffers(1, &buffer);
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, buffer);
         glBufferData(GL_SHADER_STORAGE_BUFFER, (GLsizeiptr)(numbers * sizeof(float)), values.data(), GL_STATIC_DRAW);
-        return buffer;
+        check_gl("Denoiser: the GPU cannot hold its weights");
     };
-    prepare_ = program("#define PREPARE\n#define OUT " + std::to_string(kPlanes[0]) + "\n#define OWN_NOISE " + std::to_string(kOwnNoise) + "\n", "denoise prepare");
-    prepare_weights_ = weights(4 * kPlanes[0] + 16 * kPlanes[0] * (16 * 2 + 1));
+    // format() writes a decimal point whatever the locale; to_string() would write a French comma.
+    prepare_ = program(std::format("#define PREPARE\n#define OUT {}\n#define OWN_NOISE {:f}\n", kPlanes[0], kOwnNoise), "denoise prepare");
+    fill(prepare_weights_, 4 * kPlanes[0] + 16 * kPlanes[0] * (16 * 2 + 1));
     pass_ = program("#define PASS\n", "denoise pass");
     loc_to_light_ = glGetUniformLocation(prepare_, "uToLight");
     loc_a_ray_ = glGetUniformLocation(prepare_, "uARay");
@@ -66,17 +69,16 @@ bool Denoiser::init() {
     levels_ = {0};
     const auto add = [&](const std::string& kind, int side, int stride, int from, int beside, int planes, int at) {
         const int in = kPlanes[levels_[from]];
-        Layer layer;
+        Layer& layer = layers_.emplace_back();
         layer.program = program("#define LAYER\n" + kind + "#define SIDE " + std::to_string(side) + "\n#define STRIDE " + std::to_string(stride) +
                                 "\n#define IN " + std::to_string(in) + "\n#define OUT " + std::to_string(planes) + "\n", "denoise layer");
-        layer.weights = weights((size_t)(4 * planes + 16 * planes * in * side * side));
+        fill(layer.weights, (size_t)(4 * planes + 16 * planes * in * side * side));
         layer.from = from;
         layer.beside = beside;
         layer.to = (int)images_.size();
         layer.planes = planes;
         images_.emplace_back();
         levels_.push_back(at);
-        layers_.push_back(layer);
         return layer.to;
     };
     int down[kLevels], now = 0;
@@ -122,11 +124,6 @@ void Denoiser::shutdown() {
 void Denoiser::hold(int width, int height) {
     if (width == width_ && height == height_) return;
     release();
-    if (!prepare_ && !init()) {
-        shutdown();
-        throw std::runtime_error("Denoiser: its programs could not be made");
-    }
-    clear_gl_errors();
     const int across = (width + kMultiple - 1) / kMultiple * kMultiple / 4, down = (height + kMultiple - 1) / kMultiple * kMultiple / 4;
     const auto plane = [](GLuint& texture, GLenum format, int w, int h) {
         glGenTextures(1, &texture);
@@ -134,19 +131,26 @@ void Denoiser::hold(int width, int height) {
         glTexStorage2D(GL_TEXTURE_2D, 1, format, w, h);
         sample(GL_LINEAR, GL_CLAMP_TO_EDGE, GL_TEXTURE_2D);
     };
-    for (GLuint& light : light_) plane(light, GL_RGBA16F, width, height);
-    plane(noise_, GL_RGBA16F, across, down);
-    for (size_t i = 0; i < images_.size(); ++i) {
-        Image& image = images_[i];
-        const bool answer = i + 1 == images_.size();
-        image.width = across >> levels_[i];
-        image.height = down >> levels_[i];
-        glGenTextures(1, &image.texture);
-        glBindTexture(GL_TEXTURE_2D_ARRAY, image.texture);
-        glTexStorage3D(GL_TEXTURE_2D_ARRAY, 1, GL_RGBA16F, image.width, image.height, answer ? kPasses : kPlanes[levels_[i]]);
-        sample(answer ? GL_LINEAR : GL_NEAREST, answer ? GL_CLAMP_TO_EDGE : GL_CLAMP_TO_BORDER, GL_TEXTURE_2D_ARRAY);
+    try {
+        if (!prepare_ && !init()) throw std::runtime_error("Denoiser: its programs could not be made");
+        clear_gl_errors();
+        for (GLuint& light : light_) plane(light, GL_RGBA16F, width, height);
+        plane(noise_, GL_RGBA16F, across, down);
+        for (size_t i = 0; i < images_.size(); ++i) {
+            Image& image = images_[i];
+            const bool answer = i + 1 == images_.size();
+            image.width = across >> levels_[i];
+            image.height = down >> levels_[i];
+            glGenTextures(1, &image.texture);
+            glBindTexture(GL_TEXTURE_2D_ARRAY, image.texture);
+            glTexStorage3D(GL_TEXTURE_2D_ARRAY, 1, GL_RGBA16F, image.width, image.height, answer ? kPasses : kPlanes[levels_[i]]);
+            sample(answer ? GL_LINEAR : GL_NEAREST, answer ? GL_CLAMP_TO_EDGE : GL_CLAMP_TO_BORDER, GL_TEXTURE_2D_ARRAY);
+        }
+        check_gl("Denoiser: the GPU cannot hold its images");
+    } catch (...) {
+        shutdown(); // the next to ask begins anew, and what was held of it until now is free
+        throw;
     }
-    check_gl("Denoiser: the GPU cannot hold its images");
     width_ = width;
     height_ = height;
 }

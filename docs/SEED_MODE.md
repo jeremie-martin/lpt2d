@@ -26,7 +26,7 @@ of the last successful animation frame. In-place edits are visible.
 | --- | --- |
 | Look only, deterministic seed | Apply the look to the previous light |
 | Camera or ray settings, including a decorrelated seed | Trace new rays with the uploaded scene. Redraw interiors if the view moved. |
-| Lamps, sky, canvas or trace intensity | Refresh lighting and interiors, keeping geometry and contacts |
+| Lamps, sky, canvas, trace intensity or `denoise` | Refresh lighting and interiors, keeping geometry and contacts |
 | Shapes, group placement or materials | Prepare the scene again |
 
 A lit sky encloses the view, so moving the camera with a sky also refreshes

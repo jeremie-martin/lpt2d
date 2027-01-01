@@ -93,6 +93,8 @@ class Denoiser(nn.Module):
     def forward(self, light: Tensor, bodies: Tensor, a_ray: Tensor) -> Tensor:
         """`light` [n, 3, h, w], `bodies` [n, 1, h, w]: a number for the bodies a pixel is in, `a_ray`
         [n, 1, 1, 1]: what one ray going once across a pixel brings."""
+        # The engine keeps half floats: what is beyond them is dimmed to fit, its colour kept.
+        light = light * (6e4 / light.abs().amax(1, keepdim=True).clamp(min=1e-30)).clamp(max=1)
         h, w = light.shape[2:]
         fill = (0, -w % self.multiple, 0, -h % self.multiple)
         light = F.pad(light, fill, mode="replicate")

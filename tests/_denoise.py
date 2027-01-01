@@ -66,6 +66,8 @@ def denoised(light: np.ndarray, bodies: np.ndarray, a_ray: float, exposure: floa
     h, w = light.shape[:2]
     a_ray = a_ray * 2.0**exposure
     image = light.astype(np.float64) * 2.0**exposure
+    # The engine keeps half floats: what is beyond them is dimmed to fit, its colour kept.
+    image *= np.minimum(1, 6e4 / np.maximum(np.abs(image).max(2, keepdims=True), 1e-30))
     multiple = 4 << (len(planes) - 1)
     fill = ((0, -h % multiple), (0, -w % multiple))
     whole = np.pad(image, (*fill, (0, 0)), "edge")

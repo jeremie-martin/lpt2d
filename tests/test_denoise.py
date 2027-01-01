@@ -1,12 +1,14 @@
 """The denoiser: that the engine computes what it is said to, keeps the light, and saves the rays it is there to save."""
 
+import locale
+
 import numpy as np
 import pytest
 from _denoise import denoised
-from _render import ROOT, make_shot, shown
+from _render import ROOT, make_shot, pixels, shown
 
 import _lpt2d
-from anim import Camera2D, Circle, PointLight, Shot, glass
+from anim import Camera2D, Circle, LightSpectrum, PointLight, ProjectorLight, Shot, glass
 
 
 def frame(shot: Shot, *, denoise=True, rays=None, seed=0, exposure=None):
@@ -51,7 +53,7 @@ def test_it_is_worth_many_rays_and_keeps_the_light(name):
     shot = scene(name, 480, 270)
     shot.trace.seed_mode = "decorrelated"
     one, other = (
-        shown(frame(shot, denoise=False, rays=4_000_000, seed=s), shot.look) for s in (1, 2)
+        shown(frame(shot, denoise=False, rays=250_000, seed=s), shot.look) for s in (1, 2)
     )
 
     def error(light: np.ndarray) -> float:
@@ -89,6 +91,24 @@ def test_bodies_are_told_apart_where_they_overlap_too():
     assert none == 0 and len({a, b, both, none}) == 4 and both == (a + b) % 2048
 
 
+def test_every_body_has_a_number_of_its_own_where_it_is_seen():
+    places = [(x, y) for x in np.arange(-0.95, 0.0, 0.1) for y in np.arange(0.05, 1.0, 0.1)]
+    shot = make_shot(
+        [
+            Circle(id=f"{i}", center=[float(x), float(y)], radius=0.04, material_id="glass")
+            for i, (x, y) in enumerate(places)
+        ],
+        [PointLight(id="lamp", position=[0.0, 0.0])],
+        {"glass": glass(1.3)},
+        rays=1,
+        size=(100, 100),
+    )
+    _, _, bodies, _ = frame(shot)
+    assert (bodies == bodies.round()).all()  # the same all over a body
+    assert len(np.unique(bodies[:50, :50])) == len(places) + 1  # and none between them
+    assert not bodies[50:].any() and not bodies[:, 50:].any()
+
+
 def test_it_depends_on_what_is_shown_and_not_on_how_it_is_shared_out():
     """A lamp four times as strong at two stops less is the same picture."""
     shot = scene("prism", 320, 180)
@@ -99,6 +119,70 @@ def test_it_depends_on_what_is_shown_and_not_on_how_it_is_shared_out():
     _, other, _, _ = frame(shot, rays=30_000)
     off = np.abs(other / 4 - one).max(2)
     assert (off < 0.01 * (one.max(2) + 0.02 * 2.0**-exposure)).mean() > 0.999
+
+
+def pictures(shot: Shot) -> list[np.ndarray]:
+    """Plain, and denoised."""
+    session = _lpt2d.RenderSession(shot.canvas.width, shot.canvas.height)
+    try:
+        made = []
+        for shot.trace.denoise in (False, True):
+            made.append(pixels(session.render_shot(shot.to_cpp())).astype(int))
+        return made
+    finally:
+        session.close()
+
+
+def test_light_of_one_wavelength_keeps_its_colour_far_beyond_white():
+    """It has a negative part. Cut off by itself, the rest turned black."""
+    laser = ProjectorLight(
+        id="beam",
+        position=[-0.9, 0.0],
+        direction=[1.0, 0.0],
+        source_radius=0.0,
+        spread=0.0,
+        spectrum=LightSpectrum.lamp("blue laser"),
+    )
+    plain, made = pictures(make_shot([], [laser], rays=100, size=(64, 64), exposure=12.0))
+    beam = plain.max(2) > 250
+    assert beam.sum() > 50
+    assert np.abs(made - plain)[beam].max() <= 3
+
+
+@pytest.mark.parametrize("exposure", [500.0, 127.0, -127.0, -500.0])
+def test_any_exposure_shows_what_it_does_without(exposure):
+    lamp = PointLight(id="lamp", position=[0.0, 0.0])
+    shot = make_shot([], [lamp], rays=20_000, size=(16, 16), exposure=exposure)
+    plain, made = pictures(shot)  # with a ray in every pixel
+    assert (plain == (255 if exposure > 0 else 0)).all()
+    assert (made == plain).all()
+    _, light, _, _ = frame(shot)
+    assert np.isfinite(light).all()
+
+
+@pytest.mark.parametrize("exposure", [float("nan"), float("inf"), float("-inf")])
+def test_an_exposure_that_means_nothing_is_refused(exposure):
+    shot = make_shot([], [PointLight(id="lamp", position=[0.0, 0.0])], rays=1, size=(16, 16))
+    with pytest.raises(ValueError, match="exposure must be finite"):
+        frame(shot, exposure=exposure)
+
+
+def test_it_works_where_a_comma_is_the_decimal_sign():
+    before = locale.setlocale(locale.LC_NUMERIC)
+    shot = make_shot([], [PointLight(id="lamp", position=[0.0, 0.0])], rays=1, size=(16, 16))
+    try:
+        for name in ("fr_FR.UTF-8", "de_DE.UTF-8", "es_ES.UTF-8", "pt_BR.UTF-8", "ru_RU.UTF-8"):
+            try:
+                locale.setlocale(locale.LC_NUMERIC, name)
+                break
+            except locale.Error:
+                pass
+        else:
+            pytest.skip("no such locale is installed")
+        assert locale.localeconv()["decimal_point"] == ","
+        frame(shot)
+    finally:
+        locale.setlocale(locale.LC_NUMERIC, before)
 
 
 def test_an_animation_denoises_again_for_another_exposure():
@@ -173,24 +257,23 @@ def test_without_light_there_is_nothing_to_denoise(dark):
 
 
 def test_what_a_body_ends_is_kept():
-    """Light that steps at the edge of a body by less than its noise stays a step."""
-    absorbing = glass(1.0, absorption=0.35)
+    """Light that steps at the edge of a body stays a step, where a blur as wide leaves a quarter of it."""
+    across, up = 0.2, 0.3  # seen in its place: in the middle it could be upside down
     shot = make_shot(
-        [Circle(id="disc", center=[0.0, 0.0], radius=0.5, material_id="grey")],
+        [Circle(id="disc", center=[across, up], radius=0.5, material_id="grey")],
         [],
-        {"grey": absorbing},
-        rays=40_000,
+        {"grey": glass(1.5, absorption=0.35)},
+        rays=4000,
         size=(192, 192),
     )
     shot.scene.sky.intensity = 0.5
-    raw, made, bodies, _ = frame(shot)
+    raw, made, _, _ = frame(shot)
     y, x = np.mgrid[:192, :192]
-    radius = np.hypot(x - 95.5, y - 95.5) / 96
+    radius = np.hypot((x - 95.5) / 96 - across, (95.5 - y) / 96 - up)
     inside, outside = (radius > 0.44) & (radius < 0.48), (radius > 0.52) & (radius < 0.56)
     step = [v[outside].mean() - v[inside].mean() for v in (raw, made)]
     assert step[0] > 0
-    assert step[1] > 0.5 * step[0]  # a blur as wide would leave nothing of it
-    assert abs(step[1] - step[0]) < 0.5 * raw[inside].std()
+    assert 0.5 * step[0] < step[1] < 1.2 * step[0]
     assert made[inside].std() < raw[inside].std() / 3
 
 

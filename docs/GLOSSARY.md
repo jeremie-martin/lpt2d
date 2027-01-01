@@ -197,7 +197,7 @@ Of a picture as displayed; [FRAME_ANALYSIS.md](FRAME_ANALYSIS.md) has the defini
 | Term | Definition |
 |------|-----------|
 | **version** | Integer. Current: **18**. Anything else is rejected. |
-| **Authored format** | Full explicit field sets for all blocks. No sparse keys in committed scenes. |
+| **Authored format** | Full explicit field sets for all blocks. Only `denoise`, `emission_spectrum` and `surface_id` are left out where they say nothing ([AUTHORED.md](AUTHORED.md)). |
 | **Named materials** | Top-level `materials` map. Shapes reference via `material_id`. |
 
 ## Coordinate Systems

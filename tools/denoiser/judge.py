@@ -7,6 +7,9 @@ Each shot keeps its own look. The error of a picture is measured against two ind
 their noise, being independent, drops out. It is the light that is compared, without the fills and
 glowing insides of bodies, which have no noise. A denoised picture is then worth as many rays as a plain one of
 the same error takes, and has saved the time by which that one takes longer.
+
+What is judged already, of the same shot, reference and engine, is not judged again. Another engine, with new
+weights for instance, needs a file of its own.
 """
 
 from __future__ import annotations
@@ -67,11 +70,18 @@ def compare(light: np.ndarray, reference: Path, look: dict) -> dict[str, float]:
     }
 
 
+def made_from(path: Path, reference: Path) -> list[str]:
+    """The shot, and how its reference was made."""
+    with np.load(reference) as made:
+        of = made["made_from"].tolist()
+    if of[0] != hashlib.sha256(path.read_bytes()).hexdigest():
+        raise SystemExit(f"{reference} is of another {path.name}: run data.py again")
+    return of
+
+
 def judge(path: Path, reference: Path, pool: ProcessPoolExecutor, repeat: int) -> dict:
     shot = Shot.load(path)
     with np.load(reference) as made:
-        if made["made_from"][0] != hashlib.sha256(path.read_bytes()).hexdigest():
-            raise SystemExit(f"{reference} is of another {path.name}: run data.py again")
         shot.canvas.height, shot.canvas.width = made["bodies"].shape
     look = {k: getattr(shot.look, k) for k in dir(shot.look) if not k.startswith("_")}
     look = {k: v for k, v in look.items() if not callable(v)}
@@ -160,14 +170,26 @@ def main() -> None:
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--workers", type=int, default=6)
     args = parser.parse_args()
-    done = json.loads(args.to.read_text()) if args.to.exists() else []
+    found = json.loads(args.to.read_text()) if args.to.exists() else []
+    done = {shot["shot"]: shot for shot in found}
+    engine = hashlib.sha256(Path(_lpt2d.__file__).read_bytes()).hexdigest()
+    if args.shots and any(shot.get("engine") != engine for shot in done.values()):
+        parser.error(f"{args.to} was made with another engine: give this one a file of its own")
     with ProcessPoolExecutor(args.workers) as pool:
         for path in args.shots:
             reference = args.references / f"{path.stem}.npz"
-            if reference.exists() and path.stem not in {s["shot"] for s in done}:
-                done.append(json.loads(json.dumps(judge(path, reference, pool, args.repeat))))
-                args.to.write_text(json.dumps(done))
-    print(table(done))
+            if not reference.exists():
+                print(f"{path.stem}: left out, there is no {reference}", file=sys.stderr)
+                continue
+            of = made_from(path, reference)
+            if path.stem in done and done[path.stem]["made_from"] == of:
+                continue
+            made = {"engine": engine, "made_from": of, **judge(path, reference, pool, args.repeat)}
+            done[path.stem] = json.loads(json.dumps(made))
+            args.to.write_text(json.dumps(list(done.values())))
+    if not done:
+        parser.error("nothing was judged")
+    print(table(list(done.values())))
 
 
 if __name__ == "__main__":

@@ -23,7 +23,9 @@ not tell them apart. Two things that the renderer knows do:
   the same geometry as the fills.
 
 It works on light in units of the display's white, so it weighs differences by
-what is seen of them: for another exposure it runs again, without new rays.
+what is seen of them: for another exposure it runs again, without new rays. What
+is more than 60,000 times as bright as white is dimmed to that, its colour kept:
+it works in half floats.
 
 ## What it does
 
@@ -110,9 +112,10 @@ python tools/denoiser/data.py data/held_back OTHER/*.json --size 1920x1080 --who
 python tools/denoiser/train.py runs/new.pt data/train data/held_back --minutes 20
 python tools/denoiser/export.py runs/new.pt src/core/denoise_weights.inc
 cmake --build build -j$(nproc)
+uv pip install -e .   # what judge.py and the tests measure is the engine installed
 ```
 
 `train.py` and `export.py` need PyTorch, which nothing else here does. Keep
 variations of one scene on the same side of the split: a picture that is nearly in
 the training set says nothing. `judge.py` measures the engine itself, with each
-shot's own look.
+shot's own look; each engine's results go into a file of their own.

@@ -1,6 +1,6 @@
 #version 430 core
 
-in vec3 vColor;
+flat in vec3 vColor;
 out vec4 FragColor;
 
 void main() {

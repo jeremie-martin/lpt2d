@@ -7,7 +7,7 @@
 in vec2 TexCoord;
 out vec4 FragColor;
 
-uniform sampler2D uLight;    // accumulated light in white-normalised XYZ, top row first
+uniform sampler2D uLight;    // accumulated light in white-normalised XYZ, or denoised in linear sRGB; top row first
 uniform mat3 uToLight;       // from that to light as RenderSession::read_light() gives it
 uniform sampler2D uBodies;   // what glowing bodies and neon add to that, in the same colours
 uniform bool uAnyGlows;      // whether there are any

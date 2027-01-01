@@ -43,7 +43,7 @@ pixel. `exact_light` in `tests/_render.py` computes that image from
 3. **Add**. The single-row rays are lines one pixel wide. They are written to
    an image and added to the accumulation buffer (`linespace_resolve.frag`).
    Everything after that (normalisation, the look, the measures) works on
-   that buffer.
+   that buffer, or on what the [denoiser](DENOISER.md) makes of it.
 
 Slots are 32-bit fixed point. The hierarchy is gathered once per frame, or every
 16 million rays if a frame has more. What a ray deposits is its colour, the same

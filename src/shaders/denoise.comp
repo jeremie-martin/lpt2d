@@ -9,6 +9,7 @@
 // tools/denoiser/model.py has the same in PyTorch, which trains it.
 
 // To the nearest half float. Some cards cut off what does not fit, and the light would sink with every pass.
+// It holds down to 2^-14 of the display's white, far below what is seen.
 vec3 rounded(vec3 v) { return uintBitsToFloat((floatBitsToUint(v) + 0x1000u) & 0xffffe000u); }
 
 #ifdef PREPARE
@@ -37,7 +38,10 @@ void main() {
     vec3 light[16], mean = vec3(0.0);
     for (int i = 0; i < 16; ++i) {
         ivec2 p = block + ivec2(i % 4, i / 4), q = min(p, last);
-        light[i] = clamp(uToLight * texelFetch(uLight, q, 0).rgb, -6e4, 6e4);
+        // What is beyond a half float is dimmed to fit it, its colour kept: each channel cut off by itself, the
+        // light of one wavelength would lose its luminance to the negative one and turn black.
+        vec3 v = uToLight * texelFetch(uLight, q, 0).rgb, size = abs(v);
+        light[i] = v * min(1.0, 6e4 / max(max(size.r, size.g), max(size.b, 1e-30)));
         mean += light[i] / 16.0;
         if (all(equal(p, q))) imageStore(oLight, p, vec4(rounded(light[i]), body[i / 4 * 5 + i % 4]));
     }

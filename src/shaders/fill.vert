@@ -8,7 +8,7 @@ uniform vec2 uViewScale;
 uniform vec2 uViewOffset;
 uniform vec2 uResolution;
 
-out vec3 vColor;
+flat out vec3 vColor; // a shape has one; exactly that one, for the numbers of bodies (denoise.h)
 
 void main() {
     vec2 pixel = (aPosition - uBoundsMin) * uViewScale + uViewOffset;

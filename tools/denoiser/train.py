@@ -51,7 +51,8 @@ def display(x: Tensor) -> Tensor:
     x = (grey + (x - grey) / beyond).clamp(min=0)
     x = x * x / (x + 0.024)
     x = x * (1 + x / 4.84) / (1 + x)
-    x = x / (1 + x.clamp(max=20) ** 8) ** 0.125
+    x = x.clamp(max=20)  # white, and white it stays
+    x = x / (1 + x**8) ** 0.125
     return torch.where(
         x <= 0.0031308, 12.92 * x, 1.055 * x.clamp(min=0.0031308) ** (1 / 2.4) - 0.055
     )

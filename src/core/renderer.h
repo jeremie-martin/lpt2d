@@ -44,13 +44,14 @@ public:
 
     // Render fills, plus the light seen in glowing bodies and neon lamps.
     // The latter is multiplied by TraceConfig::intensity like the traced light.
-    // To be denoised when it is shown (denoise.h), where each body is is drawn as well.
+    // With TraceConfig::denoise the bodies are numbered and uploaded as well, for denoising to draw where
+    // each is when the light is shown (denoise.h).
     void upload_fills(const Scene& scene, const Bounds& bounds, const TraceConfig& cfg);
 
     // The same bodies and materials, with new lamps or sky.
     void relight(const Scene& scene, const Bounds& bounds);
 
-    // Same scene, intensity and canvas, with no view-dependent sky.
+    // Same scene, intensity, denoise and canvas, with no view-dependent sky.
     void reframe(const Bounds& bounds);
 
     // Record only what the uploaded view shows (plus a small border), so
@@ -134,6 +135,7 @@ private:
         void drop();
     };
     void hold_bodies();
+    void delete_places();
     void draw_bodies(const Bounds& bounds);
     // Into the framebuffer that is bound, cleared first; it has a stencil.
     void draw_insides(const Insides& insides, const Bounds& bounds, int width, int height);
@@ -156,7 +158,7 @@ private:
     Insides places_;                                // a number to each body
     GLuint places_fbo_ = 0, places_texture_ = 0, places_stencil_ = 0;
     bool denoising_ = false;
-    std::optional<float> denoised_at_;              // the exposure it was last denoised for
+    std::optional<float> denoised_at_;              // the exposure it was last denoised for, as far as floats reach
     GLuint denoised_ = 0;                           // owned by denoiser_
     void denoise(float exposure);
 

@@ -47,6 +47,13 @@ Preview::~Preview() {
 
 void Preview::restart(const Shot& shot, const Scene& scene, int frame, const std::optional<FreeView>& view, int divisor) {
     stale_ = true;
+    // What is asked for, also when it is refused: asked for again it is no change, for which a coarser frame would do.
+    scene_ = scene;
+    free_ = view.has_value();
+    camera_ = view ? view->bounds : camera_bounds(shot);
+    view_ = view ? view->bounds : frame_bounds(shot);
+    trace_ = shot.trace.to_trace_config(frame);
+    aspect_ = shot.canvas.aspect();
     full_width_ = view ? view->width : shot.canvas.width;
     full_height_ = view ? view->height : shot.canvas.height;
     const int width = std::max(1, full_width_ / divisor), height = std::max(1, full_height_ / divisor);
@@ -83,12 +90,6 @@ void Preview::restart(const Shot& shot, const Scene& scene, int frame, const std
     refused_.reset();
     width_ = width;
     height_ = height;
-    scene_ = scene;
-    free_ = view.has_value();
-    camera_ = view ? view->bounds : camera_bounds(shot);
-    view_ = view ? view->bounds : frame_bounds(shot);
-    trace_ = shot.trace.to_trace_config(frame);
-    aspect_ = shot.canvas.aspect();
 
     renderer_.upload_scene(scene_, camera_);
     renderer_.upload_fills(scene_, camera_, trace_);
@@ -117,7 +118,7 @@ void Preview::update(const Shot& shot, const Scene& scene, int frame, const Prev
     const TraceConfig trace = shot.trace.to_trace_config(frame);
     const bool same_view = free_ == view.has_value() &&
                            (view ? camera_ == view->bounds : camera_ == camera_bounds(shot) && aspect_ == shot.canvas.aspect());
-    const bool same_content = ready_ && !stale_ && same_view && trace.depth == trace_.depth && trace.intensity == trace_.intensity &&
+    const bool same_content = same_view && trace.depth == trace_.depth && trace.intensity == trace_.intensity &&
                               trace.seed_mode == trace_.seed_mode && trace.frame == trace_.frame &&
                               trace.denoise == trace_.denoise && scene == scene_;
     const double now = now_seconds();
@@ -133,7 +134,7 @@ void Preview::update(const Shot& shot, const Scene& scene, int frame, const Prev
     while (changing_ && divisor < 16 && (int64_t)(full_width / divisor) * (full_height / divisor) > kCoarsePixels)
         divisor *= 2;
 
-    const bool same_frame = same_content && width_ == std::max(1, full_width / divisor) &&
+    const bool same_frame = ready_ && !stale_ && same_content && width_ == std::max(1, full_width / divisor) &&
                             height_ == std::max(1, full_height / divisor) && rays() <= shot.trace.rays;
     const bool first = !same_frame;
     if (first) restart(shot, scene, frame, view, divisor);
@@ -286,6 +287,7 @@ std::vector<LightShare> Preview::light_shares(const Shot& shot, int frame) {
 }
 
 void Preview::render_final(const Shot& shot, int frame) {
+    refused_.reset(); // asked for by hand, once: there may be room by now
     restart(shot, shot.scene, frame, {}, 1);
     target_rays_ = shot.trace.rays;
     look_ = shot.look;

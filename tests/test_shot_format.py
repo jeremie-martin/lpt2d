@@ -220,7 +220,8 @@ def test_a_sky_is_saved_with_its_scene(tmp_path):
 
 
 def test_defaults_are_written_out(tmp_path):
-    """A file states every value it relies on, so changing a default cannot change a saved shot."""
+    """A file states every value it relies on, so changing a default cannot change a saved shot.
+    Only what is off unless a file says so is left out, such as `denoise`."""
     data = saved(Shot(name="empty"), tmp_path / "a.json")
     assert data["version"] == 18
     fields = {n for n in dir(_lpt2d.Look()) if not n.startswith("_")}
