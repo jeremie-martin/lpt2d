@@ -80,7 +80,7 @@ bool LineSpace::init(int width, int height, Profiling profiling) {
     // What it takes is worked out, and refused if the GPU has no buffer that large, before anything is made.
     width_ = width;
     height_ = height;
-    trace_ms_ = deposit_ms_ = resolve_ms_ = 0.0;
+    deposit_ms_ = resolve_ms_ = 0.0;
     segments_counted_ = puts_counted_ = 0;
     seed_ = 1;
     const int gw = width + 2 * kMargin, gh = height + 2 * kMargin;
@@ -251,13 +251,7 @@ void LineSpace::deposit(GLuint segments, GLuint traced_count, size_t capacity, S
     }
     pending_rays_ += rays;
 
-    double t0 = 0.0;
-    if (profile_) {
-        t0 = now_ms();
-        glFinish(); // the trace that produced these segments
-        trace_ms_ += now_ms() - t0;
-        t0 = now_ms();
-    }
+    const double t0 = profile_ ? now_ms() : 0.0;
     // Once for each band of rows (linespace_deposit.comp): as many rows as keep the slots of
     // a band within what the GPU reaches at once.
     int band_rows[2], bands = 1;

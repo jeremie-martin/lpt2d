@@ -17,6 +17,7 @@ include(cmake/static_analysis.cmake)
 set(SHADER_DIR ${PROJECT_SOURCE_DIR}/src/shaders)
 set(SHADER_FILES
     ${SHADER_DIR}/trace.comp
+    ${SHADER_DIR}/ears.glsl
     ${SHADER_DIR}/fill.vert
     ${SHADER_DIR}/fill.frag
     ${SHADER_DIR}/neon.vert
@@ -58,6 +59,7 @@ add_library(lpt2d-core STATIC
     src/core/gpu_scene.cpp
     src/core/ray_index.cpp
     src/core/renderer.cpp
+    src/core/ears.cpp
     src/core/spectrum.cpp
     src/core/glass.cpp
     src/core/lamp.cpp
@@ -253,12 +255,14 @@ if(LPT2D_BUILD_TESTS)
     endfunction()
     lpt2d_add_tests(lpt2d-core-tests lpt2d-editor cpu
         tests/cpp/test_geometry.cpp
+        tests/cpp/test_ears.cpp
         tests/cpp/test_gpu_scene.cpp
         tests/cpp/test_scene.cpp
         tests/cpp/test_color.cpp
         tests/cpp/test_editor.cpp
     )
     lpt2d_add_tests(lpt2d-gl-tests lpt2d-app gpu
+        tests/cpp/test_ears_gl.cpp
         tests/cpp/test_linespace.cpp
         tests/cpp/test_preview.cpp
         tests/cpp/test_app.cpp

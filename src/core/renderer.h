@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "ears.h"
 #include "glow.h"
 #include "gpu_scene.h"
 #include "linespace.h"
@@ -35,7 +36,12 @@ public:
     void resize(int width, int height);
     // Measure what a frame's time goes to (linespace.h). Changing it empties the image.
     void set_profiling(Profiling profiling);
-    RenderProfile profile() const { return linespace_ ? linespace_->profile() : RenderProfile{}; }
+    RenderProfile profile() const {
+        if (!linespace_) return {};
+        auto result = linespace_->profile();
+        result.trace_ms = trace_ms_;
+        return result;
+    }
     void shutdown();
     void clear();
 
@@ -44,6 +50,10 @@ public:
     enum class Output { Image, Paths };
     void upload_scene(const Scene& scene, const Bounds& bounds, std::optional<Canvas> frame = {},
                       RayGrid grid = RayGrid::Standard, Output output = Output::Image);
+    // These invalidate the upload. A fitted policy survives scene changes.
+    ears::Policy train_ears(const Shot& shot, const Bounds& bounds, const TraceConfig& cfg, int rays, bool split);
+    void set_ears(const ears::Policy& policy);
+    void clear_ears();
 
     // Render fills, plus the light seen in glowing bodies and neon lamps.
     // The latter is multiplied by TraceConfig::intensity like the traced light.
@@ -58,8 +68,8 @@ public:
     void reframe(const Bounds& bounds);
     const Bounds& view() const { return last_upload_bounds_; }
 
-    // The most rays one dispatch traces: as many as leave room for all the pieces their paths can
-    // have, within a budget and what the GPU takes. Of a depth no ray fits in it throws.
+    // Maximum primary rays per submission. With a pilot, an estimated batch
+    // that exceeds storage is retraced in smaller, guaranteed batches.
     int64_t most_rays(int depth) const;
 
     // At most four records if wavelengths are drawn separately, one with packets.
@@ -129,6 +139,7 @@ private:
 
     int width_ = 0, height_ = 0;
     SegmentFormat segment_format_ = SegmentFormat::Exponential;
+    std::optional<Canvas> trace_canvas_; // undrawn paths keep the shot's view
     int records_per_piece_ = 1;
     double total_power_ = 0.0; // of the uploaded lights, at TraceConfig::intensity 1
     float intensity_ = 1.0f;
@@ -151,11 +162,17 @@ private:
     GLuint readback_ = 0; // top row first, allocated on the first RGB read
 
     // --- GPU tracing ---
-    // Tracer layouts by segment format, surface overrides and region mask.
+    // Tracer layouts by segment format, geometry, sampling and region mask.
     enum class Tracer { General, SingleRun, SingleRunWithConics, Indexed };
+    enum class EarsPass : uint8_t { Off, Pilot, Roulette, Split };
+    EarsPass ears_pass_ = EarsPass::Off;
+    GLuint ears_table_ = 0;
+    int estimated_records_ = 0;
+    bool retry_ = false;
     struct TraceKey {
         SegmentFormat format;
         Tracer variant;
+        EarsPass ears;
         bool surfaces, single_word;
         auto operator<=>(const TraceKey&) const = default;
     };
@@ -190,9 +207,18 @@ private:
     GLuint wavelength_quantiles_ = 0;
 
     // The segments the tracer wrote, and how many
-    GLuint output_ssbo_ = 0;
+    struct TraceBuffer {
+        GLuint id = 0;
+        size_t bytes = 0;
+        void reserve(size_t size, GLenum usage);
+    };
+    TraceBuffer output_, pilot_, branches_;
     GLuint traced_count_buffer_ = 0;
-    size_t output_bytes_ = 0;
+
+    struct TraceLimit {
+        int64_t rays, capacity, per_ray;
+    };
+    TraceLimit trace_limit(int depth) const;
 
     int64_t total_rays_ = 0;
     int64_t last_trace_rays_ = 0;
@@ -240,7 +266,7 @@ private:
     void upload_bodies(const Scene& scene, float intensity);
     void draw_fills(const Bounds& bounds);
     void clear(double room);
-    void trace(const TraceConfig& cfg, int64_t rays);
+    bool trace(const TraceConfig& cfg, int64_t rays); // false if the output buffer filled up
     void read_segments(std::vector<float>& out);
     bool create_framebuffers();
     void delete_framebuffers();
@@ -256,5 +282,6 @@ private:
     std::unique_ptr<LineSpace> linespace_;
     const Sampling sampling_;
     Profiling profiling_ = Profiling::Off;
+    double trace_ms_ = 0.0;
     void create_wavelength_lut();
 };

@@ -96,7 +96,7 @@ public:
     // Whether a slot wrapped around since then: the image lacks light.
     bool overflowed() const { return overflowed_; }
     RenderProfile profile() const {
-        return {trace_ms_, deposit_ms_, resolve_ms_, segments_counted_, puts_counted_, bytes_};
+        return {0.0, deposit_ms_, resolve_ms_, segments_counted_, puts_counted_, bytes_};
     }
 
 private:
@@ -123,7 +123,7 @@ private:
     bool overflowed_ = false;
     bool profile_ = false; // Profiling::Times or Counts
     bool counting_ = false;
-    double trace_ms_ = 0.0, deposit_ms_ = 0.0, resolve_ms_ = 0.0;
+    double deposit_ms_ = 0.0, resolve_ms_ = 0.0;
     long long segments_counted_ = 0, puts_counted_ = 0;
 
     GLuint deposit_ = 0, packet_deposit_ = 0, count_ = 0, gather_ = 0, clear_ = 0, resolve_ = 0;

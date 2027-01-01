@@ -1,0 +1,260 @@
+#include "ears.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+#include <vector>
+
+namespace ears {
+namespace {
+
+// The pilot estimates a price for one unit of variance relative to
+// one unit of work. Only the choice of where to spend work depends on
+// this model. The shader compensates for the actual number of children.
+constexpr double kResidual = 0.2; // fraction of raw path variance left by stratification
+constexpr double kScatterCost = 0.25; // part of one bounce spent after the decision
+constexpr double kBranchOverhead = 1.05; // relative cost of running the branching shader
+constexpr size_t kImageSize = 32 * 18;
+
+struct Edge {
+    const Step& step;
+    double moment, cost;
+    double children = 1.0;
+
+    // One intersection, plus the setup and length of a visible deposit.
+    explicit Edge(const Step& s)
+        : step(s), moment(s.moment), cost(s.pixels > 0 ? 1.5 + s.pixels / 512.0 : 1.0) {}
+};
+
+struct Paths {
+    std::vector<Edge> edges;
+    std::vector<size_t> offsets{0};
+    Stats stats;
+
+    std::span<Edge> operator[](int i) {
+        return std::span(edges).subspan(offsets[i], offsets[i + 1] - offsets[i]);
+    }
+};
+
+template <typename F>
+void pixels(uint32_t footprint, F visit) {
+    for (int j = 0; j < 3; ++j, footprint >>= 10) {
+        const auto pixel = footprint & 1023;
+        if (pixel >= kImageSize) throw std::runtime_error("Invalid EARS pilot footprint");
+        visit(pixel);
+    }
+}
+
+// Balance absolute linear-light error with error relative to the local
+// light level. The latter matters after the look lifts the shadows. Only
+// the pilot contributes to this image, never any of the production rays.
+Paths prepare(std::span<const Step> pilot, int depth) {
+    Paths paths;
+    paths.stats.pilot_rays = int(pilot.size() / depth);
+    paths.edges.reserve(pilot.size());
+    paths.offsets.reserve(paths.stats.pilot_rays + 1);
+    std::array<double, kImageSize> image{};
+    double light = 0.0, total = 0.0;
+    for (int i = 0; i < paths.stats.pilot_rays; ++i) {
+        for (const Step& s : pilot.subspan(size_t(i) * depth, depth)) {
+            if (s.pixels == 0) break;
+            if (!std::isfinite(s.pixels) || !std::isfinite(s.moment) || s.moment < 0 ||
+                (s.pixels < 0 && s.moment > 0) ||
+                !std::isfinite(s.power) || s.power < 0 || !std::isfinite(s.same) || s.cell >= kCells)
+                throw std::runtime_error("Invalid EARS pilot step");
+            if (s.power > 0) ++paths.stats.decisions;
+            paths.edges.emplace_back(s);
+            if (s.moment == 0) continue;
+            const double energy = std::sqrt(double(s.pixels) * s.moment);
+            pixels(s.footprint, [&](auto p) { image[p] += energy / 3; });
+            light += energy;
+            total += s.moment;
+        }
+        paths.offsets.push_back(paths.edges.size());
+    }
+
+    if (light > 0) {
+        const double floor = 0.05 * light / image.size();
+        double relative = 0.0;
+        for (auto& edge : paths.edges) {
+            if (edge.moment == 0) continue;
+            double weight = 0.0;
+            pixels(edge.step.footprint, [&](auto p) { weight += 1.0 / (floor + image[p]); });
+            edge.moment *= weight;
+            relative += edge.moment;
+        }
+        for (auto& edge : paths.edges)
+            edge.moment = 0.5 * (edge.step.moment + edge.moment * (total / relative));
+    }
+    return paths;
+}
+
+struct Costs {
+    double work = 0.0, variance = 0.0;
+    double score() const { return work * variance; }
+};
+
+// Each cell learns rates per unit of incident power. With absolute
+// reach p = power * rate, the cost term p C is proportional to power,
+// while M / p is proportional to the second moment divided by power.
+struct Cell {
+    double moment = 0, conditional = 0, work = 0, replay = 0;
+    void add(double power, double m, double v, double cost, double prefix) {
+        moment += m / power;
+        conditional += v / power;
+        work += cost * power;
+        replay += prefix * power;
+    }
+};
+using Cells = std::array<Cell, kCells>;
+
+// Propagate a complete suffix back to each visited surface. In the
+// squared image norm we neglect overlap between different edges. For
+// two continuations from this surface the shared signal extends only
+// as long as they choose the same specular events.
+Costs measure(Paths& paths, Cells& cells, Cell& global) {
+    Costs result;
+    for (int i = 0; i < paths.stats.pilot_rays; ++i) {
+        auto path = paths[i];
+        double raw = 0.0, shared = 0.0, moment = 0.0, cost = 0.0;
+        for (size_t j = path.size(); j > 0; --j) {
+            const Edge& edge = path[j - 1];
+            const Step& s = edge.step;
+            shared *= std::clamp(s.same, 0.0f, 1.0f);
+            if (s.power > 0) {
+                // Roulette in the suffix adds variance even for a
+                // completely smooth underlying signal.
+                const double v = std::max(0.0, moment - raw + kResidual * (raw - shared));
+                const double replay = double(j) - kScatterCost;
+                cost += kScatterCost;
+                cells[s.cell].add(s.power, moment, v, cost, replay);
+                global.add(s.power, moment, v, cost, replay);
+
+                const double n = edge.children;
+                if (n > 1) {
+                    moment -= (1.0 - 1.0 / n) * v;
+                    cost += (n - 1.0) * (cost + replay);
+                } else {
+                    moment /= n;
+                    cost *= n;
+                }
+                cost -= kScatterCost;
+            }
+            cost += edge.cost;
+            moment += edge.moment;
+            shared += edge.moment;
+            raw += edge.moment;
+        }
+        result.work += cost;
+        result.variance += std::max(kResidual * raw / kChildren, moment - (1.0 - kResidual) * raw);
+    }
+    return result;
+}
+
+// Given the current rates, play the decisions forward in expectation.
+// Reach is the expected multiplicity of the current prefix, including
+// roulette before any split. Each primary can branch at most once.
+void apply(Paths& paths, Policy& policy) {
+    policy.stats = paths.stats;
+    double sum = 0.0, sum2 = 0.0;
+    for (int i = 0; i < paths.stats.pilot_rays; ++i) {
+        double reach = 1.0, records = 0.0;
+        bool divided = false;
+        for (auto& edge : paths[i]) {
+            const Step& s = edge.step;
+            if (s.pixels > 0) records += reach;
+            if (s.power == 0) continue;
+            const auto& rate = policy.rates[s.cell];
+            const double n = s.power * double(rate[1]) / reach;
+            if (!divided && n * n > 2.0) {
+                // For integer k the next branch pays iff n² > k(k+1).
+                edge.children = std::clamp(std::ceil(std::sqrt(n * n + 0.25) - 0.5), 2.0, double(kChildren));
+                divided = true;
+                ++policy.stats.splits;
+            } else {
+                const double target = std::max(double(kMinReach), s.power * double(rate[0]));
+                edge.children = std::min(target / reach, 1.0);
+                policy.stats.terminated += reach * (1.0 - edge.children);
+            }
+            reach *= edge.children;
+        }
+        sum += records;
+        sum2 += records * records;
+    }
+    // Leave headroom for estimation error. This is only a sizing hint.
+    // The renderer checks the actual count before depositing a batch.
+    const double count = paths.stats.pilot_rays;
+    const double mean = sum / count;
+    const double variance = std::max(0.0, sum2 / count - mean * mean);
+    const double estimate = std::ceil(mean + 4.0 * std::sqrt(variance / count));
+    policy.records = int(std::clamp(estimate, 1.0, double(std::numeric_limits<int>::max())));
+}
+
+struct Trial {
+    Policy policy;
+    double score = 0.0;
+};
+
+Trial solve(Paths& paths, bool split) {
+    Policy policy;
+    policy.stats = paths.stats;
+    for (auto& edge : paths.edges) edge.children = 1.0;
+    // Two fixed-point updates and one evaluation on the same pilot.
+    for (int pass = 0;; ++pass) {
+        Cells cells{};
+        Cell global;
+        const Costs costs = measure(paths, cells, global);
+        if (pass == 2 || !(costs.variance > 0.0)) return {policy, costs.score()};
+
+        const double scale = std::sqrt(costs.work / costs.variance);
+        const double prior = std::min(1.0, 16.0 / paths.stats.decisions);
+        for (size_t j = 0; j < cells.size(); ++j) {
+            // Shrink the roulette estimate towards the global one. Only
+            // local evidence of conditional variance can justify a split.
+            const Cell& c = cells[j];
+            const double work = c.work + prior * global.work;
+            const double replay = c.replay + prior * global.replay;
+            const double r = scale * std::sqrt((c.moment + prior * global.moment) / work);
+            const double s = split ? scale * std::sqrt(c.conditional / (work + replay)) : 0.0;
+            auto& rate = policy.rates[j];
+            const double mix = pass == 0 ? 1.0 : 0.65;
+            // A pilot can miss a bright continuation, especially after
+            // an edit. Roulette may raise its power to one, never higher.
+            const auto update = [mix](float old, double value) {
+                const double blended = std::lerp(double(old), value, mix);
+                return float(std::min(blended, double(std::numeric_limits<float>::max())));
+            };
+            rate[0] = std::max(1.0f, update(rate[0], r));
+            rate[1] = update(rate[1], s);
+        }
+        apply(paths, policy);
+    }
+}
+
+} // namespace
+
+void Policy::validate() const {
+    if (records < 0) throw std::invalid_argument("Invalid EARS record estimate");
+    for (const auto& cell : rates)
+        for (const float rate : cell)
+            if (!std::isfinite(rate) || rate < 0)
+                throw std::invalid_argument("Invalid EARS continuation rate");
+}
+
+Policy fit(std::span<const Step> pilot, int depth, bool allow_splitting) {
+    if (depth < 1 || pilot.empty() || pilot.size() % depth || pilot.size() > std::numeric_limits<int>::max())
+        throw std::invalid_argument("Invalid EARS pilot dimensions");
+
+    auto paths = prepare(pilot, depth);
+    if (!paths.stats.decisions) return {.stats = paths.stats};
+
+    auto result = solve(paths, allow_splitting);
+    if (result.policy.stats.splits) {
+        const auto simple = solve(paths, false);
+        if (simple.score <= kBranchOverhead * result.score) return simple.policy;
+    }
+    return result.policy;
+}
+
+} // namespace ears

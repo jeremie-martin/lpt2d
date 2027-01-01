@@ -79,6 +79,7 @@ public:
     explicit RenderSession(int width, int height, Profiling profiling = Profiling::Off,
                            Sampling sampling = Sampling::Standard);
     RenderSession(int width, int height, Profiling profiling, const SamplingPlan& plan);
+    RenderSession(int width, int height, Profiling profiling, const ears::Policy& plan);
     ~RenderSession();
 
     RenderSession(const RenderSession&) = delete;
@@ -95,6 +96,11 @@ public:
 
     // Keep an owned snapshot so in-place edits between animation frames are visible.
     RenderResult render_animation_frame(Shot shot, int frame);
+
+    // Fit a continuation policy to an independent pilot on a representative
+    // shot. Reuse it until retrained or cleared. Both discard the last frame.
+    ears::Policy train_ears(const Shot& shot, int rays, bool split);
+    void clear_ears();
 
     // Measure noise with two independent probes. The session keeps the second
     // probe as its last frame. Neither contributes rays to the final picture.

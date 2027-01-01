@@ -57,6 +57,7 @@ struct RenderSession::Impl {
     void invalidate() {
         has_current_frame = false;
         previous.reset();
+        undeveloped.reset();
     }
 };
 
@@ -80,6 +81,11 @@ RenderSession::RenderSession(int width, int height, Profiling profiling, Samplin
 RenderSession::RenderSession(int width, int height, Profiling profiling, const SamplingPlan& plan)
     : RenderSession(width, height, profiling, Sampling::Weighted) {
     if (plan.pilot_rays()) impl_->layers = std::make_unique<LightLayers>(plan);
+}
+
+RenderSession::RenderSession(int width, int height, Profiling profiling, const ears::Policy& plan)
+    : RenderSession(width, height, profiling, Sampling::Weighted) {
+    impl_->renderer.set_ears(plan);
 }
 
 RenderSession::~RenderSession() { close(); }
@@ -136,6 +142,24 @@ SamplingPlan SamplingPlan::measure(const Shot& shot, int64_t rays, int max_lamps
     auto& r = pilot.impl_->renderer;
     r.upload_scene(shot.scene, bounds, shot.canvas, ray_grid(rays));
     return LightLayers::measure(r, shot, cfg, rays, max_lamps);
+}
+
+ears::Policy RenderSession::train_ears(const Shot& shot, int rays, bool split) {
+    if (rays < 1) throw std::invalid_argument("EARS pilot rays must be positive");
+    refuse_scene_fault(scene_fault(shot.scene));
+    const Bounds bounds = shot_bounds(shot);
+    const auto cfg = shot.trace.to_trace_config(0);
+    refuse_faulty(cfg, shot.trace.rays);
+    use();
+    if (impl_->layers) throw std::invalid_argument("EARS cannot be combined with a light allocation plan");
+    impl_->invalidate();
+    return impl_->renderer.train_ears(shot, bounds, cfg, rays, split);
+}
+
+void RenderSession::clear_ears() {
+    use();
+    impl_->invalidate();
+    impl_->renderer.clear_ears();
 }
 
 RenderResult RenderSession::render_shot(const Shot& shot, int frame) {
