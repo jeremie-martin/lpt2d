@@ -60,12 +60,23 @@ void Preview::restart(const Shot& shot, const Scene& scene, int frame, const std
     }
     // A size the GPU cannot hold is refused once, and then from memory: asking again is an
     // allocation of gigabytes that fails, every time the window is drawn.
-    if (refused_ && refused_->width == width && refused_->height == height)
+    const bool denoise = shot.trace.denoise;
+    if (refused_ && refused_->width == width && refused_->height == height && (denoise || !refused_->denoise))
         throw std::runtime_error(refused_->why);
+    bool only_denoised = false; // it is the denoiser that does not fit
     try {
         renderer_.resize(width, height);
+        if (denoise) {
+            try {
+                renderer_.hold_denoiser();
+            } catch (const std::runtime_error&) {
+                only_denoised = true;
+                renderer_.resize(1, 1);
+                throw;
+            }
+        }
     } catch (const std::runtime_error& e) {
-        refused_ = Refused{width, height, e.what()};
+        refused_ = Refused{width, height, only_denoised, e.what()};
         width_ = height_ = 1; // what the renderer is left with
         throw;
     }
@@ -80,7 +91,7 @@ void Preview::restart(const Shot& shot, const Scene& scene, int frame, const std
     aspect_ = shot.canvas.aspect();
 
     renderer_.upload_scene(scene_, camera_);
-    renderer_.upload_fills(scene_, camera_, trace_.intensity);
+    renderer_.upload_fills(scene_, camera_, trace_);
     renderer_.clear();
     trace_seconds_ = 0.0;
     shown_rays_ = -1;
@@ -107,7 +118,8 @@ void Preview::update(const Shot& shot, const Scene& scene, int frame, const Prev
     const bool same_view = free_ == view.has_value() &&
                            (view ? camera_ == view->bounds : camera_ == camera_bounds(shot) && aspect_ == shot.canvas.aspect());
     const bool same_content = ready_ && !stale_ && same_view && trace.depth == trace_.depth && trace.intensity == trace_.intensity &&
-                              trace.seed_mode == trace_.seed_mode && trace.frame == trace_.frame && scene == scene_;
+                              trace.seed_mode == trace_.seed_mode && trace.frame == trace_.frame &&
+                              trace.denoise == trace_.denoise && scene == scene_;
     const double now = now_seconds();
     if (!same_content) {
         changing_ = options.coarse_while_changing && now - changed_at_ < kChangingSeconds;

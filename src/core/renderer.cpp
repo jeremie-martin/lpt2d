@@ -103,6 +103,7 @@ bool Renderer::init() {
 
 bool Renderer::hold(int width, int height) {
     glow_.release();
+    denoiser_.release();
     delete_framebuffers();
     width_ = width;
     height_ = height;
@@ -143,6 +144,8 @@ void Renderer::shutdown() {
     emitters_.clear();
     linespace_.reset();
     glow_.shutdown();
+    denoiser_.shutdown();
+    places_.drop();
     neon_.shutdown();
     measurer_.reset();
     fills_.drop();
@@ -280,6 +283,12 @@ void Renderer::delete_framebuffers() {
     if (display_fbo_) { glDeleteFramebuffers(1, &display_fbo_); display_fbo_ = 0; }
     delete_inside_buffers();
     if (float_texture_) { glDeleteTextures(1, &float_texture_); float_texture_ = 0; }
+    if (places_fbo_) {
+        glDeleteFramebuffers(1, &places_fbo_);
+        glDeleteTextures(1, &places_texture_);
+        glDeleteRenderbuffers(1, &places_stencil_);
+        places_fbo_ = places_texture_ = places_stencil_ = 0;
+    }
     if (display_texture_) { glDeleteTextures(1, &display_texture_); display_texture_ = 0; }
 }
 
@@ -391,6 +400,7 @@ void Renderer::clear(double room) {
     glClear(GL_COLOR_BUFFER_BIT);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     total_rays_ = 0;
+    denoised_at_.reset();
     last_trace_rays_ = 0;
 }
 
@@ -617,7 +627,8 @@ void Renderer::draw_insides(const Insides& insides, const Bounds& bounds, int wi
     glDisable(GL_BLEND);
 }
 
-void Renderer::upload_fills(const Scene& scene, const Bounds& bounds, float intensity) {
+void Renderer::upload_fills(const Scene& scene, const Bounds& bounds, const TraceConfig& cfg) {
+    const float intensity = cfg.intensity;
     const auto material = [&](const Shape& shape) -> const Material& {
         return resolve_material_id(shape_material_id(shape), scene.materials);
     };
@@ -636,8 +647,63 @@ void Renderer::upload_fills(const Scene& scene, const Bounds& bounds, float inte
         return found->second;
     });
     neon_.upload(scene, intensity);
+    places_.drop();
+    denoising_ = cfg.denoise;
+    denoised_at_.reset();
+    if (denoising_) {
+        // Bodies that overlap add up, so the numbers are in no order: a sum is then the number of no other.
+        uint32_t body = 0;
+        places_.upload(scene, [&](const Shape&) -> std::optional<Vec3> {
+            uint32_t number = ++body * 0x9e3779b9u;
+            number = (number ^ number >> 15) * 0x2c1b3c6du;
+            return Vec3{(float)(1 + (number >> 12) % 2047), 0.0f, 0.0f};
+        });
+    }
     check_gl("Renderer: the GPU cannot hold the insides of the shapes");
     draw_fills(bounds);
+}
+
+void Renderer::hold_denoiser() {
+    denoiser_.hold(width_, height_);
+    hold_bodies();
+}
+
+void Renderer::hold_bodies() {
+    if (places_fbo_) return;
+    clear_gl_errors();
+    glGenTextures(1, &places_texture_);
+    glBindTexture(GL_TEXTURE_2D, places_texture_);
+    glTexStorage2D(GL_TEXTURE_2D, 1, GL_R32F, width_, height_);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glGenRenderbuffers(1, &places_stencil_);
+    glBindRenderbuffer(GL_RENDERBUFFER, places_stencil_);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_STENCIL_INDEX8, width_, height_);
+    glGenFramebuffers(1, &places_fbo_);
+    glBindFramebuffer(GL_FRAMEBUFFER, places_fbo_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, places_texture_, 0);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, places_stencil_);
+    check_gl("Renderer: the GPU cannot hold where the bodies are");
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+        throw std::runtime_error("Renderer: this GPU cannot draw where the bodies are");
+}
+
+void Renderer::draw_bodies(const Bounds& bounds) {
+    hold_bodies();
+    glBindFramebuffer(GL_FRAMEBUFFER, places_fbo_);
+    draw_insides(places_, bounds, width_, height_);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+void Renderer::denoise(float exposure) {
+    flush_linespace();
+    if (denoised_at_ == exposure) return;
+    draw_bodies(last_upload_bounds_);
+    const float a_ray = per_ray() * std::exp2(exposure);
+    std::array<float, 9> to_light;
+    for (int i = 0; i < 9; ++i) to_light[i] = wxyz_to_rgb_matrix()[i] * a_ray;
+    denoised_ = denoiser_.run(float_texture_, places_texture_, to_light, a_ray, width_, height_);
+    denoised_at_ = exposure;
 }
 
 void Renderer::draw_fills(const Bounds& bounds) {
@@ -833,6 +899,7 @@ void Renderer::trace(const TraceConfig& cfg, int64_t rays) {
     check_gl("Renderer: the GPU did not trace"); // before the rays are counted
     last_trace_rays_ = rays;
     total_rays_ += rays;
+    denoised_at_.reset();
     intensity_ = cfg.intensity;
 
     // What was traced is read next, by the deposit or by read_segments, and the count is set back.
@@ -865,13 +932,15 @@ bool Renderer::settle() {
 
 void Renderer::update_display(const Look& look, float frame_height) {
     flush_linespace();
+    const bool clean = denoising_ && per_ray() > 0.0f; // without light there is no noise
+    if (clean) denoise(look.exposure);
     clear_gl_errors();
     glUseProgram(pp_program_);
     // What has accumulated in a pixel grows with the rays traced and falls with the pixels per
     // world unit (a smaller pixel catches less of a ray). per_ray() takes both out, and gives each
     // ray its part of the lights' power.
     float to_light[9];
-    for (int i = 0; i < 9; ++i) to_light[i] = wxyz_to_rgb_matrix()[i] * per_ray();
+    for (int i = 0; i < 9; ++i) to_light[i] = clean ? (i % 4 ? 0.0f : std::exp2(-look.exposure)) : wxyz_to_rgb_matrix()[i] * per_ray();
     glUniformMatrix3fv(pp_loc_.to_light, 1, GL_TRUE, to_light); // row-major here, column-major in GL
     const Vec3 gain = exposure_gain(look);
     glUniform3f(pp_loc_.exposure, gain.r, gain.g, gain.b);
@@ -912,7 +981,7 @@ void Renderer::update_display(const Look& look, float frame_height) {
         glUseProgram(pp_program_);
         glUniform1i(pp_loc_.excess, excess);
         glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, float_texture_);
+        glBindTexture(GL_TEXTURE_2D, clean ? denoised_ : float_texture_);
         glActiveTexture(GL_TEXTURE1);
         glBindTexture(GL_TEXTURE_2D, fill_target_.texture);
         glActiveTexture(GL_TEXTURE2);
@@ -955,9 +1024,31 @@ void Renderer::read_pixels(std::vector<uint8_t>& out_rgb, const Look& look, floa
     flip_rgb8_rows(out_rgb.data(), width_, height_);
 }
 
-void Renderer::read_light(std::vector<float>& out_rgb) {
+void Renderer::read_denoiser_input(std::vector<float>& bodies, float& a_ray) {
+    if (!denoising_) throw std::invalid_argument("Renderer: this light was not traced to be denoised");
+    draw_bodies(last_upload_bounds_);
+    bodies.resize((size_t)width_ * (size_t)height_);
+    glBindTexture(GL_TEXTURE_2D, places_texture_);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glGetTexImage(GL_TEXTURE_2D, 0, GL_RED, GL_FLOAT, bodies.data());
+    for (float& body : bodies) body = std::fmod(body, 2048.0f); // as denoise.comp takes them
+    a_ray = per_ray();
+}
+
+void Renderer::read_light(std::vector<float>& out_rgb, std::optional<float> exposure) {
     flush_linespace();
     const size_t pixels = (size_t)width_ * (size_t)height_;
+    if (exposure && !denoising_) throw std::invalid_argument("Renderer: this light was not traced to be denoised");
+    if (exposure && per_ray() > 0.0f) {
+        denoise(*exposure);
+        out_rgb.resize(pixels * 3);
+        glBindTexture(GL_TEXTURE_2D, denoised_);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glGetTexImage(GL_TEXTURE_2D, 0, GL_RGB, GL_FLOAT, out_rgb.data());
+        const float scale = std::exp2(-*exposure);
+        for (float& v : out_rgb) v *= scale;
+        return;
+    }
     std::vector<float> raw(pixels * 3);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);

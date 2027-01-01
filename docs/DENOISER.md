@@ -1,0 +1,117 @@
+# The Denoiser
+
+`trace.denoise` shows the light of a few hundred thousand rays about as many
+more rays would give it. It is off unless a shot says otherwise
+(`--denoise`, `TraceDefaults(denoise=True)`, "Denoise" in the GUI's Shot tab), and
+off, a frame has the same bytes as without it.
+
+It changes only what the look is applied to. What was traced stays:
+`read_light()` returns it, `read_light(exposure)` returns it denoised.
+Measure with the first. What the denoiser shows is a good guess.
+
+## What it reads
+
+Noise here is thin straight lines, one for each ray, and so is much of what is
+not noise: the edge of a beam, a ray in glass, a caustic. The picture alone does
+not tell them apart. Two things that the renderer knows do:
+
+- **How noisy the light must be.** One ray brings a known amount to the pixels
+  it crosses, so the variance of a pixel is its light times that amount, times
+  a factor for the scene that stays the same whatever the ray count (0.15 to
+  0.85; 0.4 is used). Nothing has to be measured and no ray is traced twice.
+- **Where the bodies end.** A number for the bodies each pixel is in, drawn from
+  the same geometry as the fills.
+
+It works on light in units of the display's white, so it weighs differences by
+what is seen of them: for another exposure it runs again, without new rays.
+
+## What it does
+
+1. Every block of 4x4 pixels becomes one cell: its light, how far each pixel is
+   from the block's mean against the noise expected there, where a body ends, and
+   how the spread that is found compares with the one expected.
+2. A network of about ten thousand numbers reads the cells at a quarter of the
+   size, an eighth and a sixteenth, and says three numbers a cell for each of six
+   passes: how alike two pixels must be to be averaged, how straight a ramp must
+   be, and how much passes from one body to another.
+3. Six passes of nine taps average the light, each reaching twice as far as the
+   one before, up to 32 pixels. A tap counts if it is like the middle, or if it and
+   the one opposite lie on a straight ramp with the middle. So the light inside a
+   gradient is averaged without being flattened.
+
+The network never makes a pixel. All it can do is average too much or too
+little: there are no invented shapes, and the sum of the light stays the same to
+within a percent.
+
+`src/shaders/denoise.comp` is what runs. `tools/denoiser/model.py` is the same in
+PyTorch, to train it, and `tests/_denoise.py` in NumPy, which
+`tests/test_denoise.py` holds the engine to.
+
+## What it gains
+
+63 shots that were not trained on, nor any variation of them, at 1920x1080 on an Iris Xe,
+each with its own look, against two references of 64 million rays (`tools/denoiser/judge.py`).
+The light is compared, without fills and glowing insides. Times are of the whole frame,
+denoising included, and medians.
+
+| rays | PSNR plain | denoised | SSIM plain | denoised | pixels off by > 3 levels | denoised | ms plain | denoised | worth how many times the rays: median | a tenth of shots under | least |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 125k | 28.6 | 42.5 | 0.657 | 0.993 | 86% | 22% | 75 | 97 | 25 | 14 | 5.0 |
+| 250k | 31.6 | 45.0 | 0.774 | 0.995 | 80% | 13% | 108 | 126 | 23 | 12 | 4.2 |
+| 500k | 34.7 | 47.5 | 0.863 | 0.997 | 70% | 8% | 164 | 188 | 20 | 11 | 3.6 |
+| 1M | 37.7 | 49.9 | 0.921 | 0.998 | 56% | 5% | 294 | 313 | 17 | 9 | 3.1 |
+| 2M | 40.8 | 52.4 | 0.957 | 0.998 | 38% | 3% | 550 | 555 | 15 | 9 | 2.6 |
+| 4M | 43.9 | 54.8 | 0.978 | 0.999 | 21% | 2% | 1045 | 1061 | 13 | 7 | 2.3 |
+
+In no shot and at no ray count was it worse than plain. What a denoised frame is worth
+beyond 8 million rays is extrapolated.
+
+Time to reach a given quality, each way with as many rays as it takes:
+
+| PSNR | plain | denoised | faster: median | a tenth of shots under | least |
+|---|---|---|---|---|---|
+| 35 dB | 259 ms | 97 ms | 2.6 | 1.3 | 0.8 |
+| 40 dB | 697 ms | 100 ms | 6.7 | 2.5 | 1.3 |
+| 45 dB | 1906 ms | 163 ms | 10.3 | 5.6 | 2.7 |
+| 50 dB | 4625 ms | 440 ms | 10.1 | 5.0 | 3.1 |
+
+(One shot did not reach 45 dB and three not 50 dB with 4 million denoised rays. The denoised
+side starts at 125k rays, more than 35 dB takes.)
+
+Denoising adds 17 to 21 ms to a frame at 1920x1080 on the Iris Xe and 9 ms on a Radeon
+Pro WX 3200 (4 ms at 1280x720), whatever the rays.
+
+## Where it fails
+
+- Thin faint lines at the level of the noise are averaged away: weak caustics and
+  single reflections far from their source. Shots full of them gain least.
+- A slope weaker than the noise is flattened, by about a percent of the light.
+- What is left of the noise is soft and wide, in patches of 16 pixels and more, which no
+  filter of this reach can remove. A still hides it. A film shows it as a slow
+  flicker: in six moving shots, 250k rays denoised flickered less than 4M plain
+  rays from pixel to pixel (1.2 levels against 1.4) but more in patches of 16 pixels
+  (0.57 against 0.30; 1M denoised 0.37). With `seed_mode: decorrelated` the patches are
+  about three times as strong as with 4M plain rays. For a film use the deterministic
+  seed and more rays than for a still.
+
+## What did not help
+
+A network four times the size, filters in twice as many directions, a second stage
+on a smaller picture, a seventh pass, filtering twice: all within 0.2 dB of this one, or under it.
+Measuring the noise from two halves of the rays gained 0.1 dB and cost a second gather
+(40 ms). Open Image Denoise as it comes changes next to nothing: lines are detail to it.
+
+## Training it
+
+```bash
+python tools/denoiser/data.py data/train SHOTS/*.json --size 1920x1080
+python tools/denoiser/data.py data/held_back OTHER/*.json --size 1920x1080 --whole
+python tools/denoiser/train.py runs/new.pt data/train data/held_back --minutes 20
+python tools/denoiser/export.py runs/new.pt src/core/denoise_weights.inc
+cmake --build build -j$(nproc)
+```
+
+`train.py` and `export.py` need PyTorch, which nothing else here does. Keep
+variations of one scene on the same side of the split: a picture that is nearly in
+the training set says nothing. `judge.py` measures the engine itself, with each
+shot's own look.

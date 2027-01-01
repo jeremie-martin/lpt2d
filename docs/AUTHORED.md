@@ -45,7 +45,8 @@ normalized authored model:
   `materials`, `shapes`, `lights`, and `groups` blocks
 - `look`, `trace`, and material objects store their full canonical field sets; the
   `emission_spectrum` of a material is written only where it is not even white
-- authored `trace` includes `seed_mode`
+- authored `trace` includes `seed_mode`; `denoise` is written only where it is `true`
+  ([DENOISER.md](DENOISER.md))
 
 ## Materials
 

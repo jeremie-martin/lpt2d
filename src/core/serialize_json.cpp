@@ -686,7 +686,7 @@ Json write_look(const Look& look) {
 }
 
 TraceDefaults read_trace(const Json& json, std::string_view context) {
-    reject_unknown_keys(json, {"rays", "batch", "depth", "intensity", "seed_mode"}, context);
+    reject_unknown_keys(json, {"rays", "batch", "depth", "intensity", "seed_mode", "denoise"}, context);
     TraceDefaults trace;
         trace.rays = read_int<int64_t>(require_key(json, "rays", context), std::string(context) + ".rays");
         trace.batch = read_int(require_key(json, "batch", context), std::string(context) + ".batch");
@@ -694,13 +694,19 @@ TraceDefaults read_trace(const Json& json, std::string_view context) {
         trace.intensity = read_required_float(json, "intensity", context);
         trace.seed_mode = read_seed_mode(require_key(json, "seed_mode", context),
                                          std::string(context) + ".seed_mode");
+        if (const Json* denoise = find_key(json, "denoise")) {
+            if (!denoise->is_boolean()) throw std::runtime_error(std::string(context) + ".denoise must be true or false");
+            trace.denoise = denoise->get<bool>();
+        }
     return trace;
 }
 
 Json write_trace(const TraceDefaults& trace) {
-    return Json{{"rays", trace.rays}, {"batch", trace.batch}, {"depth", trace.depth},
-                {"intensity", trace.intensity},
-                {"seed_mode", seed_mode_to_string(trace.seed_mode)}};
+    Json out{{"rays", trace.rays}, {"batch", trace.batch}, {"depth", trace.depth},
+             {"intensity", trace.intensity},
+             {"seed_mode", seed_mode_to_string(trace.seed_mode)}};
+    if (trace.denoise) out["denoise"] = true; // written only when it is on
+    return out;
 }
 
 Scene read_scene(const Json& root) {

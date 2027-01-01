@@ -142,7 +142,7 @@ void RenderSession::trace_frame(const Shot& shot, int frame, Update update) {
             r.relight(shot.scene, bounds);
         else
             r.upload_scene(shot.scene, bounds, {}, ray_grid(shot.trace.rays));
-        r.upload_fills(shot.scene, bounds, trace.intensity);
+        r.upload_fills(shot.scene, bounds, trace);
     }
     r.clear();
 
@@ -171,7 +171,7 @@ RenderResult RenderSession::render_animation_frame(Shot shot, int frame) {
                 prev.trace == shot.trace && prev.camera == shot.camera)
                 return postprocess(shot.look);
             // The sky encloses the view. Emissive interiors bake in intensity.
-            update = shot.scene.sky.intensity == 0 && prev.trace.intensity == shot.trace.intensity
+            update = shot.scene.sky.intensity == 0 && prev.trace.intensity == shot.trace.intensity && prev.trace.denoise == shot.trace.denoise
                          ? Update::View : Update::Lighting;
         } else if (same_bodies(prev.scene, shot.scene)) {
             update = Update::Lighting;
@@ -241,13 +241,22 @@ std::vector<uint8_t> RenderSession::region(const Shot& shot, RegionOf kind, cons
     return mask;
 }
 
-std::vector<float> RenderSession::read_light() {
+std::vector<float> RenderSession::read_light(std::optional<float> exposure) {
     use();
     if (!impl_->has_current_frame)
         throw std::runtime_error("RenderSession: no frame has been rendered to read light from");
     std::vector<float> light;
-    impl_->renderer.read_light(light);
+    impl_->renderer.read_light(light, exposure);
     return light;
+}
+
+RenderSession::DenoiserInput RenderSession::denoiser_input() {
+    use();
+    if (!impl_->has_current_frame)
+        throw std::runtime_error("RenderSession: no frame has been rendered to denoise");
+    DenoiserInput input;
+    impl_->renderer.read_denoiser_input(input.bodies, input.a_ray);
+    return input;
 }
 
 RenderProfile RenderSession::profile() {

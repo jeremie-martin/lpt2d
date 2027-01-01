@@ -177,8 +177,9 @@ TEST(browsing_is_lazy_and_keeps_the_preview_intact) {
 }
 
 TEST(preview_final_frame_is_the_headless_frame_bit_for_bit) {
-    for (const char* name : {"prism", "three_spheres"}) {
+    for (const auto& [name, denoise] : {std::pair{"prism", false}, {"three_spheres", false}, {"prism", true}}) {
         Shot shot = small_shot(name, 700'000);
+        shot.trace.denoise = denoise;
         shot.trace.batch = 150'000; // four full batches and a tail
         RenderSession session(shot.canvas.width, shot.canvas.height);
         const RenderResult headless = session.render_shot(shot);

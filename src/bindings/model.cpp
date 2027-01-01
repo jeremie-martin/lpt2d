@@ -776,14 +776,15 @@ void bind_model(nb::module_& m) {
     // ── TraceDefaults ────────────────────────────────────────────
     nb::class_<TraceDefaults>(m, "TraceDefaults")
         .def("__init__", [](TraceDefaults* t, int64_t rays, int batch, int depth, float intensity,
-                            nb::object seed_mode_obj) {
-            new (t) TraceDefaults{rays, batch, depth, intensity, parse_seed_mode_arg(seed_mode_obj)};
+                            nb::object seed_mode_obj, bool denoise) {
+            new (t) TraceDefaults{rays, batch, depth, intensity, parse_seed_mode_arg(seed_mode_obj), denoise};
         }, "rays"_a = 10'000'000, "batch"_a = 200'000, "depth"_a = 12, "intensity"_a = 1.0f,
-           "seed_mode"_a = nb::cast("deterministic"))
+           "seed_mode"_a = nb::cast("deterministic"), "denoise"_a = false)
         .def_rw("rays", &TraceDefaults::rays)
         .def_rw("batch", &TraceDefaults::batch)
         .def_rw("depth", &TraceDefaults::depth)
         .def_rw("intensity", &TraceDefaults::intensity)
+        .def_rw("denoise", &TraceDefaults::denoise)
         .def_prop_rw("seed_mode",
             [](const TraceDefaults& t) { return seed_mode_to_string(t.seed_mode); },
             [](TraceDefaults& t, nb::object obj) { t.seed_mode = parse_seed_mode_arg(obj); });

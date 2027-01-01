@@ -447,6 +447,8 @@ void shot_tab(App& app) {
     ImGui::DragInt("Depth", &shot.trace.depth, 0.2f, 1, 10'000, "%d", ImGuiSliderFlags_AlwaysClamp);
     hint("How many surfaces a ray may meet.");
     drag_intensity("Intensity", shot.trace.intensity);
+    ImGui::Checkbox("Denoise", &shot.trace.denoise);
+    hint("Show what about ten times as many rays would give.");
     if (ImGui::TreeNode("More")) {
         ImGui::DragInt("Batch", &shot.trace.batch, 1000.0f, 1000, 4'000'000, "%d", ImGuiSliderFlags_AlwaysClamp);
         hint("Rays per GPU dispatch in a final render (CLI, Python, Export). The preview sizes its own steps to stay responsive.");

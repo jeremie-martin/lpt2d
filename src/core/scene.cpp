@@ -375,6 +375,7 @@ TraceConfig TraceDefaults::to_trace_config(int frame) const {
         .intensity = intensity,
         .seed_mode = seed_mode,
         .frame = frame,
+        .denoise = denoise,
     };
 }
 

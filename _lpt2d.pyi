@@ -761,6 +761,7 @@ class TraceDefaults:
         depth: int = 12,
         intensity: float = 1.0,
         seed_mode: object = "deterministic",
+        denoise: bool = False,
     ) -> None: ...
     @property
     def rays(self) -> int: ...
@@ -778,6 +779,10 @@ class TraceDefaults:
     def intensity(self) -> float: ...
     @intensity.setter
     def intensity(self, arg: float, /) -> None: ...
+    @property
+    def denoise(self) -> bool: ...
+    @denoise.setter
+    def denoise(self, arg: bool, /) -> None: ...
     @property
     def seed_mode(self) -> str: ...
     @seed_mode.setter
@@ -1030,13 +1035,20 @@ class RenderSession:
         """The pixels of a shot whose middle is inside a closed shape, by its id or by its
         material's name: bool (height, width). Renders nothing."""
         ...
-    def read_light(self) -> numpy.ndarray:
+    def read_light(self, exposure: float | None = None) -> numpy.ndarray:
         """Light of the last traced frame before the look: float32 linear sRGB, shape (height, width, 3).
 
         A pixel holds the length of ray inside it times the ray's colour, over its area in world
         units, per ray traced and times the lights' intensity: a lamp of intensity 1 alone gives
         1 / (2 pi r) at distance r, whatever the ray count, the image size and the zoom.
+
+        At an `exposure` it is that light denoised for a look with that one; `TraceDefaults.denoise`
+        must have been on.
         """
+        ...
+    def denoiser_input(self) -> tuple[numpy.ndarray, float]:
+        """What the denoiser knows of that frame besides its light: a number for the bodies each
+        pixel is in, float32 (height, width), and what one ray going once across a pixel brings."""
         ...
     def trace_paths(self, shot: Shot, rays: int, frame: int = 0) -> numpy.ndarray:
         """Pieces of the paths of `rays` rays, undrawn: float32 (segments, 12) = start x, y, end x, y, colour at start, colour at end (white-normalised XYZ per ray), how far behind the start the ray meets its neighbours (1e30: nowhere, or it has none), the ray's number in [0, 1)."""

@@ -14,8 +14,8 @@ consistently across C++, Python, JSON, shaders, GUI, and documentation.
 | **Camera2D** | Authored camera framing. Optional `bounds`, `center`, or `width`. |
 | **Canvas** | Output pixel dimensions (`width`, `height`). |
 | **Look** | Settings saved in JSON for converting light to pixels in `postprocess.frag`. |
-| **TraceDefaults** | Authored ray-tracing parameters (`rays`, `batch`, `depth`, `intensity`, `seed_mode`). |
-| **TraceConfig** | Runtime trace parameters (`batch_size`, `depth`, `intensity`, `seed_mode`, `frame`). |
+| **TraceDefaults** | Authored ray-tracing parameters (`rays`, `batch`, `depth`, `intensity`, `seed_mode`, `denoise`). |
+| **TraceConfig** | Runtime trace parameters (`batch_size`, `depth`, `intensity`, `seed_mode`, `frame`, `denoise`). |
 
 ## Shapes
 

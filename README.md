@@ -75,6 +75,9 @@ This builds:
 # Also save the light before the look is applied, as a linear float image
 ./build/lpt2d-cli --scene scenes/prism.json --output render.png --hdr render.pfm
 
+# Few rays, denoised: about what ten times as many give
+./build/lpt2d-cli --scene scenes/prism.json --output render.png --rays 500000 --denoise
+
 # Print what the frame's time went to
 ./build/lpt2d-cli --scene scenes/prism.json --output render.png --profile times
 
