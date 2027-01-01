@@ -147,19 +147,28 @@ rates with ffmpeg and seen at 1920x1080, in dB to frames of 48M rays. This imita
 | 4K, 4M | 4K | 45.1 | 45.4 | 31.9 |
 | 4K, 16M | 4K | 45.6 | 46.5 | 32.3 |
 
-So render in 4K, with 4M to 16M rays. At the rate of 1080p, 48M rays are at most 0.7 dB better than 4M, 1M loses up to
-2 dB, and added grain helps nothing. What is full of fine light suffers most, whatever the rays.
+At the rate of 1080p, 48M rays are at most 0.7 dB better than 4M, 1M loses up to 2 dB, and added grain helps
+nothing. What is full of fine light suffers most, whatever the rays.
 
-A first real upload, P65 turning in 2160x3840 at 60 frames a second with 8M rays, was offered in 4K after four
-minutes. Against the file sent, seen at 1080x1920: 47.7 dB in 4K (VP9, 3.9 Mbit/s), 46.0 in 1440p, 43.6 in 1080p
-H.264 (1.1 Mbit/s) and 42.4 in 1080p VP9 (0.3 Mbit/s).
+Two films were then really sent, each in 2160x3840 and in 1080x1920, at 60 frames a second with 8M rays. A browser
+showing a Short 982 pixels wide was given 1080p in AV1. That stream has the same rate whatever was sent, and is
+as good to within a decibel, to clean frames made in 1080p and to clean frames made in 4K and reduced:
+
+| 1080p in AV1 | rate | sent in 4K | sent in 1080p |
+|---|---|---|---|
+| P65 turning | 0.23 Mbit/s | 43.2 and 43.3 dB | 42.9 and 42.4 dB |
+| Annular | 0.6 Mbit/s | 40.9 and 41.5 dB | 41.1 and 40.7 dB |
+
+What was sent in 4K is also offered in 1440p and 4K, where P65 turning is at 46.1 and 47.3 dB (AV1 and VP9): that is
+for who watches on a large screen or asks for it. So 1080p will do for Shorts, and 4K for a film to keep. Judge
+what YouTube makes of a film after a quarter of an hour: its first streams are larger than those that stay.
 
 On an RTX 4090 a frame of that size took 60 to 155 ms from scene to file in three films, two with 8M rays and
 one with 16M: 2 to 5 minutes for 30 to 40 s at 60 frames a second. Encoding runs beside the renderer and takes 65 to 70 ms,
 so below that more speed in the renderer brings nothing.
 
 ```python
-anim.render(animate, timeline, "short.mp4", settings=Shot.preset("final", width=2160, height=3840, rays=8_000_000))
+anim.render(animate, timeline, "short.mp4", settings=Shot.preset("final", width=1080, height=1920, rays=8_000_000))
 ```
 
 ## Where it fails
