@@ -89,25 +89,60 @@ Denoising adds 17 to 21 ms to a frame at 1920x1080 on the Iris Xe, 9 on a Radeon
 WX 3200 and 8 on an NVIDIA T600, whatever the rays. At 1280x720 the last two take 3 to 6,
 and the T600 about 33 at 3840x2160.
 
+## How many rays
+
+A faint line and the trace of a single ray look alike, so faint detail is what the denoiser loses
+first, and rays are what bring it back. Of detail thinner than 9 pixels at 1080p (17 at 4K), this much
+of its contrast is left, on 24 shots against two references of 256 million rays:
+
+| rays | 500k | 1M | 2M | 4M | 8M | 16M | 32M |
+|---|---|---|---|---|---|---|---|
+| 1 to 4 levels of 255, 1920x1080 | 85% | 88% | 91% | 93% | 95% | 96% | 97% |
+| the same, 3840x2160 | 84% | 87% | 90% | 93% | 94% | 96% | 97% |
+| the same, the worst shot, 1920x1080 | 46% | 50% | 53% | 58% | 62% | 67% | 74% |
+| 4 to 16 levels, 1920x1080 | 95% | 96% | 98% | 99% | 99% | 100% | 100% |
+
+- **To look around**: 500k to 1M.
+- **A film**: 4M a frame, 8M if it is full of fine caustics, with the deterministic seed.
+- **A finished still**: 16M to 32M.
+
+A picture of 3840x2160 needs no more rays than one of 1920x1080: with the same number it is 0.2 to
+0.6 dB behind. On an Iris Xe it takes 0.4 s with 1M rays and 0.9 s with 4M (median of three shots), and line
+space holds 2.4 GB.
+
+## Films
+
+Seven films at 1920x1080 with turning glass, moving lamps and caustics: how much a frame differs from the one
+before where it should not, in levels of 255, by pixel and in patches of 16 pixels. The films themselves
+change by 4.6 and 2.8.
+
+| rays | by pixel, plain | denoised | in patches, plain | denoised |
+|---|---|---|---|---|
+| 500k | 5.9 | 1.8 | 1.34 | 0.98 |
+| 1M | 4.2 | 1.4 | 0.95 | 0.73 |
+| 2M | 3.0 | 1.2 | 0.68 | 0.55 |
+| 4M | 2.2 | 0.9 | 0.48 | 0.40 |
+| 8M | 1.5 | 0.7 | 0.34 | 0.29 |
+
+That is with `seed_mode: deterministic`, the default. With `decorrelated` the patches flicker 1.3 times as
+much. One of the seven was nearly clean without the denoiser, which added up to 0.35 levels by pixel there.
+
 ## Where it fails
 
-- Thin faint lines at the level of the noise are averaged away: weak caustics and
-  single reflections far from their source. Shots full of them gain least.
+- Thin faint lines at the level of the noise are averaged away: weak caustics and single reflections far
+  from their source.
 - A slope weaker than the noise is flattened, by about a percent of the light.
 - What is left of the noise is soft and wide, in patches of 16 pixels and more, which no
-  filter of this reach can remove. A still hides it. A film shows it as a slow
-  flicker: in six moving shots (standard sampler), 250k rays denoised flickered less than 4M plain
-  rays from pixel to pixel (1.2 levels against 1.4) but more in patches of 16 pixels
-  (0.57 against 0.30; 1M denoised 0.37). With `seed_mode: decorrelated` the patches are
-  about three times as strong as with 4M plain rays. For a film use the deterministic
-  seed and more rays than for a still.
+  filter of this reach can remove. A still hides it. In a film it is a slow shimmer.
 
 ## What did not help
 
 A network four times the size, filters in twice as many directions, a second stage
 on a smaller picture, a seventh pass, filtering twice: all within 0.2 dB of this one, or under it.
 Measuring the noise from two halves of the rays gained 0.1 dB and cost a second gather
-(40 ms). Denoising
+(40 ms). Faint detail
+stays within 2% of what it is when the training counts lost detail or flicker as worse mistakes, and when
+the filter looks in eight directions or in others. Denoising
 steep and flat rays apart, which line space keeps apart anyway, gained 0.1 to 0.3 dB and cost a second
 run of the filter. Open Image Denoise as it comes changes next to nothing: lines are detail to it.
 
