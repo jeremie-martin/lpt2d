@@ -69,11 +69,11 @@ void observe_piece(vec2 a, vec2 b, mat4x3 colour, vec4 start, float scale, vec4 
 uniform uint uLifetime[32]; // Sobol dimension 12
 uniform float uMinReach;
 uint lifetime_coordinate;
-// Before a split the lifetime and its upper bound are integer ticks
-// on the 24-bit sample grid. Up to eight copies fit exactly in a uint.
+// One tick on the 24-bit sample grid. Up to eight copies of the
+// interval fit exactly in a uint, even after a prior roulette.
 const float TICKS = 16777216.0;
 uint lifetime;
-float reach = 1.0;
+uint extent = 1u << 24u;
 float branch_weight = 1.0; // scale drawing only, never the material decisions
 
 layout(std430, binding = 12) readonly buffer PolicyBuf { vec2 rates[]; };
@@ -92,11 +92,10 @@ uint fade_seed;
 uint rotation = 0u; // cyclic shift of future random coordinates
 
 void split_lifetime(uint n, uint sibling) {
-    uint width = uint(reach * TICKS);
-    uint total = n * width;
-    lifetime = n * lifetime + sibling * width;
-    if (lifetime >= total) lifetime -= total;
-    reach = float(total) / TICKS;
+    // Tile the enlarged interval with copies of the original uniform
+    // lifetime. Over all input ticks every output tick occurs once.
+    lifetime += sibling * extent;
+    extent *= n;
 }
 
 void enqueue(uint index, uint n) {
@@ -109,15 +108,15 @@ void enqueue(uint index, uint n) {
 }
 #endif
 
-// Conditional on having reached this hit, lifetime is uniform on
-// [0, reach). Lowering reach to p retains p / reach of the paths.
-// A split multiplies reach by the integer child count. The reciprocal
-// of reach accounts for both operations, including roulette after a split.
+// Each family covers [0, extent) uniformly in expectation. The
+// reciprocal of its expected multiplicity accounts for both roulette
+// and splitting, including roulette after a split.
 bool continue_path(uint index, uint cell, float power, out uint shift) {
     shift = 0u;
     if (!(power > 0.0)) return false;
     vec2 target = power * rates[cell];
 #ifdef EARS_SPLIT
+    float reach = float(extent) / TICKS;
     if (!divided && target.y > sqrt(2.0) * reach) {
         // Choose the same integer optimum as in ears.cpp.
         float n = target.y / reach;
@@ -132,24 +131,18 @@ bool continue_path(uint index, uint cell, float power, out uint shift) {
             enqueue(index, uint(n));
         }
         divided = true;
-        // A random phase from the prefix, one stratum apart. If the
-        // children all return to the old reach at the next hit, exactly
-        // one survives. Each lifetime is still uniform on [0, reach).
         split_lifetime(uint(n), sibling);
     } else
 #endif
     {
-        float p = max(uMinReach, target.x);
-        if (p < reach) {
-            uint kept = uint(ceil(p * TICKS));
-            if (lifetime >= kept) return false;
-            reach = float(kept) / TICKS;
-        }
+        float p = clamp(target.x, uMinReach, float(EARS_CHILDREN));
+        extent = min(extent, uint(ceil(p * TICKS)));
+        if (lifetime >= extent) return false;
     }
 #ifdef EARS_SPLIT
     if (uReplay && !divided) return true; // the primary drew the common prefix
 #endif
-    branch_weight = 1.0 / reach;
+    branch_weight = TICKS / float(extent);
     return true;
 }
 #endif

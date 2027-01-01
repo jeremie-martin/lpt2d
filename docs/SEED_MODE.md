@@ -325,11 +325,12 @@ noise after stratification and overlap between pieces. It only decides how
 to spend work. A pilot with no usable signal leaves weighted sampling intact.
 
 For drawing, a twelfth scrambled Sobol coordinate gives each primary a uniform
-lifetime. A surviving path has a lifetime uniform below its current expected
-multiplicity `p`, initially one. Reducing the limit to `q < p` keeps a
+lifetime. Before splitting, a surviving path has a lifetime uniform below its
+current expected multiplicity `p`, initially one. Reducing the limit to `q < p` keeps a
 fraction `q / p`, with a lower limit of 1/256. A split into `k` children
-raises the limit to `k p`. Their lifetimes are evenly spaced with a random
-phase. Each child samples the remaining scattering choices afresh. Each
+raises the limit to `k p`. Child `i` adds `i p` to the parent's lifetime.
+The family covers the whole interval in expectation, once per tick, with
+the same distribution of future scattering choices in each stratum. Each
 piece is drawn with the reciprocal of its current multiplicity. For example,
 one survivor in four that splits three ways gives each child weight 4/3.
 The common prefix is drawn once. A primary can branch once into two to

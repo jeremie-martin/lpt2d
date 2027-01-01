@@ -227,7 +227,7 @@ TEST(smooth_split_families_stratify_a_half_probability_event) {
     }
 }
 
-TEST(lifetimes_keep_one_child_in_each_stratum_at_every_wrap_boundary) {
+TEST(lifetimes_cover_each_stratum_and_each_tick_inside_it) {
     HeadlessGL gl;
     REQUIRE_TRUE(gl.init());
     glewExperimental = GL_TRUE;
@@ -243,13 +243,29 @@ TEST(lifetimes_keep_one_child_in_each_stratum_at_every_wrap_boundary) {
             uint widths[3] = uint[3](1u << 24u, 11648377u, 1u << 16u);
             uint width = widths[gl_WorkGroupID.x];
             uint n = gl_WorkGroupID.y + 2u;
+            // A randomly placed stratum must also include its odd ticks.
+            // Over all parent ticks exactly 'kept' child ticks lie below
+            // each threshold. A wrapped n*tick silently misses residues.
+            if (width == (1u << 16u)) {
+                uint kept = width + 1u;
+                uint count = 0u;
+                for (uint tick = 0u; tick < width; ++tick) {
+                    for (uint child = 0u; child < n; ++child) {
+                        lifetime = tick;
+                        extent = width;
+                        split_lifetime(n, child);
+                        count += uint(lifetime < kept);
+                    }
+                }
+                if (count != kept) atomicAdd(failures, 1u);
+            }
             for (uint j = 0u; j <= n; ++j) {
                 for (int delta = -1; delta <= 1; ++delta) {
                     uint tick = uint(clamp(int(j * width / n) + delta, 0, int(width - 1u)));
                     uint mask = 0u;
                     for (uint child = 0u; child < n; ++child) {
                         lifetime = tick;
-                        reach = float(width) / TICKS;
+                        extent = width;
                         split_lifetime(n, child);
                         mask |= 1u << (lifetime / width);
                     }
