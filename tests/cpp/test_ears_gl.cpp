@@ -77,7 +77,7 @@ TEST(stale_record_estimates_cannot_unbound_traversal_or_replay) {
     for (bool split : {false, true}) {
         ears::Policy plan;
         plan.records = 1; // a pilot where all rays escape immediately
-        plan.stats.splits = split;
+        plan.mode = split ? ears::Mode::Split : ears::Mode::Roulette;
         for (auto& cell : plan.rates) cell = {1, split ? 8.0f : 0.0f};
         r.set_ears(plan);
         r.upload_scene(scene, Bounds{{-1, -1}, {1, 1}});
@@ -96,10 +96,10 @@ TEST(a_failed_table_upload_keeps_the_previous_rates_and_shader) {
     REQUIRE_TRUE(r.init());
     ears::Policy plan;
     plan.records = 3;
-    plan.stats.splits = 1;
+    plan.mode = ears::Mode::Split;
     for (auto& cell : plan.rates) cell = {1, 2};
     r.set_ears(plan);
-    plan.stats.splits = 0;
+    plan.mode = ears::Mode::Roulette;
     for (auto& cell : plan.rates) cell = {1, 0};
     {
         static auto store = glBufferData;
@@ -148,7 +148,7 @@ TEST(ears_roulette_before_and_after_a_split) {
     // half of the 8 by 8 grid) send three copies of each survivor.
     ears::Policy plan;
     plan.records = 5;
-    plan.stats.splits = 1;
+    plan.mode = ears::Mode::Split;
     for (int i = 0; i < ears::kCells; ++i)
         plan.rates[i] = {1, i % 8 >= 4 ? 3.0f : 0.0f};
 
@@ -190,7 +190,7 @@ TEST(ears_replays_mixed_families_across_batches) {
 
     ears::Policy plan;
     plan.records = 4;
-    plan.stats.splits = 1;
+    plan.mode = ears::Mode::Split;
     for (int i = 0; i < ears::kCells; ++i) {
         const float split = i / 8 % 8 < 4 ? 2.0f : 20.0f;
         plan.rates[i] = {1, i % 8 < 4 ? split : 0.0f};
@@ -239,7 +239,7 @@ TEST(ears_retries_a_split_without_counting_it_twice) {
     auto render = [&](int estimate) {
         ears::Policy plan;
         plan.records = estimate;
-        plan.stats.splits = 1;
+        plan.mode = ears::Mode::Split;
         for (auto& cell : plan.rates) cell = {1, 2};
         RenderSession session(160, 90, Profiling::Counts, plan);
         session.trace_shot(shot);
@@ -264,7 +264,7 @@ TEST(a_discarded_frame_discards_its_counts_and_keeps_earlier_frames) {
     r.resize(64, 36);
     ears::Policy plan;
     plan.records = 3;
-    plan.stats.splits = 1;
+    plan.mode = ears::Mode::Split;
     for (auto& cell : plan.rates) cell = {1, 2};
     r.set_ears(plan);
     const auto scene = beam_and_mirror();

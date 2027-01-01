@@ -496,8 +496,12 @@ void Renderer::clear_ears() {
 void Renderer::set_ears(const ears::Policy& policy) {
     if (sampling_ != Sampling::Weighted) throw std::invalid_argument("EARS requires weighted sampling");
     policy.validate();
-    if (policy.records == 0) return clear_ears();
-    if (policy.stats.splits)
+    if (policy.mode == ears::Mode::Full) {
+        clear_ears();
+        policy_.records = policy.records;
+        return;
+    }
+    if (policy.mode == ears::Mode::Split)
         limits_.require_storage(14, "EARS splitting");
     else
         limits_.require_storage(13, "EARS roulette");
@@ -507,7 +511,7 @@ void Renderer::set_ears(const ears::Policy& policy) {
     uploaded_ = false;
     std::swap(policy_.table, table.id);
     policy_.records = policy.records;
-    policy_.pass = policy.stats.splits ? EarsPass::Split : EarsPass::Roulette;
+    policy_.pass = policy.mode == ears::Mode::Split ? EarsPass::Split : EarsPass::Roulette;
 }
 
 ears::Policy Renderer::train_ears(const Shot& shot, const Bounds& bounds, const TraceConfig& cfg, int rays, bool split) {

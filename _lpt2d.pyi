@@ -1042,6 +1042,10 @@ class EarsPlan:
     """Continuation rates from an independent pilot on a representative shot."""
 
     @property
+    def mode(self) -> str:
+        """Selected continuation method, one of "full", "roulette", "split"."""
+        ...
+    @property
     def pilot_rays(self) -> int: ...
     @property
     def decisions(self) -> int:

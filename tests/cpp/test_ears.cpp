@@ -32,6 +32,53 @@ auto aperture(float same, float power) {
 
 } // namespace
 
+TEST(ears_can_keep_full_continuation_when_a_cell_mixes_saturated_powers) {
+    // Both paths start outside the view. Only the weak one brings light
+    // into the image. The strong one is already kept at every proposed rate.
+    const ears::Step rows[] = {
+        {0, -1, 0, 0, 0.01f, 0}, {1, 128, 0, 0, 0, 0},
+        {0, -1, 0, 0, 1, 0}, {0, -1, 0, 0, 0, 0},
+    };
+    ears::Pilot pilot;
+    pilot.append(rows, 2);
+    auto fit = pilot.fit(false);
+    ASSERT_TRUE(fit.mode == ears::Mode::Full);
+    ASSERT_EQ(fit.stats.terminated, 0);
+    ASSERT_NEAR(fit.stats.score(), 0.95, 1e-6);
+    ears::Policy proposal;
+    proposal.mode = ears::Mode::Roulette;
+    proposal.rates[0][0] = 24.0526f;
+    ASSERT_NEAR(pilot.evaluate(proposal).stats.score(), 10.8484, 0.001);
+}
+
+TEST(ears_keeps_a_better_intermediate_update) {
+    const ears::Step rows[] = {
+        {32, 128, 0, 0, 0.01f, 1}, {1, 128, 0, 0, 0, 0},
+        {0, -1, 0, 0, 0.03f, 1}, {0, -1, 0, 0, 0, 0},
+    };
+    auto fit = train(rows, 2, false);
+    ASSERT_TRUE(fit.mode == ears::Mode::Roulette);
+    // Full continuation costs 36.3. The second update costs 35.7751.
+    ASSERT_NEAR(fit.stats.score(), 35.0575, 0.001);
+}
+
+TEST(ears_record_headroom_includes_jointly_retained_suffixes) {
+    // Every pilot ray is identical. The number of visible records is
+    // 1 or 9 with equal probability. E[N] = 5, SD[N] = 4.
+    std::array<ears::Step, 9 * 64> rows{};
+    for (size_t i = 0; i < rows.size(); ++i) {
+        rows[i] = {1, 1, 0, 0, 0, 1};
+        if (i % 9 == 0) rows[i].power = 0.5f;
+    }
+    ears::Pilot pilot;
+    pilot.append(rows, 9);
+    ears::Policy roulette;
+    roulette.mode = ears::Mode::Roulette;
+    roulette.rates[0][0] = 1;
+    ASSERT_EQ(pilot.evaluate(roulette).records, 7); // 5 + 4 * 4 / sqrt(64)
+    ASSERT_EQ(pilot.evaluate({}).records, 9);
+}
+
 TEST(ears_splits_scattered_but_not_identical_continuations) {
     const auto diffuse = aperture(0, 1);
     const auto fit = train(diffuse, 2, true);

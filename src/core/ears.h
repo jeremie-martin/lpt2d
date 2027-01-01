@@ -15,6 +15,10 @@ struct Stats {
     int decisions = 0;
     int splits = 0;          // sites at which branching was selected
     double terminated = 0;  // expected number of roulette terminations
+    // Estimated cost and residual variance, summed over the pilot paths.
+    // Only their product on the same pilot is used to compare policies.
+    double work = 0, variance = 0;
+    double score() const { return work * variance; }
 };
 
 // One per edge, in path order, with exactly 'depth' slots per path.
@@ -34,11 +38,14 @@ constexpr int kCells = 2 * 3 * 8 * 8;
 constexpr int kChildren = 8;
 constexpr float kMinReach = 1.0f / 256.0f;
 
+enum class Mode { Full, Roulette, Split };
+
 struct Policy {
     // At a hit, multiply by incident power to get the roulette and splitting factors.
     std::array<std::array<float, 2>, kCells> rates{};
     Stats stats;
-    int records = 0; // estimate per primary for batching, zero disables the policy
+    Mode mode = Mode::Full;
+    int records = 0; // batching hint, independent of the continuation method
 
     void validate() const;
 };
@@ -49,6 +56,8 @@ class Pilot {
 public:
     void append(std::span<const Step> batch, int depth);
     Policy fit(bool allow_splitting) const;
+    // Score given rates and size their batches on the same observations.
+    Policy evaluate(Policy policy) const;
 
 private:
     std::vector<Step> steps_;

@@ -48,6 +48,14 @@ void bind_session(nb::module_& m) {
         .def_ro("time_ms", &RenderResult::time_ms);
 
     nb::class_<ears::Policy>(m, "EarsPlan")
+        .def_prop_ro("mode", [](const ears::Policy& p) {
+            switch (p.mode) {
+                case ears::Mode::Full: return "full";
+                case ears::Mode::Roulette: return "roulette";
+                case ears::Mode::Split: return "split";
+            }
+            throw std::logic_error("Unknown continuation policy");
+        })
         .def_prop_ro("pilot_rays", [](const ears::Policy& p) { return p.stats.pilot_rays; })
         .def_prop_ro("decisions", [](const ears::Policy& p) { return p.stats.decisions; })
         .def_prop_ro("splits", [](const ears::Policy& p) { return p.stats.splits; })

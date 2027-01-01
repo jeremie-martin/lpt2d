@@ -51,6 +51,7 @@ def test_split_draws_the_prefix_once_and_samples_new_cosine_directions():
     with closing(RenderSession(320, 180, sampling="weighted")) as session:
         plan = session.train_ears(shot)
         assert plan.pilot_rays == 1024
+        assert plan.mode == "split"
         assert 0 < plan.splits <= plan.decisions
         paths = session.trace_paths(shot, shot.trace.rays)
         with pytest.raises(ValueError, match="max_bytes"):
@@ -319,6 +320,7 @@ def test_empty_pilot_and_unusable_arguments():
             with pytest.raises(ValueError, match="pilot"):
                 session.train_ears(shot, rays=rays)
         plan = session.train_ears(make_shot().to_cpp())
+        assert plan.mode == "full"
         assert plan.decisions == plan.splits == plan.terminated == 0
         session.render_shot(shot)
         after = session.read_light()

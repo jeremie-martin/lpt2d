@@ -255,7 +255,8 @@ with closing(RenderSession(sample.canvas.width, sample.canvas.height, sampling="
   `sampling=plan` when creating another session. With `split=False` the
   pilot may thin continuations but never branches.
 - The default pilot traces 1,024 primary rays on a separate random stream.
-  It contributes no light to the frame. `plan.decisions` counts eligible
+  It contributes no light to the frame. `plan.mode` reports the chosen
+  method (`full`, `roulette`, or `split`). `plan.decisions` counts eligible
   pilot hits, `plan.splits` counts sites chosen for branching, and
   `plan.terminated` estimates the number of branches stopped by roulette.
   These describe the pilot. `total_rays` and `traced_rays` in the render
@@ -300,7 +301,10 @@ and direction relative to the view. A cell learns two rates per unit of
 incident power. Roulette uses the square root of the ratio of second moment
 to work. Splitting uses conditional variance and includes the cost to replay
 the path to the split. Both rates also contain a common factor from total
-work and estimated variance. The model approximates GPU costs, the residual
+work and estimated variance. The fitter starts with full continuation and
+keeps the lowest estimated work times variance across both updates and a
+roulette-only search if any candidate splits. Full continuation can still
+use the pilot's record counts to size batches. The model approximates GPU costs, the residual
 noise after stratification and overlap between pieces. It only decides how
 to spend work. A pilot with no usable signal leaves weighted sampling intact.
 
@@ -317,6 +321,9 @@ eight children. The GPU queues one record per branching primary. Extra
 children replay the prefix without drawing it.
 
 The pilot estimates both the batch size and the space needed for segments.
+It includes the variance of whole suffixes surviving together. Counting
+all siblings as surviving together gives a conservative sizing estimate
+after a split. The estimate can still miss a rare path or a later scene.
 An independent limit allows at most 64 million path steps in a submission,
 including the deepest possible replay for every child. This bounds traversal
 even when the scene changes and all the rays outlive the pilot. Time per
