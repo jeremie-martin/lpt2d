@@ -339,7 +339,9 @@ def test_staging_a_deep_pilot_keeps_all_primary_indices():
     shot = reflector().to_cpp()
     with closing(RenderSession(320, 180, sampling="weighted")) as session:
         plans = []
-        for depth in (3, 1024):
+        # At 6,144 the uncompressed pilot exceeds a 128 MiB storage
+        # block. Each readback still takes at most 4 MiB.
+        for depth in (3, 6144):
             shot.trace.depth = depth
             fit = session.train_ears(shot, rays=1031)
             shot.trace.depth = 3

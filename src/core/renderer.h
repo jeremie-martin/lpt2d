@@ -184,11 +184,11 @@ private:
     struct {
         GLuint table = 0;
         EarsPass pass = EarsPass::Off;
-        bool dense = false;
+        bool reserve_all_children = false; // a replay exceeded the traversal budget
     } policy_;
     int64_t records_per_ray_ = 0;
     int64_t frame_records_ = 0;
-    bool retry_ = false;
+    bool reserve_full_paths_ = false; // this frame exceeded the storage budget
     struct TraceKey {
         SegmentFormat format;
         Tracer variant;
@@ -228,9 +228,15 @@ private:
 
     // The segments the tracer wrote, and how many
     struct TraceBuffer {
+        TraceBuffer() = default;
+        TraceBuffer(const TraceBuffer&) = delete;
+        TraceBuffer& operator=(const TraceBuffer&) = delete;
+        ~TraceBuffer() { release(); }
+
         GLuint id = 0;
         size_t bytes = 0;
-        void reserve(size_t size, GLenum usage);
+        void reserve(size_t size, GLenum usage = GL_DYNAMIC_COPY);
+        void release();
     };
     TraceBuffer output_, branches_;
     GLuint traced_count_buffer_ = 0;

@@ -273,7 +273,9 @@ with closing(RenderSession(sample.canvas.width, sample.canvas.height, sampling="
 - Fitting or clearing discards the session's last frame. A failed fit
   keeps the previously installed plan. The pilot reads back at most 4 MiB
   at a time (or one longer path), keeps only visited steps, and releases
-  its GPU storage before fitting the rates. Pass
+  its GPU storage before fitting the rates. A whole pilot can exceed one
+  storage block. To bound work, `rays × depth × 24` must fit in 640,000,000
+  bytes and one path must fit in a storage block. Pass
   `sampling=plan` when creating another session. With `split=False` the
   pilot may thin continuations but never branches.
 - The default pilot traces 1,024 primary rays on a separate random stream.

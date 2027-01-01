@@ -73,7 +73,7 @@ static constexpr auto sobol_directions(const SobolDimension (&dims)[N]) {
     return out;
 }
 
-constexpr int64_t kSegmentBudget = 640'000'000; // bytes: what the segments of one dispatch may take
+constexpr int64_t kTraceBytes = 640'000'000; // one segment buffer or the full uncompressed pilot
 constexpr int64_t kGroupRays = 64;             // local_size_x in trace.comp
 // Allow at most four times the traversal of a full 16M-record batch.
 // Storage estimates cannot limit work on invisible paths or after the
@@ -188,10 +188,8 @@ void Renderer::shutdown() {
     del_buf(light_ssbo_);
     del_buf(light_shares_ssbo_);
     del_buf(spectral_lines_ssbo_);
-    for (auto* buffer : {&output_, &branches_}) {
-        del_buf(buffer->id);
-        buffer->bytes = 0;
-    }
+    output_.release();
+    branches_.release();
     clear_ears();
     del_buf(traced_count_buffer_);
 
@@ -472,7 +470,7 @@ void Renderer::clear(double room) {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     total_rays_ = 0;
     frame_records_ = 0;
-    retry_ = false;
+    reserve_full_paths_ = false;
 }
 
 // ─── Scene upload ────────────────────────────────────────────────────
@@ -482,22 +480,9 @@ static void upload(GLuint& ssbo, const Container& data) {
     const size_t bytes = data.size() * sizeof(*data.data());
     if (!ssbo) glGenBuffers(1, &ssbo);
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, ssbo);
-    glBufferData(GL_SHADER_STORAGE_BUFFER, std::max(bytes, (size_t)4), data.data(), GL_STATIC_DRAW);
+    glBufferData(GL_SHADER_STORAGE_BUFFER, std::max<size_t>(bytes, 4), bytes ? data.data() : nullptr, GL_STATIC_DRAW);
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
 }
-
-namespace {
-
-// Keep one-shot GPU storage local to a readback or a transaction.
-struct ScratchBuffer {
-    GLuint id = 0;
-    ScratchBuffer() = default;
-    ScratchBuffer(const ScratchBuffer&) = delete;
-    ScratchBuffer& operator=(const ScratchBuffer&) = delete;
-    ~ScratchBuffer() { if (id) glDeleteBuffers(1, &id); }
-};
-
-} // namespace
 
 void Renderer::clear_ears() {
     uploaded_ = false;
@@ -519,51 +504,49 @@ void Renderer::set_ears(const ears::Policy& policy) {
         limits_.require_storage(14, "EARS splitting");
     else
         limits_.require_storage(13, "EARS roulette");
-    ScratchBuffer table;
+    TraceBuffer table;
     upload(table.id, policy.rates);
     check_gl("Renderer: could not upload EARS policy");
     uploaded_ = false;
     std::swap(policy_.table, table.id);
     records_per_ray_ = policy.records;
     policy_.pass = policy.mode == ears::Mode::Split ? EarsPass::Split : EarsPass::Roulette;
-    policy_.dense = false;
+    policy_.reserve_all_children = false;
 }
 
 ears::Pilot Renderer::trace_pilot(const Shot& shot, const Bounds& bounds, const TraceConfig& cfg, int rays, uint32_t seed) {
     if (sampling_ != Sampling::Weighted)
         throw std::invalid_argument("EARS requires weighted sampling");
     const auto limit = trace_limit(cfg.depth, EarsPass::Pilot);
-    if (rays < 1 || rays > limit.rays)
+    // Limit the whole fit independently of what fits in a single GPU block.
+    constexpr int64_t max_slots = kTraceBytes / sizeof(ears::Step);
+    if (rays < 1 || int64_t(rays) * cfg.depth > max_slots)
         throw std::invalid_argument("EARS pilot exceeds the trace budget");
     upload_scene(shot.scene, bounds, shot.canvas, ray_grid(shot.trace.rays), Output::Pilot);
     ears::Pilot pilot;
-    {
-        // A path owns one row. Stage at most 4 MiB at once (or a single
-        // longer path) and discard unused tails as each batch arrives.
-        constexpr int slots = (4 << 20) / sizeof(ears::Step);
-        const int rows = std::clamp(slots / cfg.depth, 1, rays);
-        const size_t count = size_t(rows) * cfg.depth;
-        auto steps = std::make_unique_for_overwrite<ears::Step[]>(count);
-        ScratchBuffer buffer;
-        glGenBuffers(1, &buffer.id);
+
+    // A path owns one row. Stage at most 4 MiB at once (or a single
+    // longer path) and discard unused tails as each batch arrives.
+    constexpr int slots = (4 << 20) / sizeof(ears::Step);
+    const int rows = std::clamp(slots / cfg.depth, 1, std::min(rays, int(limit.rays)));
+    const size_t count = size_t(rows) * cfg.depth;
+    auto steps = std::make_unique_for_overwrite<ears::Step[]>(count);
+    TraceBuffer buffer;
+    buffer.reserve(count * sizeof(ears::Step), GL_STREAM_READ);
+    for (int first = 0; first < rays; first += rows) {
+        const int batch = std::min(rows, rays - first);
+        const size_t n = size_t(batch) * cfg.depth;
+        const auto bytes = GLsizeiptr(n * sizeof(ears::Step));
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, buffer.id);
-        glBufferData(GL_SHADER_STORAGE_BUFFER, GLsizeiptr(count * sizeof(ears::Step)), nullptr, GL_STREAM_READ);
-        check_gl("Renderer: the GPU cannot hold the EARS pilot");
-        for (int first = 0; first < rays; first += rows) {
-            const int batch = std::min(rows, rays - first);
-            const size_t n = size_t(batch) * cfg.depth;
-            const auto bytes = GLsizeiptr(n * sizeof(ears::Step));
-            glBindBuffer(GL_SHADER_STORAGE_BUFFER, buffer.id);
-            glClearBufferSubData(GL_SHADER_STORAGE_BUFFER, GL_R32UI, 0, bytes, GL_RED_INTEGER, GL_UNSIGNED_INT, nullptr);
-            check_gl("Renderer: could not initialize EARS pilot");
-            const PilotBatch output{buffer.id, GLuint(first), 0xf8676c85u ^ seed};
-            trace(cfg, batch, limit, &output);
-            glBindBuffer(GL_SHADER_STORAGE_BUFFER, buffer.id);
-            glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, bytes, steps.get());
-            glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
-            check_gl("Renderer: could not read EARS pilot");
-            pilot.append({steps.get(), n}, cfg.depth);
-        }
+        glClearBufferSubData(GL_SHADER_STORAGE_BUFFER, GL_R32UI, 0, bytes, GL_RED_INTEGER, GL_UNSIGNED_INT, nullptr);
+        check_gl("Renderer: could not initialize EARS pilot");
+        const PilotBatch output{buffer.id, GLuint(first), 0xf8676c85u ^ seed};
+        trace(cfg, batch, limit, &output);
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, buffer.id);
+        glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, bytes, steps.get());
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+        check_gl("Renderer: could not read EARS pilot");
+        pilot.append({steps.get(), n}, cfg.depth);
     }
     uploaded_ = false;
     return pilot;
@@ -931,7 +914,7 @@ Renderer::TraceLimit Renderer::trace_limit(int depth, EarsPass pass) const {
     const bool pilot = pass == EarsPass::Pilot;
     const bool split = pass == EarsPass::Split;
     const auto stride = int64_t(pilot ? sizeof(ears::Step) : segment_bytes(segment_format_));
-    const int64_t capacity = std::min<int64_t>(block, kSegmentBudget) / stride;
+    const int64_t capacity = std::min(block, kTraceBytes) / stride;
     // The first edge is shared by every child. Even an optimistic batch
     // must fit the queue, the indirect dispatch and the atomic counter.
     const int64_t paths = split ? ears::kChildren : 1;
@@ -939,12 +922,12 @@ Renderer::TraceLimit Renderer::trace_limit(int depth, EarsPass pass) const {
     const int64_t worst = pilot ? depth : edges * records_per_piece_;
     if (depth < 1 || worst > capacity)
         throw std::invalid_argument("Renderer: the path of one ray of that depth is more than is traced at once");
-    const bool estimate = !pilot && records_per_ray_ && !retry_ && segment_format_ != SegmentFormat::Paths;
+    const bool estimate = !pilot && records_per_ray_ && !reserve_full_paths_ && segment_format_ != SegmentFormat::Paths;
     const int64_t per_ray = estimate ? std::min(worst, records_per_ray_) : worst;
     // Give replay at least the same path budget as the primary dispatch.
     // Before it walks a single edge the GPU can check the actual queue.
     // On a miss, reserve for every possible child until the next fit.
-    const int64_t visits = split && estimate && !policy_.dense ? 2 : paths;
+    const int64_t visits = split && estimate && !policy_.reserve_all_children ? 2 : paths;
     int64_t rays = std::min({capacity / per_ray, limits_.groups_x * kGroupRays, kMaxTraceSteps / (depth * visits)});
     rays = std::min(rays, std::numeric_limits<uint32_t>::max() / worst);
     if (split) {
@@ -992,12 +975,12 @@ void Renderer::trace_and_draw(const TraceConfig& cfg, int64_t rays) {
                                                   view, batch, extras);
         if (count > capacity) {
             if (count == std::numeric_limits<uint32_t>::max()) {
-                policy_.dense = true;
+                policy_.reserve_all_children = true;
             } else if (count > limit.capacity) {
-                retry_ = true;
+                reserve_full_paths_ = true;
             } else {
                 const int64_t room = std::min(2 * count, limit.capacity);
-                output_.reserve(room * segment_bytes(segment_format_), GL_DYNAMIC_COPY);
+                output_.reserve(room * segment_bytes(segment_format_));
             }
             continue;
         }
@@ -1053,6 +1036,12 @@ void Renderer::append_paths(const TraceConfig& cfg, int64_t rays, Paths& out) {
     out.primaries += uint32_t(rays);
 }
 
+void Renderer::TraceBuffer::release() {
+    if (id) glDeleteBuffers(1, &id);
+    id = 0;
+    bytes = 0;
+}
+
 void Renderer::TraceBuffer::reserve(size_t size, GLenum usage) {
     if (size <= bytes) return;
     bytes = 0;
@@ -1060,7 +1049,7 @@ void Renderer::TraceBuffer::reserve(size_t size, GLenum usage) {
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, id);
     glBufferData(GL_SHADER_STORAGE_BUFFER, GLsizeiptr(size), nullptr, usage);
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
-    check_gl("Renderer: the GPU cannot hold the paths of the rays");
+    check_gl("Renderer: the GPU cannot hold the trace buffer");
     bytes = size;
 }
 
@@ -1079,7 +1068,7 @@ int64_t Renderer::trace(const TraceConfig& cfg, int64_t rays, const TraceLimit& 
     // Read the small pilot back separately from the draw-only buffer.
     const bool pilot = ears_pass_ == EarsPass::Pilot;
     if (pilot != (observations != nullptr)) throw std::logic_error("Renderer: wrong output for the trace pass");
-    if (!pilot) output_.reserve(max_segs * segment_bytes(segment_format_), GL_DYNAMIC_COPY);
+    if (!pilot) output_.reserve(max_segs * segment_bytes(segment_format_));
 
     // The tracer counts the segments it writes, from none.
     const uint32_t none = 0;
@@ -1120,7 +1109,7 @@ int64_t Renderer::trace(const TraceConfig& cfg, int64_t rays, const TraceLimit& 
     }
     if (ears_pass_ == EarsPass::Split) {
         const GLuint init[] = {0, 1, 1, 0, 0};
-        branches_.reserve(kQueueHeader + sizeof(GLuint) * rays, GL_DYNAMIC_COPY);
+        branches_.reserve(kQueueHeader + sizeof(GLuint) * rays);
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 13, branches_.id);
         glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof(init), init);
         glUniform1i(uniform("uReplay"), 0);
