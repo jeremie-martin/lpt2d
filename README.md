@@ -34,6 +34,9 @@ Three stages, each with one job:
    light, spreads glow and adjusts shadows and highlights. After the film
    response, it shapes brightness and grades colour for the screen.
 
+With `trace.denoise` the image of light is denoised between 2 and 3
+([docs/DENOISER.md](docs/DENOISER.md)).
+
 The tracer is checked on its own against optics formulas
 (`tests/test_optics.py`), and the two ways of drawing against the same rays
 drawn at four times the resolution (`tests/test_light_transport.py`).
@@ -73,6 +76,9 @@ This builds:
 
 # Also save the light before the look is applied, as a linear float image
 ./build/lpt2d-cli --scene scenes/prism.json --output render.png --hdr render.pfm
+
+# Few rays, denoised: about what ten times as many give
+./build/lpt2d-cli --scene scenes/prism.json --output render.png --rays 500000 --denoise
 
 # Print what the frame's time went to
 ./build/lpt2d-cli --scene scenes/prism.json --output render.png --profile times

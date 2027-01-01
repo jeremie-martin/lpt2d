@@ -187,15 +187,15 @@ void RenderSession::clear_ears() {
 }
 
 RenderResult RenderSession::render_shot(const Shot& shot, int frame) {
-    trace_shot(shot, frame);
+    trace_frame(shot, frame, Update::Scene, {.shown = true});
     return develop_result(shot.look, impl_->started);
 }
 
 void RenderSession::trace_shot(const Shot& shot, int frame) {
-    trace_frame(shot, frame, Update::Scene, false);
+    trace_frame(shot, frame, Update::Scene, {});
 }
 
-void RenderSession::trace_frame(const Shot& shot, int frame, Update update, bool animation) {
+void RenderSession::trace_frame(const Shot& shot, int frame, Update update, Purpose purpose) {
     if (update == Update::Scene) refuse_scene_fault(scene_fault(shot.scene));
     if (update == Update::Lighting) refuse_scene_fault(lighting_fault(shot.scene));
     use();
@@ -209,6 +209,7 @@ void RenderSession::trace_frame(const Shot& shot, int frame, Update update, bool
     if (shot.canvas.width != r.width() || shot.canvas.height != r.height())
         resize(shot.canvas.width, shot.canvas.height);
 
+    if (purpose.shown && trace.denoise) r.hold_denoiser();
     impl_->started = std::chrono::steady_clock::now();
     // An automatic camera can change its view when a lamp moves. Compare the
     // resolved bounds. The sources themselves are compared after placement.
@@ -223,13 +224,13 @@ void RenderSession::trace_frame(const Shot& shot, int frame, Update update, bool
     if (update == Update::View) {
         r.reframe(bounds);
     } else if (update == Update::Lighting) {
-        const bool same_paths = r.relight(shot.scene, bounds, trace.intensity);
+        const bool same_paths = r.relight(shot.scene, bounds, trace);
         if (reuse && !impl_->layers && same_paths && r.total_rays() == shot.trace.rays) fresh = 0;
     } else {
         r.upload_scene(shot.scene, bounds, {}, ray_grid(shot.trace.rays));
-        r.upload_fills(shot.scene, bounds, trace.intensity);
+        r.upload_fills(shot.scene, bounds, trace);
     }
-    if (impl_->layers) fresh = impl_->layers->render(r, shot, trace, animation, reuse);
+    if (impl_->layers) fresh = impl_->layers->render(r, shot, trace, purpose.animation, reuse);
     if (!fresh) {
         r.clear();
         for (FrameTrace steps(r, trace, shot.trace.rays); !steps.done();)
@@ -261,14 +262,14 @@ RenderResult RenderSession::render_animation_frame(Shot shot, int frame) {
                 prev.trace == shot.trace && prev.camera == shot.camera)
                 return postprocess(shot.look);
             // The sky encloses the view. Emissive interiors bake in intensity.
-            update = shot.scene.sky.intensity == 0 && prev.trace.intensity == shot.trace.intensity
+            update = shot.scene.sky.intensity == 0 && prev.trace.intensity == shot.trace.intensity && prev.trace.denoise == shot.trace.denoise
                          ? Update::View : Update::Lighting;
         } else if (same_bodies(prev.scene, shot.scene)) {
             update = Update::Lighting;
         }
     }
 
-    trace_frame(shot, frame, update, true);
+    trace_frame(shot, frame, update, {.shown = true, .animation = true});
     auto result = develop_result(shot.look, impl_->started);
     impl_->previous = std::move(shot);
     return result;
@@ -288,6 +289,7 @@ RayEstimate RenderSession::estimate_rays(Shot shot, double rgb_noise, int64_t pi
     const int64_t probe = std::min(pilot_rays, limit);
     shot.trace.rays = probe;
     shot.trace.seed_mode = SeedMode::Decorrelated;
+    shot.trace.denoise = false; // what it leaves no longer falls as 1/sqrt(N)
     auto a = render_animation_frame(shot, -2);
     auto b = render_animation_frame(std::move(shot), -1);
     std::array<int64_t, 256> differences{};
@@ -334,9 +336,9 @@ RenderResult RenderSession::postprocess(const Look& look) {
 RenderResult RenderSession::develop_result(const Look& look, std::chrono::steady_clock::time_point t0) {
     auto& r = impl_->renderer;
 
-    impl_->undeveloped.reset();
     RenderResult result;
     r.read_pixels(result.pixels, look);
+    impl_->undeveloped.reset(); // only now: a picture that failed is not there to be measured
     result.width = r.width();
     result.height = r.height();
     result.total_rays = r.total_rays();
@@ -379,13 +381,27 @@ std::vector<uint8_t> RenderSession::region(const Shot& shot, RegionOf kind, cons
     return mask;
 }
 
-std::vector<float> RenderSession::read_light() {
+std::vector<float> RenderSession::read_light(std::optional<float> exposure) {
+    if (exposure) {
+        Look look;
+        look.exposure = *exposure;
+        refuse_faulty(look);
+    }
     use();
     if (!impl_->has_current_frame)
         throw std::runtime_error("RenderSession: no frame has been rendered to read light from");
     std::vector<float> light;
-    impl_->renderer.read_light(light);
+    impl_->renderer.read_light(light, exposure);
     return light;
+}
+
+RenderSession::DenoiserInput RenderSession::denoiser_input() {
+    use();
+    if (!impl_->has_current_frame)
+        throw std::runtime_error("RenderSession: no frame has been rendered to denoise");
+    DenoiserInput input;
+    impl_->renderer.read_denoiser_input(input.bodies, input.a_ray);
+    return input;
 }
 
 RenderProfile RenderSession::profile() {

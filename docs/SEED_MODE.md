@@ -145,6 +145,9 @@ and lets a sub-code difference still contribute a one-code change.
 the target. Check it before reducing a budget. A high pilot cost can
 outweigh the saving on a small render.
 
+The probes are never denoised, whatever `trace.denoise` says. What a denoiser
+leaves no longer falls as 1/√N, and part of it is the same in both probes.
+
 This estimates variation across scrambles. The response of the look,
 clipping and the convergence rate of a particular scene can all affect
 the forecast. Rare light paths may miss both probes. A small global noise
@@ -399,7 +402,7 @@ of the last successful animation frame. In-place edits are visible.
 | Change | Work for the next frame |
 | --- | --- |
 | Look only, deterministic seed | Apply the look to the previous light |
-| Trace intensity or the same change of scale to all lights | Reuse paths if their sampling distribution stays identical. Refresh glowing interiors. |
+| Trace intensity, `denoise` or the same change of scale to all lights | Reuse paths if their sampling distribution stays identical. Refresh glowing interiors. |
 | A different view, canvas or seed | Trace new rays with the uploaded geometry. Redraw interiors when necessary. |
 | Lamps or sky | Refresh lighting and interiors, keeping geometry and contacts. A plan can reuse unaffected layers. |
 | Shapes, their placement or materials | Prepare the scene again |

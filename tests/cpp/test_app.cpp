@@ -920,4 +920,6 @@ TEST(light_shares_hold_for_the_rays_they_were_measured_with) {
     ASSERT_TRUE(shares_hold(app));
     app.doc.shot.look.warmth = 1; // seen, not traced
     ASSERT_TRUE(shares_hold(app));
+    app.doc.shot.trace.denoise = true; // measured without it
+    ASSERT_TRUE(shares_hold(app));
 }

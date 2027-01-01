@@ -33,6 +33,7 @@ Shot small_shot(const char* name, int64_t rays) {
     Shot shot = *find_builtin_scene(name);
     shot.canvas = {480, 270};
     shot.trace.rays = rays;
+    shot.trace.denoise = false;
     return shot;
 }
 
@@ -234,10 +235,14 @@ TEST(browsing_is_lazy_and_keeps_the_preview_intact) {
 }
 
 TEST(preview_final_frame_is_the_headless_frame_bit_for_bit) {
-    for (const auto& [name, sampling] : {std::pair{"prism", Sampling::Standard},
-                                        std::pair{"three_spheres", Sampling::Standard},
-                                        std::pair{"prism", Sampling::Weighted}}) {
+    struct Case { const char* name; Sampling sampling; bool denoise; };
+    for (const auto& [name, sampling, denoise] : {Case{"prism", Sampling::Standard, false},
+                                                  Case{"three_spheres", Sampling::Standard, false},
+                                                  Case{"prism", Sampling::Weighted, false},
+                                                  Case{"prism", Sampling::Standard, true},
+                                                  Case{"prism", Sampling::Weighted, true}}) {
         Shot shot = small_shot(name, 700'000);
+        shot.trace.denoise = denoise;
         shot.trace.batch = 150'000; // four full batches and a tail
         RenderSession session(shot.canvas.width, shot.canvas.height, Profiling::Off, sampling);
         const RenderResult headless = session.render_shot(shot);
@@ -751,6 +756,173 @@ TEST(what_failed_to_be_held_is_asked_for_again) {
     ASSERT_FALSE(traced);
     upload();
     trace();
+}
+
+namespace {
+
+// What the GPU refuses while `action` runs: images of a format, from a width on, or with
+// GL_SHADER_STORAGE_BUFFER those buffers. Says whether it threw.
+struct Refusal {
+    static inline PFNGLTEXSTORAGE2DPROC hold_image;
+    static inline PFNGLBUFFERDATAPROC hold_buffer;
+    static inline GLenum refused;
+    static inline GLsizei from;
+    static inline int times; // it was asked for it
+};
+
+template <typename Action>
+bool throws_without(GLenum refused, const Action& action, GLsizei from = 0) {
+    Refusal::hold_image = glTexStorage2D;
+    Refusal::hold_buffer = glBufferData;
+    Refusal::refused = refused;
+    Refusal::from = from;
+    Refusal::times = 0;
+    glTexStorage2D = [](GLenum target, GLsizei levels, GLenum format, GLsizei width, GLsizei height) {
+        const bool refuse = format == Refusal::refused && width >= Refusal::from;
+        Refusal::times += refuse;
+        Refusal::hold_image(target, levels, format, refuse ? -1 : width, height); // an error
+    };
+    glBufferData = [](GLenum target, GLsizeiptr size, const void* data, GLenum usage) {
+        const bool refuse = target == Refusal::refused;
+        Refusal::times += refuse;
+        Refusal::hold_buffer(target, refuse ? -1 : size, data, usage);
+    };
+    bool threw = false;
+    try {
+        action();
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    glTexStorage2D = Refusal::hold_image;
+    glBufferData = Refusal::hold_buffer;
+    return threw;
+}
+
+Shot denoised_shot(const char* name, Canvas canvas = {96, 54}) {
+    Shot shot = small_shot(name, 2000);
+    shot.canvas = canvas;
+    shot.trace.denoise = true;
+    return shot;
+}
+
+} // namespace
+
+// Of the denoiser too: refused each time, and then the frame is the one it would have been.
+TEST(what_the_denoiser_was_refused_is_asked_for_again) {
+    HeadlessGL gl;
+    REQUIRE_TRUE(gl.init());
+    const Shot shot = denoised_shot("three_spheres");
+    const auto frame = [&](Renderer& renderer) {
+        const TraceConfig trace = shot.trace.to_trace_config(0);
+        renderer.upload_scene(shot.scene, camera_bounds(shot));
+        renderer.upload_fills(shot.scene, camera_bounds(shot), trace);
+        renderer.clear();
+        renderer.trace_and_draw(trace, shot.trace.rays);
+        std::vector<uint8_t> pixels;
+        renderer.read_pixels(pixels, shot.look);
+        return pixels;
+    };
+    std::vector<uint8_t> expected;
+    // Nothing, where the bodies are, the images of light, the weights.
+    for (const GLenum refused : {GL_NONE, GL_R32F, GL_RGBA16F, GL_SHADER_STORAGE_BUFFER}) {
+        Renderer renderer;
+        REQUIRE_TRUE(renderer.init());
+        renderer.resize(shot.canvas.width, shot.canvas.height);
+        for (int time = 0; refused && time < 2; ++time)
+            ASSERT_TRUE(throws_without(refused, [&] { renderer.hold_denoiser(); }));
+        const auto pixels = frame(renderer);
+        if (!refused) expected = pixels;
+        ASSERT_TRUE(pixels == expected);
+    }
+}
+
+// What does not fit is said before the rays are traced: the frame before is still there. Light alone needs none of it.
+TEST(a_session_refuses_to_denoise_before_it_traces) {
+    Shot shot = denoised_shot("prism");
+    shot.trace.denoise = false;
+    RenderSession session(shot.canvas.width, shot.canvas.height);
+    session.render_shot(shot);
+    const auto before = session.read_light();
+    shot.trace.rays = 3000;
+    shot.trace.denoise = true;
+    ASSERT_TRUE(throws_without(GL_RGBA16F, [&] { session.render_shot(shot); }));
+    ASSERT_TRUE(session.read_light() == before);
+    ASSERT_FALSE(throws_without(GL_RGBA16F, [&] { session.trace_shot(shot); }));
+    ASSERT_TRUE(session.read_light() != before);
+}
+
+// A picture that failed on the way is neither shown nor measured as another.
+TEST(what_was_not_denoised_is_not_taken_for_what_was) {
+    const Shot shot = denoised_shot("prism");
+    Shot dim = shot, dark = shot;
+    dim.look.exposure -= 2;
+    dark.look.exposure -= 4;
+    RenderSession fresh(shot.canvas.width, shot.canvas.height), session(shot.canvas.width, shot.canvas.height);
+    fresh.trace_shot(dark);
+    const double expected = fresh.measure({.tone = true}).tone->mean;
+
+    const auto pixels = session.render_shot(shot).pixels;
+    REQUIRE_TRUE(session.measure({.tone = true}).tone->mean != expected);
+    static PFNGLDISPATCHCOMPUTEPROC dispatch;
+    const auto fails = [&](const Look& look) { // once the light is there, only the denoiser computes
+        dispatch = glDispatchCompute;
+        glDispatchCompute = [](GLuint x, GLuint y, GLuint z) {
+            dispatch(x, y, z);
+            glEnable(GL_NONE); // an error
+        };
+        bool threw = false;
+        try {
+            session.postprocess(look);
+        } catch (const std::runtime_error&) {
+            threw = true;
+        }
+        glDispatchCompute = dispatch;
+        return threw;
+    };
+    ASSERT_TRUE(fails(dim.look));
+    ASSERT_TRUE(session.postprocess(shot.look).pixels == pixels);
+    session.trace_shot(dark);
+    session.read_light(); // all of it is there
+    ASSERT_TRUE(fails(dark.look));
+    ASSERT_EQ(session.measure({.tone = true}).tone->mean, expected);
+}
+
+// What was refused is no change of the shot: a coarser frame would fit, and the two take turns. While it does
+// change there is one, and then the size is asked for again.
+TEST(a_size_that_was_refused_is_asked_for_once) {
+    PreviewContext ctx;
+    REQUIRE_TRUE(ctx.preview.has_value());
+    Shot shot = denoised_shot("prism", {1200, 800}); // more pixels than while something changes
+    shot.trace.denoise = false;
+    ctx.preview->update(shot, shot.scene, 0);
+    const auto refused = [&] {
+        return throws_without(GL_RGBA16F, [&] { ctx.preview->update(shot, shot.scene, 0); }, shot.canvas.width);
+    };
+    const auto settle = [] { std::this_thread::sleep_for(std::chrono::milliseconds(400)); }; // longer than a change lasts
+    const auto refused_once = [&] {
+        settle();
+        ASSERT_TRUE(refused());
+        ASSERT_TRUE(Refusal::times > 0);
+        for (int i = 0; i < 3; ++i) {
+            ASSERT_TRUE(refused());
+            ASSERT_EQ(Refusal::times, 0);
+            if (i == 1) settle();
+        }
+    };
+    shot.trace.denoise = true;
+    refused_once();
+    for (const float gain : {2.0f, 4.0f}) {
+        shot.trace.intensity *= gain;
+        ASSERT_EQ(refused(), gain == 2.0f); // the second follows soon: something is being dragged
+    }
+    ASSERT_TRUE(ctx.preview->width() < shot.canvas.width);
+    refused_once();
+    shot.trace.denoise = false; // the size itself fits
+    ASSERT_FALSE(refused());
+    settle();
+    shot.trace.denoise = true;
+    ctx.preview->update(shot, shot.scene, 0);
+    ASSERT_EQ(ctx.preview->width(), shot.canvas.width);
 }
 
 // The tracers made for the common layouts give the light the general one does, to the bit, whatever the

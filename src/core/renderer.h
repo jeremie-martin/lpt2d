@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "denoise.h"
 #include "ears.h"
 #include "gl_shader_utils.h"
 #include "glow.h"
@@ -63,14 +64,16 @@ public:
 
     // Render fills, plus the light seen in glowing bodies and neon lamps.
     // The latter is multiplied by TraceConfig::intensity like the traced light.
-    void upload_fills(const Scene& scene, const Bounds& bounds, float intensity);
+    // With TraceConfig::denoise the bodies are numbered and uploaded as well, for denoising to draw where
+    // each is when the light is shown (denoise.h).
+    void upload_fills(const Scene& scene, const Bounds& bounds, const TraceConfig& cfg);
 
     // After upload_scene and upload_fills, with the same placed bodies and
     // materials. Lamps, sky, view and intensity can change.
     // Returns true if the lights still generate the very same paths.
-    bool relight(const Scene& scene, const Bounds& bounds, float intensity);
+    bool relight(const Scene& scene, const Bounds& bounds, const TraceConfig& cfg);
 
-    // Same scene, intensity and canvas, with no view-dependent sky.
+    // Same scene, intensity, denoise and canvas, with no view-dependent sky.
     void reframe(const Bounds& bounds);
     const Bounds& view() const { return last_upload_bounds_; }
 
@@ -118,7 +121,15 @@ public:
     // times the ray's colour, over its area in world units, per ray traced
     // and times the lights' intensity (what a look exposes), so it does not
     // depend on the ray count, the resolution or the zoom. Out-of-gamut colours keep their negative components.
-    void read_light(std::vector<float>& out_rgb);
+    // At an `exposure` it is the light denoised for a look with that one, of fills uploaded to be denoised.
+    void read_light(std::vector<float>& out_rgb, std::optional<float> exposure = {});
+
+    // Make what denoising a frame of this size takes, so that a GPU that cannot hold it says so at once.
+    void hold_denoiser();
+
+    // What the denoiser knows besides the light, of fills uploaded to be denoised: a number for the bodies
+    // each pixel is in, top row first, and what one ray going once across a pixel brings to read_light().
+    void read_denoiser_input(std::vector<float>& bodies, float& a_ray);
 
     GLuint display_texture() const { return display_texture_; }
     int width() const { return width_; }
@@ -146,6 +157,9 @@ private:
         void upload(const Scene& scene, const std::function<std::optional<Vec3>(const Shape&)>& color_of);
         void drop();
     };
+    void hold_bodies();
+    void delete_places();
+    void draw_bodies(const Bounds& bounds);
     // Into the framebuffer that is bound, cleared first; it has a stencil.
     void draw_insides(const Insides& insides, const Bounds& bounds, int width, int height);
 
@@ -167,6 +181,16 @@ private:
     };
     Target light_, preview_;
     bool preview_current_ = false;
+
+    // --- Denoising ---
+    Denoiser denoiser_;
+    Insides places_;                                // a number to each body
+    GLuint places_fbo_ = 0, places_texture_ = 0, places_stencil_ = 0;
+    bool denoising_ = false;
+    std::optional<float> denoised_at_;              // the exposure it was last denoised for, as far as floats reach
+    GLuint denoised_ = 0;                           // owned by denoiser_
+    void upload_places(const Scene& scene, bool wanted);
+    void denoise(float exposure);
 
     // Display FBO (8-bit for ImGui / export)
     GLuint display_fbo_ = 0;

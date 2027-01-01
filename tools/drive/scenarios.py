@@ -906,6 +906,15 @@ def extremes(s: Stage):
         s.check(done["worst_ms"] < 200, f"{name} {value}: a frame of {done['worst_ms']:.0f} ms")
         e.key("ctrl+z")
         s.check(e.do("same here")["same"] or value in ("-5", "0", "nan"), f"{name} {value}: one undo is not enough")
+    # Denoised and back, in one undo.
+    e.idle(5)
+    e.do("mark here")
+    e.scroll_to("Denoise", FIELDS)
+    e.press("Denoise")
+    done = e.idle(5)
+    s.check(not done["fault"] and not e.do("same here")["same"], f"denoise: {done['fault']}")
+    e.key("ctrl+z")
+    s.check(e.do("same here")["same"], "denoise: one undo is not enough")
     x0, y0, x1, y1 = e.find("Size|$0")
     for value in ("1", "16384"):
         e.click((x0 + x1) / 2, (y0 + y1) / 2)

@@ -142,6 +142,7 @@ private:
     int width_ = 0, height_ = 0;
     struct Refused {
         int width, height;
+        bool denoise; // only to be denoised
         std::string why;
     };
     std::optional<Refused> refused_; // the size the GPU last refused

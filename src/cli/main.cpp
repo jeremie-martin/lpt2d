@@ -28,6 +28,7 @@ struct CliOverrides {
     std::optional<int> batch, depth;
     std::optional<float> intensity;
     std::optional<SeedMode> seed_mode;
+    std::optional<bool> denoise;
     std::optional<FilmStyle> style;
     std::vector<std::pair<float Look::*, float>> look;
     std::optional<std::array<float, 3>> background, curve;
@@ -41,6 +42,7 @@ struct CliOverrides {
         if (depth) shot.trace.depth = *depth;
         if (intensity) shot.trace.intensity = *intensity;
         if (seed_mode) shot.trace.seed_mode = *seed_mode;
+        if (denoise) shot.trace.denoise = *denoise;
         for (const auto& [field, value] : look) shot.look.*field = value;
         if (style) shot.look.style = *style;
         if (curve) shot.look.curve = *curve;
@@ -104,6 +106,7 @@ static void print_usage() {
               << "  --batch <int>            Rays per batch (overrides shot trace)\n"
               << "  --depth <int>            Max ray depth (overrides shot trace)\n"
               << "  --seed-mode <mode>       deterministic|decorrelated (overrides shot trace)\n"
+              << "  --denoise, --no-denoise  Show what about ten times the rays would give, or what these give\n"
               << "  --frame <int>      Runtime frame index for decorrelated seed mode (default: 0)\n"
               << "  --style <name>           film|agx|aces2|neutral (overrides shot look)\n"
               << "  --exposure <float>       Exposure in stops (overrides shot look)\n"
@@ -198,6 +201,10 @@ int main(int argc, char** argv) try {
                 std::cerr << "Invalid seed mode: " << value << "\n";
                 return 1;
             }
+        } else if (std::strcmp(argv[i], "--denoise") == 0) {
+            overrides.denoise = true;
+        } else if (std::strcmp(argv[i], "--no-denoise") == 0) {
+            overrides.denoise = false;
         } else if (std::strcmp(argv[i], "--style") == 0 && i + 1 < argc) {
             const char* value = argv[++i];
             overrides.style = parse_film_style(value);

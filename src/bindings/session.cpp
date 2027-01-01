@@ -141,12 +141,19 @@ void bind_session(nb::module_& m) {
             nb::capsule owner(inside, [](void* p) noexcept { delete static_cast<std::vector<uint8_t>*>(p); });
             return nb::ndarray<nb::numpy, bool, nb::ndim<2>>(reinterpret_cast<bool*>(inside->data()), 2, size, owner);
         }, "shot"_a, nb::kw_only(), "shape"_a = nb::none(), "material"_a = nb::none())
-        .def("read_light", [](RenderSession& s) {
+        .def("read_light", [](RenderSession& s, std::optional<float> exposure) {
             // Owned by the returned array: float32, shape (height, width, 3).
-            auto* light = new std::vector<float>(s.read_light());
+            auto* light = new std::vector<float>(s.read_light(exposure));
             const size_t shape[3] = {(size_t)s.height(), (size_t)s.width(), 3};
             nb::capsule owner(light, [](void* p) noexcept { delete static_cast<std::vector<float>*>(p); });
             return nb::ndarray<nb::numpy, float, nb::ndim<3>>(light->data(), 3, shape, owner);
+        }, "exposure"_a = nb::none())
+        .def("denoiser_input", [](RenderSession& s) {
+            // (the number of the bodies of each pixel: float32, shape (height, width); what a ray brings)
+            auto* input = new RenderSession::DenoiserInput(s.denoiser_input());
+            const size_t shape[2] = {(size_t)s.height(), (size_t)s.width()};
+            nb::capsule owner(input, [](void* p) noexcept { delete static_cast<RenderSession::DenoiserInput*>(p); });
+            return nb::make_tuple(nb::ndarray<nb::numpy, float, nb::ndim<2>>(input->bodies.data(), 2, shape, owner), input->a_ray);
         })
         .def("trace_paths", [](RenderSession& s, const PyShot& shot, int rays, int frame, size_t max_bytes) {
             // Owned by the returned array: float32, shape (segments, kSegmentFloats).

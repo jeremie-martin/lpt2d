@@ -114,7 +114,7 @@ python examples/python/beam_chamber_starter.py --frame 0
   needed), `test_tubes.py` bars along a line, `test_light_transport.py` and
   `test_line_space.py` how rays are drawn, `test_light_sources.py` the amount
   of light, `test_look.py` the display stage, `test_measures.py` the measures
-  of a picture.
+  of a picture, `test_denoise.py` the denoiser.
 
 `RenderResult.time_ms` is the frame time measured inside the renderer, without
 the creation of the session.
@@ -163,6 +163,11 @@ the creation of the session.
   The GUI draws the same cubic segments the shader uses. A glow's sizes are
   shares of the frame's height (`src/core/glow.*`). A material's `fill` is
   exposed like light.
+- `trace.denoise` shows the light denoised (`src/core/denoise.*`, `docs/DENOISER.md`); off, a
+  frame is the same bytes as without it. `denoise.comp`, `tools/denoiser/model.py` and
+  `tests/_denoise.py` are one formula: change them together, then train and export again.
+  `read_light()` stays what was traced, `read_light(exposure)` is denoised. Measure with the
+  first: what is denoised is a guess.
 - A picture is measured only when asked: `session.measure("tone", ...)` for the
   frame last shown, `anim.measure(image, ...)` for any, `measure_film` for a
   film. `measure.comp` is the one implementation and `tests/_measures.py` the
@@ -215,6 +220,8 @@ Main runtime layers:
   by Python and CLI
 - `src/core/gpu_scene.*` - prepare the tracer's buffers from a scene, its bounds and canvas
 - `src/core/renderer.*` - GPU tracing, rasterization, post-process, readback
+- `src/core/denoise.*` - the denoiser: a small network that steers a filter
+  (`src/shaders/denoise.comp`); its numbers are made by `tools/denoiser/`
 - `src/core/measure.*` - the measures of a picture, on the GPU
   (`src/shaders/measure.comp`)
 - `src/shaders/trace.comp` - the tracer; its header states what a ray carries

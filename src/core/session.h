@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <chrono>
 #include <memory>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -126,7 +127,15 @@ public:
     // applied: linear sRGB floats, three per pixel, top row first, per traced
     // ray. For measuring renders against each other or against a reference
     // without tone mapping and 8-bit rounding in the way.
-    std::vector<float> read_light();
+    // At an `exposure`: denoised for a look with that one, of a shot whose trace asks for it.
+    std::vector<float> read_light(std::optional<float> exposure = {});
+    // What the denoiser knows of that frame besides its light: a number for the bodies each pixel is in, top
+    // row first, and what one ray going once across a pixel brings. For training and checking it.
+    struct DenoiserInput {
+        std::vector<float> bodies;
+        float a_ray = 0;
+    };
+    DenoiserInput denoiser_input();
     // What the time of the frames rendered since the session last changed size went to, if the
     // session measures it.
     RenderProfile profile();
@@ -151,7 +160,11 @@ private:
     friend class SamplingPlan;
     struct Impl;
     enum class Update { Scene, Lighting, View };
-    void trace_frame(const Shot& shot, int frame, Update update, bool animation);
+    struct Purpose {
+        bool shown = false;     // not for its light alone: a denoiser that does not fit is refused before tracing
+        bool animation = false; // layers are kept for the next frame
+    };
+    void trace_frame(const Shot& shot, int frame, Update update, Purpose purpose);
     RenderResult develop_result(const Look& look, std::chrono::steady_clock::time_point t0);
     void use() const;
 

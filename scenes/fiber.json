@@ -32,7 +32,8 @@
     "batch": 200000,
     "depth": 12,
     "intensity": 1.0,
-    "seed_mode": "deterministic"
+    "seed_mode": "deterministic",
+    "denoise": true
   },
   "materials": {
     "fiber_glass": {

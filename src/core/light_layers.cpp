@@ -299,6 +299,7 @@ std::optional<int64_t> LightLayers::render(Renderer& r, const Shot& shot, const 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     std::swap(sum_, r.light_);
     if (fresh) r.set_lights(*r.lighting_, 0);
+    r.denoised_at_.reset();
     r.total_rays_ = rays;
     r.intensity_ = cfg.intensity;
     return fresh;

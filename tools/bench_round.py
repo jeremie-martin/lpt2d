@@ -56,6 +56,8 @@ def load_shot(lib, row, size, rays):
         shot.canvas = lib.Canvas(*size)
     if rays is not None:
         shot.trace.rays = rays
+    if hasattr(shot.trace, "denoise"):
+        shot.trace.denoise = False  # the light as it is traced is what is compared
     return shot
 
 

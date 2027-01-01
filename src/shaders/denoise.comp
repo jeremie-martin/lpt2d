@@ -1,0 +1,153 @@
+// The denoiser (denoise.h), three programs in one file: PREPARE, LAYER and PASS.
+//
+// What is noise here are thin straight lines, and so is much of what is not: the edge of a beam, a
+// ray in glass. What tells them apart is what is known besides the picture: how much the light of a
+// pixel must scatter, given what one ray brings, and where the bodies end. A small network reads the
+// light against these at a quarter of the size and says, place by place, how strict the filter is to be;
+// the filter itself is fixed: passes of nine taps, each reaching twice as far as the one before, in which a
+// tap counts if it is like the middle, or if it and the one opposite lie on a straight ramp with it.
+// tools/denoiser/model.py has the same in PyTorch, which trains it.
+
+// To the nearest half float. Some cards cut off what does not fit, and the light would sink with every pass.
+// It holds down to 2^-14 of the display's white, far below what is seen.
+vec3 rounded(vec3 v) { return uintBitsToFloat((floatBitsToUint(v) + 0x1000u) & 0xffffe000u); }
+
+#ifdef PREPARE
+// A 4x4 block of pixels at once: the light in units of the display's white, with the body each pixel is in;
+// the noise to be expected in the block; and the network's first layer.
+layout(local_size_x = 8, local_size_y = 4) in;
+layout(binding = 0) uniform sampler2D uLight;  // accumulated
+layout(binding = 1) uniform sampler2D uBodies; // a number for the bodies a pixel is in
+layout(rgba16f, binding = 0) writeonly uniform image2D oLight;
+layout(rgba16f, binding = 1) writeonly uniform image2D oNoise; // logs: what to hold each colour against, and all
+layout(rgba16f, binding = 2) writeonly uniform image2DArray oFeatures;
+layout(std430, binding = 0) readonly buffer Weights { vec4 bias[OUT]; mat4 weight[]; }; // [out][pixel][2], then [out] for the block
+uniform mat3 uToLight;
+uniform float uARay;
+
+vec3 eye(vec3 v) { // about what is seen of it, and still of use far beyond white
+    v = sign(v) * (sqrt(abs(v) + 1e-3) - sqrt(1e-3));
+    return 2.0 / log(9.0) * sign(v) * log(1.0 + 8.0 * abs(v));
+}
+
+void main() {
+    ivec2 to = ivec2(gl_GlobalInvocationID.xy), block = to * 4, last = textureSize(uLight, 0) - 1;
+    float body[25];
+    for (int i = 0; i < 25; ++i)
+        body[i] = mod(texelFetch(uBodies, min(block + ivec2(i % 5, i / 5), last), 0).r, 2048.0);
+    vec3 light[16], mean = vec3(0.0);
+    for (int i = 0; i < 16; ++i) {
+        ivec2 p = block + ivec2(i % 4, i / 4), q = min(p, last);
+        // What is beyond a half float is dimmed to fit it, its colour kept: each channel cut off by itself, the
+        // light of one wavelength would lose its luminance to the negative one and turn black.
+        vec3 v = uToLight * texelFetch(uLight, q, 0).rgb, size = abs(v);
+        light[i] = v * min(1.0, 6e4 / max(max(size.r, size.g), max(size.b, 1e-30)));
+        mean += light[i] / 16.0;
+        if (all(equal(p, q))) imageStore(oLight, p, vec4(rounded(light[i]), body[i / 4 * 5 + i % 4]));
+    }
+    vec3 noise = uARay * (0.4 * abs(mean) + 4e-4);
+    float total = noise.r + noise.g + noise.b, found = 0.0;
+
+    vec4 sum[OUT];
+    for (int o = 0; o < OUT; ++o) sum[o] = bias[o];
+    for (int i = 0; i < 16; ++i) {
+        int at = i / 4 * 5 + i % 4;
+        vec3 off = light[i] - mean, seen = eye(light[i]), differs = clamp(off / sqrt(noise), -4.0, 4.0);
+        found += dot(off, off) / 16.0;
+        vec4 a = vec4(seen, differs.x), b = vec4(differs.yz, body[at + 1] != body[at], body[at + 5] != body[at]);
+        for (int o = 0; o < OUT; ++o) sum[o] += weight[(o * 16 + i) * 2] * a + weight[(o * 16 + i) * 2 + 1] * b;
+    }
+    vec4 whole = vec4(log(noise + 1e-12) / 8.0 + 1.0, clamp(log((found + 1e-12) / (total + 1e-12)), -8.0, 8.0) / 4.0);
+    for (int o = 0; o < OUT; ++o) {
+        vec4 v = sum[o] + weight[OUT * 32 + o] * whole;
+        imageStore(oFeatures, ivec3(to, o), max(v, 0.1 * v));
+    }
+    // A step in one colour counts by the noise of that colour; where they are equally noisy, each counts as 1.
+    imageStore(oNoise, to, vec4(0.5 * log((total + 1e-12) / (3.0 * (noise + OWN_NOISE * total) + 1e-12)), log(total + 1e-12)));
+}
+#endif
+
+#ifdef LAYER
+// A convolution of SIDE x SIDE, at every STRIDE-th pixel: IN vectors of four channels to four, for the layer
+// of the output this is. Four pixels at once share most of what they read.
+//   RESIDUAL  what it read is added to it
+//   UPWARD    of an image half the size, and the one from the way down is added
+//   ANSWER    the network's last: set against the noise expected
+layout(local_size_x = 16, local_size_y = 4) in;
+layout(binding = 0) uniform sampler2DArray uFrom; // black outside
+layout(binding = 1) uniform sampler2DArray uBeside;
+layout(binding = 2) uniform sampler2D uNoise;
+layout(rgba16f, binding = 0) writeonly uniform image2DArray oTo;
+layout(std430, binding = 0) readonly buffer Weights { vec4 bias[OUT]; mat4 weight[]; }; // [out][in][y][x]
+
+vec4 from(ivec2 p, int i) { return textureLod(uFrom, vec3((vec2(p) + 0.5) / vec2(textureSize(uFrom, 0).xy), i), 0.0); }
+
+void main() {
+    ivec2 to = 2 * ivec2(gl_GlobalInvocationID.xy);
+    int o = int(gl_GlobalInvocationID.z);
+    vec4 sum[4] = vec4[4](bias[o], bias[o], bias[o], bias[o]);
+#ifdef UPWARD
+    for (int i = 0; i < IN; ++i) sum[0] += weight[o * IN + i] * from(to / 2, i);
+    sum[1] = sum[2] = sum[3] = sum[0];
+#else
+    const int WIDE = STRIDE + SIDE;
+    for (int i = 0; i < IN; ++i) {
+        vec4 v[WIDE * WIDE];
+        for (int k = 0; k < WIDE * WIDE; ++k) v[k] = from(to * STRIDE - SIDE / 2 + ivec2(k % WIDE, k / WIDE), i);
+        for (int y = 0; y < SIDE; ++y)
+            for (int x = 0; x < SIDE; ++x) {
+                mat4 w = weight[((o * IN + i) * SIDE + y) * SIDE + x];
+                for (int k = 0; k < 4; ++k) sum[k] += w * v[(k / 2 * STRIDE + y) * WIDE + k % 2 * STRIDE + x];
+            }
+    }
+#endif
+    for (int k = 0; k < 4; ++k) {
+        ivec2 p = to + ivec2(k % 2, k / 2);
+        vec4 v = sum[k];
+#if defined(ANSWER)
+        v.xy = clamp(v.xy - vec2(1.0, 2.0) * texelFetch(uNoise, p, 0).a, -30.0, 60.0);
+#elif defined(UPWARD)
+        v += texelFetch(uBeside, ivec3(p, o), 0);
+#else
+        v = max(v, 0.1 * v);
+#ifdef RESIDUAL
+        v += from(p, o);
+#endif
+#endif
+        imageStore(oTo, ivec3(p, o), v);
+    }
+}
+#endif
+
+#ifdef PASS
+layout(local_size_x = 16, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D uFrom;
+layout(binding = 1) uniform sampler2DArray uAnswer; // logs of how strict likeness is, and the ramp; what passes a body's edge
+layout(rgba16f, binding = 0) writeonly uniform image2D oTo;
+layout(binding = 2) uniform sampler2D uNoise;
+uniform int uPass;
+uniform vec2 uTaps; // the weights of a tap at a corner and on a side, the middle having 4
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy), last = textureSize(uFrom, 0) - 1;
+    if (any(greaterThan(p, last))) return;
+    vec2 at = (vec2(p) + 0.5) / (4.0 * vec2(textureSize(uNoise, 0)));
+    vec3 answer = textureLod(uAnswer, vec3(at, uPass), 0.0).xyz, scale = exp(textureLod(uNoise, at, 0.0).rgb);
+    float likeness = exp(answer.x), straight = exp(answer.y), wall = 1.0 / (1.0 + exp(-answer.z));
+    vec4 here = texelFetch(uFrom, p, 0);
+    vec3 sum = 4.0 * here.rgb;
+    float total = 4.0;
+    const ivec2 taps[4] = ivec2[4](ivec2(-1, -1), ivec2(0, -1), ivec2(1, -1), ivec2(-1, 0));
+    for (int i = 0; i < 4; ++i) {
+        ivec2 off = taps[i] << uPass;
+        vec4 a = texelFetch(uFrom, clamp(p + off, ivec2(0), last), 0), b = texelFetch(uFrom, clamp(p - off, ivec2(0), last), 0);
+        vec3 u = scale * (here.rgb - a.rgb), v = scale * (here.rgb - b.rgb), bend = u + v;
+        float r = dot(bend, bend);
+        vec2 w = max(exp(-likeness * vec2(dot(u, u), dot(v, v))), 1.0 / (1.0 + straight * r * r));
+        w *= (i % 2 == 0 ? uTaps.x : uTaps.y) * mix(vec2(wall), vec2(1.0), equal(vec2(a.w, b.w), here.ww));
+        sum += w.x * a.rgb + w.y * b.rgb;
+        total += w.x + w.y;
+    }
+    imageStore(oTo, p, vec4(rounded(sum / total), here.w));
+}
+#endif

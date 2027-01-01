@@ -30,6 +30,7 @@ set(SHADER_FILES
     ${SHADER_DIR}/aces2.glsl
     ${SHADER_DIR}/glow.frag
     ${SHADER_DIR}/light_add.frag
+    ${SHADER_DIR}/denoise.comp
     ${SHADER_DIR}/measure.comp
     ${SHADER_DIR}/linespace_slots.glsl
     ${SHADER_DIR}/linespace_deposit.comp
@@ -65,6 +66,7 @@ add_library(lpt2d-core STATIC
     src/core/ears.cpp
     src/core/spectrum.cpp
     src/core/glass.cpp
+    src/core/denoise.cpp
     src/core/lamp.cpp
     src/core/color.cpp
     src/core/export.cpp

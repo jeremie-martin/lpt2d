@@ -343,7 +343,7 @@ class Shot:
         for key, val in overrides.items():
             if key in ("width", "height"):
                 setattr(shot.canvas, key, val)
-            elif key in ("rays", "batch", "depth", "intensity", "seed_mode"):
+            elif key in ("rays", "batch", "depth", "intensity", "seed_mode", "denoise"):
                 setattr(shot.trace, key, val)
             elif hasattr(shot.look, key):
                 setattr(shot.look, key, val)
@@ -411,6 +411,7 @@ def _apply_trace_override(
             depth=base.depth,
             intensity=base.intensity,
             seed_mode=base.seed_mode,
+            denoise=base.denoise,
         )
         for k, v in override.items():
             setattr(result, k, v)

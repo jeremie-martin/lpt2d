@@ -440,6 +440,9 @@ def test_estimated_budget_respects_ceiling_and_reports_the_cost_of_dark_probes()
     shot = pair().to_cpp()
     with closing(RenderSession(128, 96)) as session:
         capped = session.estimate_rays(shot, rgb_noise=1e-8, pilot_rays=512)
+        shot.trace.denoise = not shot.trace.denoise  # the noise is that of the rays either way
+        again = session.estimate_rays(shot, rgb_noise=1e-8, pilot_rays=512)
+        assert again.pilot_noise == capped.pilot_noise
         assert capped.rays == shot.trace.rays
         assert capped.predicted_noise > 1e-8
         short = session.estimate_rays(shot, rgb_noise=100)

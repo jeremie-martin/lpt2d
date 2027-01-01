@@ -54,7 +54,7 @@ bool Thumbnails::render_one() {
         renderer_.resize(tile.width, tile.height);
         const Bounds bounds = camera_bounds(*shot);
         renderer_.upload_scene(shot->scene, bounds);
-        renderer_.upload_fills(shot->scene, bounds, shot->trace.intensity);
+        renderer_.upload_fills(shot->scene, bounds, shot->trace.to_trace_config(0));
         renderer_.clear();
         if (renderer_.num_lights()) {
             TraceConfig trace = shot->trace.to_trace_config(0);
