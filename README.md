@@ -103,13 +103,13 @@ to both the animation and any individual frames you render separately.
 An intensity change can then cost zero new rays. Moving a lamp only
 requires new paths for its layer when the view and geometry stay fixed.
 
-For stills and moving scenes, Python can also learn where to stop or
-split paths. Fit `plan = anim.plan_ears(representative_shot)` and pass
-`sampling=plan` to the same render functions. This experimental
-[EARS sampler](docs/SEED_MODE.md#path-continuation-with-ears) can save work
-on long, faint paths. For a CLI still, use `--sampling ears` to fit a plan
-on that shot. The [Python examples](examples/README.md) accept the same flag
-and fit once on frame zero. Check the noise at your intended size and budget.
+The experimental [EARS sampler](docs/SEED_MODE.md#path-continuation-with-ears)
+learns where to stop or split a path. Try `sampling="ears"` in
+`anim.render`, `render_frame` or `render_still` to fit once on frame zero.
+To fit on another frame or reuse a plan across calls, pass
+`sampling=anim.plan_ears(representative_shot)`. For a CLI still, use
+`--sampling ears` to fit on that shot. The [Python examples](examples/README.md)
+accept the same flag. Check the noise at your intended size and budget.
 
 The GUI edits a shot. Its viewport opens on the frame view: the shot's camera
 on its canvas, traced a step at a time up to the shot's ray count, with the

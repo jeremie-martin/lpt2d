@@ -172,14 +172,29 @@ to check smaller budgets.
 
 Python can learn how much work to spend **after a ray meets a surface**.
 This is an experimental form of [efficiency-aware Russian roulette and
-splitting](https://graphics.cg.uni-saarland.de/papers/rath-2022-ears.pdf)
+splitting](https://graphics.cg.uni-saarland.de/publications/rath-sig2022.html)
 for a renderer where every visible piece of a path deposits light.
 Compare with `sampling="weighted"` to isolate its effect.
+
+Pass `sampling="ears"` to `anim.render`, `render_still` or `render_frame`
+to train once in the same session that draws the picture. Each call
+evaluates `animate` on frame zero even when you select a different frame
+or a subrange. If the output includes frame zero the callback runs just
+once for it. This keeps the sampling policy the same when you export a
+frame from a movie.
 
 ```python
 import anim
 
-sample = anim.resolve_frame(animate, timeline, settings=settings, frame=0)
+anim.render(animate, timeline, "film.mp4", settings=settings, sampling="ears")
+image = anim.render_frame(animate, timeline, settings=settings, frame=10, sampling="ears")
+```
+
+If the lights are off on frame zero or you want several exports, fit an
+explicit plan once on a representative frame.
+
+```python
+sample = anim.resolve_frame(animate, timeline, settings=settings, frame=30)
 plan = anim.plan_ears(sample)
 image = anim.render_frame(animate, timeline, settings=settings, frame=10, sampling=plan)
 anim.render(animate, timeline, "film.mp4", settings=settings, sampling=plan)
@@ -191,12 +206,17 @@ the renderer. If you already have a populated `anim.Shot`, pass it
 directly to `plan_ears`. Use the same plan for a still, an entire sequence
 or a single frame exported later. The plan holds a table of rates.
 Moving or rotating a lamp or object still requires new paths.
-An outdated plan can waste time or
-increase noise, especially when a new path starts lighting a dark region.
+An outdated plan can waste time or increase noise, especially when a new
+path starts lighting a dark region.
 Check several frames and retrain for a different scene. Choose either this
 plan or a lamp allocation per session.
 
-An existing weighted session can fit and install a plan directly.
+With `anim.estimate_rays(shot, rgb_noise=2, sampling="ears")`, the pilot
+uses the supplied shot. The two noise probes cost extra. Pass the fitted
+plan instead to estimate the noise you'll get using that plan on another frame.
+
+A low-level `RenderSession` has no timeline. Pass a plan at construction,
+or fit and install one directly in a weighted session.
 
 ```python
 from contextlib import closing
@@ -269,9 +289,15 @@ raises the limit to `k p`. Their lifetimes are evenly spaced with a random
 phase. Each child samples the remaining scattering choices afresh. Each
 piece is drawn with the reciprocal of its current multiplicity. For example,
 one survivor in four that splits three ways gives each child weight 4/3.
-The common prefix is drawn once. A primary branches at most once into at most
-eight children, bounding the GPU queue. A batch that would overflow the
-output buffer is retraced in smaller chunks before any of it is deposited.
+The common prefix is drawn once. A primary can branch once into two to
+eight children. The GPU queues one record per branching primary. Extra
+children replay the prefix without drawing it.
+
+The pilot estimates both the batch size and the space needed for segments.
+The tracer counts every segment even if it runs out of space to store them.
+If a batch does not fit, the renderer retries it with more space or in
+smaller batches. Only accepted batches advance the ray sequence, contribute
+light or count toward the reported number of children.
 
 ## What carries over between frames
 

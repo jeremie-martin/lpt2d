@@ -365,6 +365,13 @@ def test_estimated_budget_uses_two_independent_probes_and_preserves_the_shot(met
     again = anim.estimate_rays(shot, rgb_noise=goal, pilot_rays=probe, sampling=sampler)
     assert again.rays == estimate.rays
     assert again.predicted_noise == estimate.predicted_noise
+    if method == "ears":
+        automatic = anim.estimate_rays(shot, rgb_noise=goal, pilot_rays=probe, sampling="ears")
+        explicit = anim.estimate_rays(
+            shot, rgb_noise=goal, pilot_rays=probe, sampling=anim.plan_ears(shot)
+        )
+        assert automatic.rays == explicit.rays
+        assert automatic.predicted_noise == explicit.predicted_noise
     assert shot.trace.rays == 131_072 and shot.trace.seed_mode == "deterministic"
 
 

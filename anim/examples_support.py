@@ -9,7 +9,6 @@ from typing import Callable
 import _lpt2d
 
 from .renderer import render, render_still, resolve_frame
-from .sampling import plan_ears
 from .types import AnimateFn, Shot, Timeline
 
 SettingsFn = Callable[[str], Shot]
@@ -62,11 +61,6 @@ def run_example(
         print(f"saved {args.save_json}")
         return
 
-    sampling = args.sampling
-    if sampling == "ears":
-        # Fit on the same frame for a movie and for a still picked from it.
-        sampling = plan_ears(resolve_frame(animate, timeline, settings=settings))
-
     if args.frame is not None:
         output = args.output or Path(f"{name}_{mode}_{args.frame:04d}.png")
         render_still(
@@ -75,7 +69,7 @@ def run_example(
             str(output),
             frame=args.frame,
             settings=settings,
-            sampling=sampling,
+            sampling=args.sampling,
         )
         return
 
@@ -85,6 +79,6 @@ def run_example(
         timeline,
         str(output),
         settings=settings,
-        sampling=sampling,
+        sampling=args.sampling,
         crf=hq_crf if args.hq else preview_crf,
     )

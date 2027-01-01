@@ -6,8 +6,9 @@ import subprocess
 import sys
 import time
 import warnings
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 from io import BytesIO
 from pathlib import Path
 
@@ -249,6 +250,35 @@ def resolve_frame(
     )
 
 
+@contextmanager
+def _sequence(
+    animate: AnimateFn,
+    timeline: Timeline,
+    shot: Shot,
+    camera: Camera2D | None,
+    sampling: str | SamplingPlan | EarsPlan,
+) -> Iterator[tuple[RenderSession, Callable[[int], _lpt2d.Shot]]]:
+    """Use one session and one sampling policy for the requested frames."""
+    # A still or a subrange must use the same pilot as a complete movie.
+    # Reuse the resolved shot if the output includes frame zero.
+    first = None
+
+    def resolve(i: int) -> _lpt2d.Shot:
+        if i == 0 and first is not None:
+            return first
+        return resolve_frame(animate, timeline, frame=i, settings=shot, camera=camera)
+
+    if sampling == "ears":
+        first = resolve(0)
+        sampling = "weighted"
+    with closing(
+        RenderSession(shot.canvas.width, shot.canvas.height, sampling=sampling)
+    ) as session:
+        if first is not None:
+            session.train_ears(first)
+        yield session, resolve
+
+
 def render(
     animate: AnimateFn,
     timeline: Timeline | float,
@@ -269,8 +299,9 @@ def render(
     The first selected timestamp is at or after start, and end is excluded.
     With a negative stride, step back from the last timestamp at or before start.
     An explicit frame bypasses this selection.
-    ``sampling`` selects "standard", "weighted" or a plan made with
-    :func:`anim.plan_sampling` or :func:`anim.plan_ears` for the entire sequence.
+    Choose "standard", "weighted", "ears" or a plan made with :func:`anim.plan_sampling`
+    or :func:`anim.plan_ears`. "ears" fits once on frame zero, even if the
+    selected range skips that frame. Pass a plan to choose a different pilot.
 
     Consecutive deterministic frames with identical scene, camera, canvas and
     trace settings reuse the traced light. The look is applied on every frame.
@@ -297,8 +328,7 @@ def render(
 
     def _render_frame(i: int) -> float:
         nonlocal pending
-        cpp_shot = resolve_frame(animate, timeline, frame=i, settings=shot, camera=camera)
-        result = session.render_animation_frame(cpp_shot, i)
+        result = session.render_animation_frame(resolve(i), i)
         pixels = memoryview(result)
         if frame is None and isinstance(out, FFmpegOutput):
             if pending is not None:
@@ -310,7 +340,7 @@ def render(
 
     with (
         out,
-        closing(RenderSession(width, height, sampling=sampling)) as session,
+        _sequence(animate, timeline, shot, camera, sampling) as (session, resolve),
         ThreadPoolExecutor(1) as writer,
     ):
         if frame is not None:
@@ -377,8 +407,9 @@ def render_frame(
         Override camera (takes precedence over shot camera but not per-frame
         camera from the animate callback).
     sampling : str, SamplingPlan or EarsPlan
-        "standard", "weighted" or a plan made with :func:`anim.plan_sampling` or :func:`anim.plan_ears`.
-        The shot keeps its authored settings.
+        "standard", "weighted", "ears" or a plan from :func:`anim.plan_sampling`
+        or :func:`anim.plan_ears`. "ears" also calls ``animate`` on frame zero
+        when rendering a different frame, to fit the same plan as the movie.
 
     Returns
     -------
@@ -386,11 +417,9 @@ def render_frame(
         Object with ``.pixels`` (bytes, RGB8), ``.time_ms`` (float) and ``.total_rays`` (int).
         Use ``memoryview(result)`` for a read-only view without copying the pixels.
     """
-    shot = resolve_frame(animate, timeline, frame=frame, settings=settings, camera=camera)
-    with closing(
-        RenderSession(shot.canvas.width, shot.canvas.height, sampling=sampling)
-    ) as session:
-        return session.render_shot(shot, frame)
+    timeline, shot = _resolve_args(timeline, settings)
+    with _sequence(animate, timeline, shot, camera, sampling) as (session, resolve):
+        return session.render_shot(resolve(frame), frame)
 
 
 def render_still(

@@ -76,11 +76,18 @@ def estimate_rays(
     cap allows. Local noise, rare light paths and bias can escape this
     measure. See docs/SEED_MODE.md for the model and its limits.
 
+    Use ``sampling="ears"`` to fit on this shot, or pass an EARS plan to
+    evaluate a policy trained on another frame. The continuation pilot
+    is additional to the two image probes.
+
     An existing RenderSession can call its own ``estimate_rays`` to share
     setup with the final render.
     """
     native = shot.to_cpp() if isinstance(shot, Shot) else shot
+    mode = "weighted" if sampling == "ears" else sampling
     with closing(
-        _lpt2d.RenderSession(native.canvas.width, native.canvas.height, sampling=sampling)
+        _lpt2d.RenderSession(native.canvas.width, native.canvas.height, sampling=mode)
     ) as session:
+        if sampling == "ears":
+            session.train_ears(native)
         return session.estimate_rays(native, rgb_noise=rgb_noise, pilot_rays=pilot_rays)

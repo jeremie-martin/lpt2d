@@ -193,6 +193,41 @@ def test_moving_lights_geometry_and_reframing_match_random_access_with_one_plan(
         assert live.render_animation_frame(shot, 5).traced_rays == shot.trace.rays
 
 
+def test_ears_fits_once_on_zero_across_a_movie_a_subrange_and_a_still(tmp_path):
+    timeline = anim.Timeline(1, 4)
+    settings = reflector()
+    plan = anim.plan_ears(settings)
+    assert plan.splits > 0
+    calls = []
+
+    def animate(ctx):
+        calls.append(ctx.frame)
+        scene = reflector().scene
+        scene.lights = [beam(-1 + 0.05 * ctx.frame, 0.25)]
+        return scene
+
+    def frame(i, sampling):
+        return anim.render_frame(
+            animate, timeline, settings=settings, frame=i, sampling=sampling
+        ).pixels
+
+    expected = [frame(i, plan) for i in range(4)]
+    assert calls == list(range(4))
+    for label, start, indices in (("all", 0.0, [0, 1, 2, 3]), ("part", 0.5, [2, 3])):
+        calls.clear()
+        folder = tmp_path / label
+        folder.mkdir()
+        anim.render(animate, timeline, str(folder), settings=settings, sampling="ears", start=start)
+        assert calls == [0, *[i for i in indices if i]]
+        for p, i in zip(sorted(folder.glob("*.ppm")), indices, strict=True):
+            with Image.open(p) as picture:
+                assert picture.tobytes() == expected[i]
+    for i in (0, 3):
+        calls.clear()
+        assert frame(i, "ears") == expected[i]
+        assert calls == ([0] if i == 0 else [0, i])
+
+
 def test_an_absorber_in_the_pilot_does_not_thin_a_new_mirror():
     wall = anim.Segment("m", a=(0, -0.55), b=(0, 0.55))
 
