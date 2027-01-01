@@ -188,9 +188,8 @@ def changes(frames):
     return np.subtract(frames[1:], frames[:-1], dtype=np.float64)
 
 
-def render(worker, rows, width, rays, seed, vary, *, warmup=False):
-    height = width * 9 // 16
-    shape = (len(rows), height, width, 3)
+def render(worker, rows, rays, seed, vary, *, warmup=False):
+    shape = (len(rows), worker.height, worker.width, 3)
     images = (
         {} if warmup else {"hdr": np.empty(shape, np.float32), "rgb": np.empty(shape, np.uint8)}
     )
@@ -203,7 +202,7 @@ def render(worker, rows, width, rays, seed, vary, *, warmup=False):
         traced.append(result["traced_rays"])
         hashes.append([result["hdr"], result["rgb"]])
         for key, a in images.items():
-            raw = suite.read_buffer(worker, key, width * height)
+            raw = suite.read_buffer(worker, key)
             a[i] = np.frombuffer(raw, a.dtype).reshape(a.shape[1:])
     if len(rows) > 1 and not warmup:
         for key in ("hdr", "rgb"):
@@ -311,7 +310,7 @@ def time_budget(sample, workers, rays, reference, first_seed, stride, pilot_ms):
 
 def measure(rows, workers, args, *, plan_row=None):
     def sample(worker, rays, seed, **kwargs):
-        return render(worker, rows, args.width, rays, seed, args.vary_seeds, **kwargs)
+        return render(worker, rows, rays, seed, args.vary_seeds, **kwargs)
 
     if args.screen is not None:
         # Only the candidate spends a fraction of the original rays. Independent
@@ -325,10 +324,7 @@ def measure(rows, workers, args, *, plan_row=None):
     # Reference streams never overlap the trials, even with a different seed per frame.
     stride = len(rows) if args.vary_seeds else 1
     # Keep the reference clips identical when comparing locked and varying seeds.
-    refs = [
-        render(workers[0], rows, args.width, reference, args.reference_seed + i, False)
-        for i in range(2)
-    ]
+    refs = [render(workers[0], rows, reference, args.reference_seed + i, False) for i in range(2)]
     a, b = [entry[0] for entry in refs]
     plan = estimate = None
     source = plan_row or rows[0]
@@ -439,7 +435,7 @@ def compare(args):
         selected = list(cases(args.group, args.shot))
     report = {
         "width": args.width,
-        "height": args.width * 9 // 16,
+        "height": args.height,
         "authored": args.authored,
         "screen": args.screen,
         "match_time": args.match_time,
@@ -467,7 +463,7 @@ def compare(args):
     )
     heading = f"{'case':20} {'budget':>10} {'build':>9} {'rays/frame':>10} {'ms':>9} {'HDR RMS':>11} {'RGB RMS':>9} {'tile':>9}"
     print(heading + (f" {'RGB Δ':>9}" if args.group == "adjacent" or args.clip else ""))
-    with suite.renderers(binaries, args.width, methods=methods) as workers:
+    with suite.renderers(binaries, (args.width, args.height), methods=methods) as workers:
         for case in selected:
             name = case.name
             result = measure(case.rows, workers, args, plan_row=case.calibration)
@@ -580,9 +576,8 @@ def parse_args(argv=None):
         type=Path,
         help="shot to plan or estimate from instead of the clip's first",
     )
-    parser.add_argument(
-        "--width", type=int, default=1920, help="16:9 canvas width, a multiple of 16"
-    )
+    parser.add_argument("--width", type=int, default=1920, help="canvas width in pixels (1920)")
+    parser.add_argument("--height", type=int, help="canvas height in pixels (defaults to 16:9)")
     budget = parser.add_mutually_exclusive_group()
     budget.add_argument(
         "--authored", action="store_true", help="test 1/4 to all of each shot's ray budget"
@@ -625,8 +620,12 @@ def parse_args(argv=None):
     args = parser.parse_args(argv)
     if args.sampling is None:
         args.sampling = args.baseline_sampling
-    if args.width % 16 or args.width < 1:
-        parser.error("Use a positive width divisible by 16")
+    if args.height is None:
+        if args.width % 16:
+            parser.error("Choose a width divisible by 16 or set --height")
+        args.height = args.width * 9 // 16
+    if min(args.width, args.height) < 1:
+        parser.error("Choose positive canvas dimensions")
     if args.screen is not None:
         if not 0 < args.screen <= 1:
             parser.error("Use a ray fraction in (0, 1] for --screen")

@@ -110,8 +110,25 @@ report. The built-in scenes remain available via `python tools/bench.py`.
 
 When a sampler changes which rays are drawn, measure its convergence separately
 from the byte checks. The quality runner defaults to **1920 × 1080**.
-Use `--width 1280` for 720p or `--width 3840` for 4K. These commands
-compare against each scene's own ray budget.
+Use `--width 1280` for 720p or `--width 3840` for 4K. Set `--height` as
+well for other shapes. Measure at the final aspect ratio so the pilot,
+the trials and the references see the same part of the scene.
+
+For a portrait clip, use the [Iris Ring example](../../examples/python/iris_ring_starter.py).
+Fit on frame zero and test three frames later in the rotation. The following
+command compares EARS with weighted sampling at a similar frame time.
+
+```sh
+for i in 0 119 120 121; do
+    python examples/python/iris_ring_starter.py --hq --frame "$i" --save-json "build/iris-$i.json"
+done
+python tools/bench_quality.py build --width 1080 --height 1920 \
+    --clip build/iris-119.json build/iris-120.json build/iris-121.json \
+    --calibrate-on build/iris-0.json --baseline-sampling weighted --sampling ears \
+    --match-time 2400000 --reference-rays 33554432 --out build/iris.json
+```
+
+These commands compare against each scene's own ray budget.
 
 ```sh
 python tools/bench_quality.py build --sampling planned --group adjacent --authored --seeds 8 --out build/moving.json

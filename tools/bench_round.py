@@ -13,8 +13,10 @@ import subprocess
 import sys
 import time
 from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
+from typing import IO
 
 SUITE = Path(__file__).resolve().parents[1] / "benchmarks" / "round"
 GROUPS = ("core", "stress", "motion")
@@ -82,7 +84,7 @@ def calibration(run, fields, name):
     }
 
 
-def worker(binary, width, sampling):
+def worker(binary, width, height, sampling):
     import numpy as np
 
     # Load this binary explicitly even with an editable installation.
@@ -91,7 +93,6 @@ def worker(binary, width, sampling):
         raise ImportError(f"Cannot load the native extension from {binary}")
     lib = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(lib)
-    height = width * 9 // 16
     # Calling the default constructor also works with a saved reference build.
     method = "weighted" if sampling in EARS_METHODS else sampling
     options = {} if method == "standard" else {"sampling": method}
@@ -189,23 +190,37 @@ def delta(before, after, key):
     }
 
 
+@dataclass(frozen=True)
+class Worker:
+    """The receiver must read exactly as many pixels as this process writes."""
+
+    width: int
+    height: int
+    stdin: IO[bytes]
+    stdout: IO[bytes]
+
+
 @contextmanager
-def renderers(binaries, width, *, methods=None):
+def renderer(binary, size, method):
+    command = [sys.executable, __file__, "_worker", str(binary), *map(str, size), method]
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+        assert proc.stdin is not None and proc.stdout is not None
+        yield Worker(*size, proc.stdin, proc.stdout)
+        proc.stdin.close()
+        if proc.wait():
+            raise RuntimeError("Renderer failed on shutdown")
+
+
+@contextmanager
+def renderers(binaries, size, *, methods=None):
     """One persistent, isolated GL session per binary, driven serially by the caller."""
     if methods is None:
         methods = ["standard"] * len(binaries)
     with ExitStack() as stack:
-        workers = []
-        for build, method in zip(binaries, methods, strict=True):
-            command = [sys.executable, __file__, "_worker", str(build), str(width), method]
-            proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-            stack.enter_context(proc)
-            workers.append(proc)
-        yield workers
-        for p in workers:
-            p.stdin.close()
-            if p.wait():
-                raise RuntimeError("Renderer failed on shutdown")
+        yield [
+            stack.enter_context(renderer(build, size, method))
+            for build, method in zip(binaries, methods, strict=True)
+        ]
 
 
 def render(worker, row, rays, *, seed=None, animation=False):
@@ -225,9 +240,9 @@ def request(worker, value):
     worker.stdin.flush()
 
 
-def read_buffer(worker, key, pixels):
+def read_buffer(worker, key):
     request(worker, key)
-    size = pixels * 3 * (1 if key == "rgb" else 4)
+    size = worker.width * worker.height * 3 * (1 if key == "rgb" else 4)
     data = worker.stdout.read(size)
     if len(data) != size:
         raise RuntimeError(f"Incomplete {key} buffer")
@@ -271,7 +286,8 @@ def compare(args):
     }
     print(f"Round {args.group}   {args.width} × {report['height']}   {args.rays:,} rays")
     print(f"{'shot':20} {'before':>9} {'after':>9}     {'change':>7}")
-    with renderers(binaries, args.width, methods=[args.sampling] * 2) as workers:
+    size = report["width"], report["height"]
+    with renderers(binaries, size, methods=[args.sampling] * 2) as workers:
 
         def pair(row, reverse=False):
             name = row["name"]
@@ -287,8 +303,7 @@ def compare(args):
                 result[key].append([a, b])
                 # Fetch only the first differing pair per buffer, outside the timer.
                 if a != b and key not in result.get("delta", {}):
-                    pixels = report["width"] * report["height"]
-                    before, after = (read_buffer(p, key, pixels) for p in workers)
+                    before, after = (read_buffer(p, key) for p in workers)
                     result.setdefault("delta", {})[key] = delta(before, after, key)
             return [v["frame_ms"] for v in values], [v["read_light_ms"] for v in values]
 
@@ -330,7 +345,7 @@ def compare(args):
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["_worker"]:
-        worker(sys.argv[2], int(sys.argv[3]), sys.argv[4])
+        worker(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), sys.argv[5])
     else:
         parser = argparse.ArgumentParser(
             description=__doc__, formatter_class=argparse.ArgumentDefaultsHelpFormatter

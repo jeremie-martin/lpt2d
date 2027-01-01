@@ -48,7 +48,7 @@ def test_adjacent_frames_cover_the_intended_motion():
 
 def test_authored_curve_preserves_per_scene_budgets(tmp_path):
     args = quality.parse_args(["build", "--authored", "--out", str(tmp_path / "r.json")])
-    assert args.width == 1920
+    assert (args.width, args.height) == (1920, 1080)
     clips = adjacent()
     assert quality.authored_budgets(clips["lighthouse"].rows) == (
         [4_000_000, 8_000_000, 10_000_000, 12_000_000, 14_000_000, 16_000_000],
@@ -146,11 +146,13 @@ def test_screen_spends_the_fraction_only_on_the_candidate(tmp_path, capsys):
     assert trial["rays"] == result["matches"][0]["baseline_rays"] == 8192
     assert trial["candidate_rays"] == 4096
     row = quality.snapshot(shot)
-    with bench_round.renderers([binary, binary], 96, methods=["standard", "weighted"]) as workers:
+    with bench_round.renderers(
+        [binary, binary], (96, 54), methods=["standard", "weighted"]
+    ) as workers:
         for i, rays in enumerate((8192, 4096)):
             run = trial["runs"][i]
             assert run["traced_rays"] == [[rays], [rays]]
-            _, _, hashes, _ = quality.render(workers[i], [row], 96, rays, 1, False)
+            _, _, hashes, _ = quality.render(workers[i], [row], rays, 1, False)
             assert run["last_seed_hashes"] == hashes
             assert hashes not in result["references"]
     # A match must report the candidate budget even when the baseline
@@ -330,6 +332,8 @@ def test_temporal_error_removes_real_motion_and_keeps_flicker():
     [
         "--seeds 3",
         "--width 95",
+        "--height 0",
+        "--width -1 --height 16",
         "--rays 100 100",
         "--authored --rays 100",
         "--authored --reference-rays 32768",
@@ -421,10 +425,10 @@ def test_both_builds_see_the_same_trials_against_independent_references(tmp_path
             "2",
         ]
     )
-    with bench_round.renderers([binary, binary], 96) as workers:
-        a, _, hashes, _ = quality.render(workers[0], [row], 96, 4096, 0, False)
-        b, _, same, _ = quality.render(workers[1], [row], 96, 4096, 0, False)
-        c, _, other, _ = quality.render(workers[0], [row], 96, 4096, 1, False)
+    with bench_round.renderers([binary, binary], (96, 54)) as workers:
+        a, _, hashes, _ = quality.render(workers[0], [row], 4096, 0, False)
+        b, _, same, _ = quality.render(workers[1], [row], 4096, 0, False)
+        c, _, other, _ = quality.render(workers[0], [row], 4096, 1, False)
         assert hashes == same and hashes != other
         for key in ("hdr", "rgb"):
             np.testing.assert_array_equal(a[key], b[key])
@@ -436,7 +440,7 @@ def test_both_builds_see_the_same_trials_against_independent_references(tmp_path
         assert ref_a != ref_b
         for i, ref in enumerate((ref_a, ref_b)):
             _, _, independent, _ = quality.render(
-                workers[0], [row], 96, 16384, quality.REFERENCE_START + 20 + i, False
+                workers[0], [row], 16384, quality.REFERENCE_START + 20 + i, False
             )
             assert ref == independent
         for key in ("hdr", "rgb"):
@@ -527,6 +531,8 @@ def test_time_matched_ears_replays_the_actual_budget_and_scores_separate_seeds(t
             "--baseline-sampling",
             "weighted",
             "--width",
+            "54",
+            "--height",
             "96",
             "--seeds",
             "2",
@@ -541,7 +547,9 @@ def test_time_matched_ears_replays_the_actual_budget_and_scores_separate_seeds(t
         ]
     )
     quality.compare(args)
-    result = json.loads(out.read_bytes())["results"]["crossing"]
+    data = json.loads(out.read_bytes())
+    assert (data["width"], data["height"]) == (54, 96)
+    result = data["results"]["crossing"]
     (trial,) = result["trials"]
     base, candidate = trial["runs"]
     n = result["timing"]["candidate_rays"]
@@ -556,9 +564,10 @@ def test_time_matched_ears_replays_the_actual_budget_and_scores_separate_seeds(t
     )
     binary = Path(_lpt2d.__file__)
     row = next(quality.cases("core", ["crossing"])).rows[0]
-    with bench_round.renderers([binary], 96, methods=["ears"]) as workers:
+    with bench_round.renderers([binary], (54, 96), methods=["ears"]) as workers:
         bench_round.response(workers[0], row, 8192, plan={"rays": 1024})
-        _, _, replay, _ = quality.render(workers[0], [row], 96, n, 18, False)
+        images, _, replay, _ = quality.render(workers[0], [row], n, 18, False)
+        assert images["hdr"].shape == (1, 96, 54, 3)
         assert candidate["last_seed_hashes"] == replay
 
 
@@ -605,7 +614,9 @@ def test_planned_sampling_pays_for_calibration_and_cold_start_on_each_clip(tmp_p
             *(["--vary-seeds"] if vary else []),
         ]
     )
-    with bench_round.renderers([binary, binary], 96, methods=["standard", "planned"]) as workers:
+    with bench_round.renderers(
+        [binary, binary], (96, 54), methods=["standard", "planned"]
+    ) as workers:
         report = quality.measure(rows, workers, args)
     plan = report["plan"]
     assert plan["input"] == rows[0]["sha256"]
@@ -641,7 +652,9 @@ def test_noise_forecast_is_measured_and_charged_at_its_own_budget(tmp_path, samp
             str(tmp_path / "r.json"),
         ]
     )
-    with bench_round.renderers([binary, binary], 96, methods=["standard", sampling]) as workers:
+    with bench_round.renderers(
+        [binary, binary], (96, 54), methods=["standard", sampling]
+    ) as workers:
         report = quality.measure([row], workers, args)
     forecast = report["estimate"]
     plan = report["plan"]
