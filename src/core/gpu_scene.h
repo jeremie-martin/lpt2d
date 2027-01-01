@@ -160,6 +160,7 @@ struct GPUScene : GPUPrimitives {
     int num_regions;      // the rest of the region buffer holds contact layers
     int records_per_piece = 1;
     bool surfaces;
+    bool dispersive = false;
 };
 
 // Light selection depends on surface emitters, lamps and the extent of the sky.

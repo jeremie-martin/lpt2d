@@ -305,14 +305,15 @@ void Renderer::delete_inside_buffers() {
     if (fill_ms_stencil_) { glDeleteRenderbuffers(1, &fill_ms_stencil_); fill_ms_stencil_ = 0; }
 }
 
-GLuint Renderer::trace_program(bool surfaces, bool single_word, Tracer variant) {
-    const TraceKey key{segment_format_, variant, ears_pass_, surfaces, single_word};
+GLuint Renderer::trace_program(TraceKey key) {
     if (auto it = trace_programs_.find(key); it != trace_programs_.end()) return it->second;
 
+    const auto [format, variant, pass, surfaces, single_word, dispersive] = key;
     std::string source = "#version 430 core\n";
     if (sampling_ == Sampling::Weighted) source += "#define WEIGHTED_SAMPLING\n";
-    source += segment_defines(segment_format_);
+    source += segment_defines(format);
     source += surfaces ? "#define SURFACES true\n" : "#define SURFACES false\n";
+    source += dispersive ? "#define DISPERSION true\n" : "#define DISPERSION false\n";
     if (single_word) source += "#define SINGLE_REGION_WORD\n";
     if (variant == Tracer::Indexed) source += "#define RAY_INDEX\n";
     const bool single = variant == Tracer::SingleRun || variant == Tracer::SingleRunWithConics;
@@ -323,11 +324,11 @@ GLuint Renderer::trace_program(bool surfaces, bool single_word, Tracer variant) 
     const auto* vendor = reinterpret_cast<const char*>(glGetString(GL_VENDOR));
     const bool intel = vendor && std::string_view(vendor).starts_with("Intel");
     if (single && !(intel && variant == Tracer::SingleRunWithConics)) source += "#define NO_ELLIPSES\n";
-    if (ears_pass_ == EarsPass::Full) {
+    if (pass == EarsPass::Full) {
         source += "#define FULL_CONTINUATION\n";
-    } else if (ears_pass_ != EarsPass::Off) {
-        if (ears_pass_ == EarsPass::Pilot) source += "#define EARS_PILOT\n";
-        if (ears_pass_ == EarsPass::Split) source += "#define EARS_SPLIT\n";
+    } else if (pass != EarsPass::Off) {
+        if (pass == EarsPass::Pilot) source += "#define EARS_PILOT\n";
+        if (pass == EarsPass::Split) source += "#define EARS_SPLIT\n";
         source += "#define EARS_CHILDREN " + std::to_string(ears::kChildren) + "\n";
         source += ears_glsl;
     }
@@ -354,9 +355,9 @@ GLuint Renderer::trace_program(bool surfaces, bool single_word, Tracer variant) 
     glUniform4uiv(glGetUniformLocation(program, "uSobol"), 32, primary.data());
     if (sampling_ == Sampling::Weighted)
         glUniform4uiv(glGetUniformLocation(program, "uScatter"), 32, scatter.data());
-    if (segment_format_ == SegmentFormat::Packet)
+    if (format == SegmentFormat::Packet)
         glUniform2uiv(glGetUniformLocation(program, "uAbsorption"), 32, absorption.data());
-    if (ears_pass_ == EarsPass::Roulette || ears_pass_ == EarsPass::Split) {
+    if (pass == EarsPass::Roulette || pass == EarsPass::Split) {
         static constexpr auto lifetime = sobol_directions({{5, 13, {1, 1, 1, 3, 11}}});
         glUniform1uiv(glGetUniformLocation(program, "uLifetime"), 32, lifetime.data());
         glUniform1f(glGetUniformLocation(program, "uMinReach"), ears::kMinReach);
@@ -584,12 +585,13 @@ void Renderer::upload_scene(const Scene& scene, const Bounds& bounds, std::optio
     if (num_ellipses_ == 0 && num_segment_runs_ == 1)
         variant = num_runs_ == 1 ? Tracer::SingleRun : Tracer::SingleRunWithConics;
     if (reuse || !index.empty()) variant = Tracer::Indexed;
-    const bool single_word = num_regions_ <= 32;
-    trace_program_ = trace_program(gpu.surfaces, single_word, variant);
-    if (!trace_program_ && (single_word || variant != Tracer::General)) {
+    const TraceKey chosen{segment_format_, variant, ears_pass_, gpu.surfaces, num_regions_ <= 32, gpu.dispersive};
+    const TraceKey general{segment_format_, Tracer::General, ears_pass_, gpu.surfaces, false, true};
+    trace_program_ = trace_program(chosen);
+    if (!trace_program_ && chosen != general) {
         indexed_.reset();
         index.clear();
-        trace_program_ = trace_program(gpu.surfaces, false, Tracer::General);
+        trace_program_ = trace_program(general);
     }
     if (!trace_program_) throw std::runtime_error("Renderer: the trace shader did not compile");
 

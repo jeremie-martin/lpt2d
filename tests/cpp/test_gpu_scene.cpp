@@ -21,6 +21,23 @@ Circle circle(std::string id, float radius, std::string material) { return {std:
 
 } // namespace
 
+TEST(only_used_wavelength_dependent_indices_need_dispersion) {
+    Scene scene;
+    scene.materials["lens"] = mat_glass(1.5f, 0.02f);
+    ASSERT_FALSE(GPUScene(scene).dispersive);
+    scene.shapes.push_back(circle("body", 0.5f, "lens"));
+    ASSERT_TRUE(GPUScene(scene).dispersive);
+
+    Material& lens = scene.materials["lens"];
+    lens = mat_glass(1.5f, 0.0f, 0.5f);
+    lens.color = {1.0f, 0.5f, 0.3f};
+    const GPUScene coloured(scene);
+    ASSERT_FALSE(coloured.dispersive);
+    ASSERT_EQ(coloured.records_per_piece, 4);
+    REQUIRE_TRUE(set_glass(lens, "N-BK7"));
+    ASSERT_TRUE(GPUScene(scene).dispersive);
+}
+
 TEST(what_is_far_away_does_not_join_what_is_near) {
     Scene scene;
     scene.materials = {{"glass", mat_glass(1.5f)}, {"mirror", mat_mirror(1.0f)}};

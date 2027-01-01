@@ -174,7 +174,7 @@ private:
 
     // --- GPU tracing ---
     ComputeLimits limits_;
-    // Tracer layouts by segment format, geometry, sampling and region mask.
+    // Tracer layouts by segment format, geometry, materials and sampling.
     enum class Tracer { General, SingleRun, SingleRunWithConics, Indexed };
     enum class EarsPass : uint8_t { Off, Pilot, Full, Roulette, Split };
     EarsPass ears_pass_ = EarsPass::Off; // program selected at upload
@@ -192,7 +192,7 @@ private:
         SegmentFormat format;
         Tracer variant;
         EarsPass ears;
-        bool surfaces, single_word;
+        bool surfaces, single_word, dispersive;
         auto operator<=>(const TraceKey&) const = default;
     };
     std::map<TraceKey, GLuint> trace_programs_;
@@ -299,7 +299,7 @@ private:
     void delete_framebuffers();
     bool create_inside_buffers(GLenum format);
     void delete_inside_buffers();
-    GLuint trace_program(bool surfaces, bool single_word, Tracer variant);
+    GLuint trace_program(TraceKey key);
     bool create_fill_shader();
     bool create_pp_shader();
     // Traced segments are accumulated in line space (linespace.h): deposited as they are
