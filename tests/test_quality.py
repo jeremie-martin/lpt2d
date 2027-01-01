@@ -132,7 +132,11 @@ def test_screen_spends_the_fraction_only_on_the_candidate(tmp_path, capsys):
         ]
     )
     quality.compare(args)
-    assert "Preliminary screen" in capsys.readouterr().out
+    log = capsys.readouterr().out
+    assert "Preliminary screen" in log
+    assert "96 × 54, 2 scrambles" in log
+    assert "Baseline and references use standard sampling" in log
+    assert "Candidate uses weighted sampling" in log
     report = json.loads(out.read_bytes())
     assert report["screen"] == 0.5 and report["seeds"] == 2
     result = report["results"]["test"]
@@ -467,6 +471,13 @@ def test_budget_matching_does_not_extrapolate_or_trade_away_a_local_error():
     assert quality.matches(trials)[1]["fastest_rays_within_error"] is None
 
 
+def test_candidate_defaults_to_the_baseline_method(tmp_path):
+    argv = ["build", "--out", str(tmp_path / "study.json"), "--baseline-sampling", "weighted"]
+    assert quality.parse_args(argv).sampling == "weighted"
+    args = quality.parse_args([*argv, "--sampling", "ears"])
+    assert (args.baseline_sampling, args.sampling, args.pilot_rays) == ("weighted", "ears", 1024)
+
+
 @pytest.mark.parametrize("vary", [False, True])
 def test_planned_sampling_pays_for_calibration_and_cold_start_on_each_clip(tmp_path, vary):
     rows = adjacent()["tesserae"].rows
@@ -506,7 +517,7 @@ def test_planned_sampling_pays_for_calibration_and_cold_start_on_each_clip(tmp_p
     assert after["median_ms"] == pytest.approx((np.mean(after["frame_ms"]) + plan["pilot_ms"] / 3))
 
 
-@pytest.mark.parametrize("sampling", ["standard", "planned"])
+@pytest.mark.parametrize("sampling", ["standard", "planned", "ears", "ears-roulette"])
 def test_noise_forecast_is_measured_and_charged_at_its_own_budget(tmp_path, sampling):
     row = next(r for r in bench_round.shots() if r["name"] == "bowl")
     binary = Path(_lpt2d.__file__)
@@ -533,6 +544,11 @@ def test_noise_forecast_is_measured_and_charged_at_its_own_budget(tmp_path, samp
         report = quality.measure([row], workers, args)
     forecast = report["estimate"]
     plan = report["plan"]
+    if sampling in bench_round.EARS_METHODS:
+        assert plan["pilot_rays"] == 1024
+        assert plan["decisions"] > 0
+        if sampling == "ears-roulette":
+            assert plan["splits"] == 0
     assert forecast["input"] == row["sha256"]
     assert forecast["rays"] == 65536
     assert forecast["predicted_noise"] == forecast["pilot_noise"]

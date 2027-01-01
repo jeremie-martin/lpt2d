@@ -27,6 +27,10 @@ against a second model of the same scene written here in double precision:
 A scene that fails any check is saved under --out with what failed, and can be
 rendered with `lpt2d-cli --scene <file>`. `--images` also saves a picture of
 every scene, for looking at.
+
+With --sampling ears the undrawn paths and image use the same plan. The
+turn check skips ambiguous junctions, including splits. The crossing and
+end checks still apply to every piece.
 """
 
 from __future__ import annotations
@@ -785,7 +789,7 @@ def main() -> int:
     parser.add_argument("--scenes", type=int, default=100)
     parser.add_argument("--seed", type=int, default=1, help="the first scene's seed; the rest follow it")
     parser.add_argument("--rays", type=int, default=20_000)
-    parser.add_argument("--sampling", choices=("standard", "weighted"), default="standard")
+    parser.add_argument("--sampling", choices=("standard", "weighted", "ears"), default="standard")
     parser.add_argument("--depth", type=int, default=40)
     parser.add_argument("--out", type=Path, default=ROOT / ".scratch" / "stress")
     parser.add_argument("--images", action="store_true", help="save a picture of every scene")
@@ -793,13 +797,15 @@ def main() -> int:
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
 
-    session = _lpt2d.RenderSession(64, 64, sampling=args.sampling)
+    ears = args.sampling == "ears"
+    session = _lpt2d.RenderSession(64, 64, sampling="weighted" if ears else args.sampling)
     failed, totals, began = [], {"pieces": 0, "events": 0, "refractions": 0, "zero length": 0, "sharp": 0, "contacts": 0, "unlinked": 0}, time.time()
     worst_end, balance = 0.0, []
     for seed in range(args.seed, args.seed + args.scenes):
         doc = random_scene(seed)
         doc["trace"].update(rays=args.rays, depth=args.depth)
         shot = _lpt2d.load_shot_json_string(json.dumps(doc))
+        sampling = session.train_ears(shot) if ears else args.sampling
         pieces = np.array(session.trace_paths(shot, args.rays))
         result = check_paths(doc, shot, pieces)
         # Every ray sets out with the same light: that of white, 1.0025 a channel.
@@ -811,14 +817,14 @@ def main() -> int:
                 result["bad"]["light lost or made in a scene that absorbs nothing"] = round(result["left"], 4)
         doc["trace"].update(rays=200_000, depth=12)
         picture = _lpt2d.load_shot_json_string(json.dumps(doc))
-        images = check_images(doc, picture, args.sampling)
+        images = check_images(doc, picture, sampling)
         result["bad"].update(images["bad"])
         result["image / pieces"] = images.get("image / pieces")
         for name in totals:
             totals[name] += result.get(name, 0)
         worst_end = max(worst_end, result.get("worst end", 0.0))
         if args.images:
-            big = _lpt2d.RenderSession(512, 512, sampling=args.sampling)
+            big = _lpt2d.RenderSession(512, 512, sampling=sampling)
             doc["canvas"] = {"width": 512, "height": 512}
             doc["trace"].update(rays=1_000_000)
             rendered = big.render_shot(_lpt2d.load_shot_json_string(json.dumps(doc)))
@@ -838,7 +844,7 @@ def main() -> int:
           f"({totals['refractions']:,} refractions, {totals['contacts']:,} where bodies touch), in {time.time() - began:.0f} s")  # fmt: skip
     print(f"farthest end from its surface: {worst_end:.1e}; pieces of no length: {totals['zero length']}; "
           f"turns left unjudged, at a sharp bend or where two shapes cross: {totals['sharp']}, "
-          f"where a ray comes back to a point: {totals['unlinked']}")  # fmt: skip
+          f"at a repeated point or split: {totals['unlinked']}")  # fmt: skip
     if balance:
         print(f"light given back by the {len(balance)} scenes that absorb nothing: "
               f"{min(balance):.4f} to {max(balance):.4f}")  # fmt: skip

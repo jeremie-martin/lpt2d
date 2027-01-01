@@ -282,7 +282,7 @@ def measure(rows, workers, args, *, plan_row=None):
     a, b = [entry[0] for entry in refs]
     plan = estimate = None
     source = plan_row or rows[0]
-    if args.sampling == "planned":
+    if args.sampling in ("planned", *suite.EARS_METHODS):
         plan = suite.response(workers[1], source, budgets[-1], plan={"rays": args.pilot_rays})
         plan["input"] = source["sha256"]
     if args.rgb_noise is not None:
@@ -357,10 +357,10 @@ def measure(rows, workers, args, *, plan_row=None):
 
 def compare(args):
     paths = [args.baseline]
-    methods = ["standard"]
+    methods = [args.baseline_sampling]
     if (
         args.candidate
-        or args.sampling != "standard"
+        or args.sampling != args.baseline_sampling
         or args.rgb_noise is not None
         or args.screen is not None
     ):
@@ -394,6 +394,11 @@ def compare(args):
         print(
             "Preliminary screen. Each reference uses the original budget. Confirm with --authored."
         )
+    print(
+        f"{report['width']} × {report['height']}, {args.seeds} scrambles. "
+        f"Baseline and references use {methods[0]} sampling."
+        + (f" Candidate uses {methods[1]} sampling." if len(methods) > 1 else "")
+    )
     heading = f"{'case':20} {'budget':>10} {'build':>9} {'rays/frame':>10} {'ms':>9} {'HDR RMS':>11} {'RGB RMS':>9} {'tile':>9}"
     print(heading + (f" {'RGB Δ':>9}" if args.group == "adjacent" or args.clip else ""))
     with suite.renderers(binaries, args.width, methods=methods) as workers:
@@ -421,6 +426,13 @@ def compare(args):
                             f"measured {rgb['noise_rms']:.3f} codes.",
                             flush=True,
                         )
+            plan = result["plan"]
+            if plan and "splits" in plan:
+                print(
+                    f"  EARS pilot used {plan['pilot_rays']:,} rays in {plan['pilot_ms']:.2f} ms. "
+                    f"Selected {plan['splits']:,} of {plan['decisions']:,} eligible hits for splitting.",
+                    flush=True,
+                )
             if result["matches"]:
                 print(summary(result), flush=True)
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -472,10 +484,15 @@ def parse_args(argv=None):
     parser.add_argument("baseline", type=Path, help="directory with the fixed reference build")
     parser.add_argument("candidate", type=Path, nargs="?", help="optional second build")
     parser.add_argument(
-        "--sampling",
-        choices=("standard", "weighted", "planned"),
+        "--baseline-sampling",
+        choices=("standard", "weighted"),
         default="standard",
-        help="candidate method (use the baseline build if no candidate is given)",
+        help="method for the baseline and both independent reference renders",
+    )
+    parser.add_argument(
+        "--sampling",
+        choices=("standard", "weighted", "planned", *suite.EARS_METHODS),
+        help="candidate method (defaults to the baseline method, can use the same build)",
     )
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--group", choices=("all", *suite.GROUPS, "adjacent"), default="core")
@@ -518,8 +535,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--pilot-rays",
         type=int,
-        default=32768,
-        help="rays per pilot per source for planned sampling",
+        help="rays for EARS (1024) or per pilot per source for planned sampling (32768)",
     )
     parser.add_argument(
         "--seeds", type=int, help="even number of paired trials (6, or 2 for --screen)"
@@ -528,6 +544,8 @@ def parse_args(argv=None):
     parser.add_argument("--vary-seeds", action="store_true", help="change seed within each clip")
     parser.add_argument("--out", type=Path, required=True, help="new JSON report path")
     args = parser.parse_args(argv)
+    if args.sampling is None:
+        args.sampling = args.baseline_sampling
     if args.width % 16 or args.width < 1:
         parser.error("Use a positive width divisible by 16")
     if args.screen is not None:
@@ -551,6 +569,10 @@ def parse_args(argv=None):
             parser.error("Use 0 < rays < reference rays <= 2^32")
         if args.rays != sorted(set(args.rays)):
             parser.error("Use distinct ray budgets in increasing order")
+    if args.pilot_rays is None:
+        args.pilot_rays = 1024 if args.sampling in suite.EARS_METHODS else 32768
+    if args.sampling in suite.EARS_METHODS and args.pilot_rays >= 2**31:
+        parser.error("EARS needs a pilot smaller than 2^31 rays that fits in one trace buffer")
     if not 0 < args.pilot_rays <= 2**32:
         parser.error("Use 0 < pilot rays <= 2^32")
     if args.rgb_noise is not None and not 0 < args.rgb_noise < math.inf:
@@ -562,9 +584,10 @@ def parse_args(argv=None):
     if args.clip and len(args.clip) < 2:
         parser.error("--clip needs at least two frames")
     if args.calibrate_on and (
-        not args.clip or (args.sampling != "planned" and args.rgb_noise is None)
+        not args.clip
+        or (args.sampling not in ("planned", *suite.EARS_METHODS) and args.rgb_noise is None)
     ):
-        parser.error("--calibrate-on needs --clip with --sampling planned or --rgb-noise")
+        parser.error("--calibrate-on needs --clip with a plan or --rgb-noise")
     if args.vary_seeds and args.group != "adjacent" and not args.clip:
         parser.error("--vary-seeds needs --group adjacent or --clip")
     if not REFERENCE_START <= args.reference_seed <= 2**31 - 2:

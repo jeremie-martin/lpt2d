@@ -18,6 +18,7 @@ from pathlib import Path
 
 SUITE = Path(__file__).resolve().parents[1] / "benchmarks" / "round"
 GROUPS = ("core", "stress", "motion")
+EARS_METHODS = ("ears", "ears-roulette")
 
 
 def digest(data):
@@ -92,7 +93,8 @@ def worker(binary, width, sampling):
     spec.loader.exec_module(lib)
     height = width * 9 // 16
     # Calling the default constructor also works with a saved reference build.
-    options = {} if sampling == "standard" else {"sampling": sampling}
+    method = "weighted" if sampling in EARS_METHODS else sampling
+    options = {} if method == "standard" else {"sampling": method}
     session = None if sampling == "planned" else lib.RenderSession(width, height, **options)
     try:
         # Retain just the last pair of buffers for on-demand comparison.
@@ -106,6 +108,16 @@ def worker(binary, width, sampling):
             buffers.clear()
             row, rays = request["row"], request["rays"]
             shot = load_shot(lib, row, (width, height), rays)
+            if "plan" in request and sampling in EARS_METHODS:
+                # The last calibration installs the policy used for all
+                # following budgets and frames of this case.
+                _, reply = calibration(
+                    partial(session.train_ears, shot, split=sampling == "ears", **request["plan"]),
+                    ("pilot_rays", "decisions", "splits", "terminated"),
+                    row["name"],
+                )
+                print(json.dumps(reply), flush=True)
+                continue
             if "plan" in request:
                 if session is not None:
                     session.close()

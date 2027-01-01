@@ -166,6 +166,8 @@ python tools/bench_quality.py build/before --shot bowl lotus --out build/noise.j
 python tools/bench_quality.py build/before build --out build/quality.json
 python tools/bench_quality.py build/before build --group adjacent --out build/clips.json
 python tools/bench_quality.py build --sampling weighted --out build/weighted.json
+python tools/bench_quality.py build --baseline-sampling weighted --sampling ears --shot bowl pollen --rays 5000000 7500000 10000000 --reference-rays 134217728 --out build/ears.json
+python tools/bench_quality.py build --baseline-sampling weighted --sampling ears-roulette --group adjacent --out build/roulette.json
 python tools/bench_quality.py build --sampling planned --group adjacent --out build/planned.json
 python tools/bench_quality.py build --sampling weighted --rgb-noise 2 --rays 10000000 --reference-rays 134217728 --out build/forecast.json
 python tools/bench_quality.py build --sampling planned --clip f074.json f075.json f076.json --calibrate-on f000.json --out build/turn.json
@@ -193,6 +195,15 @@ build, or use the second build for weighted sampling when given. For a
 byte-for-byte regression check, `bench_round.py --sampling weighted` uses
 weighted sampling in **both** builds. Both must support it.
 
+Use `--baseline-sampling weighted` to measure the extra contribution of
+[EARS](../../docs/SEED_MODE.md#path-continuation-with-ears) over weighted
+sampling. This also selects the sampler for both independent references.
+Omit that flag to compare the whole method with standard sampling.
+`--sampling ears` allows roulette and splitting. `--sampling ears-roulette`
+allows roulette alone. The EARS pilot uses 1,024 primary rays by default,
+adjustable with `--pilot-rays`. For motion, use `--clip` with
+`--calibrate-on` to check a plan learned on an earlier frame.
+
 By default, the first build renders **two independent 16,777,216-ray references**
 per frame. Each method renders six scrambles at each of three ray counts. Use
 `--rays 131072 262144 524288`, `--reference-rays`, `--seeds` and `--first-seed`
@@ -204,16 +215,18 @@ the last trial against its warm-up, and times the full Python render through RGB
 download. The extra HDR readback and analysis are outside the timer. Repeated
 shots can keep geometry resident. Use the regular core run for throughput.
 
-With `--sampling planned`, the candidate measures a [sampling plan](../../docs/SEED_MODE.md#sampling-plans)
-on the calibration frame or, if none was specified, the first shot.
-The runner checks that rebuilding the plan
-gives the same allocation. It records the initial warm-up and uses the median
+With `--sampling planned`, the candidate measures a [lamp allocation](../../docs/SEED_MODE.md#sampling-plans).
+For all plans the calibration frame defaults to the first shot. The
+runner checks that rebuilding gives the same allocation or EARS pilot
+statistics. It records the initial warm-up and uses the median
 of three further calibrations for `pilot_ms`. Set `--pilot-rays` to change the
 budget of each probe. Each trial starts with a different seed from the preceding
 render, so the first frame pays for all of its paths.
 
-The **budget** is the number of rays represented by a frame. **Rays/frame**
+The **budget** is the number of primary rays represented by a frame. **Rays/frame**
 and **ms** charge each independent still or clip for one full calibration.
+Extra continuations contribute to elapsed time. They do not count as new
+primary rays. Look at **ms** when judging whether splitting paid for itself.
 The JSON retains the raw `traced_rays` and `frame_ms` per frame and trial.
 For long sequences, also time the whole export. Three frames can be too
 short to recover the calibration cost.
