@@ -1,5 +1,6 @@
 #include "preview.h"
 
+#include "linespace.h"
 #include "objects.h"
 #include "scene_ops.h"
 

@@ -11,6 +11,9 @@
 #include <iterator>
 #include <map>
 #include <mutex>
+#include <stdexcept>
+#include <system_error>
+#include <utility>
 #include <vector>
 
 namespace fs = std::filesystem;

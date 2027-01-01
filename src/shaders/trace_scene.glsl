@@ -580,6 +580,7 @@ float ior_at(int m, float nm) {
     if (m < 0)
         return 1.0;
     GPUMaterial mat = materials[material_of(uint(m))];
+    if (!DISPERSION) return mat.cauchy_a;
     if (mat.sellmeier_b0 == 0.0)
         return mat.cauchy_a + mat.cauchy_b / (nm * nm);
     float um2 = nm * nm * 1e-6;

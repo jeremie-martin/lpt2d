@@ -1,5 +1,6 @@
 #include "app.h"
 
+#include "renderer.h"
 #include "scenes.h"
 
 #include <cstdlib>

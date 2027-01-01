@@ -184,10 +184,11 @@ allocation can increase noise, particularly where a faint lamp becomes bright.
   outside the timeline and distinct from the noise estimate. Use those
   negative indices only to replay the probes. They contribute no light
   to the final image.
-- The highest-power lamps get separate layers. `plan.lamps` indexes them in
-  scene order, starting at zero with ungrouped lamps, then each group's lamps.
-  Keep that order stable. The last entry of `plan.shares` covers the remaining
-  lamps, sky and emissive surfaces together.
+- The highest-power lamps get separate layers. A neon's power depends on
+  its length after placement. Scene order breaks ties. `plan.lamps` indexes
+  the selection in scene order, starting at zero with ungrouped lamps, then
+  each group's lamps. Keep that order stable. The last entry of `plan.shares`
+  covers the remaining lamps, sky and emissive surfaces together.
 - The probes compare linear light before the look. For each source, sum its
   squared differences over the frame, weighting pixels by inverse brightness
   with a floor of 4% of mean brightness. This approximates error after a

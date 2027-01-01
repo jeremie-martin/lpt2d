@@ -132,20 +132,17 @@ SamplingPlan SamplingPlan::measure(const Shot& shot, int64_t rays, int max_lamps
     // The allocation needs a double error raster per measured layer
     // until the brightness of all the layers is known. Fit their shared
     // resolution to 64 MiB, including the layer for the remaining emitters.
-    size_t lit = 0;
-    for_each_light(shot.scene, [&](const Light& light) {
-        if (std::visit([](const auto& lamp) { return lamp.intensity > 0; }, light)) ++lit;
-    });
-    const size_t layers = std::min(lit, size_t(max_lamps)) + 1;
     constexpr size_t pixels = (64u << 20) / sizeof(double);
-    const int side = std::clamp(int(std::sqrt(double(pixels / layers))), 1, 512);
+    auto lamps = LightLayers::brightest(shot.scene, std::min(size_t(max_lamps), pixels - 1));
+    const size_t layers = lamps.size() + 1;
+    const int side = std::min(512, int(std::sqrt(double(pixels / layers))));
     const double scale = double(side) / std::max({side, shot.canvas.width, shot.canvas.height});
     const int width = std::max(1, (int)std::round(shot.canvas.width * scale));
     const int height = std::max(1, (int)std::round(shot.canvas.height * scale));
     RenderSession pilot(width, height, Profiling::Off, Sampling::Weighted);
     auto& r = pilot.impl_->renderer;
     r.upload_scene(shot.scene, bounds, shot.canvas, ray_grid(rays));
-    return LightLayers::measure(r, shot, cfg, rays, max_lamps);
+    return LightLayers::measure(r, shot, cfg, rays, std::move(lamps));
 }
 
 ears::Policy RenderSession::train_ears(const Shot& shot, int rays, Continuation method, uint32_t seed) {

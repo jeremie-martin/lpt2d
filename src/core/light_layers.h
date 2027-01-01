@@ -2,6 +2,13 @@
 
 #include "session.h"
 
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+struct Scene;
+
 // A lamp's contribution is linear in its intensity until the look is
 // applied. Measure noise and trace at unit intensity. Use current powers
 // only when combining the layers.
@@ -12,7 +19,9 @@ public:
     LightLayers(const LightLayers&) = delete;
     LightLayers& operator=(const LightLayers&) = delete;
 
-    static SamplingPlan measure(Renderer& r, const Shot& shot, TraceConfig cfg, int64_t rays, int max_lamps);
+    static std::vector<size_t> brightest(const Scene& scene, size_t limit);
+    static SamplingPlan measure(Renderer& r, const Shot& shot, TraceConfig cfg, int64_t rays,
+                                std::vector<size_t> lamps);
     void release();
     // Returns the number of newly traced rays, or nothing to trace the whole scene as usual.
     std::optional<int64_t> render(Renderer& r, const Shot& shot, const TraceConfig& cfg, bool animation, bool reuse);

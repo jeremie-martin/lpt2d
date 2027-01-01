@@ -380,9 +380,13 @@ GPUScene::GPUScene(const Scene& scene) {
         points.insert(points.end(), {{k.p0[0], k.p0[1]}, {k.p1[0], k.p1[1]}, {k.p2[0], k.p2[1]}});
     });
 
-    for (const GPUMaterial& m : materials)
+    // Match ior_at on the actual media. A coloured absorber can need
+    // four wavelengths even when they all travel in the same direction.
+    for (const GPUMaterial& m : materials) {
+        if (m.cauchy_b != 0.0f || m.sellmeier_b[0] != 0.0f) dispersive = true;
         if (m.absorption > 0.0f && (m.spectral_c1 != 0.0f || m.spectral_c2 != 0.0f))
             records_per_piece = 4;
+    }
 }
 
 namespace {

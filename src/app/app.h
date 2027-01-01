@@ -18,6 +18,7 @@
 #include "manipulate.h"
 #include "objects.h"
 #include "preview.h"
+#include "renderer.h"
 #include "scene_ops.h"
 #include "thumbnails.h"
 #include "versions.h"

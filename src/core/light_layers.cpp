@@ -1,13 +1,17 @@
 #include "light_layers.h"
 
 #include "gl_shader_utils.h"
+#include "linespace.h"
+#include "scene.h"
 #include "shaders.h"
 
 #include <algorithm>
 #include <cmath>
 #include <numeric>
 #include <stdexcept>
+#include <string>
 #include <utility>
+#include <variant>
 
 namespace {
 
@@ -91,21 +95,32 @@ uint32_t stream(size_t i) { return 0x9e3779b9u * (uint32_t)(i + 1); }
 
 } // namespace
 
-SamplingPlan LightLayers::measure(Renderer& r, const Shot& shot, TraceConfig cfg, int64_t rays, int max_lamps) {
-    SamplingPlan plan;
-    const double power = r.total_power_;
-    if (!std::isfinite(power)) throw std::invalid_argument("Renderer: the lights are too bright together");
+std::vector<size_t> LightLayers::brightest(const Scene& scene, size_t limit) {
     std::vector<std::pair<double, size_t>> ranked;
-    for_each_placed_light(shot.scene, [&](size_t i, const Light& light, const Transform2D& placed) {
+    for_each_placed_light(scene, [&](size_t i, const Light& light, const Transform2D& placed) {
         double emitted = std::visit([](const auto& l) { return l.intensity; }, light);
         if (emitted > 0 && std::holds_alternative<NeonLight>(light))
             emitted *= GPULighting(light, placed).total_power;
         if (emitted > 0) ranked.emplace_back(-emitted, i);
     });
-    std::sort(ranked.begin(), ranked.end());
-    if (ranked.size() > (size_t)max_lamps) ranked.resize(max_lamps);
-    for (auto [_, index] : ranked) plan.lamps_.push_back(index);
-    std::sort(plan.lamps_.begin(), plan.lamps_.end());
+    // Break ties by scene position and keep the chosen lamps in scene order.
+    if (ranked.size() > limit) {
+        std::nth_element(ranked.begin(), ranked.begin() + limit, ranked.end());
+        ranked.resize(limit);
+    }
+    std::vector<size_t> lamps;
+    lamps.reserve(ranked.size());
+    for (auto [_, index] : ranked) lamps.push_back(index);
+    std::sort(lamps.begin(), lamps.end());
+    return lamps;
+}
+
+SamplingPlan LightLayers::measure(Renderer& r, const Shot& shot, TraceConfig cfg, int64_t rays,
+                                  std::vector<size_t> lamps) {
+    const double power = r.total_power_;
+    if (!std::isfinite(power)) throw std::invalid_argument("Renderer: the lights are too bright together");
+    SamplingPlan plan;
+    plan.lamps_ = std::move(lamps);
 
     // The sky encloses the authored frame, even when a smaller pilot raster
     // has a slightly different aspect ratio after rounding.

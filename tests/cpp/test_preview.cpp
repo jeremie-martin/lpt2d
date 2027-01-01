@@ -932,15 +932,17 @@ TEST(every_tracer_gives_the_same_light) {
     REQUIRE_TRUE(gl.init());
     static PFNGLPROGRAMBINARYPROC from_binary;
     static PFNGLSHADERSOURCEPROC source;
-    static int refused;
+    static int refused_runs;
+    static bool refused_constant_index;
     from_binary = glProgramBinary;
     source = glShaderSource;
-    refused = 0;
+    refused_runs = 0;
+    refused_constant_index = false;
     Renderer chosen, general;
     REQUIRE_TRUE(chosen.init() && general.init());
     const Bounds view{{-1, -1}, {1, 1}};
     Scene scene;
-    scene.materials["glass"] = mat_glass(1.5f, 20000.0f, 0.5f);
+    scene.materials["glass"] = mat_glass(1.5f, 0.0f, 0.5f);
     scene.materials["mirror"] = mat_mirror(0.9f);
     scene.lights.push_back(PointLight{"lamp", {-0.7f, 0.1f}});
     const auto light_of = [&](Renderer& renderer) {
@@ -959,8 +961,12 @@ TEST(every_tracer_gives_the_same_light) {
         glProgramBinary = [](GLuint, GLenum, const void*, GLsizei) {};
         glShaderSource = [](GLuint shader, GLsizei n, const GLchar* const* text, const GLint* length) {
             const char* nothing = "";
-            const bool special = std::string_view(*text).contains("#define SINGLE_SEGMENT_RUN\n");
-            refused += special;
+            const std::string_view shader_source(*text);
+            const bool run = shader_source.contains("#define SINGLE_SEGMENT_RUN\n");
+            const bool constant = shader_source.contains("#define DISPERSION false\n");
+            const bool special = run || constant;
+            refused_runs += run;
+            refused_constant_index |= constant;
             source(shader, n, special ? &nothing : text, length);
         };
         const std::vector<float> expected = light_of(general);
@@ -975,6 +981,8 @@ TEST(every_tracer_gives_the_same_light) {
     compare(); // one run of straight pieces
     scene.shapes.push_back(Path{"round", {{{-0.2f, -0.4f}}, {{0.4f, -0.4f}}, {{0.1f, 0.4f}, 0.0f, true}}, "glass", true});
     compare(); // and conics
+    scene.materials["glass"].dispersion = 0.02f;
+    compare(); // same primitives, a wavelength-dependent index
     scene.shapes.push_back(Ellipse{"egg", {-0.3f, 0.6f}, 0.2f, 0.1f, 0.3f, "glass"});
     compare();
     scene.shapes.push_back(Segment{"on it", {0.8f, -0.3f}, {0.8f, 0.3f}, "coat"});
@@ -985,5 +993,6 @@ TEST(every_tracer_gives_the_same_light) {
     scene.shapes.erase(scene.shapes.begin() + 1, scene.shapes.end());
     all.erase(all.begin() + 1);
     compare(); // and back
-    ASSERT_TRUE(refused >= 2);
+    ASSERT_TRUE(refused_runs >= 2);
+    ASSERT_TRUE(refused_constant_index);
 }
