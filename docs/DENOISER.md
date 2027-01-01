@@ -78,8 +78,9 @@ Time to reach a given quality, each way with as many rays as it takes:
 (One shot did not reach 45 dB and three not 50 dB with 4 million denoised rays. The denoised
 side starts at 125k rays, more than 35 dB takes.)
 
-Denoising adds 17 to 21 ms to a frame at 1920x1080 on the Iris Xe and 9 ms on a Radeon
-Pro WX 3200 (4 ms at 1280x720), whatever the rays.
+Denoising adds 17 to 21 ms to a frame at 1920x1080 on the Iris Xe, 9 on a Radeon Pro
+WX 3200 and 8 on an NVIDIA T600, whatever the rays. At 1280x720 the last two take 3 to 6,
+and the T600 about 33 at 3840x2160.
 
 ## Where it fails
 
