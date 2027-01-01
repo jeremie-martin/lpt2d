@@ -104,7 +104,12 @@ of its contrast is left, on 24 shots against two references of 256 million rays:
 
 - **To look around**: 500k to 1M.
 - **A film**: 4M a frame, 8M if it is full of fine caustics, with the deterministic seed.
-- **A finished still**: 16M to 32M.
+- **To sort many stills**: 4M to 16M.
+- **A finished still**: 32M, or 16M on a slow card.
+
+The presets of `Shot.preset` follow this: `draft` 500k, `preview` 1M, `production` 8M (a film), `final` 32M.
+Over the 16 pictures of `shots/`, 32M denoised is 2 to 3 dB nearer to 400M rays than 40M undenoised, and 8M
+about equals it (-1.0 to +1.4 dB).
 
 A picture of 3840x2160 needs no more rays than one of 1920x1080: with the same number it is 0.2 to
 0.6 dB behind. On an Iris Xe it takes 0.4 s with 1M rays and 0.9 s with 4M (median of three shots), and line

@@ -301,12 +301,11 @@ def materials(s: Stage):
     e.press("More")
     e.scroll_to("Fill", FIELDS)
     e.fill("Fill", "0.4")
-    first = e.state
     e.shot("fill")
     done = e.idle(20)
     s.note(f"fill: finished again after {done['finished_s']:.1f} s")
     share, box = changed_box(before, e.picture("after"))
-    xs, ys = zip(*[(p[0], p[1]) for p in e.do("place ball")["points"]])
+    xs, ys = zip(*[(p[0], p[1]) for p in e.do("place ball")["points"]], strict=True)
     x0, y0, w, h = e.state["view"]
     cx, cy, zoom = e.state["camera"]
     wide = e.state["picture"][0]
@@ -356,7 +355,10 @@ def tools(s: Stage):
     e = s.open("")
     e.do("mark start")
     x0, y0, w, h = e.state["view"]
-    at = lambda u, v: (x0 + w * u, y0 + h * v)
+
+    def at(u, v):
+        return x0 + w * u, y0 + h * v
+
     count = e.state["objects"]
     spots = {3: (0.2, 0.3), 4: (0.35, 0.3), 5: (0.5, 0.3), 6: (0.65, 0.3), 8: (0.3, 0.6), 9: (0.45, 0.6), 11: (0.6, 0.6)}
     for number, (u, v) in spots.items():
@@ -431,7 +433,10 @@ def neon(s: Stage):
     e.do("mark start")
     e.idle(20)
     x0, y0, w, h = e.state["view"]
-    at = lambda u, v: (x0 + w * u, y0 + h * v)
+
+    def at(u, v):
+        return x0 + w * u, y0 + h * v
+
 
     def draw(*points, curved=False, close=False):
         tool(e, 10)
@@ -970,7 +975,7 @@ def nonsense(s: Stage):
     keys = ["ctrl+z", "ctrl+shift+z", "ctrl+d", "ctrl+c", "ctrl+v", "ctrl+x", "del", "ctrl+a", "ctrl+g", "ctrl+shift+g", "g", "r", "s", "n", "j",
             "h", "alt+h", "0", "home", "f", "c", "v", "x", "q", "m", "tab", "1", "2", "3", "4", "[", "]", "esc", "enter", "space", "a", "backspace",
             "f1", "f2", "5", "-", "y"]
-    worst, started, memory = 0, 0, e.state["resident_mb"]
+    worst, memory = 0, e.state["resident_mb"]
     faults = set()
     for i in range(s.events):
         x, y = rng.uniform(0, 1280), rng.uniform(0, 720)

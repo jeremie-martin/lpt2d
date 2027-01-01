@@ -81,9 +81,9 @@ def _unit(angle: float) -> list[float]:
 
 def make_settings(mode: str = "preview") -> Shot:
     if mode == "hq":
-        shot = Shot.preset("production", width=1920, height=1080, rays=3_000_000, depth=12)
+        shot = Shot.preset("production", width=1920, height=1080, depth=12)
     else:
-        shot = Shot.preset("preview", width=960, height=540, rays=900_000, depth=10)
+        shot = Shot.preset("preview", width=960, height=540, depth=10)
     shot.name = NAME
     shot.camera = CAMERA
     shot.look = shot.look.with_overrides(exposure=EXPOSURE(0.0))

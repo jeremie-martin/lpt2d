@@ -45,10 +45,10 @@ def make_settings(mode: str = "preview") -> Shot:
     shot = _base_shot().with_look(exposure=EXPOSURE)
     if mode == "hq":
         shot.canvas = Canvas(1920, 1080)
-        shot = shot.with_trace(rays=3_000_000, depth=12)
+        shot = shot.with_trace(rays=8_000_000, depth=12)
     else:
         shot.canvas = Canvas(960, 540)
-        shot = shot.with_trace(rays=900_000, depth=10)
+        shot = shot.with_trace(rays=1_000_000, depth=10)
     shot.name = NAME
     return shot
 

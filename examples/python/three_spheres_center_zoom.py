@@ -46,9 +46,9 @@ def _lerp(a: float, b: float, t: float) -> float:
 
 def make_settings(mode: str = "preview") -> Shot:
     if mode == "hq":
-        shot = Shot.preset("production", width=1920, height=1080, rays=500_000, depth=10)
+        shot = Shot.preset("production", width=1920, height=1080, depth=10)
     else:
-        shot = Shot.preset("preview", width=960, height=540, rays=350_000, depth=10)
+        shot = Shot.preset("preview", width=960, height=540, depth=10)
     shot.name = NAME
     shot.scene = BASE_SHOT.scene
     shot.camera = BASE_SHOT.camera

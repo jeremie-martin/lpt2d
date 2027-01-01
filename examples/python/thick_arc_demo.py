@@ -32,7 +32,7 @@ def make_settings(mode: str = "preview") -> Shot:
     preset = "production" if mode == "hq" else "preview"
     shot = Shot.preset(preset, width=1920 if mode == "hq" else 960,
                        height=1080 if mode == "hq" else 540,
-                       rays=3_000_000 if mode == "hq" else 900_000, depth=12)
+                       rays=8_000_000 if mode == "hq" else 1_000_000, depth=12)
     shot.name = NAME
     shot.camera = CAMERA
     shot.look = shot.look.with_overrides(exposure=-3.0)

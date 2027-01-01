@@ -42,9 +42,9 @@ def _wedge(i: int, radius: float, spin: float) -> a.Group:
 
 def make_settings(mode: str = "preview") -> a.Shot:
     if mode == "hq":
-        shot = a.Shot.preset("production", width=1080, height=1920, rays=2_400_000, depth=12)
+        shot = a.Shot.preset("production", width=1080, height=1920, depth=12)
     else:
-        shot = a.Shot.preset("preview", width=540, height=960, rays=750_000, depth=10)
+        shot = a.Shot.preset("preview", width=540, height=960, depth=10)
     shot.name = NAME
     shot.camera = CAMERA
     shot.look = shot.look.with_overrides(exposure=EXPOSURE)

@@ -190,7 +190,7 @@ Of a picture as displayed; [FRAME_ANALYSIS.md](FRAME_ANALYSIS.md) has the defini
 | **Track** | Keyframe interpolation with per-segment easing. |
 | **Key** | Keyframe: `t` (time), `value`, `ease`. |
 | **Wrap** | Track extrapolation: `clamp`, `loop`, `pingpong`. |
-| **Quality** | Presets: `draft`, `preview`, `production`, `final`. |
+| **Quality** | Presets for a denoised frame: `draft` (500k rays), `preview` (1M), `production` (8M, a film), `final` (32M, a still). |
 
 ## JSON Format
 

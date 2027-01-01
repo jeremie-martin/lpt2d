@@ -264,19 +264,15 @@ class Quality(Enum):
     FINAL = "final"
 
 
+# Rays for a denoised frame (docs/DENOISER.md, "How many rays"): to look around, to sort pictures,
+# a frame of a film, a still to keep. The size hardly matters, up to 4K.
 _QUALITY_PRESETS: dict[Quality, dict] = {
-    Quality.DRAFT: dict(
-        canvas=Canvas(480, 480), trace=TraceDefaults(rays=200_000, batch=100_000, depth=6)
-    ),
-    Quality.PREVIEW: dict(
-        canvas=Canvas(720, 720), trace=TraceDefaults(rays=1_000_000, batch=200_000, depth=10)
-    ),
+    Quality.DRAFT: dict(canvas=Canvas(480, 480), trace=TraceDefaults(rays=500_000, depth=12)),
+    Quality.PREVIEW: dict(canvas=Canvas(720, 720), trace=TraceDefaults(rays=1_000_000, depth=12)),
     Quality.PRODUCTION: dict(
-        canvas=Canvas(1080, 1080), trace=TraceDefaults(rays=5_000_000, batch=200_000, depth=12)
+        canvas=Canvas(1080, 1080), trace=TraceDefaults(rays=8_000_000, depth=16)
     ),
-    Quality.FINAL: dict(
-        canvas=Canvas(1920, 1080), trace=TraceDefaults(rays=50_000_000, batch=500_000, depth=16)
-    ),
+    Quality.FINAL: dict(canvas=Canvas(1920, 1080), trace=TraceDefaults(rays=32_000_000, depth=16)),
 }
 
 

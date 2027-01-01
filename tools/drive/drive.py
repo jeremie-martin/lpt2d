@@ -89,7 +89,7 @@ class Editor:
         for key in keys.split():
             self.do(f"press {key}")
         self.do(f"down {button}")
-        for (x0, y0), (x1, y1) in zip(points, points[1:]):
+        for (x0, y0), (x1, y1) in zip(points, points[1:], strict=False):
             for i in range(1, steps + 1):
                 self.move(x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps)
         if drop:

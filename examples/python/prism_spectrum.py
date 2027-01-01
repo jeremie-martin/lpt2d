@@ -51,9 +51,9 @@ def frame(ctx: a.FrameContext) -> a.Frame:
 
 def make_settings(mode: str = "preview") -> a.Shot:
     if mode == "hq":
-        shot = a.Shot.preset("production", width=1920, height=1080, rays=24_000_000, depth=12)
+        shot = a.Shot.preset("production", width=1920, height=1080, depth=12)
     else:
-        shot = a.Shot.preset("preview", width=1280, height=720, rays=10_000_000, depth=12)
+        shot = a.Shot.preset("preview", width=1280, height=720, depth=12)
     shot.name = NAME
     shot.camera = CAMERA
     shot.look = shot.look.with_overrides(exposure=EXPOSURE)

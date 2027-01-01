@@ -29,11 +29,12 @@
     "highlight_tone": [0.0, 0.0]
   },
   "trace": {
-    "rays": 40000000,
+    "rays": 32000000,
     "batch": 200000,
     "depth": 18,
     "intensity": 1.0,
-    "seed_mode": "deterministic"
+    "seed_mode": "deterministic",
+    "denoise": true
   },
   "materials": {
     "prism_glass": {
