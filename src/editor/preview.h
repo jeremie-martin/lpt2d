@@ -193,6 +193,7 @@ private:
 // its progress. Once finished, only the mip-mapped texture needs to stay on the GPU.
 class Reference {
 public:
+    explicit Reference(Sampling sampling) : sampling_(sampling) {}
     ~Reference() { clear(); }
     void select(Shot shot);
     void clear();
@@ -205,6 +206,7 @@ public:
     float progress() const;
 
 private:
+    const Sampling sampling_;
     Shot shot_, scaled_;
     Canvas raster_{0, 0};
     int frame_ = 0;

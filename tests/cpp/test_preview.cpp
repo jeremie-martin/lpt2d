@@ -91,7 +91,7 @@ TEST(reference_traces_the_other_frame_at_preview_size_and_keeps_both_images) {
     const int64_t rays = ctx.preview->rays();
 
     other.canvas = {1920, 1080};
-    Reference reference;
+    Reference reference(Sampling::Standard);
     reference.select(other);
     reference.step(current.canvas, 0);
     REQUIRE_TRUE(reference.progress() > 0 && reference.progress() < 1);

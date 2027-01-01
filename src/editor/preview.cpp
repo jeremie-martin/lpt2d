@@ -330,7 +330,7 @@ void Reference::step(Canvas size, int frame, std::optional<Bounds> free_bounds) 
         raster_ = size;
         frame_ = frame;
         view_ = view;
-        rendering_.emplace();
+        rendering_.emplace(sampling_);
         scaled_ = shot_;
         // Resolve the authored camera before changing the raster.
         if (!view) {

@@ -24,7 +24,7 @@ struct Editor {
     HeadlessGL gl;
     App app;
 
-    Editor() {
+    explicit Editor(Sampling sampling = Sampling::Standard) : app(sampling) {
         REQUIRE_TRUE(gl.init());
         ImGui::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
@@ -373,8 +373,9 @@ TEST(switching_versions_only_continues_after_a_successful_save_or_discard) {
 }
 
 TEST(comparing_last_saved_uses_the_document_snapshot_and_never_opens_a_file) {
-    Editor editor;
+    Editor editor(Sampling::Weighted);
     App& app = editor.app;
+    app.scene().lights.push_back(PointLight{"lamp", {-0.9f, 0}});
     app.scene().materials["paper"] = mat_absorber();
     app.scene().materials["paper"].fill = 1;
     app.scene().shapes.push_back(Circle{"disc", {}, 0.8f, "paper"});

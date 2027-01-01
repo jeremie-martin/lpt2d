@@ -115,7 +115,8 @@ struct Prompt {
 enum class PanelTab { Scene, Lamps, Look, Shot };
 
 struct App {
-    explicit App(Sampling sampling = Sampling::Standard) : preview(sampling), thumbnails(sampling) {}
+    explicit App(Sampling sampling = Sampling::Standard)
+        : preview(sampling), thumbnails(sampling), reference(sampling) {}
 
     GLFWwindow* window = nullptr;
     float dpi = 1.0f;
