@@ -514,7 +514,7 @@ void Renderer::set_ears(const ears::Policy& policy) {
     policy_.pass = policy.mode == ears::Mode::Split ? EarsPass::Split : EarsPass::Roulette;
 }
 
-ears::Policy Renderer::train_ears(const Shot& shot, const Bounds& bounds, const TraceConfig& cfg, int rays, bool split) {
+ears::Pilot Renderer::trace_pilot(const Shot& shot, const Bounds& bounds, const TraceConfig& cfg, int rays, uint32_t seed) {
     if (sampling_ != Sampling::Weighted)
         throw std::invalid_argument("EARS requires weighted sampling");
     if (rays < 1 || rays > trace_limit(cfg.depth, EarsPass::Pilot).rays)
@@ -540,7 +540,8 @@ ears::Policy Renderer::train_ears(const Shot& shot, const Bounds& bounds, const 
             glBindBuffer(GL_SHADER_STORAGE_BUFFER, buffer.id);
             glClearBufferSubData(GL_SHADER_STORAGE_BUFFER, GL_R32UI, 0, bytes, GL_RED_INTEGER, GL_UNSIGNED_INT, nullptr);
             check_gl("Renderer: could not initialize EARS pilot");
-            trace(cfg, batch, buffer.id, GLuint(first));
+            const PilotBatch output{buffer.id, GLuint(first), 0xf8676c85u ^ seed};
+            trace(cfg, batch, &output);
             glBindBuffer(GL_SHADER_STORAGE_BUFFER, buffer.id);
             glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, bytes, steps.get());
             glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
@@ -548,9 +549,8 @@ ears::Policy Renderer::train_ears(const Shot& shot, const Bounds& bounds, const 
             pilot.append({steps.get(), n}, cfg.depth);
         }
     }
-    auto policy = pilot.fit(split);
-    set_ears(policy);
-    return policy;
+    uploaded_ = false;
+    return pilot;
 }
 
 void Renderer::upload_scene(const Scene& scene, const Bounds& bounds, std::optional<Canvas> frame,
@@ -1031,7 +1031,7 @@ void Renderer::TraceBuffer::reserve(size_t size, GLenum usage) {
     bytes = size;
 }
 
-bool Renderer::trace(const TraceConfig& cfg, int64_t rays, GLuint pilot_buffer, GLuint pilot_base) {
+bool Renderer::trace(const TraceConfig& cfg, int64_t rays, const PilotBatch* observations) {
     if (!uploaded_) throw std::logic_error("Renderer: no scene has been uploaded");
     const auto limit = trace_limit(cfg.depth, ears_pass_);
     if (rays < 1 || rays > limit.rays) throw std::logic_error("Renderer: that many rays are not traced at once");
@@ -1046,7 +1046,7 @@ bool Renderer::trace(const TraceConfig& cfg, int64_t rays, GLuint pilot_buffer, 
 
     // Read the small pilot back separately from the draw-only buffer.
     const bool pilot = ears_pass_ == EarsPass::Pilot;
-    if (pilot != (pilot_buffer != 0)) throw std::logic_error("Renderer: wrong output for the trace pass");
+    if (pilot != (observations != nullptr)) throw std::logic_error("Renderer: wrong output for the trace pass");
     if (!pilot) output_.reserve(max_segs * segment_bytes(segment_format_), GL_DYNAMIC_COPY);
 
     // The tracer counts the segments it writes, from none.
@@ -1116,8 +1116,8 @@ bool Renderer::trace(const TraceConfig& cfg, int64_t rays, GLuint pilot_buffer, 
     constexpr double never = std::numeric_limits<GLuint>::max();
     const double block = width_per_radian_ > 0 ? tile * extent / width_per_radian_ : never;
     glUniform1ui(uniform("uPositionBlock"), GLuint(std::ceil(std::clamp(block, tile, never))));
-    glUniform1ui(uniform("uRayBase"), pilot ? pilot_base : GLuint(total_rays_));
-    glUniform1ui(uniform("uSeed"), pilot ? 0xf8676c85u : trace_seed(cfg) ^ light_stream_);
+    glUniform1ui(uniform("uRayBase"), pilot ? observations->base : GLuint(total_rays_));
+    glUniform1ui(uniform("uSeed"), pilot ? observations->seed : trace_seed(cfg) ^ light_stream_);
     glUniform1ui(uniform("uMaxDepth"), cfg.depth);
     glUniform1ui(uniform("uMaxSegments"), (GLuint)max_segs);
     glUniform4fv(uniform("uClip"), 1, clip);
@@ -1135,7 +1135,7 @@ bool Renderer::trace(const TraceConfig& cfg, int64_t rays, GLuint pilot_buffer, 
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, circle_ssbo_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, segment_ssbo_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, light_ssbo_);
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, pilot ? pilot_buffer : output_.id);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, pilot ? observations->buffer : output_.id);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, traced_count_buffer_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, light_shares_ssbo_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, conic_ssbo_);

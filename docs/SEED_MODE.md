@@ -255,6 +255,10 @@ with closing(RenderSession(sample.canvas.width, sample.canvas.height, sampling="
   `sampling=plan` when creating another session. With `split=False` the
   pilot may thin continuations but never branches.
 - The default pilot traces 1,024 primary rays on a separate random stream.
+  Vary the unsigned 32-bit `seed` of `plan_ears` or `train_ears` to check
+  how sensitive a fit is to the pilot paths. Each pilot uses a distinct
+  input permutation from production for both the Sobol coordinates and
+  the later random choices, even if a frame hashes to the pilot seed.
   It contributes no light to the frame. `plan.mode` reports the chosen
   method (`full`, `roulette`, or `split`). `plan.decisions` counts eligible
   pilot hits, `plan.splits` counts sites chosen for branching, and

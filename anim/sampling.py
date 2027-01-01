@@ -13,7 +13,7 @@ SamplingPlan = _lpt2d.SamplingPlan
 EarsPlan = _lpt2d.EarsPlan
 
 
-def plan_ears(shot: Shot | _lpt2d.Shot, *, rays: int = 1024, split: bool = True) -> EarsPlan:
+def plan_ears(shot: Shot | _lpt2d.Shot, *, rays: int = 1024, split: bool = True, seed: int = 0) -> EarsPlan:
     """Fit an experimental path continuation policy to one representative frame.
 
     Pass the result as ``sampling`` to render, render_frame or RenderSession.
@@ -21,7 +21,9 @@ def plan_ears(shot: Shot | _lpt2d.Shot, *, rays: int = 1024, split: bool = True)
     ``anim.resolve_frame(animate, timeline, frame=0, settings=settings)``.
     The pilot traces ``rays`` independent of the production budget. At a
     surface, a weighted path can stop early or branch into several paths.
-    Set ``split=False`` to allow early termination only.
+    Set ``split=False`` to allow early termination only. Vary ``seed`` (an
+    unsigned 32-bit integer) to test sensitivity to the pilot scramble.
+    The seed of the rendered frame is independent of this setting.
 
     Reuse the same plan across a sequence, including for random access.
     A plan carries sampling rates. Moving a light or a shape still traces
@@ -34,7 +36,7 @@ def plan_ears(shot: Shot | _lpt2d.Shot, *, rays: int = 1024, split: bool = True)
     native = shot.to_cpp() if isinstance(shot, Shot) else shot
     # The pilot uses the shot's viewport but never allocates its image.
     with closing(_lpt2d.RenderSession(1, 1, sampling="weighted")) as session:
-        return session.train_ears(native, rays=rays, split=split)
+        return session.train_ears(native, rays=rays, split=split, seed=seed)
 
 
 def plan_sampling(

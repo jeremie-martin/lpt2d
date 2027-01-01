@@ -284,6 +284,42 @@ def test_a_bad_record_estimate_loses_no_light_or_rays():
         np.testing.assert_array_equal(session.read_light(), first)
 
 
+def test_pilot_domain_is_separate_even_when_the_frame_hash_equals_the_pilot_seed():
+    shot = make_shot(lights=[beam()], size=(64, 36), bounces=2).to_cpp()
+    shot.camera = anim.Camera2D(bounds=[-1.2, -0.675, 1.2, 0.675])
+    shot.trace.seed_mode = "decorrelated"
+    # This frame hashes to the pilot seed. Target a small mirror at the
+    # first production primary, then probe with the first pilot primary.
+    frame = 416_866_133
+    with closing(RenderSession(64, 36, sampling="weighted")) as session:
+        y = float(session.trace_paths(shot, 1, frame)[0, 1])
+        shot.scene.materials["m"] = anim.mirror()
+        shot.scene.shapes.append(anim.Segment("m", a=(0, y - 0.001), b=(0, y + 0.001)))
+        assert len(session.trace_paths(shot, 1, frame)) == 2
+        assert session.train_ears(shot, rays=1).decisions == 0
+
+
+def test_pilot_scrambles_and_batch_controls_preserve_production_samples():
+    shot = reflector().to_cpp()
+    draws = []
+    with closing(RenderSession(320, 180, sampling="weighted")) as session:
+        plain = session.render_shot(shot).pixels
+        hdr = session.read_light()
+        for seed in range(8):
+            batch = session._sampling_control(shot, seed=seed, rays=101)
+            assert batch.mode == "full"
+            assert session.render_shot(shot).pixels == plain
+            np.testing.assert_array_equal(session.read_light(), hdr)
+            fitted = session.train_ears(shot, seed=seed, rays=101)
+            assert batch.decisions == fitted.decisions
+            draws.append(fitted.decisions)
+        assert len(set(draws)) > 1
+        assert session.train_ears(shot, seed=0, rays=101).decisions == draws[0]
+        assert session._sampling_control(shot, rate=4).mode == "roulette"
+        with pytest.raises(ValueError, match="rate"):
+            session._sampling_control(shot, rate=0.25)
+
+
 def test_staging_a_deep_pilot_keeps_all_primary_indices():
     # All paths escape in at most two edges. Extra depth changes the
     # number of rows per readback, without changing any observation.

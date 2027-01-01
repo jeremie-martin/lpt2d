@@ -8,6 +8,7 @@
 #include <chrono>
 #include <memory>
 #include <string>
+#include <variant>
 #include <vector>
 
 struct Bounds;
@@ -99,7 +100,11 @@ public:
 
     // Fit a continuation policy to an independent pilot on a representative
     // shot. Reuse it until retrained or cleared. Both discard the last frame.
-    ears::Policy train_ears(const Shot& shot, int rays = ears::kPilotRays, bool split = true);
+    // A numeric control uses a fixed roulette rate and estimates only
+    // the storage it needs, so it can be timed with comparable batches.
+    using Continuation = std::variant<ears::Mode, float>;
+    ears::Policy train_ears(const Shot& shot, int rays = ears::kPilotRays,
+                            Continuation method = ears::Mode::Split, uint32_t seed = 0);
     void clear_ears();
 
     // Measure noise with two independent probes. The session keeps the second

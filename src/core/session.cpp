@@ -154,8 +154,11 @@ SamplingPlan SamplingPlan::measure(const Shot& shot, int64_t rays, int max_lamps
     return LightLayers::measure(r, shot, cfg, rays, max_lamps);
 }
 
-ears::Policy RenderSession::train_ears(const Shot& shot, int rays, bool split) {
+ears::Policy RenderSession::train_ears(const Shot& shot, int rays, Continuation method, uint32_t seed) {
     if (rays < 1) throw std::invalid_argument("EARS pilot rays must be positive");
+    const auto* rate = std::get_if<float>(&method);
+    if (rate && (!std::isfinite(*rate) || *rate < 1))
+        throw std::invalid_argument("a fixed continuation rate must be finite and at least one");
     refuse_scene_fault(scene_fault(shot.scene));
     const Bounds bounds = shot_bounds(shot);
     const auto cfg = shot.trace.to_trace_config(0);
@@ -163,7 +166,19 @@ ears::Policy RenderSession::train_ears(const Shot& shot, int rays, bool split) {
     use();
     if (impl_->layers) throw std::invalid_argument("EARS cannot be combined with a light allocation plan");
     impl_->invalidate();
-    return impl_->renderer.train_ears(shot, bounds, cfg, rays, split);
+    auto& r = impl_->renderer;
+    const auto pilot = r.trace_pilot(shot, bounds, cfg, rays, seed);
+    ears::Policy plan;
+    if (rate) {
+        plan.mode = ears::Mode::Roulette;
+        plan.rates.fill({*rate, 0});
+        plan = pilot.evaluate(plan);
+    } else {
+        const auto mode = std::get<ears::Mode>(method);
+        plan = mode == ears::Mode::Full ? pilot.evaluate(plan) : pilot.fit(mode == ears::Mode::Split);
+    }
+    r.set_ears(plan);
+    return plan;
 }
 
 void RenderSession::clear_ears() {

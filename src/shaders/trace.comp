@@ -293,7 +293,20 @@ uint laine_karras(uint x, uint seed) {
     return x;
 }
 
-uint owen(uint x, uint seed) { return bitfieldReverse(laine_karras(bitfieldReverse(x), seed)); }
+// A frame can have any 32-bit seed, including the pilot's. Give the
+// pilot its own input permutation for both Owen scrambling and PCG.
+// An odd multiplier is a bijection on every low-bit prefix. In reversed
+// order this preserves Sobol strata. No change of the additive scramble
+// seed (or XOR key for PCG) can map both 0 and 1 to 1 and 4.
+uint stream_word(uint x) {
+#ifdef EARS_PILOT
+    return 3u * x + 1u;
+#else
+    return x;
+#endif
+}
+
+uint owen(uint x, uint seed) { return bitfieldReverse(laine_karras(stream_word(bitfieldReverse(x)), seed)); }
 
 #ifdef WEIGHTED_SAMPLING
 uvec4 choices;
@@ -1255,7 +1268,7 @@ void main() {
         return;
     uint index = ray_of(gid);
 #endif
-    rng_state = hash_u32(index ^ hash_u32(uSeed + 0x9e3779b9u));
+    rng_state = hash_u32(stream_word(index) ^ hash_u32(uSeed + 0x9e3779b9u));
     uint u_light;
     uvec4 qmc = sobol(index, hash_u32(uSeed), u_light);
 #ifdef PATH_RECORDS

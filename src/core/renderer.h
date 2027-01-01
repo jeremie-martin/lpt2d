@@ -52,7 +52,7 @@ public:
     void upload_scene(const Scene& scene, const Bounds& bounds, std::optional<Canvas> frame = {},
                       RayGrid grid = RayGrid::Standard, Output output = Output::Image);
     // These invalidate the upload. A fitted policy survives scene changes.
-    ears::Policy train_ears(const Shot& shot, const Bounds& bounds, const TraceConfig& cfg, int rays, bool split);
+    ears::Pilot trace_pilot(const Shot& shot, const Bounds& bounds, const TraceConfig& cfg, int rays, uint32_t seed);
     void set_ears(const ears::Policy& policy);
     void clear_ears();
 
@@ -281,7 +281,8 @@ private:
     void upload_bodies(const Scene& scene, float intensity);
     void draw_fills(const Bounds& bounds);
     void clear(double room);
-    bool trace(const TraceConfig& cfg, int64_t rays, GLuint pilot_buffer = 0, GLuint pilot_base = 0);
+    struct PilotBatch { GLuint buffer, base, seed; };
+    bool trace(const TraceConfig& cfg, int64_t rays, const PilotBatch* observations = nullptr);
     void read_segments(Paths& out);
     bool create_framebuffers();
     void delete_framebuffers();
