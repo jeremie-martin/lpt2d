@@ -107,16 +107,35 @@ Measuring the noise from two halves of the rays gained 0.1 dB and cost a second 
 
 ## Training it
 
+Three folders of shots: to train on, to follow the training with, and to judge with at the
+end. Keep variations of one scene in the same folder: a picture that is nearly in the training
+set says nothing.
+
 ```bash
-python tools/denoiser/data.py data/train SHOTS/*.json --size 1920x1080
-python tools/denoiser/data.py data/held_back OTHER/*.json --size 1920x1080 --whole
+# 1. The light of every shot with few rays and with many: the slow part, and it can be stopped and resumed.
+python tools/denoiser/data.py data/train      SHOTS/train/*.json     --size 1920x1080
+python tools/denoiser/data.py data/held_back  SHOTS/held_back/*.json --size 1920x1080 --whole
+python tools/denoiser/data.py data/judged     SHOTS/judged/*.json    --size 1920x1080 --whole --target 64000000 --rays 125000
+
+# 2. Train, and put the new model in the engine.
 python tools/denoiser/train.py runs/new.pt data/train data/held_back --minutes 20
-python tools/denoiser/export.py runs/new.pt src/core/denoise_weights.inc
-cmake --build build -j$(nproc)
-uv pip install -e .   # what judge.py and the tests measure is the engine installed
+cp runs/new.pt tools/denoiser/model.pt
+python tools/denoiser/export.py
+cmake --build build -j$(nproc) && uv pip install -e .
+
+# 3. Judge the engine itself, with each shot's own look, against the results from before.
+python tools/denoiser/judge.py new.json data/judged SHOTS/judged/*.json --against old.json
 ```
 
-`train.py` and `export.py` need PyTorch, which nothing else here does. Keep
-variations of one scene on the same side of the split: a picture that is nearly in
-the training set says nothing. `judge.py` measures the engine itself, with each
-shot's own look; each engine's results go into a file of their own.
+- `tools/denoiser/model.pt` is the model in use, and `src/core/denoise_weights.inc` is made from it.
+  Git keeps the earlier ones.
+- `runs/new.csv` has the curve of the training. Five minutes on a small GPU come within a few
+  tenths of a decibel of the best; this model had been level for ten when it was stopped at 32.
+- `train.py` and `export.py` need PyTorch, which nothing else here does.
+- After a change to the renderer, judge first (`data/judged` again, then step 3). It needs training
+  again only if the light or its noise has become another.
+
+The model in use was trained on 974 files from about 700 shots, six crops each: two thirds at
+1920x1080 with 125k, 500k and 2M rays, the others at 1280x720 to 2560x1440 with 8k to 4M. The
+targets were of twice 16 million rays. More shots, a larger network and more time no longer
+helped; cleaner targets have not been tried.

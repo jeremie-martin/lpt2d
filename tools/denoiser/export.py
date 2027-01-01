@@ -1,9 +1,10 @@
 """Write the weights of a trained network as the engine reads them (src/core/denoise_weights.inc).
 
-python tools/denoiser/export.py runs/NAME.pt src/core/denoise_weights.inc
+python tools/denoiser/export.py
+
+It reads tools/denoiser/model.pt, the model in use: copy a new one there first.
 """
 
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -38,7 +39,7 @@ def first(conv) -> list[np.ndarray]:
     ]
 
 
-def export(source: str, to: str) -> None:
+def export(source: Path, to: Path) -> None:
     model = Denoiser()
     model.load_state_dict(torch.load(source, map_location="cpu"))
     net = model.network
@@ -62,7 +63,7 @@ def export(source: str, to: str) -> None:
     lines = [",".join(map(str, halves[i : i + 24])) + "," for i in range(0, len(halves), 24)]
     channels = ", ".join(str(-(-c.out_channels // 4)) for c in net.reading)
     taps = ", ".join(f"{{{a:.6f}f, {2 * b:.6f}f}}" for a, b in model.taps.exp().tolist())
-    Path(to).write_text(
+    to.write_text(
         "// Made by tools/denoiser/export.py.\n"
         f"constexpr int kPlanes[] = {{{channels}}};\n"
         f"constexpr float kOwnNoise = {OWN_NOISE}f;\n"
@@ -73,4 +74,5 @@ def export(source: str, to: str) -> None:
 
 
 if __name__ == "__main__":
-    export(*sys.argv[1:3])
+    here = Path(__file__).resolve().parent
+    export(here / "model.pt", here.parents[1] / "src/core/denoise_weights.inc")

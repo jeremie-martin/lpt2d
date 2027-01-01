@@ -3,7 +3,8 @@
 python tools/denoiser/train.py runs/NAME.pt data/train data/held_back --minutes 60
 
 It is at its best but for a few tenths of a decibel after five minutes on a small GPU. Files that come into
-the folder while it runs are taken up. export.py then writes the numbers for the engine.
+the folder while it runs are taken up. runs/NAME.csv is its curve: decibels on what is held back.
+export.py then writes the numbers for the engine.
 """
 
 from __future__ import annotations
@@ -150,7 +151,7 @@ class HeldBack:
         )
 
     @torch.no_grad()
-    def __call__(self, model: Denoiser) -> str:
+    def __call__(self, model: Denoiser) -> dict[int, tuple[float, float]]:
         found: dict[int, list[tuple[float, float]]] = {}
         for shot in self.shots:
             middle = tuple(slice(n // 4, n // 4 + n // 2) for n in shot["bodies"].shape)
@@ -173,8 +174,7 @@ class HeldBack:
                     a_ray = torch.full((1, 1, 1, 1), float(shot["a_ray"][0]) / rays).to(self.device)
                     made = model(light, bodies[None, None], a_ray)
                     found.setdefault(rays, []).append((decibels(light), decibels(made)))
-        means = {rays: np.mean(v, 0) for rays, v in sorted(found.items())}
-        return ", ".join(f"{rays:,} rays {a:.2f} -> {b:.2f}" for rays, (a, b) in means.items())
+        return {rays: tuple(np.mean(v, 0)) for rays, v in sorted(found.items())}
 
 
 def main() -> None:
@@ -207,6 +207,18 @@ def main() -> None:
 
     began = told = time.time()
     step, usual = 0, 1.0
+    curve = args.to.with_suffix(".csv")
+    curve.write_text("minutes,step,shots," + ",".join(f"dB at {n}" for n in judge(steady)) + "\n")
+
+    def tell() -> None:
+        torch.save(steady.state_dict(), args.to)
+        minutes, found = (time.time() - began) / 60, judge(steady)
+        with curve.open("a") as file:
+            numbers = ",".join(f"{after:.3f}" for _, after in found.values())
+            file.write(f"{minutes:.2f},{step},{len(shots.all)},{numbers}\n")
+        said = ", ".join(f"{n:,} rays {a:.2f} -> {b:.2f}" for n, (a, b) in found.items())
+        print(f"{minutes:.0f} min, step {step}, {len(shots.all)} shots: {said}", flush=True)
+
     while (done := (time.time() - began) / 60 / args.minutes) < 1:
         rate = args.rate * min(1, (step + 1) / 300) * (0.49 * (1 + math.cos(math.pi * done)) + 0.02)
         for group in steps.param_groups:
@@ -226,14 +238,8 @@ def main() -> None:
                 kept.lerp_(new, 1 - min(0.999, (step + 1) / (step + 20)))
         if time.time() - told > max(60, args.minutes * 3):
             told = time.time()
-            torch.save(steady.state_dict(), args.to)
-            minutes = (told - began) / 60
-            print(
-                f"{minutes:.0f} min, step {step}, {len(shots.all)} shots: {judge(steady)}",
-                flush=True,
-            )
-    torch.save(steady.state_dict(), args.to)
-    print(f"done, step {step}: {judge(steady)}", flush=True)
+            tell()
+    tell()
 
 
 if __name__ == "__main__":

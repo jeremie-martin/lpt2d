@@ -158,6 +158,27 @@ def table(shots: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def comparison(shots: list[dict], before: list[dict]) -> str:
+    """Denoised against denoised, on the shots both have."""
+    old = {shot["shot"]: shot["denoised"] for shot in before}
+    both = [shot for shot in shots if shot["shot"] in old]
+    lines = [
+        f"Against the other, on the {len(both)} shots both have, in dB of the denoised picture:"
+    ]
+    for n in map(str, DENOISED) if both else ():
+        gains = sorted(
+            (10 * math.log10(old[s["shot"]][n]["square"] / s["denoised"][n]["square"]), s["shot"])
+            for s in both
+        )
+        better, worse = (sum(sign * g > 0.1 for g, _ in gains) for sign in (1, -1))
+        lines.append(
+            f"{int(n) / 1e6:6g}M rays: {statistics.fmean(g for g, _ in gains):+.2f}, "
+            f"{better} better, {worse} worse, "
+            f"from {gains[0][0]:+.1f} ({gains[0][1]}) to {gains[-1][0]:+.1f} ({gains[-1][1]})"
+        )
+    return "\n".join(lines)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawTextHelpFormatter
@@ -167,6 +188,7 @@ def main() -> None:
     parser.add_argument(
         "shots", type=Path, nargs="*", help="none: only print the table of what was judged"
     )
+    parser.add_argument("--against", type=Path, help="results of another engine, to compare with")
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--workers", type=int, default=6)
     args = parser.parse_args()
@@ -190,6 +212,8 @@ def main() -> None:
     if not done:
         parser.error("nothing was judged")
     print(table(list(done.values())))
+    if args.against:
+        print(comparison(list(done.values()), json.loads(args.against.read_text())))
 
 
 if __name__ == "__main__":
