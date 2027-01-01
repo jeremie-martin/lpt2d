@@ -1489,11 +1489,8 @@ void main() {
         precise vec2 point = h.point; // one value, for the end of this piece and the start of the next
         vec4 arriving = carried * exp(-sigma * h.t);
         record_piece(ro, point, colour, carried, arriving, share, sigma, h.t, depth);
+        if (depth + 1u == uMaxDepth) return; // no outgoing edge to sample
         carried = arriving;
-
-#ifdef EARS
-        if (depth + 1u == uMaxDepth) return;
-#endif
         vec4 weight = carried * visibility;
         float alive = (weight.x + weight.y + weight.z + weight.w) * share;
         if (!(alive > 0.0))
