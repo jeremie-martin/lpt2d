@@ -62,6 +62,27 @@ TEST(ears_keeps_a_better_intermediate_update) {
     ASSERT_NEAR(fit.stats.score(), 35.0575, 0.001);
 }
 
+TEST(ears_prices_visible_length_the_same_in_each_child_and_each_primary) {
+    // Both branches draw one visible edge apiece. Lengthening them
+    // changes drawing work without changing any tracing or replay.
+    const auto work = [](float pixels, bool split) {
+        const ears::Step rows[] = {
+            {0, -1, 0, 0, 1, 0}, {1, pixels, 0, 0, 0, 0},
+        };
+        ears::Pilot pilot;
+        pilot.append(rows, 2);
+        ears::Policy policy;
+        policy.mode = split ? ears::Mode::Split : ears::Mode::Full;
+        policy.rates[0] = {1, 2};
+        const auto evaluated = pilot.evaluate(policy);
+        ASSERT_EQ(evaluated.stats.splits, int(split));
+        return evaluated.stats.work;
+    };
+    const double one = work(640, false) - work(128, false);
+    ASSERT_TRUE(one > 0);
+    ASSERT_NEAR(work(640, true) - work(128, true), 2 * one, 1e-6);
+}
+
 TEST(ears_record_headroom_includes_jointly_retained_suffixes) {
     // Every pilot ray is identical. The number of visible records is
     // 1 or 9 with equal probability. E[N] = 5, SD[N] = 4.

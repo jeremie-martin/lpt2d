@@ -331,12 +331,14 @@ The CPU makes two updates on the pilot. It groups hits by position, scattering
 and direction relative to the view. A cell learns two rates per unit of
 incident power. Roulette uses the square root of the ratio of second moment
 to work. Splitting uses conditional variance and includes the cost to replay
-the path to the split. Both rates also contain a common factor from total
+the path to the split. The model charges the branching overhead to tracing
+each primary and child. The shared prefix is drawn once, and drawing uses
+the same cost per segment in every mode. Both rates include a factor from total
 work and estimated variance. The fitter starts with full continuation and
 keeps the lowest estimated work times variance across both updates and a
 roulette-only search if any candidate splits. Full continuation can still
-use the pilot's record counts to size batches. The model approximates GPU costs, the residual
-noise after stratification and overlap between pieces. It only decides how
+use the pilot's record counts to size batches. The model approximates GPU
+costs, residual noise after stratification and overlap between pieces. It only decides how
 to spend work. A pilot with no usable signal leaves weighted sampling intact.
 
 For drawing, a twelfth scrambled Sobol coordinate gives each primary a uniform

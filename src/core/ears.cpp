@@ -19,12 +19,12 @@ constexpr size_t kImageSize = 32 * 18;
 
 struct Edge {
     const Step& step;
-    double moment, cost;
+    double moment, drawing;
     double children = 1.0;
 
-    // One intersection, plus the setup and length of a visible deposit.
+    // Setup and length of a visible deposit. Replay only repeats tracing.
     explicit Edge(const Step& s)
-        : step(s), moment(s.moment), cost(s.pixels > 0 ? 1.5 + s.pixels / 512.0 : 1.0) {}
+        : step(s), moment(s.moment), drawing(s.pixels > 0 ? 0.5 + s.pixels / 512.0 : 0.0) {}
 };
 
 struct Paths {
@@ -126,7 +126,11 @@ double lifetime_credit(double n, double same, std::span<const Edge> suffix) {
 // squared image norm we neglect overlap between different edges. For
 // two continuations from this surface the shared signal extends only
 // as long as they choose the same specular events.
-Costs measure(Paths& paths, Cells& cells, Cell& global) {
+Costs measure(Paths& paths, Cells& cells, Cell& global, bool branching) {
+    // All primaries pay for the branching tracer when it is active.
+    // The cost of drawing a piece is independent of which tracer wrote it.
+    const double trace = branching ? kBranchOverhead : 1.0;
+    const double scatter = kScatterCost * trace;
     Costs result;
     for (int i = 0; i < paths.stats.pilot_rays; ++i) {
         auto path = paths[i];
@@ -139,8 +143,8 @@ Costs measure(Paths& paths, Cells& cells, Cell& global) {
                 // Roulette in the suffix adds variance even for a
                 // completely smooth underlying signal.
                 const double v = std::max(0.0, moment - raw + kResidual * (raw - shared));
-                const double replay = double(j) - kScatterCost;
-                cost += kScatterCost;
+                const double replay = double(j) * trace - scatter;
+                cost += scatter;
                 cells[s.cell].add(s.power, moment, v, cost, replay);
                 global.add(s.power, moment, v, cost, replay);
 
@@ -153,9 +157,9 @@ Costs measure(Paths& paths, Cells& cells, Cell& global) {
                     moment /= n;
                     cost *= n;
                 }
-                cost -= kScatterCost;
+                cost -= scatter;
             }
-            cost += edge.cost;
+            cost += trace + edge.drawing;
             moment += edge.moment;
             shared += edge.moment;
             raw += edge.moment;
@@ -226,8 +230,8 @@ struct Model {
 Model price(Paths& paths, Policy& policy) {
     apply(paths, policy);
     Model model;
-    model.costs = measure(paths, model.cells, model.global);
-    policy.stats.work = model.costs.work * (policy.stats.splits ? kBranchOverhead : 1.0);
+    model.costs = measure(paths, model.cells, model.global, policy.stats.splits > 0);
+    policy.stats.work = model.costs.work;
     policy.stats.variance = model.costs.variance;
     if (!(policy.stats.variance > 0.0)) policy.records = 0;
     return model;
