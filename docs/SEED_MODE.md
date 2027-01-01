@@ -320,6 +320,17 @@ The common prefix is drawn once. A primary can branch once into two to
 eight children. The GPU queues one record per branching primary. Extra
 children replay the prefix without drawing it.
 
+At the split each child rotates the remaining random coordinates by a
+different multiple of one over the family size. At a smooth half-silvered
+mirror, for example, a pair always sends one ray each way. Lifetimes use
+integer ticks so even a value beside the wrap boundary puts exactly one
+child in each stratum. On a shared suffix with expected count `a` given
+the split, the number surviving rounds `a` up or down. Its variance is
+`f (1 - f)` for the fractional part `f`. The cost model uses this
+correction for shared light and estimates how long paths agree from the
+pilot's scattering probabilities. After paths diverge the model remains
+an approximation.
+
 The pilot estimates both the batch size and the space needed for segments.
 It includes the variance of whole suffixes surviving together. Counting
 all siblings as surviving together gives a conservative sizing estimate

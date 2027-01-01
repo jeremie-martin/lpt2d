@@ -3,6 +3,7 @@
 #include "headless.h"
 #include "renderer.h"
 #include "session.h"
+#include "shaders.h"
 
 #include <algorithm>
 #include <array>
@@ -122,6 +123,117 @@ TEST(a_failed_table_upload_keeps_the_previous_rates_and_shader) {
     Renderer::Paths paths;
     r.append_paths(cfg, 128, paths);
     ASSERT_EQ(paths.rows.size(), size_t(3 * 128 * kSegmentFloats));
+}
+
+TEST(smooth_split_families_stratify_a_half_probability_event) {
+    Shot shot;
+    shot.canvas = {64, 36};
+    shot.scene = beam_and_mirror();
+    shot.scene.materials["mirror"] = mat_splitter(0.5f);
+    shot.trace.depth = 2;
+    constexpr int rays = 8192;
+    for (int n : {2, 4, 8}) {
+        ears::Policy plan;
+        plan.mode = ears::Mode::Split;
+        plan.records = 1 + n;
+        for (auto& cell : plan.rates) cell = {1, float(n)};
+        RenderSession session(64, 36, Profiling::Off, plan);
+        const auto paths = session.trace_paths(shot, rays);
+        std::vector<int> reflections(rays);
+        for (size_t i = 0; i < paths.size(); i += kSegmentFloats) {
+            const int parent = int(paths[i + 11] * (1 << 24));
+            if (paths[i + 2] < paths[i]) ++reflections.at(parent);
+        }
+        const int matched = int(std::ranges::count(reflections, n / 2));
+        std::printf("    half splitter, %d children: %d / %d balanced families\n", n, matched, rays);
+        ASSERT_EQ(matched, rays);
+    }
+}
+
+TEST(lifetimes_keep_one_child_in_each_stratum_at_every_wrap_boundary) {
+    HeadlessGL gl;
+    REQUIRE_TRUE(gl.init());
+    glewExperimental = GL_TRUE;
+    REQUIRE_TRUE(glewContextInit() == GLEW_OK);
+    // Include a full 24-bit interval, an odd width after roulette and
+    // the smallest allowed reach. Check the neighbouring ticks on both
+    // sides of every boundary, including the last tick before wrap.
+    const auto source = std::string("#version 430 core\n#define EARS_SPLIT\n#define EARS_CHILDREN ") +
+        std::to_string(ears::kChildren) + "\n" + ears_glsl + R"(
+        layout(local_size_x = 1) in;
+        layout(std430, binding = 0) buffer Results { uint failures; };
+        void main() {
+            uint widths[3] = uint[3](1u << 24u, 11648377u, 1u << 16u);
+            uint width = widths[gl_WorkGroupID.x];
+            uint n = gl_WorkGroupID.y + 2u;
+            for (uint j = 0u; j <= n; ++j) {
+                for (int delta = -1; delta <= 1; ++delta) {
+                    uint tick = uint(clamp(int(j * width / n) + delta, 0, int(width - 1u)));
+                    uint mask = 0u;
+                    for (uint child = 0u; child < n; ++child) {
+                        lifetime = tick;
+                        reach = float(width) / TICKS;
+                        split_lifetime(n, child);
+                        mask |= 1u << (lifetime / width);
+                    }
+                    if (mask != (1u << n) - 1u) atomicAdd(failures, 1u);
+                }
+            }
+        }
+    )";
+    const GLuint program = build_gl_program({{GL_COMPUTE_SHADER, source}}, "lifetime boundaries");
+    REQUIRE_TRUE(program);
+    GLuint buffer, failures = 0;
+    glGenBuffers(1, &buffer);
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, buffer);
+    glBufferData(GL_SHADER_STORAGE_BUFFER, sizeof failures, &failures, GL_STREAM_READ);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, buffer);
+    glUseProgram(program);
+    glDispatchCompute(3, ears::kChildren - 1, 1);
+    glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
+    glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof failures, &failures);
+    glUseProgram(0);
+    glDeleteBuffers(1, &buffer);
+    glDeleteProgram(program);
+    ASSERT_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
+    ASSERT_EQ(failures, 0u);
+}
+
+TEST(stratified_lifetime_predictions_match_measured_suffix_moments) {
+    Shot shot;
+    shot.canvas = {64, 36};
+    shot.camera.bounds = Bounds{{-1, -0.5625f}, {1, 0.5625f}};
+    shot.trace.depth = 3;
+    shot.scene = beam_and_mirror();
+    shot.scene.shapes.emplace_back(Segment{"back", {-0.95f, -0.3f}, {-0.95f, 0.3f}, "mirror"});
+    // The full spectrum is close to unit XYZ. Use the actual incident
+    // power, since a small change in reach changes the survival count.
+    const auto lighting = GPULighting(shot.scene.lights.front(), {});
+    const auto& xyz = lighting.lights.front().whole;
+    const float power = (xyz[0] + xyz[1] + xyz[2]) / 3;
+    // Measure only the third edge. The two mirrors never scatter.
+    const ears::Step steps[] = {
+        {0, -1, 0, 4, power, 1}, {0, -1, 0, 0, power, 1}, {1, 1, 0, 0, 0, 0},
+    };
+    ears::Pilot pilot;
+    pilot.append(steps, 3);
+    const double residual = pilot.evaluate({}).stats.variance;
+    constexpr int rays = 8192;
+    for (auto [n, reach] : {std::pair{2, 1.0f}, std::pair{3, 1.0f}, std::pair{5, 1.5f}}) {
+        ears::Policy plan;
+        plan.mode = ears::Mode::Split;
+        for (int i = 0; i < ears::kCells; ++i)
+            plan.rates[i] = {reach / power, i % 8 >= 4 ? float(n) / power : 0.0f};
+        const double predicted = 1.0 + pilot.evaluate(plan).stats.variance - residual;
+        RenderSession session(64, 36, Profiling::Off, plan);
+        const auto paths = session.trace_paths(shot, rays);
+        std::vector<double> suffix(rays);
+        for (size_t i = 0; i < paths.size(); i += kSegmentFloats)
+            if (paths[i] < -0.93f) suffix.at(size_t(paths[i + 11] * (1 << 24))) += 1.0 / reach;
+        double sum2 = 0;
+        for (double v : suffix) sum2 += v * v;
+        ASSERT_NEAR(predicted, sum2 / rays, 0.002);
+    }
 }
 
 // Exercise the path estimator independently of how the pilot fits rates.

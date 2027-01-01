@@ -69,7 +69,10 @@ void observe_piece(vec2 a, vec2 b, mat4x3 colour, vec4 start, float scale, vec4 
 uniform uint uLifetime[32]; // Sobol dimension 12
 uniform float uMinReach;
 uint lifetime_coordinate;
-float lifetime;
+// Before a split the lifetime and its upper bound are integer ticks
+// on the 24-bit sample grid. Up to eight copies fit exactly in a uint.
+const float TICKS = 16777216.0;
+uint lifetime;
 float reach = 1.0;
 float branch_weight = 1.0; // scale drawing only, never the material decisions
 
@@ -86,6 +89,15 @@ layout(std430, binding = 13) buffer BranchBuf {
 uniform bool uReplay;
 bool divided = false;
 uint fade_seed;
+uint rotation = 0u; // cyclic shift of future random coordinates
+
+void split_lifetime(uint n, uint sibling) {
+    uint width = uint(reach * TICKS);
+    uint total = n * width;
+    lifetime = n * lifetime + sibling * width;
+    if (lifetime >= total) lifetime -= total;
+    reach = float(total) / TICKS;
+}
 
 void enqueue(uint index, uint n) {
     uint id = atomicAdd(parents, 1u);
@@ -101,8 +113,8 @@ void enqueue(uint index, uint n) {
 // [0, reach). Lowering reach to p retains p / reach of the paths.
 // A split multiplies reach by the integer child count. The reciprocal
 // of reach accounts for both operations, including roulette after a split.
-bool continue_path(uint index, uint cell, float power, out uint sibling) {
-    sibling = 0u;
+bool continue_path(uint index, uint cell, float power, out uint shift) {
+    shift = 0u;
     if (!(power > 0.0)) return false;
     vec2 target = power * rates[cell];
 #ifdef EARS_SPLIT
@@ -110,24 +122,28 @@ bool continue_path(uint index, uint cell, float power, out uint sibling) {
         // Choose the same integer optimum as in ears.cpp.
         float n = target.y / reach;
         n = clamp(ceil(sqrt(n * n + 0.25) - 0.5), 2.0, float(EARS_CHILDREN));
-        if (uReplay)
-            sibling = gl_WorkGroupID.y + 1u;
-        else
+        uint sibling = uReplay ? gl_WorkGroupID.y + 1u : 0u;
+        if (uReplay) {
+            // Shift by floor(2^32 * sibling / n) without overflowing
+            // a uint. A two-child family always straddles the half mark.
+            uint k = uint(n);
+            shift = (0xffffffffu / k) * sibling + ((0xffffffffu % k + 1u) * sibling) / k;
+        } else {
             enqueue(index, uint(n));
+        }
         divided = true;
         // A random phase from the prefix, one stratum apart. If the
         // children all return to the old reach at the next hit, exactly
         // one survives. Each lifetime is still uniform on [0, reach).
-        lifetime = lifetime * n + float(sibling) * reach;
-        reach *= n;
-        if (lifetime >= reach) lifetime -= reach;
+        split_lifetime(uint(n), sibling);
     } else
 #endif
     {
         float p = max(uMinReach, target.x);
         if (p < reach) {
-            if (lifetime >= p) return false;
-            reach = p;
+            uint kept = uint(ceil(p * TICKS));
+            if (lifetime >= kept) return false;
+            reach = float(kept) / TICKS;
         }
     }
 #ifdef EARS_SPLIT

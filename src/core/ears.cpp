@@ -104,6 +104,24 @@ struct Cell {
 };
 using Cells = std::array<Cell, kCells>;
 
+// On an identical suffix the n children share a random phase. At an
+// edge reached by a children on average, floor(a) or ceil(a) survive.
+// The count variance is f(1-f) instead of a(1-a/n). Subtract the excess
+// second moment of the independent estimate, weighted by the probability
+// of still following the same specular path. There is only one split.
+double lifetime_credit(double n, double same, std::span<const Edge> suffix) {
+    double a = n, credit = 0;
+    for (const auto& edge : suffix) {
+        if (!(same > 0.0)) break;
+        const double f = a - std::floor(a);
+        const double excess = a * (1.0 - a / n) - f * (1.0 - f);
+        credit += same * edge.moment * std::max(0.0, excess) / (a * a);
+        a *= edge.children;
+        same *= std::clamp(edge.step.same, 0.0f, 1.0f);
+    }
+    return credit;
+}
+
 // Propagate a complete suffix back to each visited surface. In the
 // squared image norm we neglect overlap between different edges. For
 // two continuations from this surface the shared signal extends only
@@ -129,6 +147,7 @@ Costs measure(Paths& paths, Cells& cells, Cell& global) {
                 const double n = edge.children;
                 if (n > 1) {
                     moment -= (1.0 - 1.0 / n) * v;
+                    moment -= lifetime_credit(n, std::clamp(s.same, 0.0f, 1.0f), path.subspan(j));
                     cost += (n - 1.0) * (cost + replay);
                 } else {
                     moment /= n;
@@ -171,7 +190,7 @@ void apply(Paths& paths, Policy& policy) {
             edge.children = 1;
             if (s.power == 0 || policy.mode == Mode::Full) continue;
             const auto& rate = policy.rates[s.cell];
-            const double n = s.power * double(rate[1]) / reach;
+            const double n = (s.power * rate[1]) / reach;
             if (policy.mode == Mode::Split && !divided && n * n > 2.0) {
                 // For integer k the next branch pays iff n² > k(k+1).
                 edge.children = std::clamp(std::ceil(std::sqrt(n * n + 0.25) - 0.5), 2.0, double(kChildren));
@@ -179,7 +198,9 @@ void apply(Paths& paths, Policy& policy) {
                 divided = true;
                 ++policy.stats.splits;
             } else {
-                const double target = std::max(double(kMinReach), s.power * double(rate[0]));
+                // Match the shader's strict threshold on the 24-bit grid.
+                constexpr double ticks = 1u << 24;
+                const double target = std::ceil(std::max(kMinReach, s.power * rate[0]) * ticks) / ticks;
                 edge.children = std::min(target / reach, 1.0);
                 policy.stats.terminated += reach * (1.0 - edge.children);
             }

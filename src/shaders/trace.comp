@@ -263,7 +263,11 @@ uint pcg_next() {
     uint old = rng_state;
     rng_state = old * 747796405u + 2891336453u;
     uint word = ((old >> ((old >> 28u) + 4u)) ^ old) * 277803737u;
-    return (word >> 22u) ^ word;
+    uint bits = (word >> 22u) ^ word;
+#ifdef EARS_SPLIT
+    bits += rotation;
+#endif
+    return bits;
 }
 
 // In [0, 1): 24 bits, so the result can never round up to 1.
@@ -292,28 +296,29 @@ uint laine_karras(uint x, uint seed) {
 uint owen(uint x, uint seed) { return bitfieldReverse(laine_karras(bitfieldReverse(x), seed)); }
 
 #ifdef WEIGHTED_SAMPLING
-vec4 choices;
+uvec4 choices;
 int choice;
 #endif
 
 // Use the extra coordinates, in order, for the first few decisions that
 // steer the path. Roulette and facet heights stay on the random stream.
-float scatter_sample() {
+uint scatter_bits() {
 #ifdef WEIGHTED_SAMPLING
     if (choice < 4)
         return choices[choice++];
 #endif
-    return rand01();
+    return pcg_next();
 }
+float scatter_sample() { return to_unit(scatter_bits()); }
 
-vec4 scramble(uvec4 x, uint seed) {
-    return vec4(to_unit(owen(x.x, hash_u32(seed))), to_unit(owen(x.y, hash_u32(seed + 1u))),
-                to_unit(owen(x.z, hash_u32(seed + 2u))), to_unit(owen(x.w, hash_u32(seed + 3u))));
+uvec4 scramble(uvec4 x, uint seed) {
+    return uvec4(owen(x.x, hash_u32(seed)), owen(x.y, hash_u32(seed + 1u)),
+                 owen(x.z, hash_u32(seed + 2u)), owen(x.w, hash_u32(seed + 3u)));
 }
 
 // The first coordinate retains all 32 bits for choosing a light and direction.
 // Dimensions 2 to 5 supply wavelength, position, first event and line-space sample.
-vec3 sobol(uint index, uint seed, out uint first, out float fifth) {
+uvec4 sobol(uint index, uint seed, out uint first) {
     uvec4 x = uvec4(0u);
 #ifdef EARS_APPLY
     lifetime_coordinate = 0u;
@@ -342,9 +347,7 @@ vec3 sobol(uint index, uint seed, out uint first, out float fifth) {
     choice = 0;
 #endif
     first = owen(bitfieldReverse(index), hash_u32(seed + 1u));
-    vec4 samples = scramble(x, seed + 2u);
-    fifth = samples.w;
-    return samples.xyz;
+    return scramble(x, seed + 2u);
 }
 
 // ── Spectrum ────────────────────────────────────────────────────────────
@@ -1254,15 +1257,18 @@ void main() {
 #endif
     rng_state = hash_u32(index ^ hash_u32(uSeed + 0x9e3779b9u));
     uint u_light;
-    vec3 qmc = sobol(index, hash_u32(uSeed), u_light, ray_number);
+    uvec4 qmc = sobol(index, hash_u32(uSeed), u_light);
 #ifdef PATH_RECORDS
     // A scramble identifies a sample within one stream only. The integer
     // index is unique across layers and exactly representable up to 2^24.
     ray_number = float(uPrimaryOffset + index) * (1.0 / 16777216.0);
+#else
+    ray_number = to_unit(qmc.w);
 #endif
-    float u_wavelength = qmc.x, u_place = qmc.y, u_event = qmc.z;
+    float u_wavelength = to_unit(qmc.x), u_place = to_unit(qmc.y);
+    uint u_event = qmc.z;
 #ifdef EARS_APPLY
-    lifetime = to_unit(owen(lifetime_coordinate, hash_u32(uSeed ^ 0x94d049bbu)));
+    lifetime = owen(lifetime_coordinate, hash_u32(uSeed ^ 0x94d049bbu)) >> 8u;
 #endif
 
     // The first coordinate chooses a light, in proportion to its intensity, and what is left
@@ -1538,24 +1544,19 @@ void main() {
         steps[step_id].cell = cell;
         steps[step_id].power = power;
 #else
-        uint sibling;
-        if (!continue_path(index - uRayBase, cell, power, sibling)) return;
+        uint shift;
+        if (!continue_path(index - uRayBase, cell, power, shift)) return;
 #ifdef EARS_SPLIT
-        if (sibling != 0u) {
-            // Replay shared every random choice up to here. Scramble
-            // only the remaining coordinates for this continuation.
-            uint seed = hash_u32(uSeed ^ (0x632be5abu * sibling));
-            fade_seed = seed;
-            rng_state = hash_u32(index ^ seed);
-            int used = choice;
-            uint ignored;
-            float fifth;
-            u_event = sobol(index, seed, ignored, fifth).z;
-            choice = used;
+        if (shift != 0u) {
+            // Replay uses the parent's stream up to this hit. Rotate
+            // the remaining coordinates on the integer circle, keeping
+            // each marginal uniform and the siblings one stratum apart.
+            rotation = shift;
+            u_event += shift;
+            choices += uvec4(shift);
+            fade_seed = hash_u32(uSeed ^ shift);
 #ifndef PATH_RECORDS
-            // Use a fresh line-space sample when drawing. Path inspection
-            // keeps the primary's number so its branches can be followed.
-            ray_number = fifth;
+            ray_number = to_unit(qmc.w + shift);
 #endif
         }
 #endif
@@ -1621,7 +1622,7 @@ void main() {
             float pa = dot(weight, max(1.0 - p_reflect - p_transmit - p_diffuse, 0.0)) / total;
             float span = pr + pt + pd + pa;
 #endif
-            float u = (first_event ? u_event : scatter_sample()) * span;
+            float u = to_unit(first_event ? u_event : scatter_bits()) * span;
             first_event = false;
 #ifdef EARS_PILOT
             // Probability that an independent suffix follows precisely
