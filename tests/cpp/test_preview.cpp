@@ -256,20 +256,28 @@ TEST(preview_final_frame_is_the_headless_frame_bit_for_bit) {
 }
 
 TEST(preview_progressive_frame_matches_the_headless_frame) {
-    const Shot shot = small_shot("prism", 2'000'000);
+    constexpr int budget = 2'000'000;
+    Shot shot = small_shot("prism", budget);
     RenderSession session(shot.canvas.width, shot.canvas.height);
     const RenderResult headless = session.render_shot(shot);
 
     PreviewContext ctx;
     REQUIRE_TRUE(ctx.preview.has_value());
     ctx.use();
-    int steps = 0;
-    while (!ctx.preview->complete() && steps < 100000) {
-        ctx.preview->update(shot, shot.scene, 0);
-        ++steps;
+    // Force several refreshes independently of how many rays this GPU
+    // can finish in a step. Raising the target must keep previous rays.
+    int64_t previous = 0;
+    for (int target : {12'345, 90'001, 511'003, budget}) {
+        shot.trace.rays = target;
+        ctx.preview->update(shot, shot.scene, 0, {.paused = true});
+        REQUIRE_TRUE(ctx.preview->rays() == previous);
+        while (!ctx.preview->complete()) {
+            ctx.preview->update(shot, shot.scene, 0);
+            REQUIRE_TRUE(ctx.preview->rays() > previous);
+            previous = ctx.preview->rays();
+        }
+        ASSERT_EQ(previous, target);
     }
-    ASSERT_TRUE(steps > 3); // it was rendered in steps, not at once
-    ASSERT_EQ(ctx.preview->rays(), shot.trace.rays);
     // Stepping on does nothing more: the frame has its rays.
     ctx.preview->update(shot, shot.scene, 0);
     ASSERT_EQ(ctx.preview->rays(), shot.trace.rays);
