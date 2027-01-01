@@ -92,10 +92,20 @@ def test_allocation_probes_can_be_replayed_without_sampling_a_timeline_frame():
                 assert shares == plan.shares
 
 
+def test_plan_selects_by_placed_power_and_breaks_ties_in_scene_order():
+    shot = make_shot(lights=[PointLight(intensity=f) for f in (0, 1, 1)], size=(64, 36))
+    # Power per unit length is lower, but the placed lamp emits 1.5 units.
+    sign = anim.neon([(-0.5, 0), (0.5, 0)], intensity=0.75)
+    shot.scene.groups = [Group(transform=Transform2D(scale=(2, 1)), lights=[sign])]
+    plan = plan_sampling(shot, rays=256, max_lamps=2)
+    assert plan.lamps == [1, 3]
+    assert len(plan.shares) == 3 and min(plan.shares) > 0
+
+
 def test_large_plans_bound_the_probe_resolution_and_keep_every_source():
     lights = [PointLight(position=(i % 8 / 8, i // 8 / 8)) for i in range(64)]
     shot = make_shot(lights=lights, size=(512, 512), bounces=1)
-    plan = plan_sampling(shot, rays=256, max_lamps=1000)
+    plan = plan_sampling(shot, rays=256, max_lamps=2**31 - 1)
     assert len(plan.lamps) == len(lights)
     assert plan.pilot_rays == 2 * len(lights) * 256
     assert min(plan.shares[:-1]) > 0
