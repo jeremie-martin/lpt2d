@@ -459,7 +459,7 @@ void Renderer::clear(double room) {
     glClear(GL_COLOR_BUFFER_BIT);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     total_rays_ = 0;
-    last_trace_rays_ = 0;
+    frame_records_ = 0;
     retry_ = false;
 }
 
@@ -491,6 +491,7 @@ void Renderer::clear_ears() {
     uploaded_ = false;
     if (policy_.table) glDeleteBuffers(1, &policy_.table);
     policy_ = {};
+    records_per_ray_ = 0;
 }
 
 void Renderer::set_ears(const ears::Policy& policy) {
@@ -498,7 +499,7 @@ void Renderer::set_ears(const ears::Policy& policy) {
     policy.validate();
     if (policy.mode == ears::Mode::Full) {
         clear_ears();
-        policy_.records = policy.records;
+        records_per_ray_ = policy.records;
         return;
     }
     if (policy.mode == ears::Mode::Split)
@@ -510,14 +511,15 @@ void Renderer::set_ears(const ears::Policy& policy) {
     check_gl("Renderer: could not upload EARS policy");
     uploaded_ = false;
     std::swap(policy_.table, table.id);
-    policy_.records = policy.records;
+    records_per_ray_ = policy.records;
     policy_.pass = policy.mode == ears::Mode::Split ? EarsPass::Split : EarsPass::Roulette;
 }
 
 ears::Pilot Renderer::trace_pilot(const Shot& shot, const Bounds& bounds, const TraceConfig& cfg, int rays, uint32_t seed) {
     if (sampling_ != Sampling::Weighted)
         throw std::invalid_argument("EARS requires weighted sampling");
-    if (rays < 1 || rays > trace_limit(cfg.depth, EarsPass::Pilot).rays)
+    const auto limit = trace_limit(cfg.depth, EarsPass::Pilot);
+    if (rays < 1 || rays > limit.rays)
         throw std::invalid_argument("EARS pilot exceeds the trace budget");
     upload_scene(shot.scene, bounds, shot.canvas, ray_grid(shot.trace.rays), Output::Pilot);
     ears::Pilot pilot;
@@ -541,7 +543,7 @@ ears::Pilot Renderer::trace_pilot(const Shot& shot, const Bounds& bounds, const 
             glClearBufferSubData(GL_SHADER_STORAGE_BUFFER, GL_R32UI, 0, bytes, GL_RED_INTEGER, GL_UNSIGNED_INT, nullptr);
             check_gl("Renderer: could not initialize EARS pilot");
             const PilotBatch output{buffer.id, GLuint(first), 0xf8676c85u ^ seed};
-            trace(cfg, batch, &output);
+            trace(cfg, batch, limit, &output);
             glBindBuffer(GL_SHADER_STORAGE_BUFFER, buffer.id);
             glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, bytes, steps.get());
             glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
@@ -923,8 +925,8 @@ Renderer::TraceLimit Renderer::trace_limit(int depth, EarsPass pass) const {
     const int64_t worst = pilot ? depth : edges * records_per_piece_;
     if (depth < 1 || worst > capacity)
         throw std::invalid_argument("Renderer: the path of one ray of that depth is more than is traced at once");
-    const bool estimate = !pilot && policy_.records && !retry_ && segment_format_ != SegmentFormat::Paths;
-    const int64_t per_ray = estimate ? std::min<int64_t>(worst, policy_.records) : worst;
+    const bool estimate = !pilot && records_per_ray_ && !retry_ && segment_format_ != SegmentFormat::Paths;
+    const int64_t per_ray = estimate ? std::min(worst, records_per_ray_) : worst;
     int64_t rays = std::min({capacity / per_ray, limits_.groups_x * kGroupRays, kMaxTraceSteps / (depth * paths)});
     rays = std::min(rays, std::numeric_limits<uint32_t>::max() / worst);
     if (split) {
@@ -948,19 +950,17 @@ void Renderer::trace_and_draw(const TraceConfig& cfg, int64_t rays) {
                                viewport_offset_x_, viewport_offset_y_};
     while (rays > 0) {
         if (linespace_->remaining() == 0) resolve_light(LineSpace::Resolve::Commit);
-        auto batch = std::min(linespace_->remaining(), rays);
-        if (retry_) batch = std::min(batch, most_rays(cfg.depth));
-        // Time all attempts here. A capacity check or a line-space resolve
-        // can have waited for the trace by the time deposit starts.
+        const auto limit = trace_limit(cfg.depth, ears_pass_);
+        const auto batch = std::min({linespace_->remaining(), rays, limit.rays});
         using Clock = std::chrono::steady_clock;
         Clock::time_point start;
         if (profiling_ != Profiling::Off) {
             glFinish();
             start = Clock::now();
         }
-        const bool fit = trace(cfg, batch);
+        const int64_t capacity = trace(cfg, batch, limit);
         GLuint extras = 0;
-        if (fit && profiling_ == Profiling::Counts && ears_pass_ == EarsPass::Split) {
+        if (profiling_ == Profiling::Counts && ears_pass_ == EarsPass::Split) {
             glBindBuffer(GL_SHADER_STORAGE_BUFFER, branches_.id);
             glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, kExtrasOffset, sizeof extras, &extras);
             glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
@@ -970,23 +970,35 @@ void Renderer::trace_and_draw(const TraceConfig& cfg, int64_t rays) {
             glFinish();
             trace_ms_ += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
         }
-        if (!fit) continue;
+        const int64_t count = linespace_->deposit(output_.id, traced_count_buffer_, capacity, segment_format_,
+                                                  view, batch, extras);
+        if (count > capacity) {
+            if (count > limit.capacity) {
+                retry_ = true;
+            } else {
+                const int64_t room = std::min(2 * count, limit.capacity);
+                output_.reserve(room * segment_bytes(segment_format_), GL_DYNAMIC_COPY);
+            }
+            continue;
+        }
         preview_current_ = false;
-        linespace_->deposit(output_.id, traced_count_buffer_, last_trace_capacity_, segment_format_, view, batch, extras);
+        total_rays_ += batch;
+        frame_records_ += count;
+        records_per_ray_ = std::max<int64_t>(1, (frame_records_ + total_rays_ - 1) / total_rays_);
+        intensity_ = cfg.intensity;
         rays -= batch;
         if (rays) finish();
     }
 }
 
-void Renderer::read_segments(Paths& out) {
-    if (last_trace_rays_ <= 0) return;
+void Renderer::read_segments(Paths& out, int64_t capacity) {
     finish();
     uint32_t traced = 0;
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, traced_count_buffer_);
     glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof(traced), &traced);
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
     check_gl("Renderer: could not read path count");
-    if (traced > last_trace_capacity_) throw std::runtime_error("Renderer: truncated path buffer");
+    if (traced > capacity) throw std::runtime_error("Renderer: truncated path buffer");
     const size_t before = out.rows.size();
     const size_t limit = out.max_bytes / sizeof(float);
     if (traced > (limit - before) / kSegmentFloats)
@@ -1014,8 +1026,9 @@ void Renderer::append_paths(const TraceConfig& cfg, int64_t rays, Paths& out) {
     const int64_t rows = std::max<size_t>(out.max_bytes, 4u << 20) / segment_bytes(SegmentFormat::Paths);
     const auto batch = std::min(limit.rays, std::max<int64_t>(1, rows / limit.worst));
     while (total_rays_ < rays) {
-        trace(cfg, std::min(rays - total_rays_, batch));
-        read_segments(out);
+        const auto n = std::min(rays - total_rays_, batch);
+        read_segments(out, trace(cfg, n, limit));
+        total_rays_ += n;
     }
     out.primaries += uint32_t(rays);
 }
@@ -1031,14 +1044,13 @@ void Renderer::TraceBuffer::reserve(size_t size, GLenum usage) {
     bytes = size;
 }
 
-bool Renderer::trace(const TraceConfig& cfg, int64_t rays, const PilotBatch* observations) {
+int64_t Renderer::trace(const TraceConfig& cfg, int64_t rays, const TraceLimit& limit, const PilotBatch* observations) {
     if (!uploaded_) throw std::logic_error("Renderer: no scene has been uploaded");
-    const auto limit = trace_limit(cfg.depth, ears_pass_);
     if (rays < 1 || rays > limit.rays) throw std::logic_error("Renderer: that many rays are not traced at once");
     if (!std::isfinite((float)(total_power_ * cfg.intensity)))
         throw std::invalid_argument("Renderer: the lights are too bright together");
     const int64_t worst = rays * limit.worst;
-    // Use the pilot for storage as well as batch size. A larger buffer
+    // Use the estimate for storage as well as batch size. A larger buffer
     // left by a previous batch can absorb a miss without a second trace.
     const int64_t held = output_.bytes / segment_bytes(segment_format_);
     const int64_t max_segs = std::min({worst, limit.capacity, std::max(held, rays * limit.estimate)});
@@ -1145,7 +1157,6 @@ bool Renderer::trace(const TraceConfig& cfg, int64_t rays, const PilotBatch* obs
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, region_ssbo_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 11, spectral_lines_ssbo_);
 
-    last_trace_rays_ = 0;
     glDispatchCompute((GLuint)((rays + kGroupRays - 1) / kGroupRays), 1, 1);
     if (ears_pass_ == EarsPass::Split) {
         glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_COMMAND_BARRIER_BIT);
@@ -1158,32 +1169,7 @@ bool Renderer::trace(const TraceConfig& cfg, int64_t rays, const PilotBatch* obs
 
     // What was traced is read next, by the deposit or by read_segments, and the count is set back.
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
-    if (pilot) return true;
-    if (worst > max_segs) {
-        // The atomic counts records even after the buffer fills up. Reject
-        // the whole batch before depositing or advancing the Sobol index.
-        uint32_t count = 0;
-        glBindBuffer(GL_SHADER_STORAGE_BUFFER, traced_count_buffer_);
-        glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof count, &count);
-        glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
-        check_gl("Renderer: could not read segment count");
-        if (count > max_segs) {
-            if (count > limit.capacity) {
-                retry_ = true; // guaranteed batches for the rest of the frame
-            } else {
-                // Grow with headroom, then repeat this same batch. The next
-                // attempt has space for every record, even on a stale plan.
-                const int64_t room = std::min(2 * int64_t(count), limit.capacity);
-                output_.reserve(room * segment_bytes(segment_format_), GL_DYNAMIC_COPY);
-            }
-            return false;
-        }
-    }
-    last_trace_rays_ = rays;
-    total_rays_ += rays;
-    intensity_ = cfg.intensity;
-    last_trace_capacity_ = max_segs;
-    return true;
+    return max_segs;
 }
 
 void Renderer::finish() {

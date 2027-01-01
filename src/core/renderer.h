@@ -69,8 +69,8 @@ public:
     void reframe(const Bounds& bounds);
     const Bounds& view() const { return last_upload_bounds_; }
 
-    // Maximum primary rays per submission. With a pilot, an estimated batch
-    // that exceeds storage is retraced with more space or in smaller batches.
+    // Maximum primaries in the next submission. Storage follows the
+    // observed record density. Traversal has an independent hard limit.
     int64_t most_rays(int depth) const;
 
     // At most four records if wavelengths are drawn separately, one with packets.
@@ -152,7 +152,6 @@ private:
     float intensity_ = 1.0f;
     bool uploaded_ = false;    // all of a scene
     double room_ = 1.0;        // LineSpace::discard
-    size_t last_trace_capacity_ = 0;
 
     // Floating point render targets. A sampled layer can exchange places
     // with the working image without copying any pixels.
@@ -179,9 +178,10 @@ private:
     // these fields until fitting and uploading the new table both succeed.
     struct {
         GLuint table = 0;
-        int records = 0;
         EarsPass pass = EarsPass::Off;
     } policy_;
+    int64_t records_per_ray_ = 0;
+    int64_t frame_records_ = 0;
     bool retry_ = false;
     struct TraceKey {
         SegmentFormat format;
@@ -236,7 +236,6 @@ private:
     TraceLimit trace_limit(int depth, EarsPass pass) const;
 
     int64_t total_rays_ = 0;
-    int64_t last_trace_rays_ = 0;
 
 
     // --- Fill pass (shape interiors) ---
@@ -282,8 +281,9 @@ private:
     void draw_fills(const Bounds& bounds);
     void clear(double room);
     struct PilotBatch { GLuint buffer, base, seed; };
-    bool trace(const TraceConfig& cfg, int64_t rays, const PilotBatch* observations = nullptr);
-    void read_segments(Paths& out);
+    int64_t trace(const TraceConfig& cfg, int64_t rays, const TraceLimit& limit,
+                  const PilotBatch* observations = nullptr);
+    void read_segments(Paths& out, int64_t capacity);
     bool create_framebuffers();
     void delete_framebuffers();
     bool create_inside_buffers(GLenum format);

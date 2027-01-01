@@ -18,22 +18,21 @@
 #include <variant>
 
 FrameTrace::FrameTrace(Renderer& renderer, const TraceConfig& cfg, int64_t total_rays)
-    : renderer_(&renderer), cfg_(cfg), total_(renderer.num_lights() > 0 ? total_rays : 0), remaining_(total_) {
+    : renderer_(&renderer), cfg_(cfg), total_(renderer.num_lights() > 0 ? total_rays : 0), remaining_(total_) {}
+
+void FrameTrace::step() {
+    if (done())
+        return;
     // Batches traced and accumulated per GPU submission. Each submission is
     // waited for, so this bounds how long one runs: the kernel cancels work that
     // holds the GPU for too long (20 s on Intel), which used to return an empty
     // frame without an error. most_rays accounts for worst-case traversal
     // as well as storage. Neither limit depends on timing.
     constexpr int64_t kMaxBatches = 16;
-    const int64_t most = renderer.most_rays(cfg.depth);
-    batch_ = std::min<int64_t>(cfg.batch_size, most);
-    per_submission_ = batch_ * std::min(kMaxBatches, most / batch_);
-}
-
-void FrameTrace::step() {
-    if (done())
-        return;
-    const int64_t rays = remaining_ < batch_ ? remaining_ : std::min(per_submission_, remaining_ - remaining_ % batch_);
+    const int64_t most = renderer_->most_rays(cfg_.depth);
+    const int64_t batch = std::min<int64_t>(cfg_.batch_size, most);
+    const int64_t per_submission = batch * std::min(kMaxBatches, most / batch);
+    const int64_t rays = remaining_ < batch ? remaining_ : std::min(per_submission, remaining_ - remaining_ % batch);
     renderer_->trace_and_draw(cfg_, rays);
     renderer_->finish();
     remaining_ -= rays;

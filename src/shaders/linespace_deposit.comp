@@ -24,7 +24,8 @@ layout(std430, binding = 8) buffer Groups { uint groups[3]; uint ranges[]; };
 layout(local_size_x = 1) in;
 
 void main() {
-    uint n = (min(traced_segments, uCapacity) + GROUP - 1u) / GROUP;
+    // A truncated buffer is retraced. Never deposit even its prefix.
+    uint n = traced_segments > uCapacity ? 0u : (traced_segments + GROUP - 1u) / GROUP;
     groups[0] = min(n, WIDE);
     groups[1] = (n + WIDE - 1u) / WIDE;
     groups[2] = 1u;

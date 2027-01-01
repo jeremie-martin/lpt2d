@@ -69,7 +69,6 @@ private:
     Renderer* renderer_;
     TraceConfig cfg_;
     int64_t total_, remaining_;
-    int64_t batch_ = 1, per_submission_ = 1;
 };
 
 class RenderSession {

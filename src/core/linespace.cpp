@@ -250,15 +250,13 @@ void LineSpace::accept_counts() {
     attempt_ = {};
 }
 
-void LineSpace::deposit(GLuint segments, GLuint traced_count, size_t capacity, SegmentFormat format,
-                        const View& view, int64_t rays, uint32_t children) {
+uint32_t LineSpace::deposit(GLuint segments, GLuint traced_count, size_t capacity, SegmentFormat format,
+                            const View& view, int64_t rays, uint32_t children) {
     GLuint& program = format == SegmentFormat::Packet ? packet_deposit_ : deposit_;
     if (!program) {
         program = build_deposit(format);
         if (!program) throw std::runtime_error("LineSpace: the deposit shader did not compile");
     }
-    pending_rays_ += rays;
-
     const double t0 = profile_ ? now_ms() : 0.0;
     // Once for each band of rows (linespace_deposit.comp): as many rows as keep the slots of
     // a band within what the GPU reaches at once.
@@ -323,6 +321,15 @@ void LineSpace::deposit(GLuint segments, GLuint traced_count, size_t capacity, S
         glFinish();
         deposit_ms_ += now_ms() - t0;
     }
+    // PASS_COUNT suppresses every band of a truncated batch. Queue the
+    // entire draw before asking the CPU whether it needs to retry.
+    uint32_t actual = 0;
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, traced_count);
+    glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof actual, &actual);
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+    check_gl("LineSpace: could not read segment count");
+    if (actual > capacity) return actual;
+    pending_rays_ += rays;
     if (counting_) {
         // Read and set back to nothing after every batch: a frame's deposits pass 32 bits.
         uint32_t counted[2] = {0, 0};
@@ -335,6 +342,7 @@ void LineSpace::deposit(GLuint segments, GLuint traced_count, size_t capacity, S
         attempt_.deposits += counted[1];
         attempt_.children += children;
     }
+    return actual;
 }
 
 void LineSpace::resolve(GLuint target_fbo, bool add, Resolve mode) {

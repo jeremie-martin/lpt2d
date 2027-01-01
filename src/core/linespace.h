@@ -57,7 +57,7 @@ struct RenderProfile {
 // index divided by 2^24. Drawing instead uses a random coordinate (trace.comp, "Output").
 constexpr int kSegmentFloats = 12;
 // An exponential replaces the end colour with a single optical depth.
-// A packet adds three depths and the offset of its stratified samples.
+// A packet adds three depths and the grid of its stratified samples.
 enum class SegmentFormat { Exponential = 10, Paths = kSegmentFloats, Packet = 16 };
 constexpr size_t segment_bytes(SegmentFormat format) {
     return static_cast<size_t>(format) * sizeof(float);
@@ -84,10 +84,9 @@ public:
     // Every fixed-size run of primaries has its own integer sums. Its
     // boundaries are independent of submissions and intermediate previews.
     int64_t remaining() const;
-    // Deposit the segments the tracer wrote: `segments` holds LineSeg records
-    // and `traced_count` their number.
-    void deposit(GLuint segments, GLuint traced_count, size_t capacity, SegmentFormat format,
-                 const View& view, int64_t rays, uint32_t children);
+    // Return the record count. A count above capacity contributes nothing.
+    uint32_t deposit(GLuint segments, GLuint traced_count, size_t capacity, SegmentFormat format,
+                     const View& view, int64_t rays, uint32_t children);
     int64_t pending() const { return pending_rays_; }
     // Previews can inspect the sum without emptying the hierarchy.
     enum class Resolve { Preview, Commit };

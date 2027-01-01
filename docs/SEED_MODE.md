@@ -347,18 +347,24 @@ correction for shared light and estimates how long paths agree from the
 pilot's scattering probabilities. After paths diverge the model remains
 an approximation.
 
-The pilot estimates both the batch size and the space needed for segments.
+The pilot estimates the initial batch size and space needed for segments.
 It includes the variance of whole suffixes surviving together. Counting
 all siblings as surviving together gives a conservative sizing estimate
-after a split. The estimate can still miss a rare path or a later scene.
+after a split. Without a pilot the first submission reserves for full paths.
+All samplers update the estimate from the average number of records per
+primary in accepted batches of this frame and reuse it on the next frame.
+That hint changes only the work submitted together. Path inspection always
+reserves for full paths.
+
 An independent limit allows at most 64 million path steps in a submission,
 including the deepest possible replay for every child. This bounds traversal
 even when the scene changes and all the rays outlive the pilot. Time per
 step still depends on scene complexity and the GPU.
 The tracer counts every segment even if it runs out of space to store them.
-If a batch does not fit, the renderer retries it with more space or in
-smaller batches. Only accepted batches advance the ray sequence, contribute
-light or count toward the reported number of children.
+In that case the GPU dispatches no deposits. On readback the renderer retries
+with more space, or uses guaranteed batch sizes for the rest of the frame
+if the count exceeded the buffer budget. Only accepted batches advance
+the ray sequence, contribute light or count toward the reported number of children.
 
 ## What carries over between frames
 

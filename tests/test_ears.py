@@ -272,15 +272,26 @@ def test_a_bad_record_estimate_loses_no_light_or_rays():
     shot.camera = anim.Camera2D(bounds=[-1.2, -0.675, 1.2, 0.675])
     shot.trace.batch = n
     shot = shot.to_cpp()
-    plan = anim.plan_ears(reflector())
-    with closing(RenderSession(128, 72, sampling=plan)) as session:
-        assert session.render_shot(shot).total_rays == n
+    with closing(RenderSession(128, 72, sampling="weighted")) as session:
+        # A roulette pilot of one visible edge admits the whole batch
+        # under the traversal bound. The split bound would break it up.
+        pilot = make_shot(lights=[anim.PointLight()], bounces=1, size=(128, 72))
+        plan = session._sampling_control(pilot.to_cpp(), rate=4)
+        assert plan.mode == "roulette"
+        image = session.render_shot(shot)
+        assert image.total_rays == n
         first = session.read_light()
         shot.trace.rays = 8192
         session.render_shot(shot)
         assert session.read_light().sum() == pytest.approx(first.sum(), rel=0.003)
         shot.trace.rays = n
-        session.render_shot(shot)
+        assert session.render_shot(shot).pixels == image.pixels
+        np.testing.assert_array_equal(session.read_light(), first)
+        # Lossless mirrors need no roulette. Force safe batches and
+        # verify that neither the truncated prefix nor any retry leaked.
+        session.clear_ears()
+        shot.trace.batch = 8192
+        assert session.render_shot(shot).pixels == image.pixels
         np.testing.assert_array_equal(session.read_light(), first)
 
 

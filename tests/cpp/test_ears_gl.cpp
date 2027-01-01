@@ -90,6 +90,39 @@ TEST(stale_record_estimates_cannot_unbound_traversal_or_replay) {
     }
 }
 
+TEST(submissions_learn_density_without_changing_the_light) {
+    HeadlessGL gl;
+    REQUIRE_TRUE(gl.init());
+    Renderer r;
+    REQUIRE_TRUE(r.init());
+    r.resize(64, 36);
+    auto scene = beam_and_mirror();
+    const Bounds bounds{{-1, -0.5625f}, {1, 0.5625f}};
+    TraceConfig cfg;
+    cfg.depth = 16;
+    r.upload_scene(scene, bounds);
+    const auto full_depth = r.most_rays(cfg.depth);
+    r.trace_and_draw(cfg, 4096);
+    REQUIRE_TRUE(r.settle());
+    r.clear();
+    // Two edges per primary leave room for more rays on the next frame.
+    const auto shorter = r.most_rays(cfg.depth);
+    ASSERT_TRUE(shorter > full_depth);
+
+    scene.shapes.emplace_back(Segment{"back", {-0.95f, -0.3f}, {-0.95f, 0.3f}, "mirror"});
+    r.upload_scene(scene, bounds);
+    r.trace_and_draw(cfg, 8192);
+    REQUIRE_TRUE(r.settle());
+    std::vector<float> light, repeated;
+    r.read_light(light);
+    r.clear();
+    ASSERT_EQ(r.most_rays(cfg.depth), full_depth);
+    r.trace_and_draw(cfg, 8192);
+    REQUIRE_TRUE(r.settle());
+    r.read_light(repeated);
+    ASSERT_TRUE(light == repeated);
+}
+
 TEST(a_failed_table_upload_keeps_the_previous_rates_and_shader) {
     HeadlessGL gl;
     REQUIRE_TRUE(gl.init());
