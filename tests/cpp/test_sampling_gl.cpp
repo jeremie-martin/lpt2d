@@ -545,46 +545,49 @@ TEST(ears_retries_a_split_without_counting_it_twice) {
     ASSERT_TRUE(tight == full);
 }
 
-// Inject a wrapped slot on the first readback after drawing. Exercise a
-// whole-frame restart independently of how much light fits on this GPU.
+// A real slot wrap without hundreds of millions of paths. Split every
+// beam in two, then retain one primary in 256 with weight 256. Its many
+// bright reflections cross exactly the same two blocks in each direction.
 TEST(a_discarded_frame_discards_its_counts_and_keeps_earlier_frames) {
     HeadlessGL gl;
     REQUIRE_TRUE(gl.init());
     Renderer r(Sampling::Weighted);
     REQUIRE_TRUE(r.init());
     r.set_profiling(Profiling::Counts);
-    r.resize(64, 36);
+    r.resize(16, 16);
     ears::Policy plan;
-    plan.records = 3;
+    plan.records = 20;
     plan.mode = ears::Mode::Split;
-    for (auto& cell : plan.rates) cell = {1, 2};
+    for (auto& cell : plan.rates) cell = {0, 2};
     r.set_ears(plan);
-    const auto scene = beam_and_mirror();
-    r.upload_scene(scene, Bounds{{-1, -0.5625f}, {1, 0.5625f}});
+    Scene scene;
+    scene.lights.emplace_back(ProjectorLight{
+        .id = "beam", .position = {0, 0.0625f}, .source_radius = 0.001f, .spread = 0,
+    });
+    scene.materials["mirror"] = mat_mirror(1);
+    scene.shapes.emplace_back(Segment{"left", {-0.75f, -1}, {-0.75f, 1}, "mirror"});
+    scene.shapes.emplace_back(Segment{"right", {0.75f, -1}, {0.75f, 1}, "mirror"});
+    r.upload_scene(scene, Bounds{{-1, -1}, {1, 1}});
     TraceConfig cfg;
     cfg.depth = 2;
-    constexpr int rays = 2048;
+    constexpr int rays = 65536;
     r.trace_and_draw(cfg, rays);
     REQUIRE_TRUE(r.settle());
     const auto first = r.profile();
     ASSERT_EQ(first.extra_paths, rays);
+    ASSERT_EQ(first.segments, 3 * rays);
 
     r.clear();
+    cfg.depth = 4096;
     r.trace_and_draw(cfg, rays);
-    {
-        static auto read = glGetBufferSubData;
-        struct Restore { ~Restore() { glGetBufferSubData = read; } } restore;
-        glGetBufferSubData = [](GLenum target, GLintptr offset, GLsizeiptr size, void* data) {
-            read(target, offset, size, data);
-            if (target == GL_SHADER_STORAGE_BUFFER && offset == 0 && size == sizeof(GLuint))
-                *static_cast<GLuint*>(data) = 1;
-        };
-        ASSERT_FALSE(r.settle());
-    }
+    ASSERT_FALSE(r.settle());
     ASSERT_EQ(r.total_rays(), 0);
+    ASSERT_EQ(r.profile().extra_paths, first.extra_paths);
+    ASSERT_EQ(r.profile().segments, first.segments);
+    ASSERT_EQ(r.profile().deposits, first.deposits);
     for (FrameTrace steps(r, cfg, rays); !steps.done();) steps.step();
     const auto total = r.profile();
-    ASSERT_EQ(total.extra_paths, first.extra_paths * 2);
-    ASSERT_EQ(total.segments, first.segments * 2);
-    ASSERT_EQ(total.deposits, first.deposits * 2);
+    ASSERT_EQ(total.extra_paths, 2 * rays);
+    ASSERT_EQ(total.segments, 6 * rays + (rays / 256) * (cfg.depth - 2));
+    ASSERT_EQ(total.deposits, 2 * total.segments);
 }

@@ -143,25 +143,29 @@ def test_the_strength_of_a_light_is_only_a_factor():
 
 
 def test_a_frame_that_overflowed_is_traced_again_and_leaves_the_next_alone():
-    """A beam between two mirrors runs along one line hundreds of times: more than a slot holds at first."""
+    """A beam between two mirrors crosses the same slot more than it can hold at first."""
     mirrors = [
         {"type": "segment", "a": [x, -0.3], "b": [x, 0.3], "material_id": "mirror"}
         for x in (-1.15, 1.1)
     ]
-    laser = beam(radius=0.0)
-    rays, depth = 2_000_000, 200
+    # Put the beam on the middle row at the peak of Z. A short path
+    # then wraps a slot without needing hundreds of millions of edges.
+    size = (16, 9)
+    laser = beam(radius=0.0, nm=(445.0, 445.0))
+    rays, depth = 1_000_000, 48
 
     def between(rays, depth):
-        return shot({"mirror": material("mirror")}, mirrors, [laser], rays, depth=depth)
+        return shot({"mirror": material("mirror")}, mirrors, [laser], rays, depth=depth, size=size)
 
-    session = _lpt2d.RenderSession(W, H)
+    session = _lpt2d.RenderSession(*size)
     session.render_shot(between(rays, depth))
     image = np.array(session.read_light())
-    few = light(between(2_000, depth))  # as many times fewer, which no slot is too small for
+    few = light(between(1_000, depth))
     assert image.sum() == pytest.approx(few.sum(), rel=1e-3)
     # One session, whatever it drew before, gives what a new one does.
-    session.render_shot(prism_shot(rays=50_000))
-    np.testing.assert_array_equal(session.read_light(), light(prism_shot(rays=50_000)))
+    next_shot = prism_shot(rays=50_000, size=size)
+    session.render_shot(next_shot)
+    np.testing.assert_array_equal(session.read_light(), light(next_shot))
 
 
 def test_refraction_does_not_depend_on_the_primitive():
