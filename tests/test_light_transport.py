@@ -537,8 +537,9 @@ def slab_transmission(edges, half, wavelengths, colour, absorption):
 
 def test_ears_branches_keep_the_spectrum_and_power_through_coloured_glass():
     # A horizontal beam misses the frame. A short diagonal splitter intercepts
-    # one sixteenth of it and sends half that power straight up into the glass.
-    intercepted, reflected = 1 / 16, 0.5
+    # one sixty-fourth of it and sends half that power straight up into the glass.
+    # Make the turn rare enough that branching pays even with replay cost.
+    intercepted, reflected = 1 / 64, 0.5
     radius = 0.25
     d = radius * intercepted
     wavelengths = (455.0, 505.0, 560.0, 630.0)
@@ -562,11 +563,11 @@ def test_ears_branches_keep_the_spectrum_and_power_through_coloured_glass():
         [laser],
         bounds=(-1, -0.5625, 1, 0.5625),
         size=(320, 180),
-        rays=262_144,
+        rays=1_048_576,
         depth=5,
         intensity=1.0,
     )
-    plan = plan_ears(sh)
+    plan = plan_ears(sh, rays=4096)
     assert plan.splits > 0 and plan.terminated > 0
     # Integrate across every row from bottom to top. Dividing by the
     # known incident fraction checks even the absolute scale of the beam.
