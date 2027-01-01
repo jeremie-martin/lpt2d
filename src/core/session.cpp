@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <variant>
 
 FrameTrace::FrameTrace(Renderer& renderer, const TraceConfig& cfg, int64_t total_rays)
     : renderer_(&renderer), cfg_(cfg), total_(renderer.num_lights() > 0 ? total_rays : 0), remaining_(total_) {
@@ -134,8 +135,17 @@ SamplingPlan SamplingPlan::measure(const Shot& shot, int64_t rays, int max_lamps
     const Bounds bounds = shot_bounds(shot);
     TraceConfig cfg = shot.trace.to_trace_config(0);
     refuse_faulty(cfg, rays);
-    // Keep the frame and limit the cost of the pilot images and their readback.
-    const double scale = 512.0 / std::max(512, std::max(shot.canvas.width, shot.canvas.height));
+    // The allocation needs a double error raster per measured layer
+    // until the brightness of all the layers is known. Fit their shared
+    // resolution to 64 MiB, including the layer for the remaining emitters.
+    size_t lit = 0;
+    for_each_light(shot.scene, [&](const Light& light) {
+        if (std::visit([](const auto& lamp) { return lamp.intensity > 0; }, light)) ++lit;
+    });
+    const size_t layers = std::min(lit, size_t(max_lamps)) + 1;
+    constexpr size_t pixels = (64u << 20) / sizeof(double);
+    const int side = std::clamp(int(std::sqrt(double(pixels / layers))), 1, 512);
+    const double scale = double(side) / std::max({side, shot.canvas.width, shot.canvas.height});
     const int width = std::max(1, (int)std::round(shot.canvas.width * scale));
     const int height = std::max(1, (int)std::round(shot.canvas.height * scale));
     RenderSession pilot(width, height, Profiling::Off, Sampling::Weighted);

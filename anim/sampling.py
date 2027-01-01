@@ -44,7 +44,9 @@ def plan_sampling(
 
     Two independent probes of ``rays`` each estimate noise from each light
     layer. Up to ``max_lamps`` lamps are measured separately. The sky,
-    emissive surfaces and remaining lamps form one more layer.
+    emissive surfaces and remaining lamps form one more layer. The pilot
+    uses at most 512 pixels on the long side and reduces that size for
+    many lamps to keep the error rasters within 64 MiB.
 
     Pass the result as ``sampling`` to render, render_frame or RenderSession.
     The plan keeps the allocation fixed while the shot's ray count sets the

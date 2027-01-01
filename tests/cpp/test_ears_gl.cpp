@@ -24,6 +24,35 @@ Scene beam_and_mirror() {
 
 } // namespace
 
+TEST(a_missing_layer_cache_costs_rays_but_preserves_the_picture) {
+    Shot shot;
+    shot.canvas = {64, 36};
+    shot.trace.rays = 8192;
+    shot.scene.lights = {PointLight{"a", {-0.5f, 0}}, PointLight{"b", {0.5f, 0}}};
+    const auto plan = SamplingPlan::measure(shot, 1024, 2);
+    RenderSession live(64, 36, Profiling::Off, plan);
+    const auto first = live.render_shot(shot); // create the sum without caching
+    const auto light = live.read_light();
+    {
+        static auto status = glCheckFramebufferStatus;
+        struct Restore { ~Restore() { glCheckFramebufferStatus = status; } } restore;
+        glCheckFramebufferStatus = [](GLenum) -> GLenum {
+            glCheckFramebufferStatus = status;
+            return GL_FRAMEBUFFER_UNSUPPORTED;
+        };
+        const auto uncached = live.render_animation_frame(shot, 0);
+        ASSERT_TRUE(glCheckFramebufferStatus == status);
+        ASSERT_TRUE(first.pixels == uncached.pixels);
+        ASSERT_TRUE(light == live.read_light());
+    }
+    std::get<PointLight>(shot.scene.lights.front()).intensity = 0.5f;
+    const auto next = live.render_animation_frame(shot, 1);
+    ASSERT_TRUE(next.traced_rays > 0 && next.traced_rays < shot.trace.rays);
+    const auto after = live.read_light();
+    ASSERT_TRUE(next.pixels == live.render_shot(shot, 1).pixels);
+    ASSERT_TRUE(after == live.read_light());
+}
+
 TEST(check_both_compute_storage_limits_before_installing_a_policy) {
     for (const auto limits : {ComputeLimits{13, 16}, ComputeLimits{16, 13}}) {
         limits.require_storage(13, "roulette");

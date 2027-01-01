@@ -24,6 +24,7 @@ private:
         bool cache = false;
         std::optional<GPULighting> lighting;
         int64_t rays = 0;
+        bool prepare_cache(Renderer& r);
     };
     SamplingPlan plan_;
     std::vector<Saved> saved_;

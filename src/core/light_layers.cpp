@@ -225,6 +225,23 @@ void LightLayers::init(int width, int height) {
     }
 }
 
+bool LightLayers::Saved::prepare_cache(Renderer& r) {
+    if (!cache) return false;
+    if (target.fbo) return true;
+    check_gl("Renderer: tracing the light layer failed");
+    if (target.create(r.width(), r.height())) return true;
+
+    // The working image already holds this layer. Keep drawing it
+    // directly until the next resize. Propagate unrelated GPU errors.
+    target.drop();
+    cache = false;
+    const auto error = glGetError();
+    if (error != GL_NO_ERROR && error != GL_OUT_OF_MEMORY)
+        throw std::runtime_error("Renderer: light cache failed with OpenGL error " + std::to_string(error));
+    r.finish(); // check for a context reset
+    return false;
+}
+
 std::optional<int64_t> LightLayers::render(Renderer& r, const Shot& shot, const TraceConfig& cfg, bool animation,
                                             bool reuse) {
     if (!reuse)
@@ -251,11 +268,7 @@ std::optional<int64_t> LightLayers::render(Renderer& r, const Shot& shot, const 
             trace(r, cfg, p.rays);
             fresh += p.rays;
             input = r.light_.texture;
-            if (animation && saved.cache) {
-                if (!saved.target.fbo && !saved.target.create(width, height)) {
-                    release();
-                    throw std::runtime_error("Renderer: the GPU cannot hold a light layer");
-                }
+            if (animation && saved.prepare_cache(r)) {
                 std::swap(saved.target, r.light_);
                 saved.lighting = std::move(p.lighting);
                 saved.rays = p.rays;

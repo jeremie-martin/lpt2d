@@ -153,7 +153,8 @@ allocation can increase noise, particularly where a faint lamp becomes bright.
 
 - `plan_sampling(shot, rays=32768, max_lamps=8)` runs two independent probes
   per active layer on a raster with a longest side of at most 512 pixels.
-  The cost in rays is `plan.pilot_rays`. The probes use their own random
+  For large lamp counts, the longest side decreases so the error rasters
+  share a 64 MiB budget. The cost in rays is `plan.pilot_rays`. The probes use their own random
   streams and contribute no light to the final image.
 - The highest-power lamps get separate layers. `plan.lamps` indexes them in
   scene order, starting at zero with ungrouped lamps, then each group's lamps.
@@ -177,6 +178,9 @@ allocation can increase noise, particularly where a faint lamp becomes bright.
 - With too few rays, a missing lamp or a newly active layer without a share,
   the renderer uses ordinary weighted sampling for the frame. A plan measured
   with only one active layer also uses ordinary weighted sampling.
+- During animation the renderer caches up to 512 MiB of layer textures.
+  If a cache target cannot be allocated, the renderer traces that layer
+  again when needed. The sample allocation and the sum stay the same.
 
 Plans have a setup cost and a separate accumulation pass per active layer.
 For stills, rapidly moving geometry or changing seeds, compare with ordinary

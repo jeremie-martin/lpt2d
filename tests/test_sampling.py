@@ -1,6 +1,7 @@
 """Independent checks for measured allocations and exact reuse of traced light."""
 
 from contextlib import closing
+from math import isqrt
 
 import numpy as np
 import pytest
@@ -58,6 +59,18 @@ def test_plan_only_transfers_a_fixed_allocation_between_sessions():
     frame = anim.render_frame(lambda _: shot.scene, 1.0, settings=shot, sampling=plan)
     with closing(RenderSession(128, 96, sampling=fresh)) as session:
         assert session.render_shot(shot.to_cpp()).pixels == frame.pixels
+
+
+def test_large_plans_bound_the_probe_resolution_and_keep_every_source():
+    lights = [PointLight(position=(i % 8 / 8, i // 8 / 8)) for i in range(64)]
+    shot = make_shot(lights=lights, size=(512, 512), bounces=1)
+    plan = plan_sampling(shot, rays=256, max_lamps=1000)
+    assert len(plan.lamps) == len(lights)
+    assert plan.pilot_rays == 2 * len(lights) * 256
+    assert min(plan.shares[:-1]) > 0
+    side = isqrt((64 << 20) // 8 // (len(lights) + 1))
+    shot.canvas = Canvas(side, side)
+    assert plan.shares == plan_sampling(shot, rays=256, max_lamps=len(lights)).shares
 
 
 def test_path_counts_change_but_the_integrated_emission_of_each_source_is_exact():
