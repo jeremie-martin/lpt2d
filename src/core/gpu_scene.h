@@ -103,10 +103,17 @@ struct GPULight {
 };
 static_assert(sizeof(GPULight) == 104);
 
-// One line of a light's spectrum: a bell about `nm`, `sigma` wide. `share_end` is where its
-// share of the light ends among its spectrum's lines, the last at 1.
+// Inclusive upper endpoint in [0, 2^32), and emitted fraction divided
+// by the fraction of that integer grid assigned to this outcome.
+struct GPUShare {
+    uint32_t last;
+    float weight;
+};
+static_assert(sizeof(GPUShare) == 8);
+
 struct GPUSpectralLine {
-    float nm, sigma, share_end, unused;
+    float nm, sigma;
+    GPUShare share;
 };
 static_assert(sizeof(GPUSpectralLine) == 16);
 
@@ -163,8 +170,7 @@ struct GPULighting {
     GPULighting(const Scene& scene, const Bounds& bounds, Canvas canvas, const std::vector<SurfaceEmitter>& emitters,
                 std::span<const size_t> separate = {});
     std::vector<GPULight> lights;
-    // Where the share of each light ends among the 2^32 numbers one is chosen by (trace.comp), the last at the top.
-    std::vector<uint32_t> share_ends;
+    std::vector<GPUShare> shares;
     std::vector<GPUSpectralLine> spectral_lines;
     double total_power = 0.0;
     double width_per_radian = 0.0; // for ordering work, independent of the scale of the power

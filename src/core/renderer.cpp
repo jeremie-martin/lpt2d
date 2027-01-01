@@ -632,7 +632,7 @@ bool Renderer::upload_lights(const Scene& scene, const Bounds& bounds, Canvas fr
 
 void Renderer::set_lights(const GPULighting& gpu, uint32_t stream) {
     upload(light_ssbo_, gpu.lights);
-    upload(light_shares_ssbo_, gpu.share_ends);
+    upload(light_shares_ssbo_, gpu.shares);
     upload(spectral_lines_ssbo_, gpu.spectral_lines);
     check_gl("Renderer: the GPU cannot hold the lights");
     num_lights_ = (int)gpu.lights.size();

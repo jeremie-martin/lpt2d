@@ -14,6 +14,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -99,7 +100,7 @@ bool GPUPrimitives::same_primitives(const GPUPrimitives& other) const {
 }
 
 bool GPULighting::same_distribution(const GPULighting& other) const {
-    return same(lights, other.lights) && same(share_ends, other.share_ends) &&
+    return same(lights, other.lights) && same(shares, other.shares) &&
            same(spectral_lines, other.spectral_lines);
 }
 
@@ -386,11 +387,45 @@ GPUScene::GPUScene(const Scene& scene) {
 
 namespace {
 
+// Divide the full integer coordinate among positive masses. Reserve one
+// tick for each mass too small to guarantee one even if every other
+// source needed a tick. Round the remaining CDF on the remaining grid.
+// This spreads the cost across all sources instead of charging the next
+// or last one, which can itself be faint.
+double distribute(std::span<const double> masses, auto emit) {
+    if (masses.empty()) return 0;
+    constexpr uint64_t grid = 1ull << 32;
+    const double total = std::accumulate(masses.begin(), masses.end(), 0.0);
+    if (!(total > 0) || !std::isfinite(total) || masses.size() > grid / 2)
+        throw std::invalid_argument("Invalid light distribution");
+    const double threshold = total / (grid - masses.size());
+    uint64_t available = grid;
+    double regular = 0;
+    for (const double mass : masses) {
+        if (mass < threshold) --available;
+        else regular += mass;
+    }
+
+    uint64_t reserved = 0, first = 0;
+    double cumulative = 0;
+    for (const double mass : masses) {
+        if (mass < threshold) ++reserved;
+        else cumulative += mass;
+        const uint64_t end = reserved + std::llround((cumulative / regular) * available);
+        const double weight = (mass / total) * grid / (end - first);
+        if (end <= first || !(weight >= std::numeric_limits<float>::min()))
+            throw std::invalid_argument("Relative light or spectral line power is below the GPU range");
+        emit(GPUShare{uint32_t(end - 1), float(weight)});
+        first = end;
+    }
+    return total;
+}
+
 // Pack lamp, sky and surface emission with the same spectrum and power
 // conventions, whether tracing the whole scene or a single source.
 struct LightWriter {
     GPULighting& gpu;
-    std::vector<double> up_to; // cumulative emitted power
+    std::vector<double> powers;
     double width_sum = 0.0, sweep = 0.0;
 
     // The numbers of a light that are its spectrum's.
@@ -409,21 +444,24 @@ struct LightWriter {
             gl.spectral_c0 = spectrum.temperature;
         } else if (spectrum.type == LightSpectrumType::Lines) {
             gl.lines_first = (uint32_t)gpu.spectral_lines.size();
-            gl.lines_count = (uint32_t)spectrum.lines.size();
-            double share_end = 0.0;
-            for (size_t i = 0; i < spectrum.lines.size(); ++i) {
-                share_end += line_share(spectrum, i);
-                gpu.spectral_lines.push_back({spectrum.lines[i].wavelength, (float)line_sigma(spectrum.lines[i]),
-                                          i + 1 == spectrum.lines.size() ? 1.0f : (float)share_end, 0.0f});
+            std::vector<double> weights;
+            weights.reserve(spectrum.lines.size());
+            for (const auto& line : spectrum.lines) {
+                if (!(line.weight > 0)) continue;
+                weights.push_back(line.weight);
+                gpu.spectral_lines.push_back({line.wavelength, float(line_sigma(line)), {}});
             }
+            gl.lines_count = uint32_t(weights.size());
+            size_t i = gl.lines_first;
+            distribute(weights, [&](GPUShare s) { gpu.spectral_lines[i++].share = s; });
         }
     }
 
     // Every light has its share of the rays. One that is off has none and is left out: the tracer
     // chooses among lights that shine.
-    void add_light(const GPULight& gl, float intensity, double width, double angle = TWO_PI) {
-        gpu.total_power += intensity;
-        up_to.push_back(gpu.total_power);
+    void add_light(const GPULight& gl, double intensity, double width, double angle = TWO_PI) {
+        if (!(intensity > 0)) return;
+        powers.push_back(intensity);
         gpu.lights.push_back(gl);
         width_sum += intensity * width;
         sweep += angle;
@@ -460,7 +498,7 @@ struct LightWriter {
                     gl.source_radius = p.w;
                     gl.spread = p.first;
                     gl.softness = p.last;
-                    add_light(gl, intensity * p.length, p.length);
+                    add_light(gl, double(intensity) * p.length, p.length);
                 }
             },
             [&](const ProjectorLight& l) {
@@ -478,13 +516,13 @@ struct LightWriter {
     }
 
     void finish() {
+        gpu.shares.reserve(powers.size());
+        gpu.total_power = distribute(powers, [&](GPUShare s) { gpu.shares.push_back(s); });
         // A ray's starting position spans the width of its source.
         // The heading coordinate runs through every source in turn.
         // Use at least one view width for that sweep, even for narrow beams.
         if (gpu.total_power > 0)
             gpu.width_per_radian = (width_sum / gpu.total_power) / std::max(sweep, 1.0);
-        for (const double power : up_to)
-            gpu.share_ends.push_back(static_cast<uint32_t>(std::min(power / gpu.total_power * 0x1p32, 0x1p32 - 1.0)));
     }
 };
 
@@ -523,7 +561,7 @@ GPULighting::GPULighting(const Scene& scene, const Bounds& bounds, Canvas canvas
         gl.pos_a[0] = centre.x; gl.pos_a[1] = centre.y;
         gl.source_radius = radius;
         writer.set_spectrum(gl, scene.sky.spectrum);
-        writer.add_light(gl, scene.sky.intensity * 2.0f * radius, 2.0 * radius);
+        writer.add_light(gl, double(scene.sky.intensity) * 2 * radius, 2.0 * radius);
     }
     std::map<const Material*, GPULight> glows; // a spectrum takes far longer to work out than a piece to add
     for (const SurfaceEmitter& e : emitters) {

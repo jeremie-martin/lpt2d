@@ -53,9 +53,3 @@ const Lamp* find_lamp(std::string_view name) {
         if (name == lamp.name) return &lamp;
     return nullptr;
 }
-
-double line_share(const LightSpectrum& spectrum, size_t index) {
-    double all = 0.0;
-    for (const SpectralLine& line : spectrum.lines) all += line.weight;
-    return all > 0.0 ? spectrum.lines[index].weight / all : 0.0;
-}

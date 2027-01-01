@@ -106,16 +106,44 @@ TEST(a_light_has_its_share_of_the_rays_however_weak_and_in_any_order) {
         if (neon_first) scene.lights = {neon, lamp};
         else scene.lights = {lamp, neon};
         const GPULighting gpu(scene, kView, {200, 200}, {});
-        REQUIRE_TRUE(gpu.lights.size() == kPieces + 1 && gpu.share_ends.size() == gpu.lights.size());
+        REQUIRE_TRUE(gpu.lights.size() == kPieces + 1 && gpu.shares.size() == gpu.lights.size());
         ASSERT_NEAR((float)(gpu.total_power / total - 1.0), 0.0f, 1e-6f);
         double before = 0.0;
         for (size_t i = 0; i < gpu.lights.size(); ++i) {
-            const double end = i + 1 == gpu.lights.size() ? 0x1p32 : (double)gpu.share_ends[i];
+            const double end = double(gpu.shares[i].last) + 1;
             const double share = (end - before) / 0x1p32, own = gpu.lights[i].type == 0 ? 1.0 : kPower * std::sqrt(2.0) / kPieces;
             ASSERT_NEAR((float)((share - own / total) * 0x1p32), 0.0f, 1.0f); // to the last of the 2^32 coordinates
+            ASSERT_NEAR(share * gpu.shares[i].weight * total / own, 1.0, 2e-6);
             before = end;
         }
+        ASSERT_EQ(before, 0x1p32);
     }
+}
+
+TEST(sub_tick_lights_do_not_take_the_whole_share_of_a_later_light) {
+    Scene scene;
+    PointLight bright;
+    bright.spectrum = light_spectrum_lines({{500, 0, 0}, {400, 0, 1}, {600, 0, 1e-10f}, {450, 0, 0}});
+    scene.lights.emplace_back(bright);
+    for (int i = 0; i < 1024; ++i)
+        scene.lights.emplace_back(PointLight{"", {}, 1e-15f});
+    scene.lights.emplace_back(PointLight{"", {}, 0});
+    scene.lights.emplace_back(PointLight{"", {}, 1e-7f});
+    const GPULighting gpu(scene, kView, {200, 200}, {});
+    REQUIRE_TRUE(gpu.shares.size() == 1026 && gpu.spectral_lines.size() == 2);
+    uint64_t first = 0;
+    for (size_t i = 0; i < gpu.shares.size(); ++i) {
+        const auto share = gpu.shares[i];
+        const uint64_t end = uint64_t(share.last) + 1;
+        const double power = i == 0 ? 1 : i == 1025 ? 1e-7 : 1e-15;
+        ASSERT_TRUE(end > first && share.weight > 0 && share.weight < 2);
+        ASSERT_NEAR((end - first) * share.weight * gpu.total_power / (power * 0x1p32), 1.0, 2e-6);
+        first = end;
+    }
+    ASSERT_EQ(first, 1ull << 32);
+    ASSERT_EQ(gpu.spectral_lines[0].share.last, 0xfffffffeu);
+    ASSERT_EQ(gpu.spectral_lines[1].share.last, 0xffffffffu);
+    ASSERT_NEAR(gpu.spectral_lines[1].share.weight, 0x1p32 * 1e-10, 1e-7);
 }
 
 // At the boundary of two slope bins either bin may be chosen by rounding.

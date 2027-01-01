@@ -201,6 +201,58 @@ def test_a_spectrum_of_lines_has_the_colour_of_its_lines_each_by_its_share(lamp)
     assert colour_of(spectrum) == pytest.approx(expected, abs=0.012 * np.abs(expected).max())
 
 
+@pytest.mark.parametrize("sampling", ["standard", "weighted"])
+def test_positive_lamps_have_support_and_pay_for_their_discrete_share(sampling):
+    # Primary zero has light coordinates 0 and 2**32-1 on these frames.
+    # A lamp too faint for even a single tick gets one at either end.
+    faint = PointLight(position=(-0.2, 0), intensity=1e-10)
+    strong = PointLight(position=(0.7, 0))
+    session = _lpt2d.RenderSession(32, 32, sampling=sampling)
+
+    def first(lights, frame):
+        shot = make_shot(lights=lights, bounces=1)
+        shot.trace.seed_mode = "decorrelated"
+        return session.trace_paths(shot.to_cpp(), 1, frame)[0]
+
+    try:
+        white = first([strong], 0)[4:7]
+        for lights, frame in (([faint, strong], 1764070335), ([strong, faint], -2067135365)):
+            ray = first(lights, frame)
+            assert ray[0] == pytest.approx(-0.2)
+            np.testing.assert_allclose(ray[4:7], white * (1e-10 * 2**32), rtol=2e-6)
+    finally:
+        session.close()
+
+
+@pytest.mark.parametrize("sampling", ["standard", "weighted"])
+def test_faint_lines_keep_their_weight_at_both_ends_of_the_spectrum(sampling):
+    # Tinted glass forces spectral transport. Use an actual 32-bit
+    # coordinate near each end of the CDF, 40 and 2**32 - 28 respectively.
+    blue, red = (455, 0, 1e-8), (613, 0, 1)
+    session = _lpt2d.RenderSession(32, 32, sampling=sampling)
+
+    def first(lines, frame):
+        shot = make_shot(
+            [Circle("glass", center=(0, 0), radius=0.8)],
+            [PointLight(spectrum=LightSpectrum.of_lines(lines))],
+            {"glass": glass(1.0, absorption=1.5, color=(1, 0.2, 0.05))},
+            bounces=1,
+        )
+        shot.trace.seed_mode = "decorrelated"
+        return session.trace_paths(shot.to_cpp(), 1, frame)[:, 4:7]
+
+    try:
+        pure = first([blue], 0)[0]
+        share = 1e-8 / (1 + 1e-8)
+        expected = pure * (0.25 * share * 2**32 / round(share * 2**32))
+        for lines, frame in (([blue, red], 290844864), ([red, blue], 202489133)):
+            packet = first(lines, frame)
+            assert len(packet) == 4
+            np.testing.assert_allclose(packet[packet[:, 2].argmax()], expected, rtol=2e-6)
+    finally:
+        session.close()
+
+
 def test_one_sharp_line_is_a_laser():
     line = light(make_shot([], [PointLight(spectrum=LightSpectrum.of_lines([(632.8, 0.0, 3.0)]))]))
     laser = light(make_shot([], [PointLight(spectrum=LightSpectrum.range(632.8, 632.8))]))

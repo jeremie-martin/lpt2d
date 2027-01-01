@@ -17,7 +17,5 @@ struct Lamp {
 std::span<const Lamp> lamps();
 const Lamp* find_lamp(std::string_view name);
 
-// The share of a spectrum of lines that each of its lines emits, and its
-// width as the standard deviation of a bell.
-double line_share(const LightSpectrum& lines, size_t index);
+// Width of a spectral line as the standard deviation of a bell.
 inline double line_sigma(const SpectralLine& line) { return line.width / 2.3548200450309493; }

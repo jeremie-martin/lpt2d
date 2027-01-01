@@ -60,8 +60,16 @@ wavelengths that contribute strongly to linear RGB. It draws one sample
 from each quarter of that distribution. Each of the 1,024 equal-probability
 intervals contributes its actual width divided by `400 / 1024` nm, so the
 expected integral is still uniform in wavelength. This correction comes
-before the source spectrum and the material response. Spectral lines and
-shorter ranges keep their original sampling laws.
+before the source spectrum and the material response. Shorter continuous
+ranges use uniform wavelength samples.
+
+Light sources and spectral lines each partition a 32-bit coordinate.
+Every positive power has at least one outcome. Zero powers have none.
+Each draw carries the physical power fraction divided by its actual
+fraction of the integer grid. An additional random offset within a tick
+keeps even a one-tick lamp's range of headings or a line's spectral width.
+If a relative weight would fall below the normal float range, preparation
+reports it. Positive probability does not guarantee a hit in one frame.
 
 When glass absorbs wavelengths differently, weighted sampling draws
 their combined light in [one packet](LINE_SPACE.md#absorption). A tenth

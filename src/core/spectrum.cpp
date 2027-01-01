@@ -140,8 +140,11 @@ LightColour light_colour(const LightSpectrum& spectrum) {
         // its share: the colour of all of them is the mean over each bell, which it holds
         // to the visible range as the tracer does.
         double colour[3] = {0.0, 0.0, 0.0};
-        for (size_t i = 0; i < spectrum.lines.size(); ++i) {
-            const double nm = spectrum.lines[i].wavelength, sigma = line_sigma(spectrum.lines[i]);
+        double total = 0;
+        for (const auto& line : spectrum.lines) total += line.weight;
+        for (const auto& line : spectrum.lines) {
+            if (!(line.weight > 0)) continue;
+            const double nm = line.wavelength, sigma = line_sigma(line);
             const int steps = sigma > 0.0 ? 801 : 1;
             double mean[3] = {0.0, 0.0, 0.0}, all = 0.0;
             for (int k = 0; k < steps; ++k) {
@@ -151,7 +154,7 @@ LightColour light_colour(const LightSpectrum& spectrum) {
                 all += density;
                 mean[0] += density * c.r; mean[1] += density * c.g; mean[2] += density * c.b;
             }
-            for (int c = 0; c < 3; ++c) colour[c] += line_share(spectrum, i) * mean[c] / all;
+            for (int c = 0; c < 3; ++c) colour[c] += (line.weight / total) * mean[c] / all;
         }
         return {1.0f, {(float)colour[0], (float)colour[1], (float)colour[2]}};
     }
