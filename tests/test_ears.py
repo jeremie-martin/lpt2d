@@ -53,6 +53,10 @@ def test_split_draws_the_prefix_once_and_samples_new_cosine_directions():
         assert plan.pilot_rays == 1024
         assert 0 < plan.splits <= plan.decisions
         paths = session.trace_paths(shot, shot.trace.rays)
+        with pytest.raises(ValueError, match="max_bytes"):
+            session.trace_paths(shot, shot.trace.rays, max_bytes=paths.nbytes - 1)
+        staged = session.trace_paths(shot, shot.trace.rays, max_bytes=paths.nbytes)
+        np.testing.assert_array_equal(np.sort(staged[:, 11]), np.sort(paths[:, 11]))
 
     incoming = paths[:, 0] < -1
     assert incoming.sum() == shot.trace.rays

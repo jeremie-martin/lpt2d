@@ -974,28 +974,46 @@ void Renderer::trace_and_draw(const TraceConfig& cfg, int64_t rays) {
     }
 }
 
-void Renderer::read_segments(std::vector<float>& out) {
+void Renderer::read_segments(Paths& out) {
     if (last_trace_rays_ <= 0) return;
     finish();
     uint32_t traced = 0;
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, traced_count_buffer_);
     glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof(traced), &traced);
-    const size_t count = std::min<size_t>(traced, last_trace_capacity_), before = out.size();
-    out.resize(before + count * kSegmentFloats);
-    glBindBuffer(GL_SHADER_STORAGE_BUFFER, output_.id);
-    if (count > 0)
-        glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, (GLsizeiptr)(count * segment_bytes(segment_format_)),
-                           out.data() + before);
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+    check_gl("Renderer: could not read path count");
+    if (traced > last_trace_capacity_) throw std::runtime_error("Renderer: truncated path buffer");
+    const size_t before = out.rows.size();
+    const size_t limit = out.max_bytes / sizeof(float);
+    if (traced > (limit - before) / kSegmentFloats)
+        throw std::length_error("trace_paths: path data exceeds max_bytes. Inspect fewer rays or raise max_bytes.");
+    if (!traced) return;
+    const size_t end = before + size_t(traced) * kSegmentFloats;
+    if (end > out.rows.capacity())
+        out.rows.reserve(std::max(end, std::min(limit, out.rows.capacity() * 2)));
+    out.rows.resize(end);
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, output_.id);
+    glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, GLsizeiptr(traced * segment_bytes(segment_format_)),
+                       out.rows.data() + before);
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+    check_gl("Renderer: could not read paths");
 }
 
-void Renderer::append_paths(const TraceConfig& cfg, int64_t rays, std::vector<float>& out) {
+void Renderer::append_paths(const TraceConfig& cfg, int64_t rays, Paths& out) {
     if (segment_format_ != SegmentFormat::Paths) throw std::logic_error("Renderer: the scene was uploaded for drawing");
     clear();
+    glProgramUniform1ui(trace_program_, glGetUniformLocation(trace_program_, "uPrimaryOffset"), out.primaries);
+    check_gl("Renderer: could not set path numbering");
+    // Keep staging small for a small requested result. A very deep path
+    // still needs one complete row of the GPU buffer.
+    const auto limit = trace_limit(cfg.depth, ears_pass_);
+    const int64_t rows = std::max<size_t>(out.max_bytes, 4u << 20) / segment_bytes(SegmentFormat::Paths);
+    const auto batch = std::min(limit.rays, std::max<int64_t>(1, rows / limit.worst));
     while (total_rays_ < rays) {
-        trace(cfg, std::min(rays - total_rays_, most_rays(cfg.depth)));
+        trace(cfg, std::min(rays - total_rays_, batch));
         read_segments(out);
     }
+    out.primaries += uint32_t(rays);
 }
 
 void Renderer::TraceBuffer::reserve(size_t size, GLenum usage) {

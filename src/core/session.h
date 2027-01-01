@@ -134,7 +134,9 @@ public:
     // are followed well beyond the camera's view. Colour is white-normalised
     // XYZ per ray: a ray of a full-spectrum light sets out as (1, 1, 1). This
     // is the tracer on its own, for checking it against optics.
-    std::vector<float> trace_paths(const Shot& shot, int rays, int frame = 0);
+    // The limit applies to the whole result across batches and lights.
+    std::vector<float> trace_paths(const Shot& shot, int rays, int frame = 0,
+                                   size_t max_bytes = Renderer::Paths::kDefaultBytes);
 
     void close();
     void resize(int width, int height);

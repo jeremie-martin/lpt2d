@@ -53,8 +53,8 @@ struct RenderProfile {
 };
 
 // A piece of a ray as the tracer records it, in floats: start x and y, end x and y, colour at the start
-// (3) and at the end (3), how far behind its start the ray meets its neighbours, and the ray's number
-// (trace.comp, "Output").
+// (3) and at the end (3), how far behind its start the ray meets its neighbours, and the primary
+// index divided by 2^24. Drawing instead uses a random coordinate (trace.comp, "Output").
 constexpr int kSegmentFloats = 12;
 // An exponential replaces the end colour with a single optical depth.
 // A packet adds three depths and the offset of its stratified samples.

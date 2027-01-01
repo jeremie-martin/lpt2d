@@ -371,23 +371,25 @@ RenderProfile RenderSession::profile() {
     return impl_->renderer.profile();
 }
 
-std::vector<float> RenderSession::trace_paths(const Shot& shot, int rays, int frame) {
+std::vector<float> RenderSession::trace_paths(const Shot& shot, int rays, int frame, size_t max_bytes) {
     refuse_scene_fault(scene_fault(shot.scene));
     use();
     if (rays <= 0 || rays > 4'000'000)
         throw std::invalid_argument("RenderSession::trace_paths: rays must be between 1 and 4,000,000");
+    if (max_bytes < segment_bytes(SegmentFormat::Paths))
+        throw std::invalid_argument("trace_paths: max_bytes must hold at least one path record (48 bytes)");
     const TraceConfig cfg = shot.trace.to_trace_config(frame);
     refuse_faulty(cfg, rays);
     const Bounds bounds = shot_bounds(shot);
     auto& r = impl_->renderer;
     impl_->invalidate();
     r.upload_scene(shot.scene, bounds, shot.canvas, ray_grid(rays), Renderer::Output::Paths);
-    std::vector<float> segments;
-    if (r.num_lights() == 0)
-        return segments;
+    if (r.num_lights() == 0) return {};
+    Renderer::Paths segments;
+    segments.max_bytes = max_bytes;
     if (!impl_->layers || !impl_->layers->paths(r, shot, cfg, rays, segments))
         r.append_paths(cfg, rays, segments);
-    return segments;
+    return std::move(segments.rows);
 }
 
 // Every call works in this session's own GL context, whichever was current before.

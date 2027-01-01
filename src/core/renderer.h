@@ -78,7 +78,13 @@ public:
 
     // With Output::Paths, collect every batch without drawing. Each record
     // holds kSegmentFloats (linespace.h). Colour is in white-normalised XYZ.
-    void append_paths(const TraceConfig& cfg, int64_t rays, std::vector<float>& out);
+    struct Paths {
+        static constexpr size_t kDefaultBytes = 512u << 20;
+        size_t max_bytes = kDefaultBytes;
+        uint32_t primaries = 0;
+        std::vector<float> rows;
+    };
+    void append_paths(const TraceConfig& cfg, int64_t rays, Paths& out);
 
     // Trace `rays` more rays and accumulate their segments.
     void trace_and_draw(const TraceConfig& cfg, int64_t rays);
@@ -276,7 +282,7 @@ private:
     void draw_fills(const Bounds& bounds);
     void clear(double room);
     bool trace(const TraceConfig& cfg, int64_t rays, GLuint pilot_buffer = 0, GLuint pilot_base = 0);
-    void read_segments(std::vector<float>& out);
+    void read_segments(Paths& out);
     bool create_framebuffers();
     void delete_framebuffers();
     bool create_inside_buffers(GLenum format);

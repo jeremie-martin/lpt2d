@@ -1125,11 +1125,16 @@ class RenderSession:
         1 / (2 pi r) at distance r, whatever the ray count, the image size and the zoom.
         """
         ...
-    def trace_paths(self, shot: Shot, rays: int, frame: int = 0) -> numpy.ndarray:
+    def trace_paths(
+        self, shot: Shot, rays: int, frame: int = 0, *, max_bytes: int = 536870912
+    ) -> numpy.ndarray:
         """Pieces of the paths of `rays` primary rays, undrawn. Each float32 row holds
         start x, y, end x, y, colour at start and end (white-normalised XYZ per ray),
         how far behind the start the ray meets its neighbours (1e30 if nowhere),
-        and the ray's number in [0, 1). EARS children retain the primary's number."""
+        and the zero-based primary index divided by 2**24. This identifier
+        is unique across layers. EARS children retain the primary's number.
+        Raises ValueError if the entire array would exceed max_bytes (default
+        512 MiB, at least 48 bytes). Rows are in arbitrary order."""
         ...
     def resize(self, width: int, height: int) -> None: ...
     @property

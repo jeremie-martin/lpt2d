@@ -231,6 +231,9 @@ uniform uint uNumLights;
 uniform uint uRayCount;   // rays in this dispatch
 uniform uint uPositionBlock; // first block large enough to group by starting position too
 uniform uint uRayBase;    // the first one's number in the frame
+#ifdef PATH_RECORDS
+uniform uint uPrimaryOffset; // primaries already inspected in other light layers
+#endif
 uniform uint uSeed;       // frame seed
 uniform uint uMaxDepth;
 uniform uint uMaxSegments;
@@ -1252,6 +1255,11 @@ void main() {
     rng_state = hash_u32(index ^ hash_u32(uSeed + 0x9e3779b9u));
     uint u_light;
     vec3 qmc = sobol(index, hash_u32(uSeed), u_light, ray_number);
+#ifdef PATH_RECORDS
+    // A scramble identifies a sample within one stream only. The integer
+    // index is unique across layers and exactly representable up to 2^24.
+    ray_number = float(uPrimaryOffset + index) * (1.0 / 16777216.0);
+#endif
     float u_wavelength = qmc.x, u_place = qmc.y, u_event = qmc.z;
 #ifdef EARS_APPLY
     lifetime = to_unit(owen(lifetime_coordinate, hash_u32(uSeed ^ 0x94d049bbu)));

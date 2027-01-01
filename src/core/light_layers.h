@@ -16,7 +16,7 @@ public:
     void release();
     // Returns the number of newly traced rays, or nothing to trace the whole scene as usual.
     std::optional<int64_t> render(Renderer& r, const Shot& shot, const TraceConfig& cfg, bool animation, bool reuse);
-    bool paths(Renderer& r, const Shot& shot, const TraceConfig& cfg, int64_t rays, std::vector<float>& out) const;
+    bool paths(Renderer& r, const Shot& shot, const TraceConfig& cfg, int64_t rays, Renderer::Paths& out) const;
 
 private:
     struct Saved {

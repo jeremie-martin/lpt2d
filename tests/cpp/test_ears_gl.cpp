@@ -90,9 +90,9 @@ TEST(a_failed_table_upload_keeps_the_previous_rates_and_shader) {
     r.upload_scene(scene, Bounds{{-1, -1}, {1, 1}}, Canvas{64, 64}, RayGrid::Standard, Renderer::Output::Paths);
     TraceConfig cfg;
     cfg.depth = 2;
-    std::vector<float> paths;
+    Renderer::Paths paths;
     r.append_paths(cfg, 128, paths);
-    ASSERT_EQ(paths.size(), size_t(3 * 128 * kSegmentFloats));
+    ASSERT_EQ(paths.rows.size(), size_t(3 * 128 * kSegmentFloats));
 }
 
 // Exercise the path estimator independently of how the pilot fits rates.

@@ -84,6 +84,23 @@ def test_path_counts_change_but_the_integrated_emission_of_each_source_is_exact(
         assert flux == pytest.approx(fraction * white, rel=1e-6)
 
 
+def test_path_identifiers_and_byte_limit_span_every_layer():
+    shot = make_shot(
+        lights=[PointLight(position=(-0.5, 0)), PointLight(position=(0.5, 0))], size=(128, 96)
+    ).to_cpp()
+    shot.trace.depth = 1
+    shot.trace.seed_mode = "decorrelated"
+    plan = plan_sampling(shot, rays=4096)
+    rays = 262_144
+    with closing(RenderSession(128, 96, sampling=plan)) as session:
+        # Both layers fit individually. Their combined output is a byte over.
+        with pytest.raises(ValueError, match="max_bytes"):
+            session.trace_paths(shot, rays, 57, max_bytes=48 * rays - 1)
+        paths = session.trace_paths(shot, rays, 57, max_bytes=48 * rays)
+    assert paths.nbytes == 48 * rays
+    np.testing.assert_array_equal(np.sort(paths[:, 11]) * 2**24, np.arange(rays))
+
+
 def test_combined_light_matches_the_exact_integral_of_its_own_paths():
     shot = pair()
     plan = plan_sampling(shot, rays=4096)

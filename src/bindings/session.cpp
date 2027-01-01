@@ -134,13 +134,13 @@ void bind_session(nb::module_& m) {
             nb::capsule owner(light, [](void* p) noexcept { delete static_cast<std::vector<float>*>(p); });
             return nb::ndarray<nb::numpy, float, nb::ndim<3>>(light->data(), 3, shape, owner);
         })
-        .def("trace_paths", [](RenderSession& s, const PyShot& shot, int rays, int frame) {
+        .def("trace_paths", [](RenderSession& s, const PyShot& shot, int rays, int frame, size_t max_bytes) {
             // Owned by the returned array: float32, shape (segments, kSegmentFloats).
-            auto* segments = new std::vector<float>(s.trace_paths(shot_of(shot), rays, frame));
+            auto* segments = new std::vector<float>(s.trace_paths(shot_of(shot), rays, frame, max_bytes));
             const size_t shape[2] = {segments->size() / kSegmentFloats, kSegmentFloats};
             nb::capsule owner(segments, [](void* p) noexcept { delete static_cast<std::vector<float>*>(p); });
             return nb::ndarray<nb::numpy, float, nb::ndim<2>>(segments->data(), 2, shape, owner);
-        }, "shot"_a, "rays"_a, "frame"_a = 0)
+        }, "shot"_a, "rays"_a, "frame"_a = 0, nb::kw_only(), "max_bytes"_a = Renderer::Paths::kDefaultBytes)
         .def("resize", &RenderSession::resize, "width"_a, "height"_a)
         .def_prop_ro("width", &RenderSession::width)
         .def_prop_ro("height", &RenderSession::height);

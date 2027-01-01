@@ -177,7 +177,7 @@ LightLayers::~LightLayers() {
 }
 
 bool LightLayers::paths(Renderer& r, const Shot& shot, const TraceConfig& cfg, int64_t rays,
-                        std::vector<float>& out) const {
+                        Renderer::Paths& out) const {
     if (plan_.lamps_.empty()) return false;
     auto parts = sources(shot.scene, r.view(), shot.canvas, r.emitters_, plan_.lamps_);
     if (!allocate(parts, plan_.shares_, rays)) return false;
@@ -185,12 +185,12 @@ bool LightLayers::paths(Renderer& r, const Shot& shot, const TraceConfig& cfg, i
     for (size_t i = 0; i < parts.size(); ++i) {
         const auto& p = parts[i];
         if (!p.rays) continue;
-        const size_t start = out.size();
+        const size_t start = out.rows.size();
         r.set_lights(p.lighting, stream(i));
         r.append_paths(cfg, p.rays, out);
         const float gain = p.gain(power, rays);
-        for (size_t j = start; j < out.size(); j += kSegmentFloats)
-            for (size_t c = 4; c < 10; ++c) out[j + c] *= gain;
+        for (size_t j = start; j < out.rows.size(); j += kSegmentFloats)
+            for (size_t c = 4; c < 10; ++c) out.rows[j + c] *= gain;
     }
     return true;
 }

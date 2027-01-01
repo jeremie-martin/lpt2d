@@ -72,6 +72,13 @@ transmitted spectrum.
 
 When inspecting `trace_paths`, compare the energy carried by the returned
 segments. A count of paths alone no longer measures reflectance.
+The last column identifies the primary across all batches and layers.
+Multiply by `2**24` to recover its integer index. All branches and
+spectral pieces from a primary keep that index. Drawing uses a separate
+random coordinate. Each row takes 48 bytes. The entire returned array
+is limited to 512 MiB by default, including all children. Pass
+`max_bytes=...` to set another limit. The call raises `ValueError`
+before exceeding it and never returns a truncated image of the paths.
 
 ## Estimating a ray budget
 
