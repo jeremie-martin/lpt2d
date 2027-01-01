@@ -207,10 +207,11 @@ meets them. That distance starts at zero at a point light, grows with the
 path, and changes at each surface by the mirror law or Snell's law and the
 curvature of the surface there, exactly (ray differentials, reduced in two
 dimensions to one number). `tests/test_optics.py` checks it against where
-traced neighbours cross. A ray that was scattered, that left a light with a
-size, or that a refraction sent its own way by its wavelength has no such
-point: the rays next to it in the image differ from it in a second way, and
-whatever the accumulator does to each is in step with nothing.
+traced neighbours cross. A sharp spectral line keeps a wavefront of
+its own after refraction, including in a mixture with broader lines.
+After dispersion over a continuous spectrum or scattering, neighbours
+differ in a second way. The renderer then stops using the focus to
+choose blocks and thin the fan.
 
 Every segment is recorded with that distance, and for one whose ray has a
 meeting point (its focus), wherever on its line that is:

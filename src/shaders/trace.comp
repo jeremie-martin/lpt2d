@@ -50,9 +50,8 @@
 //   converging), which is the radius of curvature of their wavefront. The
 //   image is drawn with more care close to such a point, where a great many
 //   rays cross the same few pixels in step (linespace_deposit.comp). A ray
-//   that was scattered, that a refraction sent its own way by its wavelength,
-//   or that left an extended light, travels alone: the rays next to it in
-//   the image differ from it in a second way, and are in step with nothing.
+//   that scattered or dispersed over a continuous spectrum loses its
+//   neighbours. A sharp line still has a wavefront of its own.
 //
 // Where a ray starts
 //   At a light, or on the surface of a shape whose material emits: anywhere
@@ -406,14 +405,15 @@ float within_share(uint u, uint first, uint last, uint key) {
     return min((float(u - first) + to_unit(hash_u32(key))) / width, 0.99999994);
 }
 
-float line_wavelength(uint first, uint count, uint u, uint key, inout float emission) {
+float line_wavelength(uint first, uint count, uint u, uint key, inout float emission, out bool sharp) {
     uint i = first;
     uint from = 0u;
     for (; i + 1u < first + count && u > spectral_lines[i].share.last; i++)
         from = spectral_lines[i].share.last + 1u;
     SpectralLine line = spectral_lines[i];
     emission *= line.share.weight;
-    if (line.sigma <= 0.0) return line.nm;
+    sharp = line.sigma == 0.0;
+    if (sharp) return line.nm;
     float within = within_share(u, from, line.share.last, key);
     return clamp(line.nm + line.sigma * normal_quantile(within), 380.0, 780.0);
 }
@@ -1414,10 +1414,11 @@ void main() {
     vec4 evenly = vec4(quantiles >> 8u) * (1.0 / 16777216.0);
     vec4 sampled = range.x + evenly * (range.y - range.x);
     vec4 emission = vec4(lt.level);
+    bvec4 sharp = bvec4(false);
     if (lt.spectrum_type == 3u) {
         for (int j = 0; j < 4; j++)
             sampled[j] = line_wavelength(lt.lines_first, lt.lines_count, quantiles[j],
-                                         rng_state ^ 0x3c6ef372u, emission[j]);
+                                         rng_state ^ 0x3c6ef372u, emission[j], sharp[j]);
 #ifdef WEIGHTED_SAMPLING
     } else if (range.x == 380.0 && range.y == 780.0) {
         // One quantile per quartile. Correct by the actual width of the
@@ -1559,7 +1560,6 @@ void main() {
         // Of the wavefront as it arrives; nothing, for a ray that is alone or exactly where its neighbours meet.
         float curvature = together && behind + h.t != 0.0 ? 1.0 / (behind + h.t) : 0.0;
         bool scattered = true; // unless it goes on by the mirror law or Snell's
-        bool dispersed = false; // sent its own way by its wavelength, which its neighbours do not share
 
         // The index on the side the ray is on, and on the other.
         vec4 n1 = vec4(ior_at(from, lambda.x), ior_at(from, lambda.y), ior_at(from, lambda.z), ior_at(from, lambda.w));
@@ -1688,7 +1688,7 @@ void main() {
                     n1 = vec4(n1[j]);
                     n2 = vec4(n2[j]);
                     share = 1.0;
-                    dispersed = true;
+                    together = together && sharp[j];
                 }
                 if (eta.x != 1.0) // straight on, exactly, where the index does not change
                     rd = normalize(rd * eta.x + n * (eta.x * cos_i - cos_t.x));
@@ -1702,7 +1702,7 @@ void main() {
                 n2 = swap;
             }
         }
-        together = together && !scattered && !dispersed;
+        together = together && !scattered;
         behind = together && abs(curvature) > 1.0 / ALONE ? 1.0 / curvature : ALONE;
         // Kept to unit length here, or rounding would add up from one event to the next.
         rd = normalize(rd);

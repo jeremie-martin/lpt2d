@@ -1348,6 +1348,35 @@ def alone(s):
     return behind(s) > 1e29
 
 
+@pytest.mark.parametrize("sampling", ["standard", "weighted"])
+@pytest.mark.parametrize("red_width", [0, 10])
+def test_dispersive_transmission_keeps_the_focus_of_each_sharp_line(sampling, red_width):
+    # From the centre of a circle every incidence is normal. Both
+    # wavelengths still form radial fans after choosing one of them.
+    at = (0.0131, 0.0237)
+    source = beam(at, (1, 0), spread=2 * math.pi)
+    source["spectrum"] = {"type": "lines", "lines": [[455, 0, 1], [615, red_width, 1]]}
+    s = paths(
+        {"glass": glass(1.55, dispersion=0.06)},
+        [circle(at, 0.125)],
+        [source],
+        depth=2,
+        rays=2048,
+        sampling=sampling,
+    )
+    outside = s[np.linalg.norm(end(s) - at, axis=1) > 1]
+    assert len(outside) > 1800
+    if red_width:
+        # A continuous red band remains dispersed. Only the blue line
+        # has positive probability of meeting its exact neighbours.
+        blue = outside[:, 6] > outside[:, 4]
+        assert 0.1 < blue.mean() < 0.9
+        assert np.all(alone(outside[~blue]))
+        outside = outside[blue]
+    image = start(outside) - behind(outside)[:, None] * headings(outside)
+    assert np.abs(image - at).max() < 1e-5
+
+
 def meeting_behind(s, apart: int = 100):
     """The same, measured: where the rays `apart` to either side of each cross.
 
