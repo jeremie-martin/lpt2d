@@ -17,6 +17,7 @@ include(cmake/static_analysis.cmake)
 set(SHADER_DIR ${PROJECT_SOURCE_DIR}/src/shaders)
 set(SHADER_FILES
     ${SHADER_DIR}/trace.comp
+    ${SHADER_DIR}/discrete.glsl
     ${SHADER_DIR}/ears.glsl
     ${SHADER_DIR}/packet.glsl
     ${SHADER_DIR}/fill.vert
@@ -263,7 +264,7 @@ if(LPT2D_BUILD_TESTS)
         tests/cpp/test_editor.cpp
     )
     lpt2d_add_tests(lpt2d-gl-tests lpt2d-app gpu
-        tests/cpp/test_ears_gl.cpp
+        tests/cpp/test_sampling_gl.cpp
         tests/cpp/test_linespace.cpp
         tests/cpp/test_preview.cpp
         tests/cpp/test_app.cpp

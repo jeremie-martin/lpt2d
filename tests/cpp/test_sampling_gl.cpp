@@ -282,11 +282,58 @@ TEST(smooth_split_families_stratify_a_half_probability_event) {
     }
 }
 
-TEST(lifetimes_cover_each_stratum_and_each_tick_inside_it) {
+static void check_grid(const char* name, const std::string& source, GLuint width, GLuint height) {
     HeadlessGL gl;
     REQUIRE_TRUE(gl.init());
     glewExperimental = GL_TRUE;
     REQUIRE_TRUE(glewContextInit() == GLEW_OK);
+    const GLuint program = build_gl_program({{GL_COMPUTE_SHADER, source}}, name);
+    REQUIRE_TRUE(program);
+    GLuint buffer, failures = 0;
+    glGenBuffers(1, &buffer);
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, buffer);
+    glBufferData(GL_SHADER_STORAGE_BUFFER, sizeof failures, &failures, GL_STREAM_READ);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, buffer);
+    glUseProgram(program);
+    glDispatchCompute(width, height, 1);
+    glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
+    glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof failures, &failures);
+    glUseProgram(0);
+    glDeleteBuffers(1, &buffer);
+    glDeleteProgram(program);
+    ASSERT_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
+    ASSERT_EQ(failures, 0u);
+}
+
+TEST(dispersive_sampling_preserves_each_positive_lane_and_its_discrete_weight) {
+    // The bright wavelength alone rounds the total to 1.0. Test a
+    // sub-tick lane on either side of it, with zero lanes interspersed.
+    const auto source = std::string("#version 430 core\n") + discrete_glsl + R"(
+        layout(local_size_x = 1) in;
+        layout(std430, binding = 0) buffer Results { uint failures; };
+        void main() {
+            int bright = int(gl_WorkGroupID.x), faint = int(gl_WorkGroupID.y);
+            vec4 weight = vec4(0.0);
+            weight[bright] = 1.0;
+            float p;
+            if (bright == faint) {
+                if (choose_wavelength(0xffffffffu, weight, p) != bright || p != 1.0)
+                    atomicAdd(failures, 1u);
+                return;
+            }
+            weight[faint] = 1.0 / 17179869184.0;
+            for (uint i = 0u; i < 4u; ++i) {
+                uint u = faint < bright ? i : ~i;
+                int chosen = choose_wavelength(u, weight, p);
+                if (chosen != (i < 2u ? faint : bright)) atomicAdd(failures, 1u);
+                if (i < 2u && weight[chosen] / p != 0.125) atomicAdd(failures, 1u);
+            }
+        }
+    )";
+    check_grid("wavelength grid", source, 4, 4);
+}
+
+TEST(lifetimes_cover_each_stratum_and_each_tick_inside_it) {
     // Include a full 24-bit interval, an odd width after roulette and
     // the smallest allowed reach. Check the neighbouring ticks on both
     // sides of every boundary, including the last tick before wrap.
@@ -329,22 +376,7 @@ TEST(lifetimes_cover_each_stratum_and_each_tick_inside_it) {
             }
         }
     )";
-    const GLuint program = build_gl_program({{GL_COMPUTE_SHADER, source}}, "lifetime boundaries");
-    REQUIRE_TRUE(program);
-    GLuint buffer, failures = 0;
-    glGenBuffers(1, &buffer);
-    glBindBuffer(GL_SHADER_STORAGE_BUFFER, buffer);
-    glBufferData(GL_SHADER_STORAGE_BUFFER, sizeof failures, &failures, GL_STREAM_READ);
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, buffer);
-    glUseProgram(program);
-    glDispatchCompute(3, ears::kChildren - 1, 1);
-    glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
-    glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof failures, &failures);
-    glUseProgram(0);
-    glDeleteBuffers(1, &buffer);
-    glDeleteProgram(program);
-    ASSERT_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
-    ASSERT_EQ(failures, 0u);
+    check_grid("lifetime boundaries", source, 3, ears::kChildren - 1);
 }
 
 TEST(stratified_lifetime_predictions_match_measured_suffix_moments) {

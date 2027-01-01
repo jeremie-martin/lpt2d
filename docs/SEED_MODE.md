@@ -67,6 +67,13 @@ expected integral is still uniform in wavelength. This correction comes
 before the source spectrum and the material response. Shorter continuous
 ranges use uniform wavelength samples.
 
+When dispersion sends wavelengths in different directions, select one
+of the four according to its remaining visible power. Use 31 bits so
+even the last endpoint fits in an unsigned 32-bit integer. Each positive
+lane has at least one tick. Divide its contribution by the actual
+selection probability. At a smooth interface a sharp spectral line keeps
+its own wavefront. A continuous range spans different directions.
+
 Light sources and spectral lines each partition a 32-bit coordinate.
 Every positive power has at least one outcome. Zero powers have none.
 Each draw carries the physical power fraction divided by its actual

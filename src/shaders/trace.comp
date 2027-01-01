@@ -1252,19 +1252,6 @@ uint ray_of(uint gid) {
     return ray;
 }
 
-// Choose the first of two masses and return the actual probability
-// of the selected outcome. Count the smaller side on the integer grid:
-// even one tick fits and a small tail never disappears in 1 - p.
-bool choose_first(uint u, float a, float b, out float probability) {
-    float small = min(a, b);
-    uint ticks = small > 0.0 ? max(1u, uint(roundEven((small / (a + b)) * 4294967296.0))) : 0u;
-    bool first_is_small = a <= b;
-    bool rare = (first_is_small ? u : ~u) < ticks;
-    float p = float(ticks) * (1.0 / 4294967296.0);
-    probability = rare ? p : 1.0 - p;
-    return rare == first_is_small;
-}
-
 void main() {
     uint gid = gl_GlobalInvocationID.x;
 #ifdef EARS_SPLIT
@@ -1674,15 +1661,11 @@ void main() {
                 // Where the refracted direction depends on wavelength, go on with one.
                 if (share < 1.0 && (eta.x != eta.y || eta.x != eta.z || eta.x != eta.w)) {
                     weight = carried * visibility;
-                    total = weight.x + weight.y + weight.z + weight.w;
-                    float pick = scatter_sample() * total;
-                    int j = pick < weight.x ? 0 : pick < weight.x + weight.y ? 1 : pick < weight.x + weight.y + weight.z ? 2 : 3;
-                    if (!(weight[j] > 0.0))
-                        return;
+                    int j = choose_wavelength(scatter_bits(), weight, probability);
 #ifdef EARS_PILOT
-                    steps[step_id].same *= weight[j] / total;
+                    steps[step_id].same *= probability;
 #endif
-                    float kept = carried[j] * share * total / weight[j];
+                    float kept = carried[j] * share / probability;
                     lambda = vec4(lambda[j]);
                     response = vec4(response[j]);
                     // A variable matrix subscript can put the whole matrix in local memory.
