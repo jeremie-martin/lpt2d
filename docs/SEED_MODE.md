@@ -230,6 +230,9 @@ with closing(RenderSession(sample.canvas.width, sample.canvas.height, sampling="
   scattering into the view, splitting can improve noise at extra cost.
   Check both wall time and error with the
   [quality runner](../benchmarks/round/README.md#sampling-quality).
+  To see what extra rays can buy in a similar time, try
+  `--baseline-sampling weighted --sampling ears --match-time 10000000 --reference-rays 134217728`.
+  The runner times a few budgets, then measures error with separate seeds.
 
 For a single shot, the CLI can train on the input after applying overrides.
 It reports the pilot separately when profiling. To reuse one plan over

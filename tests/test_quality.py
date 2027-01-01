@@ -478,6 +478,107 @@ def test_candidate_defaults_to_the_baseline_method(tmp_path):
     assert (args.baseline_sampling, args.sampling, args.pilot_rays) == ("weighted", "ears", 1024)
 
 
+def test_time_budget_leaves_room_to_increase_the_ray_count(tmp_path):
+    args = quality.parse_args(
+        ["build", "--match-time", "30000000", "--out", str(tmp_path / "r.json")]
+    )
+    assert args.rays == [30_000_000]
+    assert args.reference_rays == 2**28
+
+
+def test_time_budget_measures_the_slope_including_fixed_cost_and_charges_the_plan_once():
+    calls = []
+
+    def frame(worker, rays, seed, *, warmup):
+        assert warmup  # no pixels or errors used to set the budget
+        calls.append((worker, seed))
+        # A two-frame clip. Baseline 100 + 100 ms. Candidate 30 + rays / 4
+        # per frame plus a 20 ms pilot per clip. Match at 240 rays per frame.
+        t = 100 if worker == "base" else 30 + rays / 4
+        return {}, [t, t], [], []
+
+    plan = quality.time_budget(frame, ["base", "test"], 100, 1000, 60, 2, 20)
+    assert plan["initial"]["rays"] == [100, 100, 25]
+    assert plan["refined"]["rays"] == [100, 240]
+    assert plan["candidate_rays"] == 240
+    assert len(calls) == len(set(calls)) == 25
+    assert sorted(s for w, s in calls if w == "test") == list(range(60, 90, 2))
+    assert plan["refined"]["clip_ms"] == [[200] * 4, [200] * 4]
+
+
+@pytest.mark.parametrize("rays,reference,expected", [(1, 16, 4), (100, 301, 300), (100, 4096, 400)])
+def test_time_budget_bounds_a_flat_curve(rays, reference, expected):
+    def frame(worker, *args, **kwargs):
+        return {}, [100 if worker == "base" else 2], [], []
+
+    plan = quality.time_budget(frame, ["base", "test"], rays, reference, 60, 1, 0)
+    assert plan["candidate_rays"] == expected
+
+
+def test_time_matched_ears_replays_the_actual_budget_and_scores_separate_seeds(tmp_path):
+    out = tmp_path / "compare.json"
+    args = quality.parse_args(
+        [
+            str(Path(_lpt2d.__file__).parent),
+            "--out",
+            str(out),
+            "--sampling",
+            "ears",
+            "--baseline-sampling",
+            "weighted",
+            "--width",
+            "96",
+            "--seeds",
+            "2",
+            "--shot",
+            "crossing",
+            "--first-seed",
+            "17",
+            "--match-time",
+            "8192",
+            "--reference-rays",
+            "65536",
+        ]
+    )
+    quality.compare(args)
+    result = json.loads(out.read_bytes())["results"]["crossing"]
+    (trial,) = result["trials"]
+    base, candidate = trial["runs"]
+    n = result["timing"]["candidate_rays"]
+    assert trial["rays"] == 8192
+    assert trial["candidate_rays"] == n
+    assert result["timing"]["initial"]["first_seed"] > 18
+    assert base["traced_rays"] == [[8192], [8192]]
+    assert candidate["traced_rays"] == [[n], [n]]
+    assert candidate["rays_per_frame"] == n + result["plan"]["pilot_rays"]
+    assert candidate["median_ms"] == pytest.approx(
+        np.mean(candidate["frame_ms"]) + result["plan"]["pilot_ms"]
+    )
+    binary = Path(_lpt2d.__file__)
+    row = next(quality.cases("core", ["crossing"])).rows[0]
+    with bench_round.renderers([binary], 96, methods=["ears"]) as workers:
+        bench_round.response(workers[0], row, 8192, plan={"rays": 1024})
+        _, _, replay, _ = quality.render(workers[0], [row], 96, n, 18, False)
+        assert candidate["last_seed_hashes"] == replay
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["0"],
+        ["1", "--rays", "2"],
+        ["1", "--authored"],
+        ["1", "--screen", "0.5"],
+        ["1", "--rgb-noise", "2"],
+        ["100", "--reference-rays", "100"],
+        ["100", "--first-seed", str(quality.REFERENCE_START - 10)],
+    ],
+)
+def test_time_budget_rejects_conflicting_budgets_and_overlapping_seeds(tmp_path, extra):
+    with pytest.raises(SystemExit):
+        quality.parse_args(["build", "--match-time", *extra, "--out", str(tmp_path / "r.json")])
+
+
 @pytest.mark.parametrize("vary", [False, True])
 def test_planned_sampling_pays_for_calibration_and_cold_start_on_each_clip(tmp_path, vary):
     rows = adjacent()["tesserae"].rows

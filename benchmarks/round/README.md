@@ -132,9 +132,29 @@ python tools/bench_quality.py build --sampling weighted --screen 0.5 --shot bowl
 python tools/bench_quality.py build --sampling weighted --authored --seeds 8 --first-seed 100 --reference-seed 1073741926 --shot bowl lotus --out build/confirm.json
 ```
 
-In a screen, `trials[0].rays` is the baseline count and
-`trials[0].candidate_rays` is the tested count. The other modes use a
-common count at each point on the curve.
+For a similar-time comparison, give `--match-time` the **baseline** ray
+count. The runner picks a candidate count separately for each still or
+clip. Keep the two renderers on the same otherwise idle GPU.
+
+```sh
+python tools/bench_quality.py build --baseline-sampling weighted --sampling ears \
+  --match-time 10000000 --reference-rays 134217728 --shot bowl crossing --out build/time.json
+```
+
+The runner measures the candidate at the baseline count and at a quarter
+of it, then times a new count and corrects once. Each probe uses one
+warm-up and four trials. The search stays within a factor of four of the
+baseline and below the reference count. A nearly flat timing curve or a
+change of batch size can miss the target. **Compare the final measured
+times.** The extra timing runs use separate seeds and never contribute to
+the reported errors or frame times. Fitting the sampling plan still counts.
+Without an explicit reference count, this mode aims for eight times
+the baseline rounded up to a power of two, between 2²⁴ and 2³² rays.
+
+With `--screen` or `--match-time`, `trials[0].rays` is the baseline count and
+`trials[0].candidate_rays` is the tested count. The timing search records
+whole-clip costs in `timing`. Other modes use a common count at each point
+on the curve.
 
 `--authored` tries 25%, 50%, 62.5%, 75%, 87.5% and 100% of the stored rays.
 Each reference gets at least eight times the original budget, rounded up

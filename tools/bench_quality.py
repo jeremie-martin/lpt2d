@@ -19,6 +19,7 @@ else:
 
 REFERENCE_START = 1 << 30
 ERROR_METRICS = ("rmse", "coarse_rmse", "worst_tile_rmse")
+TIMING_TRIALS = 4
 
 
 @dataclass(frozen=True)
@@ -85,13 +86,18 @@ def authored_rays(rows):
     return counts.pop()
 
 
+def reference_budget(target):
+    """Aim for eight times the target, rounded up to a complete Sobol block."""
+    return min(2**32, 1 << (8 * target - 1).bit_length())
+
+
 def authored_budgets(rows):
     """Keep the original frame as the highest point on each curve."""
     target = authored_rays(rows)
     if target > 2**29:
         raise ValueError("The authored budget needs room for an eightfold reference")
     budgets = sorted({max(1, round(target * f / 8)) for f in (2, 4, 5, 6, 7, 8)})
-    return budgets, 1 << (8 * target - 1).bit_length()
+    return budgets, reference_budget(target)
 
 
 def tiles(values):
@@ -259,6 +265,50 @@ def matches(trials):
     return result
 
 
+def time_budget(sample, workers, rays, reference, first_seed, stride, pilot_ms):
+    """Choose one candidate budget per case, without looking at any error measurements."""
+    # One warm-up and four timed pairs. Probe a smaller count too, to
+    # separate roughly fixed costs such as gathering from the cost per ray.
+    block = (TIMING_TRIALS + 1) * stride
+    low = (rays + 3) // 4
+
+    def probe(n, start, *, slope=False):
+        sizes = [rays, n]
+        if slope and low < rays:
+            sizes.append(low)
+        costs = [[] for _ in sizes]
+        for j in range(TIMING_TRIALS + 1):
+            order = range(len(sizes))
+            for i in reversed(order) if j % 2 else order:
+                # The smaller probe has its own seeds to prevent free layer reuse.
+                seed = start + j * stride + (block if i == 2 else 0)
+                worker = workers[1] if i else workers[0]
+                _, ms, _, _ = sample(worker, sizes[i], seed, warmup=True)
+                if j:
+                    costs[i].append(sum(ms) + (pilot_ms if i else 0))
+        return {"rays": sizes, "first_seed": start + stride, "clip_ms": costs}
+
+    initial = probe(rays, first_seed, slope=True)
+    target, full, *small = map(statistics.median, initial["clip_ms"])
+    # Damp a nearly flat or noisy slope. Limit the search to a factor
+    # of four in either direction and keep it below the reference count.
+    cost = (full - small[0]) / (rays - low) if small else full / rays
+    cost = max(cost, full / (4 * rays))
+
+    def adjust(n, difference):
+        estimate = round(n + difference / cost) if cost > 0 else n
+        return min(reference - 1, 4 * rays, max(low, estimate))
+
+    proposal = adjust(rays, target - full)
+    refined = probe(proposal, first_seed + 2 * block)
+    target, actual = map(statistics.median, refined["clip_ms"])
+    return {
+        "initial": initial,
+        "refined": refined,
+        "candidate_rays": adjust(proposal, target - actual),
+    }
+
+
 def measure(rows, workers, args, *, plan_row=None):
     def sample(worker, rays, seed, **kwargs):
         return render(worker, rows, args.width, rays, seed, args.vary_seeds, **kwargs)
@@ -291,6 +341,17 @@ def measure(rows, workers, args, *, plan_row=None):
         )
         estimate["input"] = source["sha256"]
         budgets = sorted(set(budgets) | {estimate["rays"]})
+    timing = None
+    if args.match_time is not None:
+        timing = time_budget(
+            sample,
+            workers,
+            args.match_time,
+            reference,
+            args.first_seed + args.seeds * stride,
+            stride,
+            plan["pilot_ms"] if plan else 0,
+        )
     trials = []
     for rays in budgets:
         # Replay the last seed. Warming with the first would give it free cached light.
@@ -298,6 +359,8 @@ def measure(rows, workers, args, *, plan_row=None):
         counts_per_run = [rays] * len(workers)
         if args.screen is not None:
             counts_per_run[1] = max(1, round(rays * args.screen))
+        elif timing:
+            counts_per_run[1] = timing["candidate_rays"]
         warmed = [
             sample(p, n, last_seed, warmup=True)[2]
             for p, n in zip(workers, counts_per_run, strict=True)
@@ -341,7 +404,7 @@ def measure(rows, workers, args, *, plan_row=None):
                 }
             )
         trial = {"rays": rays, "runs": runs}
-        if args.screen is not None:
+        if args.screen is not None or timing:
             trial["candidate_rays"] = counts_per_run[1]
         trials.append(trial)
     return {
@@ -350,6 +413,7 @@ def measure(rows, workers, args, *, plan_row=None):
         "references": [r[2] for r in refs],
         "plan": plan,
         "estimate": estimate,
+        "timing": timing,
         "trials": trials,
         "matches": matches(trials) if len(workers) > 1 else [],
     }
@@ -363,6 +427,7 @@ def compare(args):
         or args.sampling != args.baseline_sampling
         or args.rgb_noise is not None
         or args.screen is not None
+        or args.match_time is not None
     ):
         paths.append(args.candidate or args.baseline)
         methods.append(args.sampling)
@@ -377,6 +442,7 @@ def compare(args):
         "height": args.width * 9 // 16,
         "authored": args.authored,
         "screen": args.screen,
+        "match_time": args.match_time,
         "rays": args.rays,
         "rgb_noise": args.rgb_noise,
         "reference_rays": args.reference_rays,
@@ -426,6 +492,13 @@ def compare(args):
                             f"measured {rgb['noise_rms']:.3f} codes.",
                             flush=True,
                         )
+                if result["timing"]:
+                    base, candidate = t["runs"]
+                    print(
+                        f"  Time target {base['median_ms']:.2f} ms. "
+                        f"Measured {candidate['median_ms']:.2f} ms at {candidate_rays(t):,} rays.",
+                        flush=True,
+                    )
             plan = result["plan"]
             if plan and "splits" in plan:
                 print(
@@ -521,6 +594,12 @@ def parse_args(argv=None):
         help="quick comparison of the candidate at this fraction against the original budget",
     )
     budget.add_argument("--rays", type=int, nargs="+", help="increasing budgets for all shots")
+    budget.add_argument(
+        "--match-time",
+        type=int,
+        metavar="RAYS",
+        help="use separate timings to target the time of this many baseline rays per frame",
+    )
     parser.add_argument(
         "--rgb-noise",
         type=float,
@@ -557,10 +636,16 @@ def parse_args(argv=None):
         if args.reference_rays is not None:
             parser.error("--authored selects the reference ray count for each shot")
     else:
-        if args.rays is None:
+        if args.match_time is not None:
+            if args.rgb_noise is not None:
+                parser.error("--match-time and --rgb-noise each select a candidate budget")
+            args.rays = [args.match_time]
+        elif args.rays is None:
             args.rays = [131072, 524288, 2097152]
         if args.reference_rays is None:
             args.reference_rays = 16777216
+            if args.match_time is not None:
+                args.reference_rays = max(args.reference_rays, reference_budget(args.match_time))
         if (
             min(args.rays) < 1
             or max(args.rays) >= args.reference_rays
@@ -594,7 +679,8 @@ def parse_args(argv=None):
         parser.error("Choose two consecutive reference seeds between 2^30 and 2^31 - 1")
     frames = len(args.clip) if args.clip else 3
     stride = frames if args.vary_seeds else 1
-    if args.first_seed < 0 or args.first_seed + args.seeds * stride > REFERENCE_START:
+    extra = 3 * (TIMING_TRIALS + 1) if args.match_time is not None else 0
+    if args.first_seed < 0 or args.first_seed + (args.seeds + extra) * stride > REFERENCE_START:
         parser.error("Trial seeds must be nonnegative and below the reference range")
     if args.out.exists():
         parser.error(f"Report already exists at {args.out}")
