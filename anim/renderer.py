@@ -259,8 +259,6 @@ def _sequence(
     sampling: str | SamplingPlan | EarsPlan,
 ) -> Iterator[tuple[RenderSession, Callable[[int], _lpt2d.Shot]]]:
     """Use one session and one sampling policy for the requested frames."""
-    # A still or a subrange must use the same pilot as a complete movie.
-    # Reuse the resolved shot if the output includes frame zero.
     first = None
 
     def resolve(i: int) -> _lpt2d.Shot:
@@ -269,7 +267,10 @@ def _sequence(
         return resolve_frame(animate, timeline, frame=i, settings=shot, camera=camera)
 
     if sampling == "ears":
+        # A reverse export may render the pilot frame last. Shot holds its
+        # scene by reference and the next callback can edit it in place.
         first = resolve(0)
+        first.scene = first.scene.clone()
         sampling = "weighted"
     with closing(
         RenderSession(shot.canvas.width, shot.canvas.height, sampling=sampling)

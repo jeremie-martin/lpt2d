@@ -202,9 +202,11 @@ def test_ears_fits_once_on_zero_across_a_movie_a_subrange_and_a_still(tmp_path):
 
     def animate(ctx):
         calls.append(ctx.frame)
-        scene = reflector().scene
-        scene.lights = [beam(-1 + 0.05 * ctx.frame, 0.25)]
-        return scene
+        # A callback may edit a single scene, including the pilot's lamp.
+        lamp = settings.scene.lights[0]
+        assert isinstance(lamp, anim.ProjectorLight)
+        lamp.position = (-1.1, -1 + 0.05 * ctx.frame)
+        return settings.scene
 
     def frame(i, sampling):
         return anim.render_frame(
@@ -213,11 +215,24 @@ def test_ears_fits_once_on_zero_across_a_movie_a_subrange_and_a_still(tmp_path):
 
     expected = [frame(i, plan) for i in range(4)]
     assert calls == list(range(4))
-    for label, start, indices in (("all", 0.0, [0, 1, 2, 3]), ("part", 0.5, [2, 3])):
+    assert len(set(expected)) == 4
+    for label, start, stride, indices in (
+        ("all", 0.0, 1, [0, 1, 2, 3]),
+        ("part", 0.5, 1, [2, 3]),
+        ("reverse", 0.75, -1, [3, 2, 1, 0]),
+    ):
         calls.clear()
         folder = tmp_path / label
         folder.mkdir()
-        anim.render(animate, timeline, str(folder), settings=settings, sampling="ears", start=start)
+        anim.render(
+            animate,
+            timeline,
+            str(folder),
+            settings=settings,
+            sampling="ears",
+            start=start,
+            stride=stride,
+        )
         assert calls == [0, *[i for i in indices if i]]
         for p, i in zip(sorted(folder.glob("*.ppm")), indices, strict=True):
             with Image.open(p) as picture:
