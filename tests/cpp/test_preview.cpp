@@ -340,18 +340,20 @@ TEST(preview_restarts_for_the_scene_but_not_for_the_look) {
 }
 
 TEST(preview_is_coarse_while_the_shot_keeps_changing_and_full_size_after) {
-    Shot shot = *find_builtin_scene("prism"); // 1920 x 1080
+    // Above the drag threshold, within a 128 MiB storage block per orientation.
+    Shot shot = *find_builtin_scene("prism");
+    shot.canvas = {1280, 720};
     shot.trace.rays = 50'000'000;
     PreviewContext ctx;
     REQUIRE_TRUE(ctx.preview.has_value());
     ctx.use();
     ctx.preview->update(shot, shot.scene, 0);
-    ASSERT_EQ(ctx.preview->width(), 1920);
+    ASSERT_EQ(ctx.preview->width(), shot.canvas.width);
     for (int i = 0; i < 3; ++i) { // a drag: the scene differs at every update
         std::get<PointLight>(shot.scene.lights[0]).position.y += 0.01f;
         ctx.preview->update(shot, shot.scene, 0);
     }
-    ASSERT_EQ(ctx.preview->width(), 960);
+    ASSERT_EQ(ctx.preview->width(), shot.canvas.width / 2);
     ASSERT_EQ(ctx.preview->requested_size(), shot.canvas); // no new reference render during a drag
     ASSERT_FALSE(ctx.preview->complete());
     // Same frame as the full-size one, seen through fewer pixels.
@@ -360,7 +362,7 @@ TEST(preview_is_coarse_while_the_shot_keeps_changing_and_full_size_after) {
 
     std::this_thread::sleep_for(std::chrono::milliseconds(450)); // the drag has stopped
     ctx.preview->update(shot, shot.scene, 0);
-    ASSERT_EQ(ctx.preview->width(), 1920);
+    ASSERT_EQ(ctx.preview->width(), shot.canvas.width);
     const int64_t traced = ctx.preview->rays();
     ASSERT_TRUE(traced > 0);
     ctx.preview->update(shot, shot.scene, 0);
@@ -556,14 +558,14 @@ TEST(a_free_view_keeps_its_light_while_the_frame_is_moved) {
     ASSERT_EQ(ctx.preview->width(), 480);
 
     // A window has any size: line space takes a raster that is no canvas's.
-    const FreeView odd = view_around(shot, 1157, 853, 300, 200);
+    const FreeView odd = view_around(shot, 1157, 753, 300, 200);
     ctx.preview->update(shot, shot.scene, 0, {.coarse_while_changing = false}, odd);
-    ASSERT_EQ(ctx.preview->width(), 1157);
-    ASSERT_EQ(ctx.preview->height(), 853);
+    ASSERT_EQ(ctx.preview->width(), odd.width);
+    ASSERT_EQ(ctx.preview->height(), odd.height);
     ASSERT_TRUE(ctx.preview->rays() > 0);
     ASSERT_FALSE(ctx.preview->reduced());
     ctx.preview->update(shot, shot.scene, 0, {.divisor = 2, .coarse_while_changing = false}, odd);
-    ASSERT_EQ(ctx.preview->width(), 578);
+    ASSERT_EQ(ctx.preview->width(), odd.width / 2);
     ASSERT_TRUE(ctx.preview->reduced());
 }
 
