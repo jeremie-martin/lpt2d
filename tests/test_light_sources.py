@@ -257,7 +257,14 @@ def test_faint_lines_keep_their_weight_at_both_ends_of_the_spectrum(sampling):
 def test_rare_reflections_pay_for_the_integer_event_interval(sampling, ticks):
     # Primary zero at the first event, in units of 2**-32. The 24-bit
     # coordinate used to map all of these cases to the same decision.
-    frames = {0: -700474759, 1: 2098912519, 15: 1521979953, 16: 20134892, 63: 640583363, 65: 1815328110}
+    frames = {
+        0: -700474759,
+        1: 2098912519,
+        15: 1521979953,
+        16: 20134892,
+        63: 640583363,
+        65: 1815328110,
+    }
     session = _lpt2d.RenderSession(32, 32, sampling=sampling)
     try:
         for reflectance, count in ((2**-28, ticks), (2**-35, 1)):

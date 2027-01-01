@@ -13,7 +13,9 @@ SamplingPlan = _lpt2d.SamplingPlan
 EarsPlan = _lpt2d.EarsPlan
 
 
-def plan_ears(shot: Shot | _lpt2d.Shot, *, rays: int = 1024, split: bool = True, seed: int = 0) -> EarsPlan:
+def plan_ears(
+    shot: Shot | _lpt2d.Shot, *, rays: int = 1024, split: bool = True, seed: int = 0
+) -> EarsPlan:
     """Fit an experimental path continuation policy to one representative frame.
 
     Pass the result as ``sampling`` to render, render_frame or RenderSession.

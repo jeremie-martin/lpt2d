@@ -1086,7 +1086,9 @@ class RenderSession:
         discarded attempts. bytes is GPU memory held by line space."""
         ...
     def close(self) -> None: ...
-    def train_ears(self, shot: Shot, *, rays: int = 1024, split: bool = True, seed: int = 0) -> EarsPlan:
+    def train_ears(
+        self, shot: Shot, *, rays: int = 1024, split: bool = True, seed: int = 0
+    ) -> EarsPlan:
         """Fit and install an experimental continuation policy on a weighted session.
         Discards the last frame. On failure the previous plan remains
         installed. See anim.plan_ears."""

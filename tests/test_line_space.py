@@ -23,7 +23,7 @@ def test_short_pieces_and_the_last_fraction_of_a_row_keep_their_length(sampling,
     # 0.0001 pixel. In the first case so is the part after it.
     shot = make_shot(
         [anim.Segment("stop", a=(stop, -1), b=(stop, 1))],
-        [anim.ProjectorLight(position=(-2**-14, 0.5), source_radius=0, spread=0)],
+        [anim.ProjectorLight(position=(-(2**-14), 0.5), source_radius=0, spread=0)],
         {"stop": anim.absorber()},
         size=(64, 32),
         rays=1_048_576,
