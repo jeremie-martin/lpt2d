@@ -29,7 +29,7 @@ struct Edge {
 
 struct Paths {
     std::vector<Edge> edges;
-    std::vector<size_t> offsets{0};
+    std::span<const size_t> offsets;
     Stats stats;
 
     std::span<Edge> operator[](int i) {
@@ -49,29 +49,25 @@ void pixels(uint32_t footprint, F visit) {
 // Balance absolute linear-light error with error relative to the local
 // light level. The latter matters after the look lifts the shadows. Only
 // the pilot contributes to this image, never any of the production rays.
-Paths prepare(std::span<const Step> pilot, int depth) {
+Paths prepare(std::span<const Step> pilot, std::span<const size_t> offsets) {
     Paths paths;
-    paths.stats.pilot_rays = int(pilot.size() / depth);
+    paths.stats.pilot_rays = int(offsets.size() - 1);
+    paths.offsets = offsets;
     paths.edges.reserve(pilot.size());
-    paths.offsets.reserve(paths.stats.pilot_rays + 1);
     std::array<double, kImageSize> image{};
     double light = 0.0, total = 0.0;
-    for (int i = 0; i < paths.stats.pilot_rays; ++i) {
-        for (const Step& s : pilot.subspan(size_t(i) * depth, depth)) {
-            if (s.pixels == 0) break;
-            if (!std::isfinite(s.pixels) || !std::isfinite(s.moment) || s.moment < 0 ||
-                (s.pixels < 0 && s.moment > 0) ||
-                !std::isfinite(s.power) || s.power < 0 || !std::isfinite(s.same) || s.cell >= kCells)
-                throw std::runtime_error("Invalid EARS pilot step");
-            if (s.power > 0) ++paths.stats.decisions;
-            paths.edges.emplace_back(s);
-            if (s.moment == 0) continue;
-            const double energy = std::sqrt(double(s.pixels) * s.moment);
-            pixels(s.footprint, [&](auto p) { image[p] += energy / 3; });
-            light += energy;
-            total += s.moment;
-        }
-        paths.offsets.push_back(paths.edges.size());
+    for (const Step& s : pilot) {
+        if (!std::isfinite(s.pixels) || !std::isfinite(s.moment) || s.moment < 0 ||
+            (s.pixels < 0 && s.moment > 0) ||
+            !std::isfinite(s.power) || s.power < 0 || !std::isfinite(s.same) || s.cell >= kCells)
+            throw std::runtime_error("Invalid EARS pilot step");
+        if (s.power > 0) ++paths.stats.decisions;
+        paths.edges.emplace_back(s);
+        if (s.moment == 0) continue;
+        const double energy = std::sqrt(double(s.pixels) * s.moment);
+        pixels(s.footprint, [&](auto p) { image[p] += energy / 3; });
+        light += energy;
+        total += s.moment;
     }
 
     if (light > 0) {
@@ -242,11 +238,22 @@ void Policy::validate() const {
                 throw std::invalid_argument("Invalid EARS continuation rate");
 }
 
-Policy fit(std::span<const Step> pilot, int depth, bool allow_splitting) {
-    if (depth < 1 || pilot.empty() || pilot.size() % depth || pilot.size() > std::numeric_limits<int>::max())
+void Pilot::append(std::span<const Step> batch, int depth) {
+    constexpr size_t limit = std::numeric_limits<int>::max();
+    if (depth < 1 || batch.empty() || batch.size() % depth ||
+        batch.size() > limit - steps_.size() || batch.size() / depth > limit - (offsets_.size() - 1))
         throw std::invalid_argument("Invalid EARS pilot dimensions");
+    for (; !batch.empty(); batch = batch.subspan(depth)) {
+        const auto row = batch.first(depth);
+        const auto end = std::ranges::find(row, 0.0f, &Step::pixels);
+        steps_.insert(steps_.end(), row.begin(), end);
+        offsets_.push_back(steps_.size());
+    }
+}
 
-    auto paths = prepare(pilot, depth);
+Policy Pilot::fit(bool allow_splitting) const {
+    if (offsets_.size() == 1) throw std::invalid_argument("Empty EARS pilot");
+    auto paths = prepare(steps_, offsets_);
     if (!paths.stats.decisions) return {.stats = paths.stats};
 
     auto result = solve(paths, allow_splitting);

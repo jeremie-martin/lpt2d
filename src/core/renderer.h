@@ -47,7 +47,7 @@ public:
 
     // Upload scene geometry, lights, and viewport transform to GPU
     // Undrawn paths need the shot's frame for the sky, independent of the allocated raster.
-    enum class Output { Image, Paths };
+    enum class Output { Image, Paths, Pilot };
     void upload_scene(const Scene& scene, const Bounds& bounds, std::optional<Canvas> frame = {},
                       RayGrid grid = RayGrid::Standard, Output output = Output::Image);
     // These invalidate the upload. A fitted policy survives scene changes.
@@ -166,9 +166,14 @@ private:
     // Tracer layouts by segment format, geometry, sampling and region mask.
     enum class Tracer { General, SingleRun, SingleRunWithConics, Indexed };
     enum class EarsPass : uint8_t { Off, Pilot, Roulette, Split };
-    EarsPass ears_pass_ = EarsPass::Off;
-    GLuint ears_table_ = 0;
-    int estimated_records_ = 0;
+    EarsPass ears_pass_ = EarsPass::Off; // program selected at upload
+    // Installed policy. A pilot is a separate upload and cannot replace
+    // these fields until fitting and uploading the new table both succeed.
+    struct {
+        GLuint table = 0;
+        int records = 0;
+        EarsPass pass = EarsPass::Off;
+    } policy_;
     bool retry_ = false;
     struct TraceKey {
         SegmentFormat format;
@@ -213,14 +218,14 @@ private:
         size_t bytes = 0;
         void reserve(size_t size, GLenum usage);
     };
-    TraceBuffer output_, pilot_, branches_;
+    TraceBuffer output_, branches_;
     GLuint traced_count_buffer_ = 0;
 
     struct TraceLimit {
         int64_t rays, capacity;
         int64_t worst, estimate; // records per primary for the safety bound and first allocation
     };
-    TraceLimit trace_limit(int depth) const;
+    TraceLimit trace_limit(int depth, EarsPass pass) const;
 
     int64_t total_rays_ = 0;
     int64_t last_trace_rays_ = 0;
@@ -268,7 +273,7 @@ private:
     void upload_bodies(const Scene& scene, float intensity);
     void draw_fills(const Bounds& bounds);
     void clear(double room);
-    bool trace(const TraceConfig& cfg, int64_t rays); // false if the output buffer filled up
+    bool trace(const TraceConfig& cfg, int64_t rays, GLuint pilot_buffer = 0, GLuint pilot_base = 0);
     void read_segments(std::vector<float>& out);
     bool create_framebuffers();
     void delete_framebuffers();

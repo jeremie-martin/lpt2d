@@ -279,6 +279,33 @@ def test_a_bad_record_estimate_loses_no_light_or_rays():
         np.testing.assert_array_equal(session.read_light(), first)
 
 
+def test_staging_a_deep_pilot_keeps_all_primary_indices():
+    # All paths escape in at most two edges. Extra depth changes the
+    # number of rows per readback, without changing any observation.
+    shot = reflector().to_cpp()
+    with closing(RenderSession(320, 180, sampling="weighted")) as session:
+        plans = []
+        for depth in (3, 1024):
+            shot.trace.depth = depth
+            fit = session.train_ears(shot, rays=1031)
+            shot.trace.depth = 3
+            plans.append((fit.decisions, fit.splits, session.render_shot(shot).pixels))
+        assert plans[0][1] > 0
+        assert plans[0] == plans[1]
+
+
+def test_rejected_retraining_preserves_the_installed_plan():
+    shot = reflector().to_cpp()
+    with closing(RenderSession(320, 180, sampling="weighted")) as session:
+        plain = session.render_shot(shot).pixels
+        assert session.train_ears(shot).splits
+        fitted = session.render_shot(shot).pixels
+        assert fitted != plain
+        with pytest.raises(ValueError, match="pilot"):
+            session.train_ears(shot, rays=2**31 - 1)
+        assert session.render_shot(shot).pixels == fitted
+
+
 def test_empty_pilot_and_unusable_arguments():
     shot = slab()
     with closing(RenderSession(1, 1)) as standard, pytest.raises(ValueError, match="weighted"):

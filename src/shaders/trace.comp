@@ -1243,7 +1243,7 @@ void main() {
     }
 #elif defined(EARS_PILOT)
     if (uNumLights == 0u || gid >= uRayCount) return;
-    uint index = gid;
+    uint index = uRayBase + gid;
 #else
     if (uNumLights == 0u || gid >= uRayCount)
         return;

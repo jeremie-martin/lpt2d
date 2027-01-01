@@ -232,7 +232,10 @@ with closing(RenderSession(sample.canvas.width, sample.canvas.height, sampling="
     s.clear_ears()  # return to ordinary weighted sampling
 ```
 
-- Fitting or clearing discards the session's last frame. Pass
+- Fitting or clearing discards the session's last frame. A failed fit
+  keeps the previously installed plan. The pilot reads back at most 4 MiB
+  at a time (or one longer path), keeps only visited steps, and releases
+  its GPU storage before fitting the rates. Pass
   `sampling=plan` when creating another session. With `split=False` the
   pilot may thin continuations but never branches.
 - The default pilot traces 1,024 primary rays on a separate random stream.

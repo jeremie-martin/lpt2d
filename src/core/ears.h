@@ -1,8 +1,10 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
+#include <vector>
 
 namespace ears {
 
@@ -41,6 +43,16 @@ struct Policy {
     void validate() const;
 };
 
-Policy fit(std::span<const Step> pilot, int depth, bool allow_splitting);
+// The GPU writes fixed-length rows. Retain just the occupied prefixes,
+// in primary order, across any number of readbacks.
+class Pilot {
+public:
+    void append(std::span<const Step> batch, int depth);
+    Policy fit(bool allow_splitting) const;
+
+private:
+    std::vector<Step> steps_;
+    std::vector<size_t> offsets_{0};
+};
 
 } // namespace ears

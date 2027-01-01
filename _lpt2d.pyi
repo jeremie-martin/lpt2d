@@ -1084,7 +1084,8 @@ class RenderSession:
     def close(self) -> None: ...
     def train_ears(self, shot: Shot, *, rays: int = 1024, split: bool = True) -> EarsPlan:
         """Fit and install an experimental continuation policy on a weighted session.
-        Discards the last frame. See anim.plan_ears."""
+        Discards the last frame. On failure the previous plan remains
+        installed. See anim.plan_ears."""
         ...
     def clear_ears(self) -> None:
         """Remove the policy and discard the last frame."""

@@ -1,14 +1,28 @@
 #include "test_harness.h"
 
-#include "session.h"
 #include "headless.h"
 #include "renderer.h"
+#include "session.h"
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <utility>
 #include <vector>
+
+namespace {
+
+Scene beam_and_mirror() {
+    Scene scene;
+    scene.lights.emplace_back(ProjectorLight{
+        .id = "beam", .position = {-0.9f, 0}, .source_radius = 0.1f, .spread = 0,
+    });
+    scene.materials["mirror"] = mat_mirror(1);
+    scene.shapes.emplace_back(Segment{"m", {0, -0.3f}, {0, 0.3f}, "mirror"});
+    return scene;
+}
+
+} // namespace
 
 TEST(stale_record_estimates_cannot_unbound_traversal_or_replay) {
     HeadlessGL gl;
@@ -30,6 +44,41 @@ TEST(stale_record_estimates_cannot_unbound_traversal_or_replay) {
             ASSERT_TRUE(rays * depth * (split ? ears::kChildren : 1) <= 64'000'000);
         }
     }
+}
+
+TEST(a_failed_table_upload_keeps_the_previous_rates_and_shader) {
+    HeadlessGL gl;
+    REQUIRE_TRUE(gl.init());
+    Renderer r(Sampling::Weighted);
+    REQUIRE_TRUE(r.init());
+    ears::Policy plan;
+    plan.records = 3;
+    plan.stats.splits = 1;
+    for (auto& cell : plan.rates) cell = {1, 2};
+    r.set_ears(plan);
+    plan.stats.splits = 0;
+    for (auto& cell : plan.rates) cell = {1, 0};
+    {
+        static auto store = glBufferData;
+        struct Restore { ~Restore() { glBufferData = store; } } restore;
+        glBufferData = [](GLenum target, GLsizeiptr, const void* data, GLenum usage) {
+            store(target, -1, data, usage); // invalid size, forcing an OpenGL error
+        };
+        bool refused = false;
+        try {
+            r.set_ears(plan);
+        } catch (const std::runtime_error&) {
+            refused = true;
+        }
+        REQUIRE_TRUE(refused);
+    }
+    const auto scene = beam_and_mirror();
+    r.upload_scene(scene, Bounds{{-1, -1}, {1, 1}}, Canvas{64, 64}, RayGrid::Standard, Renderer::Output::Paths);
+    TraceConfig cfg;
+    cfg.depth = 2;
+    std::vector<float> paths;
+    r.append_paths(cfg, 128, paths);
+    ASSERT_EQ(paths.size(), size_t(3 * 128 * kSegmentFloats));
 }
 
 // Exercise the path estimator independently of how the pilot fits rates.
@@ -142,11 +191,7 @@ TEST(ears_retries_a_split_without_counting_it_twice) {
     shot.trace.depth = 100;
     shot.trace.rays = 32768;
     shot.trace.batch = shot.trace.rays;
-    shot.scene.lights.emplace_back(ProjectorLight{
-        .id = "beam", .position = {-0.9f, 0}, .source_radius = 0.1f, .spread = 0,
-    });
-    shot.scene.materials["mirror"] = mat_mirror(1);
-    shot.scene.shapes.emplace_back(Segment{"m", {0, -0.3f}, {0, 0.3f}, "mirror"});
+    shot.scene = beam_and_mirror();
 
     auto render = [&](int estimate) {
         ears::Policy plan;
@@ -179,12 +224,7 @@ TEST(a_discarded_frame_discards_its_counts_and_keeps_earlier_frames) {
     plan.stats.splits = 1;
     for (auto& cell : plan.rates) cell = {1, 2};
     r.set_ears(plan);
-    Scene scene;
-    scene.lights.emplace_back(ProjectorLight{
-        .id = "beam", .position = {-0.9f, 0}, .source_radius = 0.1f, .spread = 0,
-    });
-    scene.materials["mirror"] = mat_mirror(1);
-    scene.shapes.emplace_back(Segment{"m", {0, -0.3f}, {0, 0.3f}, "mirror"});
+    const auto scene = beam_and_mirror();
     r.upload_scene(scene, Bounds{{-1, -0.5625f}, {1, 0.5625f}});
     TraceConfig cfg;
     cfg.depth = 2;
