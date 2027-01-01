@@ -516,6 +516,7 @@ void Renderer::set_ears(const ears::Policy& policy) {
     std::swap(policy_.table, table.id);
     records_per_ray_ = policy.records;
     policy_.pass = policy.mode == ears::Mode::Split ? EarsPass::Split : EarsPass::Roulette;
+    policy_.dense = false;
 }
 
 ears::Pilot Renderer::trace_pilot(const Shot& shot, const Bounds& bounds, const TraceConfig& cfg, int rays, uint32_t seed) {
@@ -930,7 +931,11 @@ Renderer::TraceLimit Renderer::trace_limit(int depth, EarsPass pass) const {
         throw std::invalid_argument("Renderer: the path of one ray of that depth is more than is traced at once");
     const bool estimate = !pilot && records_per_ray_ && !retry_ && segment_format_ != SegmentFormat::Paths;
     const int64_t per_ray = estimate ? std::min(worst, records_per_ray_) : worst;
-    int64_t rays = std::min({capacity / per_ray, limits_.groups_x * kGroupRays, kMaxTraceSteps / (depth * paths)});
+    // Give replay at least the same path budget as the primary dispatch.
+    // Before it walks a single edge the GPU can check the actual queue.
+    // On a miss, reserve for every possible child until the next fit.
+    const int64_t visits = split && estimate && !policy_.dense ? 2 : paths;
+    int64_t rays = std::min({capacity / per_ray, limits_.groups_x * kGroupRays, kMaxTraceSteps / (depth * visits)});
     rays = std::min(rays, std::numeric_limits<uint32_t>::max() / worst);
     if (split) {
         // A queue entry holds batch-relative index * kChildren + extra count.
@@ -976,7 +981,9 @@ void Renderer::trace_and_draw(const TraceConfig& cfg, int64_t rays) {
         const int64_t count = linespace_->deposit(output_.id, traced_count_buffer_, capacity, segment_format_,
                                                   view, batch, extras);
         if (count > capacity) {
-            if (count > limit.capacity) {
+            if (count == std::numeric_limits<uint32_t>::max()) {
+                policy_.dense = true;
+            } else if (count > limit.capacity) {
                 retry_ = true;
             } else {
                 const int64_t room = std::min(2 * count, limit.capacity);
@@ -1107,6 +1114,7 @@ int64_t Renderer::trace(const TraceConfig& cfg, int64_t rays, const TraceLimit& 
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 13, branches_.id);
         glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof(init), init);
         glUniform1i(uniform("uReplay"), 0);
+        glUniform1ui(uniform("uReplayBudget"), GLuint(kMaxTraceSteps / cfg.depth - rays));
     }
     if (segment_format_ == SegmentFormat::Paths) {
         const float reach = 100.0f * std::max({view.max.x - view.min.x, view.max.y - view.min.y, 1e-3f});

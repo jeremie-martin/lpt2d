@@ -85,9 +85,44 @@ TEST(stale_record_estimates_cannot_unbound_traversal_or_replay) {
         for (int depth : {1, 1024, 100000}) {
             const auto rays = r.most_rays(depth);
             ASSERT_TRUE(rays > 0);
-            ASSERT_TRUE(rays * depth * (split ? ears::kChildren : 1) <= 64'000'000);
+            // The first pass leaves at least as much room for replay.
+            ASSERT_TRUE(rays * depth * (split ? 2 : 1) <= 64'000'000);
         }
     }
+}
+
+TEST(an_oversized_replay_is_rejected_before_it_can_contribute) {
+    HeadlessGL gl;
+    REQUIRE_TRUE(gl.init());
+    Renderer r(Sampling::Weighted);
+    REQUIRE_TRUE(r.init());
+    r.resize(64, 36);
+    r.set_profiling(Profiling::Counts);
+    ears::Policy plan;
+    plan.mode = ears::Mode::Split;
+    plan.records = 9;
+    for (auto& cell : plan.rates) cell = {1, 8};
+    r.set_ears(plan);
+    r.upload_scene(beam_and_mirror(), Bounds{{-1, -0.5625f}, {1, 0.5625f}});
+    TraceConfig cfg;
+    cfg.depth = 1024;
+    constexpr int n = 16384;
+    // This batch has room for every actual segment, but seven full
+    // replays per primary would exceed the traversal budget.
+    REQUIRE_TRUE(r.most_rays(cfg.depth) >= n);
+    r.trace_and_draw(cfg, n);
+    REQUIRE_TRUE(r.settle());
+    const auto stats = r.profile();
+    ASSERT_EQ(stats.extra_paths, 7 * n);
+    ASSERT_EQ(stats.segments, 9 * n);
+    std::vector<float> first, next;
+    r.read_light(first);
+    r.clear();
+    ASSERT_TRUE(r.most_rays(cfg.depth) * cfg.depth * ears::kChildren <= 64'000'000);
+    r.trace_and_draw(cfg, n);
+    REQUIRE_TRUE(r.settle());
+    r.read_light(next);
+    ASSERT_TRUE(first == next);
 }
 
 TEST(submissions_learn_density_without_changing_the_light) {

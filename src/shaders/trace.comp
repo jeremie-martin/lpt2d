@@ -1272,6 +1272,13 @@ void main() {
     fade_seed = hash_u32(uSeed);
     uint index;
     if (uReplay) {
+        // The entire queue is visible after the primary dispatch.
+        // Reject it before tracing any children. One lane marks this
+        // batch as undrawable with a count beyond any possible trace.
+        if (extras > uReplayBudget) {
+            if (gid == 0u && gl_WorkGroupID.y == 0u) traced_segments = 0xffffffffu;
+            return;
+        }
         uint family = families[gid]; // packed batch-relative ray and number of extra children
         if (gl_WorkGroupID.y >= family % uint(EARS_CHILDREN)) return;
         index = uRayBase + family / uint(EARS_CHILDREN);

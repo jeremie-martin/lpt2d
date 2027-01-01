@@ -360,10 +360,13 @@ primary in accepted batches of this frame and reuse it on the next frame.
 That hint changes only the work submitted together. Path inspection always
 reserves for full paths.
 
-An independent limit allows at most 64 million path steps in a submission,
-including the deepest possible replay for every child. This bounds traversal
-even when the scene changes and all the rays outlive the pilot. Time per
-step still depends on scene complexity and the GPU.
+An independent limit allows at most 64 million path steps in a submission.
+When splitting, reserve at least half the traversal budget for replay.
+The GPU checks the actual queue against the remaining budget at full depth
+before any child starts. If it would exceed the limit, skip the replay,
+discard that submission and reserve for the maximum family size until the
+next fit. This bounds traversal even when the scene changes and all the rays
+outlive the pilot. Time per step still depends on scene complexity and the GPU.
 The tracer counts every segment even if it runs out of space to store them.
 In that case the GPU dispatches no deposits. On readback the renderer retries
 with more space, or uses guaranteed batch sizes for the rest of the frame

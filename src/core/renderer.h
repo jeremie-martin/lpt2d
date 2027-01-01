@@ -179,6 +179,7 @@ private:
     struct {
         GLuint table = 0;
         EarsPass pass = EarsPass::Off;
+        bool dense = false;
     } policy_;
     int64_t records_per_ray_ = 0;
     int64_t frame_records_ = 0;

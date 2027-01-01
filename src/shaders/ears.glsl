@@ -87,6 +87,7 @@ layout(std430, binding = 13) buffer BranchBuf {
     uint families[];
 };
 uniform bool uReplay;
+uniform uint uReplayBudget;
 bool divided = false;
 uint fade_seed;
 uint rotation = 0u; // cyclic shift of future random coordinates
