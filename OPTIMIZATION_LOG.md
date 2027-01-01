@@ -29,6 +29,65 @@ changing the distribution of paths. Report error in linear light and after
 the look. Check peak local errors, signed patch averages and changes between
 frames before calling a smaller budget a match.
 
+### Sampling and reconstruction after the renderer review
+
+We compared `677f06a` with `0bc16e8` on the
+[main set](benchmarks/round/README.md#isolating-the-value-of-a-fit) of 44 stills
+and seven moving clips. GCC Release, RTX 4090, 1920 × 1080, 10M primaries
+per frame and eight paired scrambles. The two updated standard references
+used 134,217,728 primaries each. Time includes RGB readback and one warm
+fit per still or three-frame clip. Each percentage is the geometric mean
+of paired case ratios, expressed as a change. Negative values mean less
+time or less RMS error. These finite references share the updated drawing
+kernel. Use the independent integral checks below to assess that kernel.
+
+| Original → updated, same method | Time | HDR error | RGB error | Faster |
+|---|---:|---:|---:|---:|
+| Standard | −24.0% | −5.56% | −1.17% | 49/51 |
+| Weighted | −13.2% | −0.01% | ≈0% | 50/51 |
+| EARS | −3.6% | +0.02% | +0.15% | 46/51 |
+
+All samplers now size submissions from observed record density. A separate
+limit bounds traversal and replay together. In an isolated 66-case test,
+specializing the refractive index for scenes without dispersion cut
+standard time by 6.2%. All three methods preserved the exact HDR and RGB
+buffers in that comparison.
+
+The review as a whole changes pixels. All methods share the same drawing
+kernel. Against the point-source integral, standard's relative RMS error
+in the normalized profile 2–7 pixels from the source fell from 8.7% to
+2.5% on a 40 × 40 test across 24 scrambles. In an absorbing packet test,
+splitting eight ways moved the right neighbour's share from 1.577% to
+0.960%. Choosing subdivision before weighting brought it back to 1.576%.
+Postprocessing still applies the same look to the new light.
+
+| Methods on the updated build | Time | HDR error | RGB error | Both errors no higher |
+|---|---:|---:|---:|---:|
+| Standard → EARS | −19.3% | −25.8% | −19.7% | 51/51 |
+| Weighted → EARS | −10.9% | +2.9% | +3.4% | 5/51 |
+| Fixed roulette → EARS | −0.9% | −0.8% | −0.6% | 27/51 |
+
+Against standard, EARS passed the local, frame, transition and leave-one-out
+checks in 47 cases and saved time in 36 of those. On the seven clips alone,
+it took 1.5% longer. HDR and RGB errors in the changes between frames fell
+by 38.9% and 27.6%. None of the 51 fits split a path. Fixed roulette at
+four times incident power captured most of the benefit.
+
+On the 12 public stills we repeated the comparison with four new scrambles
+and two new 67,108,864-ray references. Matching weighted's 10M time with
+separate probes gave EARS a median 11.12M rays. All times were within 5%.
+HDR and RGB errors fell by 1.9% and 0.8% overall. Eight stills passed both
+whole-image checks and one passed all checks. Timing probes cost extra.
+
+The 15 stills selected earlier for splitting are separate. At 10M with six
+scrambles and two 100,663,296-ray references, EARS took 18.0% longer than
+weighted and reduced HDR and RGB errors by 18.4% and 14.3%. The default
+fit split on 14 cases. On `fork-11`, selecting full continuation
+raised errors by 21.4% and 14.2% against the original EARS build. Raising
+the pilot from 1,024 to 4,096 rays increased split selections from 16 to
+32 across 32 seeds and recovered the loss at the default seed. Check a
+representative frame before paying for a larger pilot.
+
 ### Learning which paths to continue
 
 [Efficiency-aware roulette and splitting](docs/SEED_MODE.md#path-continuation-with-ears)

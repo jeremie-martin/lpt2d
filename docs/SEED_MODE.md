@@ -287,7 +287,10 @@ with closing(RenderSession(sample.canvas.width, sample.canvas.height, sampling="
   pilot may thin continuations but never branches.
 - The default pilot traces 1,024 primary rays on a separate random stream.
   Vary the unsigned 32-bit `seed` of `plan_ears` or `train_ears` to check
-  how sensitive a fit is to the pilot paths. Each pilot uses a distinct
+  how sensitive a fit is to the pilot paths. If a rare scattering event
+  changes the choice across seeds, try `anim.plan_ears(sample, rays=4096)`
+  on a representative frame. A larger pilot costs more and can still
+  miss paths that become important later. Each pilot uses a distinct
   input permutation from production for both the Sobol coordinates and
   the later random choices, even if a frame hashes to the pilot seed.
   It contributes no light to the frame. `plan.mode` reports the chosen
