@@ -1,9 +1,10 @@
 # The Denoiser
 
 `trace.denoise` shows the light of a few hundred thousand rays about as many
-more rays would give it. It is off unless a shot says otherwise
-(`--denoise`, `TraceDefaults(denoise=True)`, "Denoise" in the GUI's Shot tab), and
-off, a frame has the same bytes as without it.
+more rays would give it. A new shot has it on, and a
+file that does not say has it off, so shots saved before there was one look as they
+did. It is `--denoise` and `--no-denoise`, `TraceDefaults(denoise=...)`, and "Denoise" in the
+GUI's Shot tab. Off, a frame has the same bytes as without it.
 
 It changes only what the look is applied to. What was traced stays:
 `read_light()` returns it, `read_light(exposure)` returns it denoised.

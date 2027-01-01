@@ -32,6 +32,7 @@ Shot small_shot(const char* name, int64_t rays) {
     Shot shot = *find_builtin_scene(name);
     shot.canvas = {480, 270};
     shot.trace.rays = rays;
+    shot.trace.denoise = false;
     return shot;
 }
 

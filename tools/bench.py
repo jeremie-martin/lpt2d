@@ -51,6 +51,7 @@ def load(name: str, size: tuple[int, int] | None, rays: int | None):
         doc["canvas"] = {"width": size[0], "height": size[1]}
     if rays is not None:
         doc["trace"]["rays"] = rays
+    doc["trace"].pop("denoise", None)  # the time of tracing and drawing; the denoiser adds the same to each
     return _lpt2d.load_shot_json_string(json.dumps(doc))
 
 

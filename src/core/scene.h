@@ -717,7 +717,7 @@ struct TraceDefaults {
     int depth = 12;
     float intensity = 1.0f;
     SeedMode seed_mode = SeedMode::Deterministic;
-    bool denoise = false; // show what about ten times the rays would give (denoise.h)
+    bool denoise = true; // show what about ten times the rays would give (denoise.h); off in a file that does not say
 
     TraceConfig to_trace_config(int frame = 0) const;
 

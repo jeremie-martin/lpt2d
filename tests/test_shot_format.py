@@ -221,12 +221,12 @@ def test_a_sky_is_saved_with_its_scene(tmp_path):
 
 def test_defaults_are_written_out(tmp_path):
     """A file states every value it relies on, so changing a default cannot change a saved shot.
-    Only what is off unless a file says so is left out, such as `denoise`."""
+    Only what is off is left out, such as a shot's `denoise`: a file without it has it off."""
     data = saved(Shot(name="empty"), tmp_path / "a.json")
     assert data["version"] == 18
     fields = {n for n in dir(_lpt2d.Look()) if not n.startswith("_")}
     assert set(data["look"]) == {n for n in fields if not callable(getattr(_lpt2d.Look(), n))}
-    assert set(data["trace"]) == {"rays", "batch", "depth", "intensity", "seed_mode"}
+    assert set(data["trace"]) == {"rays", "batch", "depth", "intensity", "seed_mode", "denoise"}
 
 
 @pytest.mark.parametrize(

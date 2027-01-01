@@ -694,6 +694,7 @@ TraceDefaults read_trace(const Json& json, std::string_view context) {
         trace.intensity = read_required_float(json, "intensity", context);
         trace.seed_mode = read_seed_mode(require_key(json, "seed_mode", context),
                                          std::string(context) + ".seed_mode");
+        trace.denoise = false; // a shot made before there was a denoiser stays as it was
         if (const Json* denoise = find_key(json, "denoise")) {
             if (!denoise->is_boolean()) throw std::runtime_error(std::string(context) + ".denoise must be true or false");
             trace.denoise = denoise->get<bool>();

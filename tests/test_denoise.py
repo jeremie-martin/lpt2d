@@ -290,7 +290,8 @@ def test_without_it_nothing_is_read():
         session.close()
 
 
-def test_a_file_says_so_only_when_it_is_on(tmp_path):
+def test_a_new_shot_has_it_and_a_file_that_does_not_say_has_not(tmp_path):
+    assert Shot().trace.denoise and _lpt2d.Shot().trace.denoise
     shot = make_shot([], [PointLight(id="lamp", position=[0.0, 0.0])])
     path = tmp_path / "shot.json"
     shot.save(path)

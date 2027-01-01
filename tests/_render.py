@@ -67,7 +67,9 @@ def material(kind: str, **fields) -> dict:
 
 def scene_json(name: str) -> dict:
     """A built-in scene as a document that can be changed."""
-    return json.loads((ROOT / "scenes" / f"{name}.json").read_text())
+    doc = json.loads((ROOT / "scenes" / f"{name}.json").read_text())
+    del doc["trace"]["denoise"]  # what is measured is what is traced
+    return doc
 
 
 def load_json(doc: dict) -> _lpt2d.Shot:
@@ -124,7 +126,7 @@ def make_shot(
         camera=Camera2D(bounds=[-1.0, -1.0, 1.0, 1.0]),
         canvas=Canvas(*size),
         look=Look(**look),
-        trace=TraceDefaults(rays=rays, depth=bounces),
+        trace=TraceDefaults(rays=rays, depth=bounces, denoise=False),
     )
 
 

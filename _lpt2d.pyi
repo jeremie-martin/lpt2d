@@ -761,7 +761,7 @@ class TraceDefaults:
         depth: int = 12,
         intensity: float = 1.0,
         seed_mode: object = "deterministic",
-        denoise: bool = False,
+        denoise: bool = True,
     ) -> None: ...
     @property
     def rays(self) -> int: ...
