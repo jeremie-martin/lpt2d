@@ -1252,15 +1252,17 @@ uint ray_of(uint gid) {
     return ray;
 }
 
-// A chosen event with per-wavelength response f occupies width p in the
-// sampling interval. In weighted mode its probability is p / span. Apply
-// that correction once, to the selected event only.
-vec4 event_weight(vec4 f, float p, float span) {
-#ifdef WEIGHTED_SAMPLING
-    return (f / p) * span;
-#else
-    return f / p;
-#endif
+// Choose the first of two masses and return the actual probability
+// of the selected outcome. Count the smaller side on the integer grid:
+// even one tick fits and a small tail never disappears in 1 - p.
+bool choose_first(uint u, float a, float b, out float probability) {
+    float small = min(a, b);
+    uint ticks = small > 0.0 ? max(1u, uint(roundEven((small / (a + b)) * 4294967296.0))) : 0u;
+    bool first_is_small = a <= b;
+    bool rare = (first_is_small ? u : ~u) < ticks;
+    float p = float(ticks) * (1.0 / 4294967296.0);
+    probability = rare ? p : 1.0 - p;
+    return rare == first_is_small;
 }
 
 void main() {
@@ -1518,8 +1520,8 @@ void main() {
 #ifndef EARS
         // Russian roulette on what the ray still carries.
         if (alive < ROULETTE_BELOW * emitted) {
-            float p = alive / (ROULETTE_BELOW * emitted);
-            if (rand01() >= p)
+            float p;
+            if (!choose_first(pcg_next(), alive, ROULETTE_BELOW * emitted - alive, p))
                 return;
             carried /= p;
             weight /= p;
@@ -1531,7 +1533,8 @@ void main() {
             float low = ROULETTE_BELOW * 0.25 * (weight.x + weight.y + weight.z + weight.w);
             for (int i = 0; i < 4; i++) {
                 if (weight[i] > 0.0 && weight[i] < low) {
-                    float keep = rand01() < weight[i] / low ? low / weight[i] : 0.0;
+                    float p;
+                    float keep = choose_first(pcg_next(), weight[i], low - weight[i], p) ? 1.0 / p : 0.0;
                     carried[i] *= keep;
                     weight[i] *= keep;
                 }
@@ -1625,49 +1628,42 @@ void main() {
                 cos_t_sq = vec4(1.0);
             }
 
-            // Probabilities of the three outcomes other than absorption.
-            vec4 p_reflect = mix(mix(fresnel, mat.albedo * response, mat.metallic), vec4(1.0),
-                                 lessThan(cos_t_sq, vec4(0.0)));
-            vec4 p_transmit = (1.0 - p_reflect) * mat.transmission;
-            vec4 p_diffuse = (1.0 - p_reflect) * (1.0 - mat.transmission) * (1.0 - mat.metallic) * mat.albedo * response;
-
-            // One outcome for the whole ray, chosen by what its wavelengths carry
-            // between them; each is then reweighted by its own probability.
+            // Each authored surface has exactly two possible outcomes.
+            // Glass and splitters reflect or transmit. Opaque materials
+            // return light (specular or diffuse) or absorb it.
+            bool transparent = mat.transmission > 0.0;
+            bool diffuse = !transparent && mat.metallic == 0.0;
+            vec4 returned = transparent && mat.metallic == 0.0 ? fresnel : mat.albedo * response;
+            if (transparent) returned = mix(returned, vec4(1.0), lessThan(cos_t_sq, vec4(0.0)));
             weight = carried * visibility;
             float total = weight.x + weight.y + weight.z + weight.w;
             if (!(total > 0.0))
                 return;
-            float pr = dot(weight, p_reflect) / total;
-            float pt = dot(weight, p_transmit) / total;
-            float pd = dot(weight, p_diffuse) / total;
+            float a = dot(weight, returned);
+            float b = dot(weight, 1.0 - returned);
 #ifdef WEIGHTED_SAMPLING
-            // Implicit capture. Draw on a shorter interval so that partial
-            // absorption usually dims the ray instead of ending it.
-            // Keep a floor so a nearly black surface still ends most paths.
-            float span = max(pr + pt + pd, ROULETTE_BELOW);
-#else
-            // Absorption is the fourth outcome. The number is scaled by the sum of
-            // the four as computed, so that an outcome of probability zero is
-            // never chosen through rounding: clear glass loses no ray.
-            float pa = dot(weight, max(1.0 - p_reflect - p_transmit - p_diffuse, 0.0)) / total;
-            float span = pr + pt + pd + pa;
+            // Implicit capture shortens only the absorption interval.
+            if (!transparent) b = max(ROULETTE_BELOW * total - a, 0.0);
 #endif
-            float u = to_unit(first_event ? u_event : scatter_bits()) * span;
+            float probability;
+            bool reflects = choose_first(first_event ? u_event : scatter_bits(), a, b, probability);
             first_event = false;
+            if (!reflects && !transparent) return;
+            carried *= (reflects ? returned : 1.0 - returned) / probability;
 #ifdef EARS_PILOT
             // Probability that an independent suffix follows precisely
             // this direction. A diffuse or rough continuation has none.
-            if (alpha <= 0.0 && facets == 0)
-                steps[step_id].same = u < pr ? pr / span : u < pr + pt ? pt / span : 0.0;
+            if (!diffuse && alpha <= 0.0 && facets == 0)
+                steps[step_id].same = probability;
 #endif
 
-            if (u < pr) {
-                carried *= event_weight(p_reflect, pr, span);
+            if (diffuse) {
+                rd = cosine_scatter_2d(n);
+            } else if (reflects) {
                 rd = reflect(rd, n);
                 scattered = alpha > 0.0;
                 curvature = reflected_curvature(curvature, bend_of(h, n), max(cos_i, 1e-6));
-            } else if (u < pr + pt) {
-                carried *= event_weight(p_transmit, pt, span);
+            } else {
                 // Where the refracted direction depends on wavelength, go on with one.
                 if (share < 1.0 && (eta.x != eta.y || eta.x != eta.z || eta.x != eta.w)) {
                     weight = carried * visibility;
@@ -1704,11 +1700,6 @@ void main() {
                 vec4 swap = n1;
                 n1 = n2;
                 n2 = swap;
-            } else if (u < pr + pt + pd) {
-                carried *= event_weight(p_diffuse, pd, span);
-                rd = cosine_scatter_2d(n);
-            } else {
-                return;
             }
         }
         together = together && !scattered && !dispersed;

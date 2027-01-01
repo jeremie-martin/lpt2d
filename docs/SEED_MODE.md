@@ -38,14 +38,18 @@ methods follow the seed rules above.
   It changes the noise, including at a fixed seed. It uses no pilot renders
   or image filter.
 
-Suppose the first three outcomes occupy a total probability `S`. Weighted
-sampling draws on an interval of length `L = max(S, 0.25)`. An event of
-width `p` is chosen with probability `p/L`. Its contribution at each
-wavelength is multiplied by the surface response at that wavelength times
-`L/p`. This preserves the expected energy of each event. For example, a
-half-reflecting mirror returns every ray at half weight. The lower bound
-on `L` limits the extra work on dark surfaces. The usual roulette on paths
-carrying little light still applies.
+Each surface poses a binary choice. Glass and splitters reflect or
+transmit. Opaque surfaces reflect (specular or diffuse) or absorb.
+For opaque surfaces with mean reflectance `S`, weighted sampling proposes
+a return probability of `S / max(S, 0.25)`. A half-reflecting mirror
+returns every ray at half weight. The denominator limits the extra work
+on dark surfaces.
+
+Both samplers count the less likely outcome on the 32-bit grid. A
+positive mass gets at least one tick. Each wavelength's contribution
+is multiplied by its surface response divided by the actual probability
+of the event. The same rule applies to roulette on paths and individual
+wavelengths carrying little light.
 
 Both methods draw the light and direction, wavelength, position and first
 event from scrambled Sobol points. Weighted sampling uses four more

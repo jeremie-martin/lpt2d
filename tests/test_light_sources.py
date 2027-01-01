@@ -253,6 +253,34 @@ def test_faint_lines_keep_their_weight_at_both_ends_of_the_spectrum(sampling):
         session.close()
 
 
+@pytest.mark.parametrize("sampling,ticks", [("standard", 16), ("weighted", 64)])
+def test_rare_reflections_pay_for_the_integer_event_interval(sampling, ticks):
+    # Primary zero at the first event, in units of 2**-32. The 24-bit
+    # coordinate used to map all of these cases to the same decision.
+    frames = {0: -700474759, 1: 2098912519, 15: 1521979953, 16: 20134892, 63: 640583363, 65: 1815328110}
+    session = _lpt2d.RenderSession(32, 32, sampling=sampling)
+    try:
+        for reflectance, count in ((2**-28, ticks), (2**-35, 1)):
+            shot = make_shot(
+                [Segment("m", a=(0, -1), b=(0, 1))],
+                [ProjectorLight(position=(-0.5, 0), source_radius=0, spread=0)],
+                {"m": mirror(reflectance)},
+                bounces=2,
+            )
+            shot.trace.seed_mode = "decorrelated"
+            for value, frame in frames.items():
+                pieces = session.trace_paths(shot.to_cpp(), 1, frame)
+                assert len(pieces) == 1 + (value < count)
+                if len(pieces) == 2:
+                    reflected = pieces[pieces[:, 2] < pieces[:, 0]][0]
+                    incident = pieces[pieces[:, 2] > pieces[:, 0]][0]
+                    np.testing.assert_allclose(
+                        reflected[4:7] / incident[4:7] * (count / 2**32), reflectance, rtol=2e-6
+                    )
+    finally:
+        session.close()
+
+
 def test_one_sharp_line_is_a_laser():
     line = light(make_shot([], [PointLight(spectrum=LightSpectrum.of_lines([(632.8, 0.0, 3.0)]))]))
     laser = light(make_shot([], [PointLight(spectrum=LightSpectrum.range(632.8, 632.8))]))
