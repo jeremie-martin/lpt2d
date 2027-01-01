@@ -138,7 +138,7 @@ the flicker at 4M and 5 to 10% of the error. Twice the rays do as much, and blur
 
 YouTube compresses what it is given again, to some 1.5 Mbit/s in VP9 at 1080p, 4 at 1440p and 10 in 4K (medians
 of 20 Shorts read by Sera Studio in October 2026; two of them had the last two). Three films put through these
-rates with ffmpeg and seen at 1920x1080, in dB to frames of 48M rays. This imitates YouTube, it is not YouTube:
+rates with ffmpeg and seen at 1920x1080, in dB to frames of 48M rays. This imitates YouTube:
 
 | uploaded | served | P65 turning | Annular | After the Rain |
 |---|---|---|---|---|
@@ -149,6 +149,14 @@ rates with ffmpeg and seen at 1920x1080, in dB to frames of 48M rays. This imita
 
 So render in 4K, with 4M to 16M rays. At the rate of 1080p, 48M rays are at most 0.7 dB better than 4M, 1M loses up to
 2 dB, and added grain helps nothing. What is full of fine light suffers most, whatever the rays.
+
+A first real upload, P65 turning in 2160x3840 at 60 frames a second with 8M rays, was offered in 4K after four
+minutes. Against the file sent, seen at 1080x1920: 47.7 dB in 4K (VP9, 3.9 Mbit/s), 46.0 in 1440p, 43.6 in 1080p
+H.264 (1.1 Mbit/s) and 42.4 in 1080p VP9 (0.3 Mbit/s).
+
+On an RTX 4090 a frame of that size took 60 to 155 ms from scene to file in three films, two with 8M rays and
+one with 16M: 2 to 5 minutes for 30 to 40 s at 60 frames a second. Encoding runs beside the renderer and takes 65 to 70 ms,
+so below that more speed in the renderer brings nothing.
 
 ```python
 anim.render(animate, timeline, "short.mp4", settings=Shot.preset("final", width=2160, height=3840, rays=8_000_000))
