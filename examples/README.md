@@ -53,16 +53,36 @@ Shared example flags:
   is the default. The sampler is a render setting and is absent from exported JSON.
 
 To compare [EARS](../docs/SEED_MODE.md#path-continuation-with-ears) with
-weighted sampling on rotating prisms, use the same frame and two output names.
+weighted sampling as the light moves across Pebble Room, try frame 105.
 
 ```bash
-python examples/python/twin_prisms_scene_patch.py --hq --frame 90 --sampling weighted --output weighted.png
-python examples/python/twin_prisms_scene_patch.py --hq --frame 90 --sampling ears --output ears.png
+python examples/python/pebble_room.py --hq --frame 105 --sampling weighted --output weighted.png
+python examples/python/pebble_room.py --hq --frame 105 --sampling ears --output ears.png
 ```
 
 For a movie, omit `--frame` and use an `.mp4` output. The examples fit the
 EARS plan on frame zero even for a still so you can reproduce a frame from
 a longer run. Each frame traces the scene at its own time.
+
+Those two PNGs use the same number of primary rays. A faster render can
+be noisier. To see how many rays fit into roughly the same time and check
+the result against independent references, measure three consecutive frames
+with the benchmark tool. Use a release build with the Python extension.
+
+```bash
+mkdir -p build/pebble
+for frame in 0 104 105 106; do
+    python examples/python/pebble_room.py --hq --frame "$frame" --save-json "build/pebble/f$frame.json"
+done
+python tools/bench_quality.py build --width 1920 --height 1080 \
+    --clip build/pebble/f{104,105,106}.json --calibrate-on build/pebble/f0.json \
+    --baseline-sampling weighted --sampling ears --match-time 16000000 \
+    --reference-rays 128000000 --out build/pebble/time.json
+```
+
+Replace `--match-time` with `--rays` and change the output filename to
+measure the same ray budget on both sides. The matched ray count depends
+on the GPU, driver and scene.
 
 ## Corners
 
