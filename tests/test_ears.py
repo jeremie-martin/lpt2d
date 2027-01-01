@@ -299,15 +299,17 @@ def test_pilot_domain_is_separate_even_when_the_frame_hash_equals_the_pilot_seed
     shot = make_shot(lights=[beam()], size=(64, 36), bounces=2).to_cpp()
     shot.camera = anim.Camera2D(bounds=[-1.2, -0.675, 1.2, 0.675])
     shot.trace.seed_mode = "decorrelated"
-    # This frame hashes to the pilot seed. Target a small mirror at the
-    # first production primary, then probe with the first pilot primary.
+    # This frame hashes to the pilot seed. Catch overlaps across primary
+    # indices as well as a repeat of the same primary in both streams.
     frame = 416_866_133
     with closing(RenderSession(64, 36, sampling="weighted")) as session:
-        y = float(session.trace_paths(shot, 1, frame)[0, 1])
+        rays = 16
+        positions = session.trace_paths(shot, rays, frame)[:, 1]
         shot.scene.materials["m"] = anim.mirror()
-        shot.scene.shapes.append(anim.Segment("m", a=(0, y - 0.001), b=(0, y + 0.001)))
-        assert len(session.trace_paths(shot, 1, frame)) == 2
-        assert session.train_ears(shot, rays=1).decisions == 0
+        for y in positions:
+            shot.scene.shapes.append(anim.Segment("m", a=(0, y - 0.00001), b=(0, y + 0.00001)))
+        assert len(session.trace_paths(shot, rays, frame)) == 2 * rays
+        assert session.train_ears(shot, rays=rays).decisions == 0
 
 
 def test_pilot_scrambles_and_batch_controls_preserve_production_samples():
