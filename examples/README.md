@@ -49,6 +49,20 @@ Shared example flags:
 - `--output PATH` - where to write; by default the directory it is run from, under the
   example's name
 - `--save-json PATH` - write the shot of that frame as JSON instead of rendering
+- `--sampling standard|weighted|ears` - choose a sampler for rendering. Standard
+  is the default. The sampler is a render setting and is absent from exported JSON.
+
+To compare [EARS](../docs/SEED_MODE.md#path-continuation-with-ears) with
+weighted sampling on rotating prisms, use the same frame and two output names.
+
+```bash
+python examples/python/twin_prisms_scene_patch.py --hq --frame 90 --sampling weighted --output weighted.png
+python examples/python/twin_prisms_scene_patch.py --hq --frame 90 --sampling ears --output ears.png
+```
+
+For a movie, omit `--frame` and use an `.mp4` output. The examples fit the
+EARS plan on frame zero even for a still so you can reproduce a frame from
+a longer run. Each frame traces the scene at its own time.
 
 ## Corners
 
