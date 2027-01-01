@@ -2,7 +2,11 @@
 
 #include "session.h"
 
+#include <algorithm>
 #include <array>
+#include <cstdint>
+#include <utility>
+#include <vector>
 
 // Exercise the path estimator independently of how the pilot fits rates.
 TEST(ears_roulette_before_and_after_a_split) {
@@ -50,4 +54,89 @@ TEST(ears_roulette_before_and_after_a_split) {
     ASSERT_EQ(count[4], count[2]); // d keeps exactly one of each family
     for (int i = 1; i < 5; ++i)
         ASSERT_NEAR(energy[i] / energy[0], 0.25, 0.0002);
+}
+
+// The first diffuse bounce must replay exactly. At the second, mix
+// family sizes in one dispatch and finish with a partial batch.
+TEST(ears_replays_mixed_families_across_batches) {
+    Shot shot;
+    shot.canvas = {160, 90};
+    shot.camera.bounds = Bounds{{-1, -0.5625f}, {1, 0.5625f}};
+    shot.trace.depth = 3;
+    shot.trace.rays = 519;
+    shot.trace.batch = 17;
+    shot.scene.lights.emplace_back(ProjectorLight{
+        .id = "beam", .position = {-0.5f, 0}, .source_radius = 0.3f, .spread = 0,
+    });
+    shot.scene.materials["white"] = mat_diffuse(1);
+    for (auto [id, x] : {std::pair{"a", 0.7f}, std::pair{"b", -0.7f}})
+        shot.scene.shapes.emplace_back(Segment{id, {x, -0.4f}, {x, 0.4f}, "white"});
+
+    ears::Policy plan;
+    plan.records = 4;
+    plan.stats.splits = 1;
+    for (int i = 0; i < ears::kCells; ++i) {
+        const float split = i / 8 % 8 < 4 ? 2.0f : 20.0f;
+        plan.rates[i] = {1, i % 8 < 4 ? split : 0.0f};
+    }
+
+    RenderSession session(160, 90, Profiling::Counts, plan);
+    const auto paths = session.trace_paths(shot, shot.trace.rays);
+    // Compare the primary's number and the height where it hits the
+    // left strip with the start of every outgoing path in its family.
+    std::vector<std::pair<float, float>> expected, actual;
+    int small = 0, large = 0;
+    for (size_t i = 0; i < paths.size(); i += kSegmentFloats) {
+        const float number = paths[i + 11];
+        if (paths[i] < -0.6f) actual.emplace_back(number, paths[i + 1]);
+        if (paths[i] > 0 && std::abs(paths[i + 2] + 0.7f) < 0.001f) {
+            const float y = paths[i + 3];
+            if (y < 0) ++small;
+            else ++large;
+            expected.insert(expected.end(), y < 0 ? 2 : ears::kChildren, {number, y});
+        }
+    }
+    ASSERT_TRUE(small > 0 && large > 0 && small + large < shot.trace.rays);
+    std::ranges::sort(expected);
+    std::ranges::sort(actual);
+    ASSERT_TRUE(actual == expected);
+    const auto count = 2 * shot.trace.rays + int64_t(expected.size());
+    ASSERT_EQ(paths.size(), size_t(count) * kSegmentFloats);
+
+    session.trace_shot(shot);
+    const auto profile = session.profile();
+    ASSERT_EQ(profile.segments, count);
+    ASSERT_EQ(profile.extra_paths, small + (ears::kChildren - 1) * large);
+}
+
+// The estimate leaves too little room for a valid batch. Retrying must
+// neither double the shared prefix nor count children of the rejected pass.
+TEST(ears_retries_a_split_without_counting_it_twice) {
+    Shot shot;
+    shot.canvas = {160, 90};
+    shot.camera.bounds = Bounds{{-1, -0.5625f}, {1, 0.5625f}};
+    shot.trace.depth = 100;
+    shot.trace.rays = 32768;
+    shot.trace.batch = shot.trace.rays;
+    shot.scene.lights.emplace_back(ProjectorLight{
+        .id = "beam", .position = {-0.9f, 0}, .source_radius = 0.1f, .spread = 0,
+    });
+    shot.scene.materials["mirror"] = mat_mirror(1);
+    shot.scene.shapes.emplace_back(Segment{"m", {0, -0.3f}, {0, 0.3f}, "mirror"});
+
+    auto render = [&](int estimate) {
+        ears::Policy plan;
+        plan.records = estimate;
+        plan.stats.splits = 1;
+        for (auto& cell : plan.rates) cell = {1, 2};
+        RenderSession session(160, 90, Profiling::Counts, plan);
+        session.trace_shot(shot);
+        const auto profile = session.profile();
+        ASSERT_EQ(profile.segments, 3 * shot.trace.rays);
+        ASSERT_EQ(profile.extra_paths, shot.trace.rays);
+        return session.read_light();
+    };
+    const auto full = render(3);
+    const auto tight = render(1);
+    ASSERT_TRUE(tight == full);
 }

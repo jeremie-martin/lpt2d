@@ -1230,10 +1230,17 @@ vec4 event_weight(vec4 f, float p, float span) {
 void main() {
     uint gid = gl_GlobalInvocationID.x;
 #ifdef EARS_SPLIT
-    if (uNumLights == 0u || gid >= (uReplay ? extras : uRayCount)) return;
-    uint index = uReplay ? siblings[gid].x : ray_of(gid);
+    if (uNumLights == 0u || gid >= (uReplay ? parents : uRayCount)) return;
     fade_seed = hash_u32(uSeed);
-    if (uReplay) branch_weight = 0.0;
+    uint index;
+    if (uReplay) {
+        uint family = families[gid]; // packed batch-relative ray and number of extra children
+        if (gl_WorkGroupID.y >= family % uint(EARS_CHILDREN)) return;
+        index = uRayBase + family / uint(EARS_CHILDREN);
+        branch_weight = 0.0;
+    } else {
+        index = ray_of(gid);
+    }
 #elif defined(EARS_PILOT)
     if (uNumLights == 0u || gid >= uRayCount) return;
     uint index = gid;
@@ -1524,7 +1531,7 @@ void main() {
         steps[step_id].power = power;
 #else
         uint sibling;
-        if (!continue_path(index, cell, power, sibling)) return;
+        if (!continue_path(index - uRayBase, cell, power, sibling)) return;
 #ifdef EARS_SPLIT
         if (sibling != 0u) {
             // Replay shared every random choice up to here. Scramble

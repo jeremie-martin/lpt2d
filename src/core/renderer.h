@@ -217,7 +217,8 @@ private:
     GLuint traced_count_buffer_ = 0;
 
     struct TraceLimit {
-        int64_t rays, capacity, per_ray;
+        int64_t rays, capacity;
+        int64_t worst, estimate; // records per primary for the safety bound and first allocation
     };
     TraceLimit trace_limit(int depth) const;
 

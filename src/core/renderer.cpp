@@ -862,11 +862,10 @@ std::vector<uint8_t> Renderer::region(const Scene& scene, const Bounds& bounds, 
 
 // ─── GPU trace + draw ────────────────────────────────────────────────
 
-// The branch queue starts with three indirect dispatch words and a count.
-// Each primary can enqueue at most kChildren - 1 pairs of 32-bit integers.
+// Three indirect dispatch words, counts of extra paths and split
+// primaries, then one word per split primary. See BranchBuf in ears.glsl.
 constexpr int64_t kExtrasOffset = 3 * sizeof(GLuint);
-constexpr int64_t kQueueHeader = kExtrasOffset + sizeof(GLuint);
-constexpr int64_t kQueuePerRay = 2 * sizeof(GLuint) * (ears::kChildren - 1);
+constexpr int64_t kQueueHeader = kExtrasOffset + 2 * sizeof(GLuint);
 
 Renderer::TraceLimit Renderer::trace_limit(int depth) const {
     GLint64 block = 0;
@@ -888,10 +887,11 @@ Renderer::TraceLimit Renderer::trace_limit(int depth) const {
     int64_t rays = std::min(capacity / per_ray, groups * kGroupRays);
     rays = std::min(rays, std::numeric_limits<uint32_t>::max() / worst);
     if (split) {
-        rays = std::min(rays, groups * kGroupRays / (ears::kChildren - 1));
-        rays = std::min<int64_t>(rays, (block - kQueueHeader) / kQueuePerRay);
+        // A queue entry holds batch-relative index * kChildren + extra count.
+        rays = std::min<int64_t>(rays, std::numeric_limits<uint32_t>::max() / ears::kChildren);
+        rays = std::min<int64_t>(rays, (block - kQueueHeader) / sizeof(GLuint));
     }
-    return {rays, capacity, worst};
+    return {rays, capacity, worst, per_ray};
 }
 
 int64_t Renderer::most_rays(int depth) const {
@@ -920,10 +920,7 @@ void Renderer::trace_and_draw(const TraceConfig& cfg, int64_t rays) {
             glFinish();
             trace_ms_ += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
         }
-        if (!fit) {
-            retry_ = true; // guaranteed batches for the rest of this frame
-            continue;
-        }
+        if (!fit) continue;
         if (linespace_->must_resolve_before(batch)) linespace_->resolve(light_.fbo);
         linespace_->deposit(output_.id, traced_count_buffer_, last_trace_capacity_, segment_format_, view, batch);
         rays -= batch;
@@ -972,8 +969,11 @@ bool Renderer::trace(const TraceConfig& cfg, int64_t rays) {
     if (rays < 1 || rays > limit.rays) throw std::logic_error("Renderer: that many rays are not traced at once");
     if (!std::isfinite((float)(total_power_ * cfg.intensity)))
         throw std::invalid_argument("Renderer: the lights are too bright together");
-    const int64_t worst = rays * limit.per_ray;
-    const int64_t max_segs = std::min(worst, limit.capacity);
+    const int64_t worst = rays * limit.worst;
+    // Use the pilot for storage as well as batch size. A larger buffer
+    // left by a previous batch can absorb a miss without a second trace.
+    const int64_t held = output_.bytes / segment_bytes(segment_format_);
+    const int64_t max_segs = std::min({worst, limit.capacity, std::max(held, rays * limit.estimate)});
     clear_gl_errors();
 
     // Read the small pilot back separately from the draw-only buffer.
@@ -1027,8 +1027,8 @@ bool Renderer::trace(const TraceConfig& cfg, int64_t rays) {
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 12, ears_table_);
     }
     if (ears_pass_ == EarsPass::Split) {
-        const GLuint init[] = {0, 1, 1, 0};
-        branches_.reserve(kQueueHeader + kQueuePerRay * rays, GL_DYNAMIC_COPY);
+        const GLuint init[] = {0, 1, 1, 0, 0};
+        branches_.reserve(kQueueHeader + sizeof(GLuint) * rays, GL_DYNAMIC_COPY);
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 11, branches_.id);
         glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof(init), init);
         glUniform1i(uniform("uReplay"), 0);
@@ -1107,7 +1107,17 @@ bool Renderer::trace(const TraceConfig& cfg, int64_t rays) {
         glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof count, &count);
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
         check_gl("Renderer: could not read segment count");
-        if (count > max_segs) return false;
+        if (count > max_segs) {
+            if (count > limit.capacity) {
+                retry_ = true; // guaranteed batches for the rest of the frame
+            } else {
+                // Grow with headroom, then repeat this same batch. The next
+                // attempt has space for every record, even on a stale plan.
+                const int64_t room = std::min(2 * int64_t(count), limit.capacity);
+                output_.reserve(room * segment_bytes(segment_format_), GL_DYNAMIC_COPY);
+            }
+            return false;
+        }
     }
     if (profiling_ == Profiling::Counts && ears_pass_ == EarsPass::Split && segment_format_ != SegmentFormat::Paths) {
         // Count children of accepted batches only. The queue already has

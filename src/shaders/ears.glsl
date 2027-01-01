@@ -76,23 +76,24 @@ float branch_weight = 1.0; // scale drawing only, never the material decisions
 layout(std430, binding = 12) readonly buffer PolicyBuf { vec2 rates[]; };
 
 #ifdef EARS_SPLIT
-// First three words are a DispatchIndirectCommand. Each entry identifies
-// a primary and the ordinal of one extra child. No child branches again.
+// The first three words are a DispatchIndirectCommand. In the replay
+// dispatch, x selects a parent and y selects one of its extra children.
+// The primary already drew child zero. No child branches again.
 layout(std430, binding = 11) buffer BranchBuf {
-    uint dispatch_x, dispatch_y, dispatch_z, extras;
-    uvec2 siblings[];
+    uint dispatch_x, dispatch_y, dispatch_z, extras, parents;
+    uint families[];
 };
 uniform bool uReplay;
 bool divided = false;
 uint fade_seed;
 
 void enqueue(uint index, uint n) {
-    uint id = atomicAdd(extras, n - 1u);
-    for (uint j = 1u; j < n; ++j) {
-        siblings[id] = uvec2(index, j);
-        if ((id & 63u) == 0u) atomicAdd(dispatch_x, 1u);
-        ++id;
-    }
+    uint id = atomicAdd(parents, 1u);
+    uint count = n - 1u;
+    families[id] = index * uint(EARS_CHILDREN) + count;
+    if ((id & 63u) == 0u) atomicAdd(dispatch_x, 1u);
+    if (count > 1u) atomicMax(dispatch_y, count);
+    atomicAdd(extras, count);
 }
 #endif
 
@@ -110,7 +111,7 @@ bool continue_path(uint index, uint cell, float power, out uint sibling) {
         float n = target.y / reach;
         n = clamp(ceil(sqrt(n * n + 0.25) - 0.5), 2.0, float(EARS_CHILDREN));
         if (uReplay)
-            sibling = siblings[gl_GlobalInvocationID.x].y;
+            sibling = gl_WorkGroupID.y + 1u;
         else
             enqueue(index, uint(n));
         divided = true;
