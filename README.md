@@ -109,7 +109,11 @@ learns where to stop or split a path. Try `sampling="ears"` in
 To fit on another frame or reuse a plan across calls, pass
 `sampling=anim.plan_ears(representative_shot)`. For a CLI still, use
 `--sampling ears` to fit on that shot. The [Python examples](examples/README.md)
-accept the same flag. Check the noise at your intended size and budget.
+accept the same flag. Keep standard for a predictable baseline. Try weighted
+for lower error at a fixed ray count. In a long session, EARS can save
+enough time to trace more rays. A fresh session can be slower. Check
+[time and error](OPTIMIZATION_LOG.md#learning-which-paths-to-continue)
+at your intended size and budget.
 
 The GUI edits a shot. Its viewport opens on the frame view: the shot's camera
 on its canvas, traced a step at a time up to the shot's ray count, with the

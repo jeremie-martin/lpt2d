@@ -29,6 +29,84 @@ changing the distribution of paths. Report error in linear light and after
 the look. Check peak local errors, signed patch averages and changes between
 frames before calling a smaller budget a match.
 
+### Learning which paths to continue
+
+[Efficiency-aware roulette and splitting](docs/SEED_MODE.md#path-continuation-with-ears)
+is optional. It changes the distribution of paths. A separate 1,024-ray
+pilot estimates the second moment and cost of a continuation. A split can
+only reduce the conditional variance downstream. The first stretch of a
+light path may illuminate much of the image by itself.
+
+We tested GCC Release on the RTX 4090 at 1920 × 1080. We used 12 Round stills,
+32 additional stills and seven moving scenes. We fitted one plan on frame 0
+of each clip and scored frames 91–93. Each case had eight fresh scrambles
+and two independent standard references of 134,217,728 rays per frame.
+The changes below are geometric means of paired case ratios. Lower is
+better. Time includes the pilot once per still or triple and runs through
+RGB readback in a warm session. The comparison builds used the tracer at
+`75165fa` and the estimator introduced in `6f00081`.
+
+| Baseline at 10M | EARS primary rays | Time | HDR RMS error | RGB RMS error | Both errors no higher |
+|---|---:|---:|---:|---:|---:|
+| Standard | 5M | −66.3% | +1.1% | +5.8% | 10/51 |
+| Standard | 7.5M | −50.7% | −18.2% | −11.0% | 39/51 |
+| Standard | 10M | −36.2% | −29.2% | −20.6% | 51/51 |
+| Weighted | 10M | −19.2% | +2.9% | +3.2% | 1/51 |
+| Weighted | Similar time | −0.2% | −8.2% | −5.4% | 45/51 |
+
+For similar time we used separate timing probes to set a budget per scene
+(median 12.5M). All final times were within 5% of the baseline. The probes
+themselves cost extra. Requiring no increase in coarse and worst-tile errors,
+frame changes, individual frames and the leave-one-out comparisons cut the
+45 matches to 34. At 7.5M against standard, 23 cases both passed these
+checks and saved time. Use the [quality runner](benchmarks/round/README.md#sampling-quality)
+before adopting a smaller budget.
+
+None of those 51 plans split a path. Much of the gain comes from shorter
+paths and from sizing batches by estimated records per ray. A fixed
+roulette rate of four times incident power with similar batching came
+within 1.0% of the learned method's RGB error at similar time. The
+additional cost of fitting or compiling a fresh shader can outweigh the
+savings, particularly for a single preview.
+
+For a separate set of 15 scenes selected for splitting, the pilots found
+rare opportunities such as a small surface scattering light into the view.
+With six trials and pairs of 100,663,296-ray references, EARS at 10M took
+1.9% more time than weighted for 19.2% less HDR error and 15.0% less RGB
+error. Against fitted roulette alone at similar time, branching reduced
+those errors by 7.7% and 6.0%. The selection makes these results specific
+to scenes with useful branches. Check the power and angular distribution
+of the children separately from image comparisons, as in `tests/test_ears.py`.
+
+At the same 10M, weighted alone beat standard by 21.0% in time and
+23.1% in RGB error. Use it as the first quality control. EARS can buy
+time for additional rays. On 16 cases at 3840 × 2160 it took 19.2%
+less time than weighted at equal rays, with 2.5% higher RGB error.
+At similar time the RGB error fell by 7.7%, with 12 passing all checks.
+
+The whole workflow matters. Across 19 shots at 10M, the geometric mean
+time through PNG saving for EARS was 15% lower than weighted with an
+open session, but 103% higher when starting a session per image. Across
+nine complete Python examples at their original high-quality settings,
+EARS finished sooner than standard on four. Jade Drop took 48 s against
+75 s. Lighthouse took 107 s against 84 s. Those exports fitted a separate
+plan on frame zero. The automatic Python option now shares a session
+between fitting and drawing.
+
+### Size storage from the pilot
+
+Keep the worst-case bound on work and use the pilot as a hint for
+segment storage. Retry a miss before accepting any light. A split queues
+one word per possible parent. The second dispatch dimension identifies
+the additional child. This replaced two words per possible child.
+On the main 51 at 100k primary rays, the median segment buffer request
+fell from 140.8 MB to 32 MB. At 10M it fell from 640 MB to 614.4 MB.
+These are allocation requests. Line space, the driver and other resources
+also occupy memory. Across 75 cases including the targeted layouts,
+600 paired 10M trials reproduced HDR and RGB bytes with a 0.2% change
+in time. Separate tests verified segment counts, path records, mixed
+family sizes and both retry paths.
+
 ### Grouping rays by starting position
 
 The tracer already schedules a block of Sobol points by direction. For a

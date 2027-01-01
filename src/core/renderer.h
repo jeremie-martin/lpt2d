@@ -70,7 +70,7 @@ public:
     const Bounds& view() const { return last_upload_bounds_; }
 
     // Maximum primary rays per submission. With a pilot, an estimated batch
-    // that exceeds storage is retraced in smaller, guaranteed batches.
+    // that exceeds storage is retraced with more space or in smaller batches.
     int64_t most_rays(int depth) const;
 
     // At most four records if wavelengths are drawn separately, one with packets.
