@@ -217,8 +217,12 @@ def test_resolve_frame_combines_callback_and_settings_for_planning():
     override = Camera2D(bounds=[-4, -2, 4, 2])
     shot = resolve_frame(animate, Timeline(1, 4), frame=2, settings=settings, camera=override)
     assert calls == [2]
-    assert tuple(shot.scene.lights[0].position) == (0.5, 0)
-    assert tuple(shot.camera.bounds.min) == (-2, -1)
+    lamp = shot.scene.lights[0]
+    assert isinstance(lamp, PointLight)
+    assert tuple(lamp.position) == (0.5, 0)
+    bounds = shot.camera.bounds
+    assert bounds is not None
+    assert tuple(bounds.min) == (-2, -1)
     assert shot.look.exposure == 2
     assert shot.trace.rays == 4096
     assert shot.canvas.width == 128
@@ -227,7 +231,15 @@ def test_resolve_frame_combines_callback_and_settings_for_planning():
 
 
 def test_one_ears_plan_for_a_moving_lamp_and_an_independent_still(tmp_path):
-    from anim import Canvas, plan_ears, render, render_frame, render_still, resolve_frame
+    from anim import (
+        Canvas,
+        ProjectorLight,
+        plan_ears,
+        render,
+        render_frame,
+        render_still,
+        resolve_frame,
+    )
 
     shot = Shot.load(ROOT / "benchmarks" / "round" / "shots" / "crossing.json")
     shot.canvas = Canvas(160, 90)
@@ -235,7 +247,9 @@ def test_one_ears_plan_for_a_moving_lamp_and_an_independent_still(tmp_path):
     timeline = Timeline(1, 3)
 
     def animate(ctx):
-        shot.scene.lights[0].position = (2.4, 0.87 - 0.2 * ctx.frame)
+        lamp = shot.scene.lights[0]
+        assert isinstance(lamp, ProjectorLight)
+        lamp.position = (2.4, 0.87 - 0.2 * ctx.frame)
         return shot.scene
 
     plan = plan_ears(resolve_frame(animate, timeline, settings=shot))

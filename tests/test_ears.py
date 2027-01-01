@@ -169,6 +169,7 @@ def test_moving_lights_geometry_and_reframing_match_random_access_with_one_plan(
 
         assert check(0) == shot.trace.rays
         lamp = shot.scene.lights[0]
+        assert isinstance(lamp, anim.ProjectorLight)
         lamp.position = (-1.05, 0.1)
         lamp.direction = (1, -0.07)
         assert check(1) == shot.trace.rays
