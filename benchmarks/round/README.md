@@ -99,6 +99,20 @@ then candidate, regardless of execution order. For each shot, `samples` and
 the warm-up. The RGB and HDR hash histories include the initial warm-up and any
 revisits. Build-specific reports belong under `build/`.
 
+Use `--sampling ears` or `--sampling ears-roulette` to regression-test
+the same continuation method in two builds. `bench_round.py` fits a
+fresh plan on **each** shot, including motion snapshots. Its frame time
+includes that setup. The report also gives its cost per pair in
+`pilot_samples` (milliseconds) and `pilot_rays`. Use the quality runner
+below to evaluate reusing one plan across a clip.
+
+The stage profiler `bench.py` accepts the same methods. Its frame times
+exclude setup so you can see where a warm frame spends its time. The
+`pilot` column shows the median of three warm fits in milliseconds.
+With `--counts`, `children` counts the extra paths actually traced for
+the image. A pilot’s `splits` counts eligible sites selected in the pilot
+and can differ substantially from the number of children rendered.
+
 The profiler uses the installed extension. It repeats one shot at a time,
 so a resident index stays warm. It keeps the fastest frame and
 measures the GPU stages in a separate synchronized session. Their sum can

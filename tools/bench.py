@@ -2,6 +2,7 @@
 
     python tools/bench.py                          # every scene as authored
     python tools/bench.py --round core --size 1920x1080 --rays 1000000
+    python tools/bench.py --round core --sampling ears --counts
     python tools/bench.py shots/crown.json shots/swell.json --rays 40000000
     python tools/bench.py prism mirrors --size 3840x2160
     python tools/bench.py --save .scratch/before.json
@@ -13,7 +14,9 @@ session after a frame that warms it up, and the fastest frame is kept: the
 frame time is that of a session that measures nothing, and the split into
 tracing, depositing into line space and gathering it is that of a second
 session that waits for the GPU after each step (docs/LINE_SPACE.md). `--counts`
-adds the segments traced and the deposits made, from a third.
+adds the segments traced and the deposits made, from a third. EARS fits one
+plan per shot. The pilot column reports this setup separately from frame
+time, and the child count excludes the primary rays and the pilot.
 
 `--measures` times the measures of a rendered frame instead (docs/FRAME_ANALYSIS.md),
 each group by itself, from the call to the numbers in Python; `look` is the
@@ -54,18 +57,29 @@ def load(name: str, size: tuple[int, int] | None, rays: int | None):
     return _lpt2d.load_shot_json_string(json.dumps(doc))
 
 
+def prepare(shot, sampling):
+    """Use one plan for the frame, stage timings and counters."""
+    fit = sampling in bench_round.EARS_METHODS
+    session = _lpt2d.RenderSession(
+        shot.canvas.width, shot.canvas.height, sampling="weighted" if fit else sampling
+    )
+    if not fit:
+        return session, sampling, {}
+    plan, times = bench_round.calibrate_ears(session, shot, sampling, "EARS pilot")
+    return session, plan, times
+
+
 def measure(shot, repeat: int, counts: bool, frame_index: int, sampling: str) -> dict:
     """The fastest of `repeat` frames of a shot, and what its time went to."""
     width, height = shot.canvas.width, shot.canvas.height
-    out = {"width": width, "height": height, "sampling": sampling}
-
-    session = _lpt2d.RenderSession(width, height, sampling=sampling)
+    session, method, pilot = prepare(shot, sampling)
+    out = {"width": width, "height": height, "sampling": sampling, **pilot}
     # Report the actual rays traced during warm-up.
     out["rays"] = session.render_shot(shot, frame_index).total_rays
     out["frame_ms"] = min(session.render_shot(shot, frame_index).time_ms for _ in range(repeat))
     session.close()
 
-    session = _lpt2d.RenderSession(width, height, profile="times", sampling=sampling)
+    session = _lpt2d.RenderSession(width, height, profile="times", sampling=method)
     session.render_shot(shot, frame_index)
     steps = ("trace_ms", "deposit_ms", "gather_ms")
     best = None
@@ -76,15 +90,18 @@ def measure(shot, repeat: int, counts: bool, frame_index: int, sampling: str) ->
         frame = {step: after[step] - before[step] for step in steps}
         if best is None or sum(frame.values()) < sum(best.values()):
             best = frame
+    assert best is not None
     out.update(best)
     out["line_space_mb"] = session.profile()["bytes"] / 2**20
     session.close()
 
     if counts:
-        session = _lpt2d.RenderSession(width, height, profile="counts", sampling=sampling)
+        session = _lpt2d.RenderSession(width, height, profile="counts", sampling=method)
         session.render_shot(shot, frame_index)
         counted = session.profile()
         out["segments"], out["deposits"] = counted["segments"], counted["deposits"]
+        if pilot:
+            out["extra_paths"] = counted["extra_paths"]
         session.close()
     return out
 
@@ -92,7 +109,7 @@ def measure(shot, repeat: int, counts: bool, frame_index: int, sampling: str) ->
 def time_measures(shot, repeat: int, frame_index: int, sampling: str) -> dict:
     """The fastest and the median of `repeat` calls of each group of measures, in ms."""
     width, height = shot.canvas.width, shot.canvas.height
-    session = _lpt2d.RenderSession(width, height, sampling=sampling)
+    session, _, _ = prepare(shot, sampling)
     frame = np.frombuffer(session.render_shot(shot, frame_index).pixels, np.uint8).reshape(
         height, width, 3
     )
@@ -123,7 +140,7 @@ def time_measures(shot, repeat: int, frame_index: int, sampling: str) -> dict:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument(
         "scenes", nargs="*", help="built-in names or shot JSON paths (default: all built-ins)"
     )
@@ -137,7 +154,7 @@ def main() -> int:
     parser.add_argument(
         "--repeat", type=int, default=2, help="frames timed per scene, at least 1 (default 2)"
     )
-    parser.add_argument("--sampling", choices=("standard", "weighted"), default="standard")
+    parser.add_argument("--sampling", choices=bench_round.SAMPLERS, default="standard")
     parser.add_argument("--counts", action="store_true", help="also count segments and deposits")
     parser.add_argument(
         "--measures", action="store_true", help="time the measures of a frame instead"
@@ -150,7 +167,13 @@ def main() -> int:
 
     if args.repeat < 1:
         parser.error("--repeat must be at least 1")
-    size = tuple(int(side) for side in args.size.lower().split("x")) if args.size else None
+    size = None
+    if args.size:
+        try:
+            width, height = map(int, args.size.lower().split("x"))
+        except ValueError:
+            parser.error("--size requires WIDTHxHEIGHT")
+        size = width, height
     if args.round and args.scenes:
         parser.error("Choose either --round or individual shots")
 
@@ -179,6 +202,11 @@ def main() -> int:
     before = json.loads(args.against.read_text()) if args.against else {}
 
     head = f"{'scene':15} {'frame':>8} {'trace':>8} {'deposit':>8} {'gather':>8} {'Mrays/s':>8}"
+    fit = args.sampling in bench_round.EARS_METHODS
+    if fit:
+        head += f" {'pilot':>7}"
+        if args.counts:
+            head += f" {'children':>10}"
     if args.counts:
         head += f" {'Mseg':>7} {'Mdep':>8} {'ns/dep':>7}"
     if before:
@@ -194,6 +222,10 @@ def main() -> int:
             f"{name:15} {result['frame_ms']:8.0f} {result['trace_ms']:8.0f} {result['deposit_ms']:8.0f}"
             f" {result['gather_ms']:8.0f} {result['rays'] / result['frame_ms'] / 1e3:8.2f}"
         )
+        if fit:
+            line += f" {result['pilot_ms']:7.2f}"
+            if args.counts:
+                line += f" {result['extra_paths']:10d}"
         if args.counts:
             deposits = result["deposits"]
             each = f"{result['deposit_ms'] * 1e6 / deposits:7.2f}" if deposits else f"{'-':>7}"

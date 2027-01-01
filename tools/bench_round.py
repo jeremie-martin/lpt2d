@@ -21,6 +21,7 @@ from typing import IO
 SUITE = Path(__file__).resolve().parents[1] / "benchmarks" / "round"
 GROUPS = ("core", "stress", "motion")
 EARS_METHODS = ("ears", "ears-roulette")
+SAMPLERS = ("standard", "weighted", *EARS_METHODS)
 
 
 def digest(data):
@@ -76,12 +77,21 @@ def calibration(run, fields, name):
         if decision is not None and decision != values:
             raise RuntimeError(f"Unstable calibration for {name}")
         decision = values
+    assert decision is not None
     return result, {
         **decision,
         "warmup_ms": samples[0],
         "pilot_samples_ms": samples[1:],
         "pilot_ms": statistics.median(samples[1:]),
     }
+
+
+def calibrate_ears(session, shot, sampling, name, **options):
+    return calibration(
+        partial(session.train_ears, shot, split=sampling == "ears", **options),
+        ("pilot_rays", "decisions", "splits", "terminated"),
+        name,
+    )
 
 
 def worker(binary, width, height, sampling):
@@ -112,11 +122,7 @@ def worker(binary, width, height, sampling):
             if "plan" in request and sampling in EARS_METHODS:
                 # The last calibration installs the policy used for all
                 # following budgets and frames of this case.
-                _, reply = calibration(
-                    partial(session.train_ears, shot, split=sampling == "ears", **request["plan"]),
-                    ("pilot_rays", "decisions", "splits", "terminated"),
-                    row["name"],
-                )
+                _, reply = calibrate_ears(session, shot, sampling, row["name"], **request["plan"])
                 print(json.dumps(reply), flush=True)
                 continue
             if "plan" in request:
@@ -130,6 +136,8 @@ def worker(binary, width, height, sampling):
                 session = lib.RenderSession(width, height, sampling=plan)
                 print(json.dumps(reply), flush=True)
                 continue
+            if session is None:
+                raise RuntimeError("Plan the lamp allocation before rendering")
             if "estimate" in request:
                 _, reply = calibration(
                     partial(session.estimate_rays, shot, **request["estimate"]),
@@ -143,7 +151,13 @@ def worker(binary, width, height, sampling):
                 shot.trace.seed_mode = "decorrelated"
                 frame = request["seed"]
             render = session.render_animation_frame if request["animation"] else session.render_shot
+            # A paired regression run treats each row as an independent
+            # still. Quality trials install their own plan for the whole clip.
+            fit = sampling in EARS_METHODS and request.get("fit", False)
             start = time.perf_counter_ns()
+            if fit:
+                plan = session.train_ears(shot, split=sampling == "ears")
+                fitted = time.perf_counter_ns()
             image = render(shot, frame)
             rendered = time.perf_counter_ns()
             light = session.read_light()
@@ -168,6 +182,8 @@ def worker(binary, width, height, sampling):
                 "rgb": digest(buffers["rgb"]),
                 "hdr": digest(buffers["hdr"]),
             }
+            if fit:
+                reply.update(pilot_ms=(fitted - start) / 1e6, pilot_rays=plan.pilot_rays)
             print(json.dumps(reply), flush=True)
             del image, light
     finally:
@@ -201,7 +217,7 @@ class Worker:
 
 
 @contextmanager
-def renderer(binary, size, method):
+def renderer(binary, size: tuple[int, int], method):
     command = [sys.executable, __file__, "_worker", str(binary), *map(str, size), method]
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         assert proc.stdin is not None and proc.stdout is not None
@@ -223,8 +239,8 @@ def renderers(binaries, size, *, methods=None):
         ]
 
 
-def render(worker, row, rays, *, seed=None, animation=False):
-    return response(worker, row, rays, seed=seed, animation=animation)
+def render(worker, row, rays, *, seed=None, animation=False, fit=False):
+    return response(worker, row, rays, seed=seed, animation=animation, fit=fit)
 
 
 def response(worker, row, rays, **options):
@@ -287,12 +303,13 @@ def compare(args):
     print(f"Round {args.group}   {args.width} × {report['height']}   {args.rays:,} rays")
     print(f"{'shot':20} {'before':>9} {'after':>9}     {'change':>7}")
     size = report["width"], report["height"]
+    fit = args.sampling in EARS_METHODS
     with renderers(binaries, size, methods=[args.sampling] * 2) as workers:
 
         def pair(row, reverse=False):
             name = row["name"]
             order = workers[::-1] if reverse else workers
-            values = [render(p, row, args.rays) for p in order]
+            values = [render(p, row, args.rays, fit=fit) for p in order]
             if reverse:
                 values.reverse()
             result = report["results"].setdefault(
@@ -305,7 +322,7 @@ def compare(args):
                 if a != b and key not in result.get("delta", {}):
                     before, after = (read_buffer(p, key) for p in workers)
                     result.setdefault("delta", {})[key] = delta(before, after, key)
-            return [v["frame_ms"] for v in values], [v["read_light_ms"] for v in values]
+            return values
 
         # Warm the shaders once, then render the sequence in order on every
         # pass. Repeating one frame would hide rebuilds when geometry moves.
@@ -314,9 +331,12 @@ def compare(args):
         for i in range(args.repeat):
             for row in rows:
                 result = report["results"][row["name"]]
-                frame, read_light = pair(row, i % 2 == 0)
-                result["samples"].append(frame)
-                result["read_light_samples"].append(read_light)
+                values = pair(row, i % 2 == 0)
+                result["samples"].append([v["frame_ms"] for v in values])
+                result["read_light_samples"].append([v["read_light_ms"] for v in values])
+                if fit:
+                    result.setdefault("pilot_samples", []).append([v["pilot_ms"] for v in values])
+                    result.setdefault("pilot_rays", []).append([v["pilot_rays"] for v in values])
 
         for name, result in report["results"].items():
             a, b = map(statistics.median, zip(*result["samples"], strict=True))
@@ -365,9 +385,9 @@ if __name__ == "__main__":
         parser.add_argument("--rays", type=int, default=500_000, help="rays per frame")
         parser.add_argument(
             "--sampling",
-            choices=("standard", "weighted"),
+            choices=SAMPLERS,
             default="standard",
-            help="method for both builds",
+            help="method for both builds, including an independent fit per shot for EARS",
         )
         parser.add_argument(
             "--repeat", type=int, default=2, help="timed renders per build after warm-up"

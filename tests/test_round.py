@@ -3,10 +3,12 @@
 import json
 from collections import Counter
 from contextlib import closing
+from pathlib import Path
 
 import pytest
 
 import _lpt2d
+from tools import bench
 from tools import bench_round as round_suite
 
 
@@ -55,6 +57,35 @@ def test_round_light_and_pixels_survive_scene_changes(sampling):
             assert rgb == expected_rgb, row["name"]
     finally:
         session.close()
+
+
+@pytest.mark.parametrize("sampling", round_suite.EARS_METHODS)
+def test_independent_ears_timing_includes_fit_and_leaves_the_right_frame(sampling):
+    size = (96, 54)
+    rays = 16_384
+    row = next(r for r in round_suite.shots("core") if r["name"] == "bowl")
+    with round_suite.renderer(Path(_lpt2d.__file__), size, sampling) as worker:
+        result = round_suite.render(worker, row, rays, fit=True)
+        assert result["pilot_rays"] == 1024
+        assert 0 < result["pilot_ms"] <= result["frame_ms"]
+        round_suite.response(worker, row, rays, plan={})
+        replay = round_suite.render(worker, row, rays)
+        assert "pilot_ms" not in replay
+        for key in ("rgb", "hdr"):
+            assert result[key] == replay[key]
+
+
+def test_stage_profile_separates_the_pilot_from_path_counts():
+    row = next(r for r in round_suite.shots("core") if r["name"] == "bowl")
+    shot = round_suite.load_shot(_lpt2d, row, (96, 54), 16_384)
+    result = bench.measure(shot, 1, True, 0, "ears-roulette")
+    assert result["sampling"] == "ears-roulette"
+    assert result["pilot_rays"] == 1024
+    assert result["rays"] == 16_384
+    assert result["extra_paths"] == result["splits"] == 0
+    assert result["pilot_ms"] > 0
+    assert result["decisions"] > 0
+    assert result["segments"] > 0
 
 
 def test_comparison_checks_each_buffer_and_both_builds():
